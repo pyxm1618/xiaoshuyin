@@ -1,3 +1,5 @@
+import { runIdempotentCommandInTransaction } from '../../apps/server/api/src/idempotency.js';
+import { intakeTestConsumer, prepareIntakeFixture, readIntakePublicationRef } from '../support/intake-publication.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
@@ -5,7 +7,7 @@ import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import type { RoleplayAdapter } from '../../apps/server/api/src/services/digital-use-roleplay-adapter.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
-import { getRoleplaySession, recordStatement } from '@xiaoshuyin/domain';
+import { hashPayload, getRoleplaySession, readIntakeQuestionSceneSnapshot, recordStatement } from '@xiaoshuyin/domain';
 import { resolveFamilyAllianceContent } from '@xiaoshuyin/scenes/digital-use';
 import { createAdminPool } from '../setup/db.js';
 import {
@@ -180,6 +182,8 @@ async function ensureVerticalCompliancePolicy(
 
 describe('Digital Use vertical convergence', () => {
   let app: FastifyInstance;
+  let noPublicationApp: FastifyInstance;
+  let intakeFixture: Awaited<ReturnType<typeof prepareIntakeFixture>>;
   let productionBoundaryApp: FastifyInstance;
   let admin: pg.Pool;
   let appPool: pg.Pool;
@@ -202,8 +206,11 @@ describe('Digital Use vertical convergence', () => {
     },
   };
 
+  const intakePublication = intakeTestConsumer(() => intakeFixture);
+
   beforeAll(async () => {
     app = await buildApp({
+      intakePublication,
       phoneUseContract: {
         roleplayAdapter,
         roleplayProfessionalContent: {
@@ -229,7 +236,9 @@ describe('Digital Use vertical convergence', () => {
       },
     });
     await app.ready();
-    productionBoundaryApp = await buildApp();
+    noPublicationApp = await buildApp();
+    await noPublicationApp.ready();
+    productionBoundaryApp = await buildApp({ intakePublication });
     await productionBoundaryApp.ready();
     admin = createAdminPool();
     appPool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
@@ -237,6 +246,7 @@ describe('Digital Use vertical convergence', () => {
       connectionString: process.env['MIGRATION_DATABASE_URL'],
     });
     await migrator.connect();
+    intakeFixture = await prepareIntakeFixture(app, admin, appPool);
 
     for (const [featureCode, ageRule] of [
       ['DIGITAL_USE_ASSESSMENT_RUNTIME', 'BASELINE'],
@@ -287,6 +297,7 @@ describe('Digital Use vertical convergence', () => {
     await migrator.end().catch(() => undefined);
     await appPool.end().catch(() => undefined);
     await admin.end().catch(() => undefined);
+    await noPublicationApp.close();
     await productionBoundaryApp.close();
     await app.close();
   });
@@ -365,6 +376,17 @@ describe('Digital Use vertical convergence', () => {
     const node = scene.nodes.find((item: any) => item.nodeCode === nodeCode);
     expect(node, `${nodeCode} must be materialized before response`).toBeTruthy();
 
+    let intakeReference: string | undefined;
+    if ((nodeCode === '01002' || nodeCode === '01003') && extra.expectedIntakePublicationRef === undefined) {
+      const prompt = await targetApp.inject({
+        method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}`,
+        headers: auth(f.manager.token),
+      });
+      expect(prompt.statusCode, prompt.body).toBe(200);
+      intakeReference = prompt.json().content.intakePublicationRef;
+      expect(intakeReference).toBeTruthy();
+    }
+
     const result = await targetApp.inject({
       method: 'POST',
       url: `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}/responses`,
@@ -378,6 +400,7 @@ describe('Digital Use vertical convergence', () => {
         expectedNodeRevision: node.revision,
         expectedScenePackageVersion: scene.scenePackageVersion,
         response,
+        ...(intakeReference ? { expectedIntakePublicationRef: intakeReference } : {}),
         ...extra,
       },
     });
@@ -1454,14 +1477,47 @@ describe('Digital Use vertical convergence', () => {
     expect(held.branchReasonCodes).toContain('INTEGRATED_TRIAGE_INSUFFICIENT');
     expect(scene.nodes.some((node: any) => node.nodeCode === '01003')).toBe(false);
 
-    scene = await respondNode(f, '01002', {
-      state: 'KNOWN',
-      selections: ['A'],
+    async function readQuestionNode(nodeCode: '01002' | '01003') {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}`,
+        headers: auth(f.manager.token),
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json();
+    }
+    const heldRead = await readQuestionNode('01002');
+    expect(heldRead.node).toEqual(held);
+    expect(heldRead.recovery).toEqual(scene.recovery);
+    expect(heldRead.recovery).toMatchObject({ correctionTargetNodeCode: '01002' });
+
+    scene = await withRlsTransaction(appPool, {
+      familyId: f.familyId,
+      accountId: f.manager.accountId,
+      personId: f.manager.personId,
+      purpose: 'FAMILY_MANAGEMENT',
+    }, async (reader) => {
+      const isolation = await reader.query('SHOW transaction_isolation');
+      expect(isolation.rows[0].transaction_isolation).toBe('read committed');
+      const before = await readIntakeQuestionSceneSnapshot(reader, f.caseId);
+      expect(before?.nodes.find((node) => node.node_code === '01002')?.status).toBe('IN_PROGRESS');
+      expect(before?.evidence.some((entry) => entry.content.startsWith('DUA:v1:01002.emotion:'))).toBe(true);
+
+      const corrected = await respondNode(f, '01002', { state: 'KNOWN', selections: ['A'] });
+      const after = await readIntakeQuestionSceneSnapshot(reader, f.caseId);
+      expect(after?.nodes.find((node) => node.node_code === '01002')?.status).toBe('COMPLETED');
+      expect(after?.nodes.find((node) => node.node_code === '01003')?.status).toBe('AVAILABLE');
+      expect(after?.evidence).toEqual([]);
+      return corrected;
     });
     expect(scene.nodes.find((node: any) => node.nodeCode === '01002')?.status)
       .toBe('COMPLETED');
     expect(scene.nodes.find((node: any) => node.nodeCode === '01003')?.status)
       .toBe('AVAILABLE');
+    const nextRead = await readQuestionNode('01003');
+    expect(nextRead.node).toEqual(scene.nodes.find((node: any) => node.nodeCode === '01003'));
+    expect(nextRead.recovery).toEqual(scene.recovery);
+    expect(nextRead.targetPersonId).toBe(scene.targetPersonId);
 
     const history = await admin.query(
       `SELECT id,supersedes_id
@@ -1473,6 +1529,328 @@ describe('Digital Use vertical convergence', () => {
     );
     expect(history.rows.length).toBeGreaterThanOrEqual(2);
     expect(history.rows.some((row) => row.supersedes_id !== null)).toBe(true);
+  });
+
+  it('uses exact published 01002 and 01003 over the authenticated HTTP routes', async () => {
+    const { inputs } = intakeFixture;
+    const consumerApp = app;
+    const f=await fixture('protected-exact-intake', consumerApp);
+    await respondNode(f,'A1001',a1001(true),{},consumerApp);
+    let previousRef: string | undefined;
+    for (const item of inputs) {
+      const url=`/api/v1/cases/${f.caseId}/scene/nodes/${item.nodeCode}`;
+      const read=await consumerApp.inject({method:'GET',url,headers:auth(f.manager.token)});
+      expect(read.statusCode,read.body).toBe(200);
+      expect(read.headers['cache-control']).toBe('private, no-store');
+      expect(read.json().content.question).toEqual(item.content);
+      const token=read.json().content.intakePublicationRef;
+      expect(token).toBeTruthy();
+      const versioned = read.json();
+      if (previousRef) {
+        const wrong = await consumerApp.inject({method:'POST',url:url+'/responses',
+          headers:commandHeaders(f.manager.token,crypto.randomUUID()),payload:{
+            targetPersonId:f.targetPersonId,expectedCaseVersion:versioned.caseVersion,expectedNodeRevision:versioned.node.revision,
+            expectedIntakePublicationRef:previousRef,response:{state:'KNOWN',selection:'F'},
+          }});
+        expect(wrong.statusCode, wrong.body).toBe(409);
+      }
+      const response = item.nodeCode==='01002' ? {state:'KNOWN',selections:['A']} : {state:'KNOWN',selection:'F'};
+      const changed=await respondNode(f,item.nodeCode,response,{expectedIntakePublicationRef:token},consumerApp);
+      if (item.nodeCode==='01003') expect(changed.nodes.some((node:any)=>node.nodeCode==='01006')).toBe(true);
+      previousRef=token;
+    }
+  });
+
+  it.each(['01002', '01003'] as const)(
+    'serializes %s HTTP answers and publication withdrawal in both orders',
+    async nodeCode => {
+      const publication = await prepareIntakeFixture(app, admin, appPool);
+      const entered = Promise.withResolvers<number>();
+      const resume = Promise.withResolvers<void>();
+      let pause = false;
+      const consumerApp = await buildApp({ intakePublication: {
+        authority: publication.authority,
+        async resolveEligibilityFacts(tx, input) {
+          if (pause) {
+            const { rows } = await tx.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+            entered.resolve(rows[0]!.pid);
+            await resume.promise;
+          }
+          return intakePublication.resolveEligibilityFacts(tx, input);
+        },
+      } });
+      const cases = [];
+      try {
+        for (const name of ['answer-first', 'withdraw-first']) {
+          const f = await fixture(`${nodeCode}-${name}`, consumerApp);
+          await respondNode(f, 'A1001', a1001(true), {}, consumerApp);
+          if (nodeCode === '01003') {
+            await respondNode(f, '01002', { state: 'KNOWN', selections: ['A'] }, {}, consumerApp);
+          }
+          const url = `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}`;
+          const prompt = await consumerApp.inject({ method: 'GET', url, headers: auth(f.manager.token) });
+          expect(prompt.statusCode, prompt.body).toBe(200);
+          const body = prompt.json();
+          cases.push({ f, answer: () => consumerApp.inject({
+            method: 'POST', url: `${url}/responses`,
+            headers: commandHeaders(f.manager.token, crypto.randomUUID()),
+            payload: { targetPersonId: f.targetPersonId, expectedCaseVersion: body.caseVersion,
+              expectedNodeRevision: body.node.revision, expectedIntakePublicationRef: body.content.intakePublicationRef,
+              response: nodeCode === '01002' ? { state: 'KNOWN', selections: ['A', 'F'] }
+                : { state: 'KNOWN', selection: 'A' } },
+          }) });
+        }
+
+        pause = true;
+        const answer = cases[0]!.answer();
+        const pid = await Promise.race([entered.promise, answer.then(response => {
+          throw new Error(`Answer ended before acquisition: ${response.statusCode} ${response.body}`);
+        })]);
+        const withdrawal = publication.retire(nodeCode);
+        const outcomes = Promise.all([answer, withdrawal]);
+        try {
+          await expect.poll(async () => {
+            const { rows } = await admin.query<{ waiting: boolean }>(
+              'SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))) AS waiting',
+              [pid]
+            );
+            return rows[0]!.waiting;
+          }).toBe(true);
+        } finally {
+          pause = false;
+          resume.resolve();
+          await outcomes;
+        }
+        const [accepted, retired] = await outcomes;
+        expect(accepted.statusCode, accepted.body).toBe(200);
+        const nextNode = nodeCode === '01002' ? '01005' : 'A2003';
+        expect(accepted.json().nodes.some((node: any) => node.nodeCode === nextNode)).toBe(true);
+        expect(retired.lifecycleStatus).toBe('RETIRED');
+        const before = await getScene(cases[1]!.f, consumerApp);
+        const rejected = await cases[1]!.answer();
+        expect(rejected.statusCode, rejected.body).toBe(503);
+        expect(await getScene(cases[1]!.f, consumerApp)).toEqual(before);
+      } finally {
+        resume.resolve();
+        await consumerApp.close();
+      }
+    }
+  );
+
+  it('requires the new exact publication reference after the selected version changes', async () => {
+    let publication = await prepareIntakeFixture(app, admin, appPool);
+    const consumer = await buildApp({ intakePublication: intakeTestConsumer(() => publication) });
+    try {
+      const f = await fixture('replacement-intake-version', consumer);
+      const scene = await respondNode(f, 'A1001', a1001(true), {}, consumer);
+      const node = scene.nodes.find((row: any) => row.nodeCode === '01002');
+      const url = `/api/v1/cases/${f.caseId}/scene/nodes/01002`;
+      const original = await readIntakePublicationRef(consumer, f.manager.token, f.caseId, '01002');
+      publication = await prepareIntakeFixture(app, admin, appPool);
+      const stale = await consumer.inject({
+        method: 'POST', url: url + '/responses', headers: commandHeaders(f.manager.token, crypto.randomUUID()),
+        payload: { ...original, targetPersonId: f.targetPersonId, expectedCaseVersion: scene.caseVersion,
+          expectedNodeRevision: node.revision, response: { state: 'KNOWN', selections: ['A'] } },
+      });
+      expect(stale.statusCode, stale.body).toBe(409);
+      expect(await getScene(f, consumer)).toEqual(scene);
+      await respondNode(f, '01002', { state: 'KNOWN', selections: ['A'] }, {}, consumer);
+    } finally {
+      await consumer.close();
+    }
+  });
+
+  it.each(['acquireQualification', 'acquireApproval'] as const)(
+    'holds the synthetic external %s lease until HTTP answer settlement',
+    async method => {
+      const publication = await prepareIntakeFixture(app, admin, appPool);
+      const authority = { ...publication.authority };
+      const reached = Promise.withResolvers<void>();
+      const continueWrite = Promise.withResolvers<void>();
+      let activeRelease: Promise<void> | undefined;
+      let protectedXid: string | undefined;
+      let revoked = false;
+      let pause = false;
+      // Test provider owns the lease and the revoke operation. The application
+      // must release it only after the actual PostgreSQL transaction settles.
+      const acquire = <T extends { status: string; release?: () => Promise<void> }>(
+        access: () => Promise<T>
+      ) => async (): Promise<T | { status: 'UNAVAILABLE'; reason: string }> => {
+        if (revoked) return { status: 'UNAVAILABLE', reason: 'FIXTURE_REVOKED' };
+        const value = await access();
+        if (value.status !== 'ACQUIRED' || !pause) return value;
+        const released = Promise.withResolvers<void>();
+        activeRelease = released.promise;
+        return { ...value, async release() {
+          expect(protectedXid).toBeDefined();
+          const { rows: [settlement] } = await admin.query<{ status: string }>(
+            'SELECT pg_xact_status($1::xid8) AS status', [protectedXid]
+          );
+          expect(settlement?.status).toBe('committed');
+          await value.release?.();
+          released.resolve();
+        } };
+      };
+      if (method === 'acquireQualification') {
+        authority.acquireQualification = (...args) => acquire(() => publication.authority.acquireQualification(...args))();
+      } else {
+        authority.acquireApproval = (...args) => acquire(() => publication.authority.acquireApproval(...args))();
+      }
+      const consumer = await buildApp({ intakePublication: {
+        authority,
+        async resolveEligibilityFacts(tx, input) {
+          if (pause) {
+            const { rows: [identity] } = await tx.query<{ xid: string }>(
+              'SELECT pg_current_xact_id()::text AS xid'
+            );
+            protectedXid = identity!.xid;
+            reached.resolve();
+            await continueWrite.promise;
+          }
+          return intakePublication.resolveEligibilityFacts(tx, input);
+        },
+      } });
+      try {
+        const commands = [];
+        for (const order of ['first-answer', 'first-withdrawal']) {
+          const f = await fixture(`${method}-${order}`, consumer);
+          const scene = await respondNode(f, 'A1001', a1001(true), {}, consumer);
+          const node = scene.nodes.find((row: any) => row.nodeCode === '01002');
+          const version = await readIntakePublicationRef(consumer, f.manager.token, f.caseId, '01002');
+          commands.push({ f, scene, send: () => consumer.inject({
+            method: 'POST', url: `/api/v1/cases/${f.caseId}/scene/nodes/01002/responses`,
+            headers: commandHeaders(f.manager.token, crypto.randomUUID()),
+            payload: { ...version, targetPersonId: f.targetPersonId, expectedCaseVersion: scene.caseVersion,
+              expectedNodeRevision: node.revision, response: { state: 'KNOWN', selections: ['A'] } },
+          }) });
+        }
+        pause = true;
+        const pending = commands[0]!.send();
+        await Promise.race([reached.promise, pending.then(result => {
+          throw new Error(`Answer ended before acquiring protection: ${result.statusCode}`);
+        })]);
+        expect(activeRelease).toBeDefined();
+        const withdrawal = (async () => { await activeRelease; revoked = true; })();
+        await Promise.resolve();
+        expect(revoked).toBe(false);
+        pause = false;
+        continueWrite.resolve();
+        const [accepted] = await Promise.all([pending, withdrawal]);
+        expect(accepted.statusCode, accepted.body).toBe(200);
+        expect(revoked).toBe(true);
+        const denied = await commands[1]!.send();
+        expect(denied.statusCode, denied.body).toBe(503);
+        expect(await getScene(commands[1]!.f, consumer)).toEqual(commands[1]!.scene);
+      } finally {
+        continueWrite.resolve();
+        await consumer.close();
+      }
+    }
+  );
+
+  it('replays the exact pre-upgrade no-reference HTTP receipt without using a publication', async () => {
+    const f = await fixture('legacy-intake-replay');
+    const scene = await respondNode(f, 'A1001', a1001(true));
+    const nodeCode = '01002';
+    const node = scene.nodes.find((row: any) => row.nodeCode === nodeCode);
+    const payload = {
+      targetPersonId: f.targetPersonId, expectedCaseVersion: scene.caseVersion,
+      expectedNodeRevision: node.revision, response: { state: 'KNOWN', selections: ['A'] },
+    };
+    const committed = await respondNode(f, nodeCode, payload.response);
+    const key = crypto.randomUUID();
+    const identity = { familyId: f.familyId, accountId: f.manager.accountId, personId: f.manager.personId,
+      purpose: 'FAMILY_MANAGEMENT' as const };
+    // Upgrade fixture: materialize the pre-442 fingerprint and receipt in the
+    // actual idempotency repository, using the real committed Scene response.
+    await withRlsTransaction(appPool, identity, tx => runIdempotentCommandInTransaction(tx, {
+      ...identity, commandType: 'DIGITAL_USE_NODE_RESPONSE', idempotencyKey: key,
+      requestHash: hashPayload({
+        familyId: f.familyId, caseId: f.caseId, nodeCode,
+        expectedCaseVersion: payload.expectedCaseVersion, expectedNodeRevision: payload.expectedNodeRevision,
+        expectedScenePackageVersion: null, expectedSelectionRevision: null, expectedTargetRevision: null,
+        response: payload.response,
+      }),
+    }, async () => ({ status: 200, body: committed })));
+    const sql = 'SELECT count(*) AS count FROM assertions WHERE case_id=$1';
+    const before = (await admin.query(sql, [f.caseId])).rows;
+    const result = await noPublicationApp.inject({
+      method: 'POST', url: `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}/responses`,
+      headers: { ...auth(f.manager.token), 'idempotency-key': key }, payload,
+    });
+    expect(result.statusCode, result.body).toBe(200);
+    expect(result.json()).toEqual(committed);
+    expect((await admin.query(sql, [f.caseId])).rows).toEqual(before);
+  });
+
+  it('withholds intake content and rejects a new HTTP answer without a current publication', async () => {
+    const f = await fixture('intake-no-publication');
+    const scene = await respondNode(f, 'A1001', a1001(true), {}, noPublicationApp);
+    const node = scene.nodes.find((entry: any) => entry.nodeCode === '01002');
+    const url = `/api/v1/cases/${f.caseId}/scene/nodes/01002`;
+    const read = await noPublicationApp.inject({ method: 'GET', url, headers: auth(f.manager.token) });
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.json().content).toMatchObject({ availability: 'UNAVAILABLE', question: null });
+    expect(read.json().content).not.toHaveProperty('intakePublicationRef');
+    const answer = await noPublicationApp.inject({
+      method: 'POST',
+      url: `${url}/responses`,
+      headers: commandHeaders(f.manager.token, `missing-publication-${crypto.randomUUID()}`),
+      payload: {
+        targetPersonId: f.targetPersonId,
+        expectedCaseVersion: scene.caseVersion,
+        expectedNodeRevision: node.revision,
+        response: { state: 'KNOWN', selections: ['A'] },
+      },
+    });
+    expect(answer.statusCode, answer.body).toBe(503);
+    expect((await getScene(f, noPublicationApp)).nodes.find((entry: any) => entry.nodeCode === '01002')).toEqual(node);
+  });
+
+  it('locks 01003 PRESENT and Scene state before the HTTP response reads triage Evidence', async () => {
+    const f = await fixture('01003-present-prelock');
+    await respondNode(f, 'A1001', a1001(true));
+    await respondNode(f, '01002', { state: 'KNOWN', selections: ['A'] });
+
+    const prompt = await app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/01003`, headers: auth(f.manager.token),
+    });
+    expect(prompt.statusCode, prompt.body).toBe(200);
+    const expectedIntakePublicationRef = prompt.json().content.intakePublicationRef;
+    expect(expectedIntakePublicationRef).toBeTruthy();
+    const query = vi.spyOn(pg.Client.prototype, 'query');
+    try {
+      const scene = await respondNode(f, '01003', { state: 'KNOWN', selection: 'A' }, { expectedIntakePublicationRef });
+      expect(scene.nodes.find((node: any) => node.nodeCode === 'A2003')?.status)
+        .toBe('AVAILABLE');
+
+      const statements = query.mock.calls.map((args: readonly unknown[]) => {
+        const command = args[0];
+        return typeof command === 'string'
+          ? { sql: command, values: Array.isArray(args[1]) ? args[1] : [] }
+          : { sql: (command as pg.QueryConfig | undefined)?.text ?? '',
+              values: (command as pg.QueryConfig | undefined)?.values ?? [] };
+      });
+      const presentLock = statements.findIndex(({ sql, values }) =>
+        sql.includes('pg_advisory_xact_lock') &&
+        typeof values[0] === 'string' &&
+        values[0].startsWith(f.manager.accountId + ':PROBLEM_FORMULATION_PRESENT:'));
+      const sceneLock = statements.findIndex(({ sql, values }) =>
+        sql.includes('FROM scene_node_states') && sql.includes('FOR UPDATE') &&
+        values[0] === f.caseId && values[1] === '01003');
+      const preview = statements.findIndex(({ sql, values }) =>
+        sql.includes('FROM assertions a') && values[0] === f.caseId && values[1] === 'DUA:v1:%');
+      expect(presentLock).toBeGreaterThanOrEqual(0);
+      expect(sceneLock).toBeGreaterThan(presentLock);
+      expect(preview).toBeGreaterThan(sceneLock);
+      expect(statements.filter(({ sql, values }) =>
+        sql.includes('pg_advisory_xact_lock') &&
+        typeof values[0] === 'string' &&
+        values[0].startsWith(f.manager.accountId + ':PROBLEM_FORMULATION_PRESENT:')))
+        .toHaveLength(1);
+    } finally {
+      query.mockRestore();
+    }
   });
 
   it('recovers an A1001 direct-impact INSUFFICIENT through the authorized correction path', async () => {
@@ -1695,6 +2073,13 @@ describe('Digital Use vertical convergence', () => {
       .toBe('BLOCKED');
     expect(scene.nodes.find((node: any) => node.nodeCode === '01003')?.status)
       .toBe('SKIPPED');
+    const skipped = await app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/01003`,
+      headers: auth(f.manager.token),
+    });
+    expect(skipped.statusCode, skipped.body).toBe(409);
+    expect(skipped.json()).toMatchObject({ code: 'SCENE_NODE_UNREACHABLE' });
+
 
     const relayA = await withRlsTransaction(
       appPool,

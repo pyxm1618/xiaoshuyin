@@ -33,6 +33,7 @@ import {
   readA2001FirstAnswerSession,
   startOrResumeDigitalUseAssessment,
   type A2001FirstAnswerAuthority,
+  type IntakeQuestionConsumer,
 } from '../services/digital-use-assessment.js';
 import { completeDigitalUseNodeResponse } from '../services/digital-use-node-response.js';
 import type { ProfessionalReviewContentProvider } from '../services/digital-use-review-professional-content.js';
@@ -113,6 +114,7 @@ const ReadErrors = {
   409: DigitalUseApiError,
   422: DigitalUseApiError,
   500: DigitalUseApiError,
+  503: DigitalUseApiError,
 } as const;
 
 const MutationErrors = {
@@ -130,6 +132,7 @@ export function registerDigitalUseAssessmentRoutes(
   options: {
     readonly evidencePepper: string;
     readonly firstAnswerAuthority?: A2001FirstAnswerAuthority;
+    readonly intakePublication?: IntakeQuestionConsumer;
     readonly professionalReviewContent?: ProfessionalReviewContentProvider;
   }
 ): void {
@@ -234,8 +237,8 @@ export function registerDigitalUseAssessmentRoutes(
               req.headers.authorization, actor.accountId, options.firstAnswerAuthority
             ) }
           : {}),
-      });
-      if (result.content.firstAnswerChallenge !== undefined) reply.header('Cache-Control', 'private, no-store');
+      }, options.intakePublication, options.firstAnswerAuthority);
+      if (result.content.firstAnswerChallenge !== undefined || result.content.intakePublicationRef !== undefined) reply.header('Cache-Control', 'private, no-store');
       return reply.status(200).send(result);
     }
   );
@@ -301,6 +304,7 @@ export function registerDigitalUseAssessmentRoutes(
         expectedScenePackageVersion: body.expectedScenePackageVersion,
         expectedSelectionRevision: body.expectedSelectionRevision,
         expectedTargetRevision: body.expectedTargetRevision,
+        expectedIntakePublicationRef: body.expectedIntakePublicationRef,
         response: body.response as Readonly<Record<string, unknown>>,
         idempotencyKey,
         requestEvidence: {
@@ -309,6 +313,8 @@ export function registerDigitalUseAssessmentRoutes(
           pepper: options.evidencePepper,
         },
       }, {
+        ...(options.firstAnswerAuthority ? { intakeReferenceAuthority: options.firstAnswerAuthority } : {}),
+        ...(options.intakePublication ? { intakePublication: options.intakePublication } : {}),
         ...(options.professionalReviewContent === undefined
           ? {}
           : { professionalReviewContent: options.professionalReviewContent }),

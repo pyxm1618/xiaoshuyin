@@ -60,14 +60,26 @@ import {
   currentSceneEnvelope,
   materializeRoutedSceneNode,
   resolveRequestedDigitalUseNode,
+  exactIntakeQuestion,
+  isIntakeQuestionNode,
+  isRecoverableTriageProjection,
+  openIntakePublication,
+  runIntakePublicationTransaction,
+  type A2001FirstAnswerAuthority,
   type DigitalUseActor,
+  type IntakeQuestionConsumer,
+  type UseIntakeQuestion,
 } from './digital-use-assessment.js';
 import {
   applyDigitalUseNodeSemantics,
   shouldPrepareProblemFormulationHandoff,
 } from './digital-use-node-semantics.js';
 import { loadIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
-import { presentDigitalUseProblemFormulationInTransaction } from './digital-use-problem-formulation.js';
+import {
+  prepareDigitalUseProblemFormulationHandoff,
+  presentDigitalUseProblemFormulationInTransaction,
+} from './digital-use-problem-formulation.js';
+import type { PreparedPresentProblemFormulation } from './problem-formulations.js';
 import {
   executeFamilyAllianceNodeInTransaction,
 } from './digital-use-family-alliance.js';
@@ -146,18 +158,6 @@ export function assertNodeCasePreconditions(
   } catch (error) {
     rethrowKnownBusinessError(error);
   }
-}
-
-function isRecoverableTriageNode(nodeCode: string): boolean {
-  return nodeCode === '01002' || nodeCode === '01003';
-}
-
-function isRecoverableTriageProjection(
-  nodeCode: string,
-  status: SceneNodeStateRow['status']
-): boolean {
-  return isRecoverableTriageNode(nodeCode)
-    && (status === 'BLOCKED' || status === 'COMPLETED');
 }
 
 const INTEGRATED_TRIAGE_INSUFFICIENT_REASON = 'INTEGRATED_TRIAGE_INSUFFICIENT';
@@ -459,10 +459,11 @@ function nextInputRefs(
 }
 
 
-async function readUnlockedHandoffPreconditions(
+async function readHandoffPreconditions(
   tx: pg.PoolClient,
   input: CompleteDigitalUseNodeInput,
-  node: DigitalUseNodeManifestEntry
+  node: DigitalUseNodeManifestEntry,
+  lockNode = false
 ): Promise<SceneNodeStateRow> {
   const caseRow = await getCaseById(tx, input.caseId);
   if (!caseRow) throw nodeError('CASE_NOT_FOUND', 'Case not found');
@@ -474,7 +475,7 @@ async function readUnlockedHandoffPreconditions(
   if (binding === null) throw nodeError('SCENE_NODE_UNREACHABLE');
   if (binding !== DIGITAL_USE_PACKAGE_VERSION) throw nodeError('STALE_SCENE_PACKAGE');
 
-  const current = await getSceneNodeState(tx, input.caseId, node.nodeCode);
+  const current = await getSceneNodeState(tx, input.caseId, node.nodeCode, lockNode);
   if (!current) throw nodeError('SCENE_NODE_UNREACHABLE');
   if (current.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION) {
     throw nodeError('STALE_SCENE_PACKAGE');
@@ -634,11 +635,10 @@ async function recordBlockedHandoffCandidate(
 async function executeProblemFormulationHandoffPath(
   tx: pg.PoolClient,
   input: CompleteDigitalUseNodeInput,
-  node: DigitalUseNodeManifestEntry
+  node: DigitalUseNodeManifestEntry,
+  prepared?: PreparedPresentProblemFormulation
 ): Promise<DigitalUseSceneResponseType> {
-  // IMPORTANT: no Family/Case row lock has been acquired by Slice 12 yet.
-  // This is the only path that may invoke the Slice 8 caller-owned seam.
-  const current = await readUnlockedHandoffPreconditions(tx, input, node);
+  const current = await readHandoffPreconditions(tx, input, node);
   const semantic = await applySemanticForCurrentNode(tx, input, node, current);
   await assertSemanticRefs(tx, input, semantic);
 
@@ -667,7 +667,7 @@ async function executeProblemFormulationHandoffPath(
     nodeCode: node.nodeCode,
     expectedCaseVersion: input.expectedCaseVersion,
     outerIdempotencyKey: input.idempotencyKey,
-  });
+  }, prepared);
 
   if (handoff.kind === 'UNAVAILABLE') {
     return recordBlockedHandoffCandidate(
@@ -1051,6 +1051,8 @@ export async function completeDigitalUseNodeResponse(
   input: CompleteDigitalUseNodeInput,
   options: {
     readonly professionalReviewContent?: ProfessionalReviewContentProvider;
+    readonly intakePublication?: IntakeQuestionConsumer;
+    readonly intakeReferenceAuthority?: A2001FirstAnswerAuthority;
     readonly a1001CompletionProducer?: (
       client: pg.PoolClient,
       tx: SafetyDrizzleTx,
@@ -1068,17 +1070,21 @@ export async function completeDigitalUseNodeResponse(
   const inTransaction = (
     execute: (
       client: pg.PoolClient,
-      publishA1001Completion?: PublishA1001Completion
+      publishA1001Completion?: PublishA1001Completion,
+      useIntakeQuestion?: UseIntakeQuestion
     ) => Promise<DigitalUseSceneResponseType>
   ) =>
-    producer
+    isIntakeQuestionNode(input.nodeCode)
+      ? runIntakePublicationTransaction(pool, scope,
+          (tx, useQuestion) => execute(tx, undefined, useQuestion), options.intakePublication?.authority)
+      : producer
       ? withDrizzleRlsTransaction(pool, scope, (drizzleTx, client) =>
           execute(client, (source) => producer(client, drizzleTx, source))
         )
       : withRlsTransaction(pool, scope, execute);
 
   return inTransaction(
-    async (tx, publishA1001Completion) => {
+    async (tx, publishA1001Completion, useIntakeQuestion) => {
       try {
         await requireFamilyAction(tx, {
           accountId: input.actor.accountId,
@@ -1217,6 +1223,9 @@ export async function completeDigitalUseNodeResponse(
         expectedSelectionRevision: input.expectedSelectionRevision ?? null,
         expectedTargetRevision: input.expectedTargetRevision ?? null,
         response: input.response,
+        ...(isIntakeQuestionNode(node.nodeCode) && input.expectedIntakePublicationRef !== undefined
+          ? { expectedIntakePublicationRef: input.expectedIntakePublicationRef }
+          : {}),
       });
 
       const outcome = await runIdempotentCommandInTransaction(
@@ -1244,284 +1253,459 @@ export async function completeDigitalUseNodeResponse(
           const a1001CorrectionHandoff =
             !recoveringAfterFormulation &&
             (await shouldPrepareA1001CorrectionHandoff(tx, input, node));
-          const handoffCandidate =
-            !recoveringAfterFormulation &&
-            !a1001CorrectionHandoff &&
-            await shouldPrepareProblemFormulationHandoff({
-              tx,
-              targetPersonId,
-              actor: input.actor,
-              familyId: input.familyId,
-              caseId: input.caseId,
-              nodeCode: node.nodeCode,
-              response: input.response,
-            });
-          if (a1001CorrectionHandoff) {
-            return {
-              status: 200,
-              body:
-                await executeA1001CorrectionProblemFormulationHandoffPath(
-                  tx,
-                  input,
-                  node,
-                  targetPersonId,
-                  publishA1001Completion
-                ),
-            };
-          }
-          if (handoffCandidate) {
-            return {
-              status: 200,
-              body: await executeProblemFormulationHandoffPath(tx, input, node),
-            };
-          }
-
-          // Canonical write lock order: Family -> Case -> Scene node.
-          if (!(await lockFamilyForPrimaryDecision(tx, input.familyId))) {
-            throw nodeError('CASE_NOT_FOUND', 'Case not found');
-          }
-          const caseRow = await lockSceneCase(tx, input.caseId);
-          if (!caseRow) throw nodeError('CASE_NOT_FOUND', 'Case not found');
-
-          assertNodeCasePreconditions(caseRow, node, input.expectedCaseVersion);
-          await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
-          await assertBoundAssessmentCompliance(tx, input);
-          if (
-            node.nodeCode === 'A2010' ||
-            node.stream === 'PHONE_USE_CONTRACT'
-          ) {
-            await assertCurrentDigitalUseProblemFormulation(tx, input.caseId);
-          }
-
-          const binding = await getScenePackageBinding(tx, input.caseId);
-          if (binding === null) throw nodeError('SCENE_NODE_UNREACHABLE');
-          if (binding !== DIGITAL_USE_PACKAGE_VERSION) throw nodeError('STALE_SCENE_PACKAGE');
-
-          const solutionSummaryRef = node.stream === 'PHONE_USE_CONTRACT'
-            ? await assertRecordedDigitalUseSolutionStage(tx, input.caseId, binding)
+          // 01003's preview reads decision Evidence before it knows whether
+          // this command needs PRESENT. Establish the owner lock order using
+          // only the already authorized command identity.
+          const prepared = node.nodeCode === '01003' && previewCase.phase === 'ASSESSMENT'
+            ? await prepareDigitalUseProblemFormulationHandoff(tx, {
+                actor: input.actor,
+                familyId: input.familyId,
+                caseId: input.caseId,
+                nodeCode: node.nodeCode,
+                expectedCaseVersion: input.expectedCaseVersion,
+                outerIdempotencyKey: input.idempotencyKey,
+              })
             : undefined;
-          let current = await getSceneNodeState(tx, input.caseId, node.nodeCode, true);
-          const refreshingLegacySummary = current !== null &&
-            await isLegacySummaryRefresh(tx, current, input.actor.personId);
-          let recompleting = refreshingLegacySummary;
-          let reevaluatingTriage = false;
-          let a1001RecoveryCorrection = false;
-          if (
-            current?.status === 'COMPLETED' &&
-            (node.entryMode as readonly string[]).includes('USER_INITIATED') &&
-            node.helpOrReentryRefs.length > 0
-          ) {
-            if (current.revision !== input.expectedNodeRevision) {
-              throw nodeError('STALE_NODE_REVISION');
-            }
-            recompleting = true;
-          }
-          if (current?.status === 'COMPLETED' && node.nodeCode === 'A1001') {
-            a1001RecoveryCorrection =
-              await isA1001CorrectionAuthorizedByInsufficientRecovery(
+          if (prepared) await readHandoffPreconditions(tx, input, node, true);
+
+          const executeResponse = async () => {
+            const handoffCandidate =
+              !recoveringAfterFormulation &&
+              !a1001CorrectionHandoff &&
+              await shouldPrepareProblemFormulationHandoff({
                 tx,
-                input.caseId
-              );
-            if (a1001RecoveryCorrection) {
+                targetPersonId,
+                actor: input.actor,
+                familyId: input.familyId,
+                caseId: input.caseId,
+                nodeCode: node.nodeCode,
+                response: input.response,
+              });
+            if (a1001CorrectionHandoff) {
+              return {
+                status: 200,
+                body:
+                  await executeA1001CorrectionProblemFormulationHandoffPath(
+                    tx,
+                    input,
+                    node,
+                    targetPersonId,
+                    publishA1001Completion
+                  ),
+              };
+            }
+            if (handoffCandidate) {
+              return {
+                status: 200,
+                body: await executeProblemFormulationHandoffPath(tx, input, node, prepared),
+              };
+            }
+
+            // Canonical write lock order: Family -> Case -> Scene node.
+            if (!(await lockFamilyForPrimaryDecision(tx, input.familyId))) {
+              throw nodeError('CASE_NOT_FOUND', 'Case not found');
+            }
+            const caseRow = await lockSceneCase(tx, input.caseId);
+            if (!caseRow) throw nodeError('CASE_NOT_FOUND', 'Case not found');
+
+            assertNodeCasePreconditions(caseRow, node, input.expectedCaseVersion);
+            await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
+            await assertBoundAssessmentCompliance(tx, input);
+            if (
+              node.nodeCode === 'A2010' ||
+              node.stream === 'PHONE_USE_CONTRACT'
+            ) {
+              await assertCurrentDigitalUseProblemFormulation(tx, input.caseId);
+            }
+
+            const binding = await getScenePackageBinding(tx, input.caseId);
+            if (binding === null) throw nodeError('SCENE_NODE_UNREACHABLE');
+            if (binding !== DIGITAL_USE_PACKAGE_VERSION) throw nodeError('STALE_SCENE_PACKAGE');
+
+            const solutionSummaryRef = node.stream === 'PHONE_USE_CONTRACT'
+              ? await assertRecordedDigitalUseSolutionStage(tx, input.caseId, binding)
+              : undefined;
+            let current = await getSceneNodeState(tx, input.caseId, node.nodeCode, true);
+            const refreshingLegacySummary = current !== null &&
+              await isLegacySummaryRefresh(tx, current, input.actor.personId);
+            let recompleting = refreshingLegacySummary;
+            let reevaluatingTriage = false;
+            let a1001RecoveryCorrection = false;
+            if (
+              current?.status === 'COMPLETED' &&
+              (node.entryMode as readonly string[]).includes('USER_INITIATED') &&
+              node.helpOrReentryRefs.length > 0
+            ) {
               if (current.revision !== input.expectedNodeRevision) {
                 throw nodeError('STALE_NODE_REVISION');
               }
               recompleting = true;
             }
-          }
-          if (
-            current !== null &&
-            isRecoverableTriageProjection(node.nodeCode, current.status)
-          ) {
+            if (current?.status === 'COMPLETED' && node.nodeCode === 'A1001') {
+              a1001RecoveryCorrection =
+                await isA1001CorrectionAuthorizedByInsufficientRecovery(
+                  tx,
+                  input.caseId
+                );
+              if (a1001RecoveryCorrection) {
+                if (current.revision !== input.expectedNodeRevision) {
+                  throw nodeError('STALE_NODE_REVISION');
+                }
+                recompleting = true;
+              }
+            }
+            if (
+              current !== null &&
+              isRecoverableTriageProjection(node.nodeCode, current.status)
+            ) {
+              if (current.revision !== input.expectedNodeRevision) {
+                throw nodeError('STALE_NODE_REVISION');
+              }
+              reevaluatingTriage = true;
+            }
+            if (
+              !current &&
+              ['A4005','A4006','A4007','A4008','A4009'].includes(node.nodeCode) &&
+              (node.entryMode as readonly string[]).includes('USER_INITIATED')
+            ) {
+              const catalog = await getSceneNodeState(tx, input.caseId, 'A4004', true);
+              if (!catalog || catalog.status !== 'COMPLETED') {
+                throw nodeError('SCENE_NODE_UNREACHABLE');
+              }
+              current = await ensureSceneNodeAvailable(tx, {
+                familyId: input.familyId,
+                caseId: input.caseId,
+                scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                nodeCode: node.nodeCode,
+                sourceNodeCode: node.sourceNodeCode,
+                branchReasonCodes: ['PHONE_USE_CONTRACT_TOOL_USER_INITIATED'],
+                inputRefs: catalog.output_refs,
+              });
+            }
+            if (!current) throw nodeError('SCENE_NODE_UNREACHABLE');
+            if (current.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION) {
+              throw nodeError('STALE_SCENE_PACKAGE');
+            }
             if (current.revision !== input.expectedNodeRevision) {
               throw nodeError('STALE_NODE_REVISION');
             }
-            reevaluatingTriage = true;
-          }
-          if (
-            !current &&
-            ['A4005','A4006','A4007','A4008','A4009'].includes(node.nodeCode) &&
-            (node.entryMode as readonly string[]).includes('USER_INITIATED')
-          ) {
-            const catalog = await getSceneNodeState(tx, input.caseId, 'A4004', true);
-            if (!catalog || catalog.status !== 'COMPLETED') {
+            if (
+              current.status !== 'AVAILABLE' &&
+              current.status !== 'IN_PROGRESS' &&
+              !(recompleting && current.status === 'COMPLETED') &&
+              !reevaluatingTriage
+            ) {
               throw nodeError('SCENE_NODE_UNREACHABLE');
             }
-            current = await ensureSceneNodeAvailable(tx, {
-              familyId: input.familyId,
-              caseId: input.caseId,
-              scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-              nodeCode: node.nodeCode,
-              sourceNodeCode: node.sourceNodeCode,
-              branchReasonCodes: ['PHONE_USE_CONTRACT_TOOL_USER_INITIATED'],
-              inputRefs: catalog.output_refs,
-            });
-          }
-          if (!current) throw nodeError('SCENE_NODE_UNREACHABLE');
-          if (current.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION) {
-            throw nodeError('STALE_SCENE_PACKAGE');
-          }
-          if (current.revision !== input.expectedNodeRevision) {
-            throw nodeError('STALE_NODE_REVISION');
-          }
-          if (
-            current.status !== 'AVAILABLE' &&
-            current.status !== 'IN_PROGRESS' &&
-            !(recompleting && current.status === 'COMPLETED') &&
-            !reevaluatingTriage
-          ) {
-            throw nodeError('SCENE_NODE_UNREACHABLE');
-          }
 
-          const semantic = await applySemanticForCurrentNode(
-            tx,
-            input,
-            node,
-            node.nodeCode === 'A4001' && solutionSummaryRef
-              ? { ...current, input_refs: [solutionSummaryRef] }
-              : current
-          );
-          await assertSemanticRefs(tx, input, semantic);
+            const semantic = await applySemanticForCurrentNode(
+              tx,
+              input,
+              node,
+              node.nodeCode === 'A4001' && solutionSummaryRef
+                ? { ...current, input_refs: [solutionSummaryRef] }
+                : current
+            );
+            await assertSemanticRefs(tx, input, semantic);
 
-          if (semantic.progression === 'HOLD') {
-            const reasonCode = semantic.holdReasonCode ?? 'INTEGRATED_TRIAGE_INSUFFICIENT';
-            if (node.nodeCode === 'A2010' && reasonCode === TIMELINE_REQUIRED_REASON) {
-              await reopenHistoricalTimeline(tx, current);
-            }
-            const progressed = reevaluatingTriage || refreshingLegacySummary
-              ? await casReevaluateSceneNodeState(tx, {
+            if (semantic.progression === 'HOLD') {
+              const reasonCode = semantic.holdReasonCode ?? 'INTEGRATED_TRIAGE_INSUFFICIENT';
+              if (node.nodeCode === 'A2010' && reasonCode === TIMELINE_REQUIRED_REASON) {
+                await reopenHistoricalTimeline(tx, current);
+              }
+              const progressed = reevaluatingTriage || refreshingLegacySummary
+                ? await casReevaluateSceneNodeState(tx, {
+                    caseId: input.caseId,
+                    nodeCode: node.nodeCode,
+                    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                    expectedRevision: input.expectedNodeRevision,
+                    status: 'IN_PROGRESS',
+                    branchReasonCodes: [reasonCode],
+                    inputRefs: semantic.inputRefs,
+                    outputRefs: semantic.outputRefs,
+                  })
+                : await casRecordSceneNodeProgress(tx, {
+                    caseId: input.caseId,
+                    nodeCode: node.nodeCode,
+                    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                    expectedRevision: input.expectedNodeRevision,
+                    branchReasonCodes: [reasonCode],
+                    inputRefs: semantic.inputRefs,
+                    outputRefs: semantic.outputRefs,
+                  });
+              if (!progressed) throw nodeError('STALE_NODE_REVISION');
+              if (reevaluatingTriage) {
+                await convergeSupersededTriageRoute(tx, {
                   caseId: input.caseId,
-                  nodeCode: node.nodeCode,
-                  scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-                  expectedRevision: input.expectedNodeRevision,
-                  status: 'IN_PROGRESS',
-                  branchReasonCodes: [reasonCode],
-                  inputRefs: semantic.inputRefs,
-                  outputRefs: semantic.outputRefs,
-                })
-              : await casRecordSceneNodeProgress(tx, {
-                  caseId: input.caseId,
-                  nodeCode: node.nodeCode,
-                  scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-                  expectedRevision: input.expectedNodeRevision,
-                  branchReasonCodes: [reasonCode],
-                  inputRefs: semantic.inputRefs,
-                  outputRefs: semantic.outputRefs,
+                  sourceNodeCode: node.nodeCode,
+                  newNextNodeCode: null,
+                  branchReasonCode: reasonCode,
+                  nextInputRefs: nextInputRefs(semantic),
                 });
-            if (!progressed) throw nodeError('STALE_NODE_REVISION');
-            if (reevaluatingTriage) {
-              await convergeSupersededTriageRoute(tx, {
-                caseId: input.caseId,
-                sourceNodeCode: node.nodeCode,
-                newNextNodeCode: null,
-                branchReasonCode: reasonCode,
-                nextInputRefs: nextInputRefs(semantic),
-              });
+              }
+              return {
+                status: 200,
+                body: await currentSceneEnvelope(tx, input.caseId),
+              };
             }
-            return {
-              status: 200,
-              body: await currentSceneEnvelope(tx, input.caseId),
-            };
-          }
 
-          if (semantic.progression === 'BLOCKED') {
-            const reasonCode = semantic.blockReasonCode ?? 'INTEGRATED_TRIAGE_BLOCKED';
-            const blocked = reevaluatingTriage
-              ? await casReevaluateSceneNodeState(tx, {
+            if (semantic.progression === 'BLOCKED') {
+              const reasonCode = semantic.blockReasonCode ?? 'INTEGRATED_TRIAGE_BLOCKED';
+              const blocked = reevaluatingTriage
+                ? await casReevaluateSceneNodeState(tx, {
+                    caseId: input.caseId,
+                    nodeCode: node.nodeCode,
+                    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                    expectedRevision: input.expectedNodeRevision,
+                    status: 'BLOCKED',
+                    branchReasonCodes: [reasonCode],
+                    inputRefs: semantic.inputRefs,
+                    outputRefs: semantic.outputRefs,
+                  })
+                : await casCompleteSceneNodeState(tx, {
+                    caseId: input.caseId,
+                    nodeCode: node.nodeCode,
+                    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                    expectedRevision: input.expectedNodeRevision,
+                    status: 'BLOCKED',
+                    branchReasonCodes: [reasonCode],
+                    inputRefs: semantic.inputRefs,
+                    outputRefs: semantic.outputRefs,
+                  });
+              if (!blocked) throw nodeError('STALE_NODE_REVISION');
+              if (reevaluatingTriage) {
+                await convergeSupersededTriageRoute(tx, {
                   caseId: input.caseId,
-                  nodeCode: node.nodeCode,
-                  scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-                  expectedRevision: input.expectedNodeRevision,
-                  status: 'BLOCKED',
-                  branchReasonCodes: [reasonCode],
-                  inputRefs: semantic.inputRefs,
-                  outputRefs: semantic.outputRefs,
-                })
-              : await casCompleteSceneNodeState(tx, {
-                  caseId: input.caseId,
-                  nodeCode: node.nodeCode,
-                  scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-                  expectedRevision: input.expectedNodeRevision,
-                  status: 'BLOCKED',
-                  branchReasonCodes: [reasonCode],
-                  inputRefs: semantic.inputRefs,
-                  outputRefs: semantic.outputRefs,
+                  sourceNodeCode: node.nodeCode,
+                  newNextNodeCode: null,
+                  branchReasonCode: reasonCode,
+                  nextInputRefs: nextInputRefs(semantic),
                 });
-            if (!blocked) throw nodeError('STALE_NODE_REVISION');
-            if (reevaluatingTriage) {
-              await convergeSupersededTriageRoute(tx, {
+              }
+              await insertDigitalUseNodeCompletedEvent(tx, {
+                familyId: input.familyId,
                 caseId: input.caseId,
-                sourceNodeCode: node.nodeCode,
-                newNextNodeCode: null,
-                branchReasonCode: reasonCode,
-                nextInputRefs: nextInputRefs(semantic),
+                actorAccountId: input.actor.accountId,
+                scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                nodeCode: node.nodeCode,
+                nodeRevision: blocked.revision,
+                routeReasonCode: reasonCode,
+                inputRefs: semantic.inputRefs,
+                outputRefs: semantic.outputRefs,
+                nextNodeCode: null,
+                terminalCode: null,
               });
+              await insertDigitalUseNodeCompletedAudit(tx, {
+                familyId: input.familyId,
+                caseId: input.caseId,
+                actorAccountId: input.actor.accountId,
+                scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                nodeCode: node.nodeCode,
+                nodeRevision: blocked.revision,
+                routeReasonCode: reasonCode,
+                nextNodeCode: null,
+                terminalCode: null,
+              });
+              return {
+                status: 200,
+                body: await currentSceneEnvelope(tx, input.caseId),
+              };
             }
-            await insertDigitalUseNodeCompletedEvent(tx, {
-              familyId: input.familyId,
-              caseId: input.caseId,
-              actorAccountId: input.actor.accountId,
-              scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-              nodeCode: node.nodeCode,
-              nodeRevision: blocked.revision,
-              routeReasonCode: reasonCode,
-              inputRefs: semantic.inputRefs,
-              outputRefs: semantic.outputRefs,
-              nextNodeCode: null,
-              terminalCode: null,
-            });
-            await insertDigitalUseNodeCompletedAudit(tx, {
-              familyId: input.familyId,
-              caseId: input.caseId,
-              actorAccountId: input.actor.accountId,
-              scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-              nodeCode: node.nodeCode,
-              nodeRevision: blocked.revision,
-              routeReasonCode: reasonCode,
-              nextNodeCode: null,
-              terminalCode: null,
-            });
-            return {
-              status: 200,
-              body: await currentSceneEnvelope(tx, input.caseId),
-            };
-          }
 
-          if (semantic.progression === 'COMPLETE_NO_ROUTE') {
-            const reasonCode = semantic.completeReasonCode ?? 'SCENE_NODE_COMPLETED';
-            const completed = recompleting
-              ? await casRecompleteSceneNodeState(tx, {
+            if (semantic.progression === 'COMPLETE_NO_ROUTE') {
+              const reasonCode = semantic.completeReasonCode ?? 'SCENE_NODE_COMPLETED';
+              const completed = recompleting
+                ? await casRecompleteSceneNodeState(tx, {
+                    caseId: input.caseId,
+                    nodeCode: node.nodeCode,
+                    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                    expectedRevision: current.revision,
+                    branchReasonCodes: [reasonCode],
+                    inputRefs: semantic.inputRefs,
+                    outputRefs: semantic.outputRefs,
+                  })
+                : await casCompleteSceneNodeState(tx, {
+                    caseId: input.caseId,
+                    nodeCode: node.nodeCode,
+                    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                    expectedRevision: current.revision,
+                    status: semantic.completionStatus ?? 'COMPLETED',
+                    branchReasonCodes: [reasonCode],
+                    inputRefs: semantic.inputRefs,
+                    outputRefs: semantic.outputRefs,
+                  });
+              if (!completed) throw nodeError('STALE_NODE_REVISION');
+              await insertDigitalUseNodeCompletedEvent(tx, {
+                familyId: input.familyId,
+                caseId: input.caseId,
+                actorAccountId: input.actor.accountId,
+                scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                nodeCode: node.nodeCode,
+                nodeRevision: completed.revision,
+                routeReasonCode: reasonCode,
+                inputRefs: semantic.inputRefs,
+                outputRefs: semantic.outputRefs,
+                nextNodeCode: null,
+                terminalCode: null,
+              });
+              await insertDigitalUseNodeCompletedAudit(tx, {
+                familyId: input.familyId,
+                caseId: input.caseId,
+                actorAccountId: input.actor.accountId,
+                scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                nodeCode: node.nodeCode,
+                nodeRevision: completed.revision,
+                routeReasonCode: reasonCode,
+                nextNodeCode: null,
+                terminalCode: null,
+              });
+              return { status: 200, body: await currentSceneEnvelope(tx, input.caseId) };
+            }
+
+            const route = routeSemantic(node, semantic);
+
+            const completed = reevaluatingTriage
+              ? await casReevaluateSceneNodeState(tx, {
                   caseId: input.caseId,
                   nodeCode: node.nodeCode,
                   scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
                   expectedRevision: current.revision,
-                  branchReasonCodes: [reasonCode],
+                  status: 'COMPLETED',
+                  branchReasonCodes: [route.reasonCode],
                   inputRefs: semantic.inputRefs,
                   outputRefs: semantic.outputRefs,
                 })
-              : await casCompleteSceneNodeState(tx, {
+              : recompleting
+                ? await casRecompleteSceneNodeState(tx, {
+                    caseId: input.caseId,
+                    nodeCode: node.nodeCode,
+                    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                    expectedRevision: current.revision,
+                    branchReasonCodes: [route.reasonCode],
+                    inputRefs: semantic.inputRefs,
+                    outputRefs: semantic.outputRefs,
+                  })
+                : await casCompleteSceneNodeState(tx, {
                   caseId: input.caseId,
                   nodeCode: node.nodeCode,
                   scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
                   expectedRevision: current.revision,
                   status: semantic.completionStatus ?? 'COMPLETED',
-                  branchReasonCodes: [reasonCode],
+                  branchReasonCodes: [route.reasonCode],
                   inputRefs: semantic.inputRefs,
                   outputRefs: semantic.outputRefs,
                 });
             if (!completed) throw nodeError('STALE_NODE_REVISION');
-            await insertDigitalUseNodeCompletedEvent(tx, {
+
+            let nextNodeCode: string | null = null;
+            let terminalCode: string | null = null;
+            if (route.kind === 'NODE') {
+              nextNodeCode = route.nextNodeCode;
+            } else {
+              terminalCode = route.terminalCode;
+            }
+
+            if (reevaluatingTriage) {
+              await convergeSupersededTriageRoute(tx, {
+                caseId: input.caseId,
+                sourceNodeCode: node.nodeCode,
+                newNextNodeCode: nextNodeCode,
+                branchReasonCode: route.reasonCode,
+                nextInputRefs: nextInputRefs(semantic),
+              });
+            }
+
+            if (route.kind === 'NODE') {
+              const next = resolveDigitalUseRuntimeNode(route.nextNodeCode);
+              // Finding #7: a Manifest-declared routed edge may land on a node
+              // that already COMPLETED (A2002/A2009 → 01004). The shared helper
+              // inserts when absent and performs the controlled CAS reactivation
+              // only when the exact `source → target` edge is authorized.
+              const routed = await materializeRoutedSceneNode(tx, {
+                familyId: input.familyId,
+                caseId: input.caseId,
+                scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                nodeCode: next.nodeCode,
+                predecessorNodeCode: node.nodeCode,
+                targetSourceNodeCode: next.sourceNodeCode,
+                reasonCode: route.reasonCode,
+                inputRefs: nextInputRefs(semantic),
+              });
+              if (
+                node.nodeCode === 'A2007' &&
+                routed.node_code === 'A2010' &&
+                routed.status === 'IN_PROGRESS' &&
+                routed.branch_reason_codes.includes(TIMELINE_REQUIRED_REASON)
+              ) {
+                const updated = await casRecordSceneNodeProgress(tx, {
+                  caseId: input.caseId,
+                  nodeCode: routed.node_code,
+                  scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                  expectedRevision: routed.revision,
+                  branchReasonCodes: [TIMELINE_REPAIRED_REASON, route.reasonCode],
+                  inputRefs: nextInputRefs(semantic),
+                  outputRefs: routed.output_refs,
+                });
+                if (!updated) throw nodeError('STALE_NODE_REVISION');
+              }
+
+              if (route.nextNodeCode === 'A3000') {
+                const familyEntry = next;
+                const parallelCodes = familyEntry.canRunInParallelWith as readonly string[];
+                if (!parallelCodes.includes('A4001')) {
+                  throw nodeError('SCENE_ROUTE_UNRESOLVED', 'A3000/A4001 parallel authority missing');
+                }
+                const contractEntry = resolveDigitalUseRuntimeNode('A4001');
+                const reciprocal = contractEntry.canRunInParallelWith as readonly string[];
+                if (!reciprocal.includes('A3000')) {
+                  throw nodeError('SCENE_ROUTE_UNRESOLVED', 'A4001/A3000 parallel authority missing');
+                }
+                const existingContract = await getSceneNodeState(
+                  tx,
+                  input.caseId,
+                  contractEntry.nodeCode,
+                  true
+                );
+                if (!existingContract) {
+                  await ensureSceneNodeAvailable(tx, {
+                    familyId: input.familyId,
+                    caseId: input.caseId,
+                    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                    nodeCode: contractEntry.nodeCode,
+                    sourceNodeCode: contractEntry.sourceNodeCode,
+                    branchReasonCodes: [route.reasonCode],
+                    inputRefs: nextInputRefs(semantic),
+                  });
+                } else if (
+                  !refreshingLegacySummary &&
+                  !current.branch_reason_codes.includes(TIMELINE_REPAIRED_REASON) &&
+                  (existingContract.status === 'SKIPPED' || existingContract.status === 'BLOCKED')
+                ) {
+                  const reopened = await casReopenSceneNodeForRouteConvergence(tx, {
+                    caseId: input.caseId,
+                    nodeCode: contractEntry.nodeCode,
+                    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                    expectedRevision: existingContract.revision,
+                    branchReasonCodes: [route.reasonCode],
+                    inputRefs: nextInputRefs(semantic),
+                  });
+                  if (!reopened) throw nodeError('STALE_NODE_REVISION');
+                }
+              }
+            }
+
+            const eventId = await insertDigitalUseNodeCompletedEvent(tx, {
               familyId: input.familyId,
               caseId: input.caseId,
               actorAccountId: input.actor.accountId,
               scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
               nodeCode: node.nodeCode,
               nodeRevision: completed.revision,
-              routeReasonCode: reasonCode,
+              routeReasonCode: route.reasonCode,
               inputRefs: semantic.inputRefs,
               outputRefs: semantic.outputRefs,
-              nextNodeCode: null,
-              terminalCode: null,
+              nextNodeCode,
+              terminalCode,
             });
             await insertDigitalUseNodeCompletedAudit(tx, {
               familyId: input.familyId,
@@ -1530,191 +1714,63 @@ export async function completeDigitalUseNodeResponse(
               scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
               nodeCode: node.nodeCode,
               nodeRevision: completed.revision,
-              routeReasonCode: reasonCode,
-              nextNodeCode: null,
-              terminalCode: null,
+              routeReasonCode: route.reasonCode,
+              nextNodeCode,
+              terminalCode,
             });
-            return { status: 200, body: await currentSceneEnvelope(tx, input.caseId) };
-          }
 
-          const route = routeSemantic(node, semantic);
-
-          const completed = reevaluatingTriage
-            ? await casReevaluateSceneNodeState(tx, {
-                caseId: input.caseId,
-                nodeCode: node.nodeCode,
-                scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-                expectedRevision: current.revision,
-                status: 'COMPLETED',
-                branchReasonCodes: [route.reasonCode],
-                inputRefs: semantic.inputRefs,
-                outputRefs: semantic.outputRefs,
-              })
-            : recompleting
-              ? await casRecompleteSceneNodeState(tx, {
-                  caseId: input.caseId,
-                  nodeCode: node.nodeCode,
-                  scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-                  expectedRevision: current.revision,
-                  branchReasonCodes: [route.reasonCode],
-                  inputRefs: semantic.inputRefs,
-                  outputRefs: semantic.outputRefs,
-                })
-              : await casCompleteSceneNodeState(tx, {
-                caseId: input.caseId,
-                nodeCode: node.nodeCode,
-                scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-                expectedRevision: current.revision,
-                status: semantic.completionStatus ?? 'COMPLETED',
-                branchReasonCodes: [route.reasonCode],
-                inputRefs: semantic.inputRefs,
-                outputRefs: semantic.outputRefs,
-              });
-          if (!completed) throw nodeError('STALE_NODE_REVISION');
-
-          let nextNodeCode: string | null = null;
-          let terminalCode: string | null = null;
-          if (route.kind === 'NODE') {
-            nextNodeCode = route.nextNodeCode;
-          } else {
-            terminalCode = route.terminalCode;
-          }
-
-          if (reevaluatingTriage) {
-            await convergeSupersededTriageRoute(tx, {
-              caseId: input.caseId,
-              sourceNodeCode: node.nodeCode,
-              newNextNodeCode: nextNodeCode,
-              branchReasonCode: route.reasonCode,
-              nextInputRefs: nextInputRefs(semantic),
-            });
-          }
-
-          if (route.kind === 'NODE') {
-            const next = resolveDigitalUseRuntimeNode(route.nextNodeCode);
-            // Finding #7: a Manifest-declared routed edge may land on a node
-            // that already COMPLETED (A2002/A2009 → 01004). The shared helper
-            // inserts when absent and performs the controlled CAS reactivation
-            // only when the exact `source → target` edge is authorized.
-            const routed = await materializeRoutedSceneNode(tx, {
-              familyId: input.familyId,
-              caseId: input.caseId,
-              scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-              nodeCode: next.nodeCode,
-              predecessorNodeCode: node.nodeCode,
-              targetSourceNodeCode: next.sourceNodeCode,
-              reasonCode: route.reasonCode,
-              inputRefs: nextInputRefs(semantic),
-            });
-            if (
-              node.nodeCode === 'A2007' &&
-              routed.node_code === 'A2010' &&
-              routed.status === 'IN_PROGRESS' &&
-              routed.branch_reason_codes.includes(TIMELINE_REQUIRED_REASON)
-            ) {
-              const updated = await casRecordSceneNodeProgress(tx, {
-                caseId: input.caseId,
-                nodeCode: routed.node_code,
-                scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-                expectedRevision: routed.revision,
-                branchReasonCodes: [TIMELINE_REPAIRED_REASON, route.reasonCode],
-                inputRefs: nextInputRefs(semantic),
-                outputRefs: routed.output_refs,
-              });
-              if (!updated) throw nodeError('STALE_NODE_REVISION');
+            if (a1001RecoveryCorrection) {
+              await advanceHeldIntegratedTriageAfterCorrection(tx, input);
             }
 
-            if (route.nextNodeCode === 'A3000') {
-              const familyEntry = next;
-              const parallelCodes = familyEntry.canRunInParallelWith as readonly string[];
-              if (!parallelCodes.includes('A4001')) {
-                throw nodeError('SCENE_ROUTE_UNRESOLVED', 'A3000/A4001 parallel authority missing');
-              }
-              const contractEntry = resolveDigitalUseRuntimeNode('A4001');
-              const reciprocal = contractEntry.canRunInParallelWith as readonly string[];
-              if (!reciprocal.includes('A3000')) {
-                throw nodeError('SCENE_ROUTE_UNRESOLVED', 'A4001/A3000 parallel authority missing');
-              }
-              const existingContract = await getSceneNodeState(
-                tx,
-                input.caseId,
-                contractEntry.nodeCode,
-                true
-              );
-              if (!existingContract) {
-                await ensureSceneNodeAvailable(tx, {
-                  familyId: input.familyId,
-                  caseId: input.caseId,
-                  scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-                  nodeCode: contractEntry.nodeCode,
-                  sourceNodeCode: contractEntry.sourceNodeCode,
-                  branchReasonCodes: [route.reasonCode],
-                  inputRefs: nextInputRefs(semantic),
-                });
-              } else if (
-                !refreshingLegacySummary &&
-                !current.branch_reason_codes.includes(TIMELINE_REPAIRED_REASON) &&
-                (existingContract.status === 'SKIPPED' || existingContract.status === 'BLOCKED')
-              ) {
-                const reopened = await casReopenSceneNodeForRouteConvergence(tx, {
-                  caseId: input.caseId,
-                  nodeCode: contractEntry.nodeCode,
-                  scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-                  expectedRevision: existingContract.revision,
-                  branchReasonCodes: [route.reasonCode],
-                  inputRefs: nextInputRefs(semantic),
-                });
-                if (!reopened) throw nodeError('STALE_NODE_REVISION');
-              }
+            if (node.nodeCode === 'A1001' && publishA1001Completion) {
+              await publishA1001Completion({
+                familyId: input.familyId,
+                caseId: input.caseId,
+                actorAccountId: input.actor.accountId,
+                targetPersonId,
+                eventId,
+                scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+                nodeRevision: completed.revision,
+                outputRefs: semantic.outputRefs,
+              });
             }
-          }
 
-          const eventId = await insertDigitalUseNodeCompletedEvent(tx, {
-            familyId: input.familyId,
-            caseId: input.caseId,
-            actorAccountId: input.actor.accountId,
-            scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-            nodeCode: node.nodeCode,
-            nodeRevision: completed.revision,
-            routeReasonCode: route.reasonCode,
-            inputRefs: semantic.inputRefs,
-            outputRefs: semantic.outputRefs,
-            nextNodeCode,
-            terminalCode,
-          });
-          await insertDigitalUseNodeCompletedAudit(tx, {
-            familyId: input.familyId,
-            caseId: input.caseId,
-            actorAccountId: input.actor.accountId,
-            scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-            nodeCode: node.nodeCode,
-            nodeRevision: completed.revision,
-            routeReasonCode: route.reasonCode,
-            nextNodeCode,
-            terminalCode,
-          });
-
-          if (a1001RecoveryCorrection) {
-            await advanceHeldIntegratedTriageAfterCorrection(tx, input);
-          }
-
-          if (node.nodeCode === 'A1001' && publishA1001Completion) {
-            await publishA1001Completion({
-              familyId: input.familyId,
-              caseId: input.caseId,
-              actorAccountId: input.actor.accountId,
-              targetPersonId,
-              eventId,
-              scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-              nodeRevision: completed.revision,
-              outputRefs: semantic.outputRefs,
-            });
-          }
-
-          return {
-            status: 200,
-            body: await currentSceneEnvelope(tx, input.caseId),
+            return {
+              status: 200,
+              body: await currentSceneEnvelope(tx, input.caseId),
+            };
           };
+          if (!isIntakeQuestionNode(node.nodeCode)) return executeResponse();
+          if (!useIntakeQuestion || !options.intakePublication || !options.intakeReferenceAuthority) {
+            throw nodeError('DEPENDENCY_UNAVAILABLE');
+          }
+          if (!input.expectedIntakePublicationRef) throw nodeError('STALE_NODE_REVISION');
+
+          // PRESENT obtains its owner locks first when applicable. The
+          // ordinary branch obtains the same Family/Case order before use.
+          if (!prepared && !await lockFamilyForPrimaryDecision(tx, input.familyId)) {
+            throw nodeError('CASE_NOT_FOUND');
+          }
+          const lockedCase = await lockSceneCase(tx, input.caseId);
+          if (!lockedCase) throw nodeError('CASE_NOT_FOUND');
+          assertNodeCasePreconditions(lockedCase, node, input.expectedCaseVersion);
+          const lockedNode = await readHandoffPreconditions(tx, input, node, true);
+          const nodeCode = node.nodeCode;
+          return useIntakeQuestion({
+            operation: 'ANSWER',
+            caseId: input.caseId,
+            nodeCode,
+            nodeVersion: lockedNode.revision,
+            sceneCode: 'DIGITAL_USE',
+            scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+            expectedPublication: openIntakePublication(
+              options.intakeReferenceAuthority, input, nodeCode, lockedNode.revision, input.expectedIntakePublicationRef
+            ),
+          }, options.intakePublication.resolveEligibilityFacts, async (_protectedTx, published) => {
+            exactIntakeQuestion(nodeCode, published.content);
+            return executeResponse();
+          });
         }
       );
 

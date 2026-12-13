@@ -1,3 +1,4 @@
+import { intakeTestConsumer, prepareIntakeFixture, readIntakePublicationRef } from '../support/intake-publication.js';
 /**
  * Finding #7 — authorized ROUTED reactivation of 01004.
  *
@@ -219,6 +220,7 @@ describe('Finding #7: authorized routed reactivation of 01004', () => {
         expectedCaseVersion: f.caseVersion,
         expectedNodeRevision: options.expectedNodeRevision,
         response,
+        ...await readIntakePublicationRef(app, f.manager.token, f.caseId, nodeCode),
       },
     });
   }
@@ -239,11 +241,14 @@ describe('Finding #7: authorized routed reactivation of 01004', () => {
     return result.rows;
   }
 
+  let intakeFixture: Awaited<ReturnType<typeof prepareIntakeFixture>>;
+
   beforeAll(async () => {
-    app = await buildApp();
+    app = await buildApp({ intakePublication: intakeTestConsumer(() => intakeFixture) });
     await app.ready();
     admin = createAdminPool();
     appPool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
+    intakeFixture = await prepareIntakeFixture(app, admin, appPool);
     migrator = new pg.Client({ connectionString: process.env['MIGRATION_DATABASE_URL'] });
     await migrator.connect();
 

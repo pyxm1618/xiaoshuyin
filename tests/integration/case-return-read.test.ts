@@ -1,3 +1,4 @@
+import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/intake-publication.js';
 import { updateHistoricalClosedCase } from '../setup/db.js';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
@@ -123,7 +124,7 @@ async function raceReturnReadWithWriter<W>(input: {
 it('serves GET /api/v1/cases/:id/return-summary with strict DTO, independent 008/012 disclosure, anti-enumeration 404, no HEAD, and zero writes', async () => {
   await ensureCompliancePoliciesPublished();
   process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
-  const app = await buildApp();
+  const app = await buildIntakeFixtureApp();
   await app.ready();
   const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
   adminPool.on('error', (err: { code?: string }) => {
@@ -250,6 +251,7 @@ it('serves GET /api/v1/cases/:id/return-summary with strict DTO, independent 008
           expectedCaseVersion: scene.caseVersion,
           expectedNodeRevision: scene.currentNode.revision,
           response,
+          ...await readIntakePublicationRef(app, manager.token, casePath.split('/').at(-1)!, nodeCode),
         },
       });
       expect(res.statusCode, res.body).toBe(200);
@@ -527,6 +529,7 @@ async function setupReturnScenario(
         expectedCaseVersion: scene.caseVersion,
         expectedNodeRevision: scene.currentNode.revision,
         response,
+        ...await readIntakePublicationRef(app, manager.token, casePath.split('/').at(-1)!, nodeCode),
       },
     });
     expect(res.statusCode, res.body).toBe(200);
@@ -579,7 +582,7 @@ async function setupReturnScenario(
 }
 
 it('keeps a migrated v1 Scene with no bound target independently UNAVAILABLE, preserves 008 and legacy 012 errors, and propagates real SQL failures', async () => {
-  const app = await buildApp();
+  const app = await buildIntakeFixtureApp();
   await app.ready();
   const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
   try {
@@ -750,6 +753,7 @@ async function setupA1001CorrectionReturnScenario(app: Awaited<ReturnType<typeof
       payload: {
         targetPersonId, expectedCaseVersion: scene.caseVersion,
         expectedNodeRevision: node.revision, response,
+        ...await readIntakePublicationRef(app, manager.token, casePath.split('/').at(-1)!, nodeCode),
       },
     });
     expect(completed.statusCode, completed.body).toBe(200);
@@ -777,7 +781,7 @@ it('pairs the actual A1001 correction handoff with two-client return reads in bo
   const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
   try {
     for (const writerFirst of [true, false]) {
-      const writerApp = await buildApp();
+      const writerApp = await buildIntakeFixtureApp();
       const readerApp = await buildApp();
       let readerCommitted = false;
       const readerAttempts: { pid: number; xid: string; nowait: boolean }[] = [];
@@ -1034,7 +1038,7 @@ it('pairs the actual A1001 correction handoff with two-client return reads in bo
 
 it('supports multi-family 409, independent 012 unavailability, real HTTP PF dispute writer, and hard disable / re-enable concurrency', async () => {
   process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
-  const app = await buildApp();
+  const app = await buildIntakeFixtureApp();
   await app.ready();
   const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
   adminPool.on('error', (err: { code?: string }) => {
@@ -1235,7 +1239,7 @@ it('supports multi-family 409, independent 012 unavailability, real HTTP PF disp
 
 it('serializes real HTTP Consent revoke, PF dispute and PF replacement with return reads in both winner orders and across two clients', async () => {
   process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
-  const app = await buildApp();
+  const app = await buildIntakeFixtureApp();
   const secondClient = await buildApp();
   await Promise.all([app.ready(), secondClient.ready()]);
   const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
@@ -1342,7 +1346,7 @@ it('serializes real HTTP Consent revoke, PF dispute and PF replacement with retu
 
 it('serializes the real A2010 writer in both orders, preserves both published Scene lanes, and never treats reachable nodes as action authority', async () => {
   process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
-  const app = await buildApp();
+  const app = await buildIntakeFixtureApp();
   await app.ready();
   const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
   try {
@@ -1419,7 +1423,7 @@ it('serializes the real A2010 writer in both orders, preserves both published Sc
 
 it('serializes the actual Evidence correction and conflict owners in both orders without hiding NEEDS_REVIEW or inventing current conclusions', async () => {
   process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
-  const app = await buildApp();
+  const app = await buildIntakeFixtureApp();
   await app.ready();
   const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
   const runtimePool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
@@ -1491,7 +1495,7 @@ it('serializes the actual Evidence correction and conflict owners in both orders
 
 it('validates the strict return DTO while Case locks are held and rolls back malformed owner projections before COMMIT', async () => {
   process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
-  const app = await buildApp();
+  const app = await buildIntakeFixtureApp();
   await app.ready();
   try {
     const label = randomUUID();
@@ -1540,7 +1544,7 @@ it('validates the strict return DTO while Case locks are held and rolls back mal
 
 it('rejects session and source expiry during response serialization before releasing any 200 bytes', async () => {
   process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
-  const app = await buildApp();
+  const app = await buildIntakeFixtureApp();
   await app.ready();
   const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
   try {
@@ -1610,7 +1614,7 @@ it('rejects session and source expiry during response serialization before relea
 
 it('preserves Case states and zero business writes for two HTTP clients and superseded sessions, and fails closed on COMMIT faults', async () => {
   process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
-  const app = await buildApp();
+  const app = await buildIntakeFixtureApp();
   const secondClient = await buildApp();
   await Promise.all([app.ready(), secondClient.ready()]);
   const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
@@ -1724,7 +1728,7 @@ it('preserves Case states and zero business writes for two HTTP clients and supe
 
 it('enforces real DB 55P03 retry & exhaustion 500, post-commit exp (401) & non-protected valid_until (409) short-circuit, and lock-wait releaseAt sampling', async () => {
   process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
-  const app = await buildApp();
+  const app = await buildIntakeFixtureApp();
   await app.ready();
   const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
   adminPool.on('error', (err: { code?: string }) => {

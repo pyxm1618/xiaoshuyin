@@ -5,6 +5,27 @@ export const UnresolvedState = z.enum([
   'UNKNOWN', 'NOT_COLLECTED', 'DECLINED', 'NOT_APPLICABLE',
 ]);
 
+const Known01002 = z.strictObject({
+  state: z.literal('KNOWN'),
+  selections: z.array(z.enum(['A', 'B', 'C', 'D', 'E', 'F']))
+    .min(1)
+    .max(2)
+    .refine((values) => new Set(values).size === values.length)
+    .meta({ uniqueItems: true }),
+});
+export const Assessment01002Answer = z.union([
+  Known01002,
+  z.strictObject({ state: UnresolvedState }),
+]);
+
+export const Assessment01003Answer = z.union([
+  z.strictObject({
+    state: z.literal('KNOWN'),
+    selection: z.enum(['A', 'B', 'C', 'D', 'E', 'F']),
+  }),
+  z.strictObject({ state: UnresolvedState }),
+]);
+
 export const DurationAnswer = z.union([
   z.strictObject({
     state: z.literal('KNOWN'),
@@ -214,7 +235,10 @@ export const A2001ChoiceResponse = z.strictObject({
   choice: z.enum(['GENERAL_ADVICE', 'CONTINUE_DIGITAL_USE', 'OTHER_CONTENT']),
 });
 
+const IntakePublicationRef = z.string().regex(/^[A-Za-z0-9_-]+$/).min(40).max(4096);
+
 export const DigitalUseNodeContentResponse = z.strictObject({
+  intakePublicationRef: IntakePublicationRef.optional(),
   firstAnswerChallenge: z.string().min(1).max(128).optional(),
   quiz: z.strictObject({
     preparationSectionHeading: z.string().min(1),
@@ -240,7 +264,7 @@ export const DigitalUseNodeContentResponse = z.strictObject({
   nodeCode: z.string().min(1).max(64),
   contentVersion: z.string().min(1),
   availability: z.enum(['AVAILABLE', 'UNAVAILABLE']),
-  authorityKind: z.enum(['PRODUCT_FROZEN']).nullable(),
+  authorityKind: z.enum(['PRODUCT_FROZEN', 'PROFESSIONAL_PUBLISHED']).nullable(),
   provenance: DigitalUseContentProvenance.nullable(),
   body: z.string().nullable(),
   question: DigitalUseContentQuestion.nullable(),
@@ -336,6 +360,7 @@ export const CompleteDigitalUseNodeRequest = z.strictObject({
   expectedScenePackageVersion: z.literal('v1').optional(),
   expectedSelectionRevision: z.number().int().min(0).max(PG_INTEGER_MAX).optional(),
   expectedTargetRevision: z.number().int().min(1).max(PG_INTEGER_MAX).optional(),
+  expectedIntakePublicationRef: IntakePublicationRef.optional(),
   response: z.record(z.string(), z.unknown()),
 });
 export type CompleteDigitalUseNodeRequestType =

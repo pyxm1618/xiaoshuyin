@@ -69,7 +69,7 @@ paths:
           description: Authorized reachable node projection
           headers:
             Cache-Control:
-              description: Present with an A2001 first-answer challenge.
+              description: Present with an A2001 first-answer challenge or a protected intake publication reference.
               schema:
                 type: string
                 const: private, no-store
@@ -81,6 +81,12 @@ paths:
                   content:
                     type: object
                     properties:
+                      intakePublicationRef:
+                        type: string
+                        minLength: 40
+                        maxLength: 4096
+                        pattern: '^[A-Za-z0-9_-]+$'
+                        description: Opaque version reference for this caregiver, case, question and node revision.
                       firstAnswerChallenge:
                         type: string
                         minLength: 1
@@ -91,6 +97,7 @@ paths:
         '409': { description: Scene state conflict }
         '422': { description: Validation failure }
         '500': { description: Internal error }
+        '503': { description: Required professional publication unavailable }
 
   /api/v1/cases/{id}/scene/nodes/{nodeCode}/responses:
     post:
@@ -129,6 +136,12 @@ paths:
                   type: integer
                   minimum: 1
                   maximum: 2147483647
+                expectedIntakePublicationRef:
+                  type: string
+                  minLength: 40
+                  maxLength: 4096
+                  pattern: '^[A-Za-z0-9_-]+$'
+                  description: Copy the current intakePublicationRef unchanged for a new 01002 or 01003 answer.
                 response:
                   type: object
                   propertyNames:

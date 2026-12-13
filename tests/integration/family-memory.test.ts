@@ -1,8 +1,8 @@
+import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/intake-publication.js';
 import { updateHistoricalClosedCase } from '../setup/db.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
-import { buildApp } from '../../apps/server/api/src/app.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { assignConflictGroup, recordStatement, SafetyError } from '@xiaoshuyin/domain';
 import { createAdminPool } from '../setup/db.js';
@@ -49,7 +49,7 @@ let migrator: pg.Client;
 
 beforeAll(async () => {
   closeDatabase = await createFamilyMemoryTestDatabase();
-  app = await buildApp();
+  app = await buildIntakeFixtureApp();
   await app.ready();
   admin = createAdminPool();
   appPool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
@@ -988,6 +988,7 @@ describe('Slice 34 Group A — real A1001 owner source', () => {
           expectedNodeRevision: node.revision,
           expectedScenePackageVersion: scene.scenePackageVersion,
           response,
+          ...await readIntakePublicationRef(app, prepared.manager.token, prepared.caseId, nodeCode),
         },
       });
       expect(result.statusCode, result.body).toBe(200);

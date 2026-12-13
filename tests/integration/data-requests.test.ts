@@ -1,3 +1,4 @@
+import { intakeTestConsumer, prepareIntakeFixture, readIntakePublicationRef } from '../support/intake-publication.js';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -10,6 +11,7 @@ import { createAdminPool, updateHistoricalClosedCase } from '../setup/db.js';
 let app: FastifyInstance;
 let origin: string;
 let admin: pg.Pool;
+let intakeFixture: Awaited<ReturnType<typeof prepareIntakeFixture>>;
 
 async function http(method: string, path: string, headers?: Record<string, string>, payload?: unknown) {
   const result = await fetch(new URL(path, origin), {
@@ -29,9 +31,15 @@ const client = { inject(input: { method: string; url: string; headers?: Record<s
 beforeAll(async () => {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !/(OPENAI|ANTHROPIC|LLM|RAG|EMBEDDING|MODEL_PROVIDER)/i.test(key)));
-  app = await buildApp({ env });
+  app = await buildApp({ env, intakePublication: intakeTestConsumer(() => intakeFixture) });
   origin = await app.listen({ host: '127.0.0.1', port: 0 });
   admin = createAdminPool();
+  const appPool = new pg.Pool({ connectionString: env['DATABASE_URL'] });
+  try {
+    intakeFixture = await prepareIntakeFixture(app, admin, appPool);
+  } finally {
+    await appPool.end();
+  }
   const migrator = new pg.Client({ connectionString: process.env['MIGRATION_DATABASE_URL'] });
   await migrator.connect();
   try {
@@ -78,6 +86,7 @@ async function firstAnswerFixture() {
     const result = await http('POST', `${casePath}/scene/nodes/${nodeCode}/responses`,
       commandHeaders(parent.token, 's38-node'), {
         targetPersonId, expectedCaseVersion: scene.caseVersion, expectedNodeRevision: node.revision, response,
+        ...await readIntakePublicationRef(client, parent.token, caseId, nodeCode),
       });
     expect(result.statusCode).toBe(200);
     scene = result.json();

@@ -1991,7 +1991,7 @@
     ["Common Core Goal DB guards","rejects constructing a pre-confirmed Goal through the runtime role"],
     ["Common Core Goal DB guards","writes the Case, Goal, Case Event and Business Audit in the persistence primitive"]
   ] },
-  "tests/db/goal-self-responsibility-commit.test.ts": { "sourceSha256": "a5eec04bfcb116b5a842bb6e4e944218c17dbaa940a1f411738874e46184a2e9", "cases": [
+  "tests/db/goal-self-responsibility-commit.test.ts": { "sourceSha256": "85cbf0eeada82af7f037cef642fca2ff9bb133977efb62d5726e2e129af9e33b", "cases": [
     ["maintains exact Goal responsibility on expire a Goal-only baseline"],
     ["maintains exact Goal responsibility on retract"],
     ["maintains exact Goal responsibility on withdraw with dependency"],
@@ -4004,7 +4004,7 @@
     ["case primary switch conflicts (T726)","returns 404 for a missing target and a malformed uuid"],
     ["case primary switch conflicts (T726)","shape errors (422) win over a stale view (which would be 409)"]
   ] },
-  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "f0abba241f9051e4c629522325577d461c9fb31af349a6fbe3aaece8b80b3cb0", "cases": [
+  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "845280e84f57fd37270aacd1dd5c109c96daf0643f9de0bea1f9d4ee57f6abbc", "cases": [
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels only exact live queue jobs and leaves all mismatched, terminal and other Family rows untouched"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels the old mainline future schedule and exact ordinary job atomically, without reactivation on return"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","classifies four owner-created historical states before mutation, rolls back corrupt and write-failed upgrades, and replays with zero changes"],
@@ -4071,7 +4071,7 @@
     ["shares the decision fence with actual closure of the incumbent"],
     ["shares the primary decision fence with an ordinary Case creation"]
   ] },
-  "tests/integration/case-return-read.test.ts": { "sourceSha256": "4df9a597cbcf96880f64a5f58487fc248824cbecc190b6a6ffb7ba1844ea23c3", "cases": [
+  "tests/integration/case-return-read.test.ts": { "sourceSha256": "0db35e89dd0917f04bd935f5be518f0c055d57ca319481cddebb090504047c97", "cases": [
     ["enforces real DB 55P03 retry & exhaustion 500, post-commit exp (401) & non-protected valid_until (409) short-circuit, and lock-wait releaseAt sampling"],
     ["keeps a migrated v1 Scene with no bound target independently UNAVAILABLE, preserves 008 and legacy 012 errors, and propagates real SQL failures"],
     ["pairs the actual A1001 correction handoff with two-client return reads in both FK winner orders, with real NOWAIT rollback and fresh retry"],
@@ -4440,7 +4440,7 @@
     ["Current Family Determinism (G11)","guardian consent grant → 409 on ambiguity"],
     ["Current Family Determinism (G11)","guardian consent request → 409 on ambiguity"]
   ] },
-  "tests/integration/current-goal-read.test.ts": { "sourceSha256": "f7c24cacb54b6dba7ee47b8c035eafccc72f485d77337b2cf5918cf9f3c7566b", "cases": [
+  "tests/integration/current-goal-read.test.ts": { "sourceSha256": "36c72e690c309f5e42f54d2714ecb062a926ffde416b7ccf44bf8ea2cf52b6ed", "cases": [
     ["B-1 / 55P03 / post-commit: recovers DB 42501 via SAVEPOINT without silent ROLLBACK, retries 55P03 once and 500s on exhaustion, and enforces post-commit expiry short-circuit"],
     ["B-2 / Concurrency matrix: samples releaseAt after downstream compliance/consent/scene locks and proves two-winner serialization for hard disable/re-enable and real HTTP writers"],
     ["B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gates, MASKED content/boundFormulation, and dual-client stale confirm rejection"],
@@ -4450,7 +4450,7 @@
   "tests/integration/data-request-scope-review-claim.test.ts": { "sourceSha256": "d505f28ad602334d6bc224891a484b18cba1f9505717730f54c18aa1c945c961", "cases": [
     ["lists and claims a live 089 receipt from the Staff member’s exact C3 Case assignment"]
   ] },
-  "tests/integration/data-requests.test.ts": { "sourceSha256": "498d982e7e0f3314a4ee56c32ea41da7908771b0264544902801620209213cb0", "cases": [
+  "tests/integration/data-requests.test.ts": { "sourceSha256": "9071b3e81b37f1785af209bf6ece326ffcf743d0e16656a746adcdac0092a95c", "cases": [
     ["accepts a persisted A2001 answer and reads the exact PENDING receipt from a new session without old identifiers"],
     ["converges simultaneous retries and independent keys and validates scope before replay or conflict"],
     ["discloses whole UTC-second groups, including historic visits, before the 50-group cutoff"],
@@ -4470,7 +4470,7 @@
     ["Dialogue run admission through the authenticated Case message route","commits one input and one run across concurrent retries and recovers only actor-scoped status"],
     ["Dialogue run admission through the authenticated Case message route","rolls back message, audit, run and receipt if the receipt cannot commit"]
   ] },
-  "tests/integration/digital-use-01004-routed-reactivation.test.ts": { "sourceSha256": "042fadd0b8b6d8d3227454a5575bb643004190911ec64fb3fcf5e6a793f82020", "cases": [
+  "tests/integration/digital-use-01004-routed-reactivation.test.ts": { "sourceSha256": "9d7cfe984a43273ee609ba6ea83ac1dd17ee8a56d0c62d5f1b055ba520d42625", "cases": [
     ["Finding #7: authorized routed reactivation of 01004","B3 persists target Manifest source metadata while authorizing with the routed predecessor"],
     ["Finding #7: authorized routed reactivation of 01004","a direct client reopen of the COMPLETED 01004 still fails closed"],
     ["Finding #7: authorized routed reactivation of 01004","allows exactly one of two concurrent CAS attempts at the same revision"],
@@ -4497,7 +4497,7 @@
     ["Slice 15 authority-reconciled A5001 runtime","subject drift and control-plane drift fail closed with zero A5001 truth"],
     ["Slice 15 authority-reconciled A5001 runtime","test-only exact package completes A5001 atomically and leaves A5002 untouched"]
   ] },
-  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "4c932c46e6135c1713693e32e17f4da79a52fc8c36dbd36d1e0dc9488243697d", "cases": [
+  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "b2cd4e0049398c23f0541844f8e057e8b495f5bc2f5979237565b95ab33dfe08", "cases": [
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M denies an expired token, a foreign case and an actually revoked session"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M observes a real current-slot route change in READ_FIRST order"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M observes a real current-slot route change in ROUTE_FIRST order"],
@@ -4799,7 +4799,7 @@
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 package v2 reassessment appends a new A5001 artifact and never rewrites package v1 history"],
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 re-entry appends/supersedes A5001 history without destructive overwrite"]
   ] },
-  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "bac68b6a3499a94470c3c63e7595b7310737ba2025465aae0ad5799a200475cb", "cases": [
+  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "a6dde621baf308b5f08eda15fdbdbb2b8f43940823a391b7a09b1fd2330e1de9", "cases": [
     ["T1218 Digital Use runtime hardening","A2 ACTIVE NEEDS_REVIEW blocks every execution branch and recovers unchanged same-version authority"],
     ["T1218 Digital Use runtime hardening","A4003 approved test content plus unavailable production adapter remains recoverable HOLD"],
     ["T1218 Digital Use runtime hardening","A4003 fails closed as recoverable HOLD when Professional Content authority is unassigned"],
@@ -4899,11 +4899,14 @@
     ["T1218 Digital Use runtime hardening","serializes duplicate TIMELINE artifact revisions under concurrent inserts"],
     ["T1218 Digital Use runtime hardening","serializes mutually-exclusive A2004 branch responses to exactly one legal next node"]
   ] },
-  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "1a168afda47ddc076d01e710a3db60c927e7289df20fd3d805fb0c56370e3592", "cases": [
+  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "c84c4dc0aa2451b01d6205b7808dce765cef8b49c08c767caade33869c9998ea", "cases": [
     ["Digital Use vertical convergence","Golden E2E reaches real authority boundary without business-state fabrication"],
     ["Digital Use vertical convergence","T1 canonical deterministic E2E reaches PLANNING only through formal ConfirmGoal"],
     ["Digital Use vertical convergence","exposes every formal Phone Contract / Roleplay runtime route in canonical OpenAPI and keeps malformed requests at 422"],
     ["Digital Use vertical convergence","holds new work in both legacy lanes until the exact repaired solution is complete"],
+    ["Digital Use vertical convergence","holds the synthetic external acquireApproval lease until HTTP answer settlement"],
+    ["Digital Use vertical convergence","holds the synthetic external acquireQualification lease until HTTP answer settlement"],
+    ["Digital Use vertical convergence","locks 01003 PRESENT and Scene state before the HTTP response reads triage Evidence"],
     ["Digital Use vertical convergence","preserves a child’s recorded participation refusal while the parent continues Family Alliance"],
     ["Digital Use vertical convergence","preserves the canonical Family Alliance path through A5001 without admin SQL business-state fabrication"],
     ["Digital Use vertical convergence","preserves the canonical roleplay and formal Contract path through A5002 without admin SQL business-state fabrication"],
@@ -4913,9 +4916,15 @@
     ["Digital Use vertical convergence","recovers INSUFFICIENT Evidence in place without false completion"],
     ["Digital Use vertical convergence","recovers a real Evidence conflict and rewinds only route-dependent Scene projections"],
     ["Digital Use vertical convergence","recovers an A1001 direct-impact INSUFFICIENT through the authorized correction path"],
+    ["Digital Use vertical convergence","replays the exact pre-upgrade no-reference HTTP receipt without using a publication"],
+    ["Digital Use vertical convergence","requires the new exact publication reference after the selected version changes"],
     ["Digital Use vertical convergence","returns the documented 422 for empty and truncated JSON on Phone Contract and Roleplay commands"],
     ["Digital Use vertical convergence","routes an A1001 correction that re-evaluates to A2003 through the canonical Problem Formulation handoff"],
-    ["Digital Use vertical convergence","runs GOALS continuity, parallel lanes, A4003 HOLD independence and retry recovery end to end"]
+    ["Digital Use vertical convergence","runs GOALS continuity, parallel lanes, A4003 HOLD independence and retry recovery end to end"],
+    ["Digital Use vertical convergence","serializes 01002 HTTP answers and publication withdrawal in both orders"],
+    ["Digital Use vertical convergence","serializes 01003 HTTP answers and publication withdrawal in both orders"],
+    ["Digital Use vertical convergence","uses exact published 01002 and 01003 over the authenticated HTTP routes"],
+    ["Digital Use vertical convergence","withholds intake content and rejects a new HTTP answer without a current publication"]
   ] },
   "tests/integration/embedding-provider-no-persistence.test.ts": { "sourceSha256": "d76ed22ea764eba78341d3b5e0f7f8fe33ddeb110988860f17e2bc0514eba320", "cases": [
     ["Slice 20 AS-021 — embedding provider has no production persistence","keeps every public table row count identical before and after an offline provider call"]
@@ -5009,7 +5018,7 @@
     ["Slice 34 Group A — SQL reader policy currentness","refuses to release a locked result after the policy that authorized the read expires"],
     ["Slice 34 Group A — policy cutoff versus row-lock wait","refuses a purge whose row lock wait crosses the technical policy cutoff"]
   ] },
-  "tests/integration/family-memory-queue.test.ts": { "sourceSha256": "59342895f7ad783d01c6f336b4bb6357b6201007dfe24f99783816ec44242016", "cases": [
+  "tests/integration/family-memory-queue.test.ts": { "sourceSha256": "0a538a5de172a43b29b38eadf0af58078bfcc1579b5df284248deb6c9275a22a", "cases": [
     ["A1001 authorization at transaction settlement","rolls back when the original policy expires after receipt insertion with a allowed successor"],
     ["A1001 authorization at transaction settlement","rolls back when the original policy expires after receipt insertion with a blocked"],
     ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'A2003 correction'"],
@@ -5033,7 +5042,7 @@
     ["keeps a Safety-held A1001 out of the producer even in an authorized technical scope"],
     ["serializes concurrent receipt reuse and rejects an old producer input after technical authorization ends"]
   ] },
-  "tests/integration/family-memory.test.ts": { "sourceSha256": "7998ae796641fb63685949179705f99da1c030c5887f781b606d8ed61f73a86a", "cases": [
+  "tests/integration/family-memory.test.ts": { "sourceSha256": "59c1b3659424b97648e9e7beab6b81b32b59bca25744e6d952cbb0929f3ff363", "cases": [
     ["Slice 34 Group A — real A1001 owner source","advances the same Memory to the next generation after a lawful A1001 correction"],
     ["Slice 34 Group A — real A1001 owner source","binds Memory access to the current session and the exact authenticated actor"],
     ["Slice 34 Group A — real A1001 owner source","blocks admission when only the A1001 assessment policy exists"],
@@ -5069,7 +5078,7 @@
     ["FE002 service entry and bounded consent recovery","notice: anonymous callers receive the exact body and evidence statements"],
     ["FE002 service entry and bounded consent recovery","revocation and superseded grants restore the current REVOKED fact, not a historical grant"]
   ] },
-  "tests/integration/goal-self-responsibility.test.ts": { "sourceSha256": "6d82c4cf55e30304b5e1ceca8d1f905f4e3cef714b42b1fe1bffde4ca4c3cf5d", "cases": [
+  "tests/integration/goal-self-responsibility.test.ts": { "sourceSha256": "41971d03f8f269bbe71f4551773524e7a2748febbb5c322ffc83caaf98c4152d", "cases": [
     ["records and retracts an active minor’s explicit Goal responsibility while preserving ordinary replies"]
   ] },
   "tests/integration/goal-target-compliance-finding2.test.ts": { "sourceSha256": "81db8c813fea3de308cd8f4d8e08944d0fceec4a2face25640eda47829ccb77b", "cases": [
@@ -5664,7 +5673,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "637f0e2ee610716c176e826d77fad956a7c425854deeb6c797bd4d90227ca02e", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "f5a9d8a0e73a754fffbb67b0d1ce19e7e702045a65da63ad44487e4162db81c1", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -5817,7 +5826,7 @@
     ["T007 current confirmed caregiver return over TCP","NR2 reports no confirmed fact for activation alone and rejects every ambiguous query form"],
     ["T007 current confirmed caregiver return over TCP","NR2 shows the real schedule cancellation after a Safety interruption"]
   ] },
-  "tests/integration/phase4-caregiver-execution-feedback.test.ts": { "sourceSha256": "20e25010b0e048c8fdb3af235814ca0df595b0be51144fd79ba1d65d77c786fb", "cases": [
+  "tests/integration/phase4-caregiver-execution-feedback.test.ts": { "sourceSha256": "7f1d9f2a9d5248fc16e66a713aad15fab8b1da087785fe9f7839b2d2337d7818", "cases": [
     ["T007 real network caregiver execution feedback","EF11 rejects correctly signed contradictory raw JSON, types, scope, expiry and cross-domain MACs"],
     ["T007 real network caregiver execution feedback","EF11 rejects each modified MAC byte over real HTTP (mac-first)"],
     ["T007 real network caregiver execution feedback","EF11 rejects each modified MAC byte over real HTTP (mac-fourth)"],
@@ -5913,7 +5922,7 @@
     ["T007 Complete exact additive OpenAPI contract","rejects wrong completion version"],
     ["T007 Complete exact additive OpenAPI contract","rejects wrong resume source revision"]
   ] },
-  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "9549f5fda91c1579663d4eb568555f54a47a8c7cb027ebe951554e520387d92d", "cases": [
+  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "836fbdcca63054d518e2309a6be5fdab5f2af64b32ed952f7231ed20dea5a4bc", "cases": [
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 Case G/H/J retains insufficient execution, burden and adverse feedback, and blocks unsupported CONTINUE"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits ADJUST_PLAN and exact version-2 history, preserving OPEN and old receipts"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits CONTINUE and exact version-2 history, preserving OPEN and old receipts"],

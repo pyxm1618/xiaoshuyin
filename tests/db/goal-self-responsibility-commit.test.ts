@@ -3,7 +3,9 @@ import pg from 'pg';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { auth, commandHeaders, createFamily, createMember, loginWithLabel } from '../setup/api.js';
 import { candidateSession, confirmerDecision, startBinding } from '../setup/identity-binding.js';
-import { acceptInvite, buildParticipationApp, createCase, invite, withdrawParticipation } from '../setup/participation.js';
+import { acceptInvite, createCase, invite, withdrawParticipation } from '../setup/participation.js';
+import { createAdminPool } from '../setup/db.js';
+import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/intake-publication.js';
 import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
 
 let closeDatabase: (() => Promise<void>) | undefined;
@@ -16,8 +18,9 @@ afterAll(async () => {
 
 it.each(['retract', 'withdraw without dependency', 'withdraw with dependency', 'expire a Goal-only baseline'] as const)(
   'maintains exact Goal responsibility on %s', async (ending) => {
-  const harness = await buildParticipationApp();
-  const { app } = harness;
+  const app = await buildIntakeFixtureApp();
+  const admin = createAdminPool();
+  const harness = { app, admin, async close() { await Promise.all([app.close(), admin.end()]); } };
   const migrator = new pg.Client({ connectionString: process.env['MIGRATION_DATABASE_URL'] });
   const dbApp = new pg.Client({ connectionString: process.env.DATABASE_URL });
   const policyEvidenceRef = `evidence://tests/goal-self-responsibility/${randomUUID()}`;
@@ -69,6 +72,7 @@ it.each(['retract', 'withdraw without dependency', 'withdraw with dependency', '
         payload: {
           targetPersonId, expectedCaseVersion: scene.caseVersion,
           expectedNodeRevision: scene.currentNode.revision, response,
+          ...await readIntakePublicationRef(app, manager.token, caseId, nodeCode),
         },
       });
       expect(result.statusCode, result.body).toBe(200);

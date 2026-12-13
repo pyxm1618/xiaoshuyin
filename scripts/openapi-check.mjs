@@ -20,6 +20,11 @@ const ROOT = new URL('..', import.meta.url).pathname;
 const GENERATED = join(ROOT, 'packages', 'generated', 'openapi.json');
 const FROZEN_DOCS = [
   {
+    label: '012-published-intake-questions',
+    path: join(ROOT, 'specs', '012-digital-use-assessment-runtime', 'published-intake-questions',
+      'contracts', 'assessment-intake-answers.openapi.yaml'),
+  },
+  {
     label: '038-staff-scope-review-claim',
     path: join(ROOT, 'specs', '038-data-rights-request-intake', 'staff-scope-review-claim', 'contracts',
       'data-request-scope-review-claim.openapi.yaml'),
