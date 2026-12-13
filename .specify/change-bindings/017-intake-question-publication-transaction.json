@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "changeId": "017-intake-question-publication-transaction",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "017-professional-knowledge-foundation",
+      "specPath": "specs/017-professional-knowledge-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/services/professional-knowledge.ts"
+      ]
+    }
+  ]
+}
