@@ -10,6 +10,9 @@ import { buildApp, type BuildAppOptions } from '../../apps/server/api/src/app.js
 import type { FastifyInstance } from 'fastify';
 import { auth, loginWithLabel } from '../setup/api.js';
 
+// These publications are shared for the whole suite, which can exceed five minutes in CI.
+const INTAKE_SUITE_FIXTURE_VALIDITY_MS = 15 * 60_000;
+
 export async function prepareIntakeFixture(app: FastifyInstance, admin: pg.Pool, appPool: pg.Pool) {
   async function staff(label: string) {
     const actor = await loginWithLabel(app, label + crypto.randomUUID());
@@ -61,7 +64,7 @@ export async function prepareIntakeFixture(app: FastifyInstance, admin: pg.Pool,
     const qualification = {
       status: 'RESOLVED' as const, qualificationRef: 'ipu-fixture', reviewerIdentity: 'ipu-fixture-reviewer',
       reviewerAccountId: reviewer.accountId, reviewerPersonId: reviewer.personId, scope,
-      validFrom: new Date(now - 60_000).toISOString(), validTo: new Date(now + 300_000).toISOString(),
+      validFrom: new Date(now - 60_000).toISOString(), validTo: new Date(now + INTAKE_SUITE_FIXTURE_VALIDITY_MS).toISOString(),
     };
     const qualificationProvider = { async resolve() { return qualification; } };
     await recordKnowledgeReview({
@@ -82,7 +85,7 @@ export async function prepareIntakeFixture(app: FastifyInstance, admin: pg.Pool,
       qualificationRef: qualification.qualificationRef, qualificationScope: scope,
       approvalStatus: 'APPROVED', publicationStatus: 'EFFECTIVE',
       reviewedAt: new Date(now - 1000).toISOString(), effectiveFrom: new Date(now - 1000).toISOString(),
-      effectiveTo: new Date(now + (options.approvalWindowMs ?? 300_000)).toISOString(),
+      effectiveTo: new Date(now + (options.approvalWindowMs ?? INTAKE_SUITE_FIXTURE_VALIDITY_MS)).toISOString(),
     };
     expect(matchesCurrentProfessionalApprovalProof(version!, proof, new Date())).toBe(true);
     const releaseKey = crypto.randomUUID();
