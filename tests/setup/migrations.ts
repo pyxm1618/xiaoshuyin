@@ -79,6 +79,24 @@ export async function expectA2001FirstAnswerMigrationInventory(client: Pick<Clie
 
 export const goalResponsibilityMigration = '059_goal_self_responsibility.sql';
 export const referralMigration = '079_referral_foundation.sql';
+const exportMigration = '096_data_rights_own_confirmed_return_export.sql';
+export const ownReturnExportVocabulary = {
+  auditEvent: 'DATA_REQUEST_EXPORT_READY',
+  auditResource: 'DATA_REQUEST_EXPORT',
+  command: 'DATA_REQUEST_EXPORT_CREATE_SELF',
+} as const;
+
+export async function expectOwnReturnExportInventory(client: Pick<Client, 'query'>): Promise<boolean> {
+  const { rows: [state] } = await client.query(`
+    SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied,
+      c.oid IS NOT NULL AS table_exists, coalesce(c.relrowsecurity, false) AS rls,
+      coalesce(c.relforcerowsecurity, false) AS forced
+    FROM (SELECT to_regclass('public.data_request_own_return_exports') AS oid) lookup
+    LEFT JOIN pg_class c ON c.oid = lookup.oid`, [exportMigration]);
+  expect(state).toEqual({ applied: state.applied, table_exists: state.applied, rls: state.applied, forced: state.applied });
+  return state.applied;
+}
+
 export const dataRequestScopeReviewMigration = '092_data_rights_scope_review_claim.sql';
 export const dataRequestScopeReviewVocabulary = {
   auditEvent: 'DATA_REQUEST_SCOPE_REVIEW_CLAIMED',
@@ -266,7 +284,6 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     ['professional_publication_use_staff_read', 'staff_assignments', 'SELECT', 'PERMISSIVE'],
   ] as const;
   const familyMemoryMigration = '078_family_memory_foundation.sql';
-  const exportMigration = '096_data_rights_own_confirmed_return_export.sql';
   const exportPolicies = [
     ['own_return_source', 'data_request_own_return_exports', 'PERMISSIVE', 'ALL', 'xiaoshuyin_migrator'],
     ['own_return_expired', 'data_request_own_return_exports', 'PERMISSIVE', 'SELECT', 'xiaoshuyin_migrator'],
