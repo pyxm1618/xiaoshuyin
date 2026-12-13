@@ -56,13 +56,22 @@ describe('T1203 Digital Use Scene persistence', () => {
       { relname: 'scene_node_states', relrowsecurity: true, relforcerowsecurity: true },
     ]);
 
-    const policies = await admin.query<{ tablename: string; policyname: string }>(
-      `SELECT tablename, policyname FROM pg_policies
+    const policies = await admin.query<{ tablename: string; policyname: string; cmd: string; roles: string[]; qual: string; with_check: string | null }>(
+      `SELECT tablename, policyname, cmd, roles::text[] AS roles, qual, with_check FROM pg_policies
         WHERE schemaname='public'
           AND tablename IN ('scene_node_states','scene_artifacts')
-        ORDER BY tablename`
+        ORDER BY tablename, policyname`
     );
-    expect(policies.rows).toEqual([
+    const cleanup = policies.rows.filter(row => row.policyname.startsWith('cleanup_'));
+    expect(cleanup).toEqual([
+      { tablename: 'scene_node_states', policyname: 'cleanup_node', cmd: 'SELECT',
+        roles: ['xiaoshuyin_migrator'], qual: expect.stringContaining('family_memory_cleanup_scope'), with_check: null },
+      { tablename: 'scene_node_states', policyname: 'cleanup_node_lock', cmd: 'UPDATE',
+        roles: ['xiaoshuyin_migrator'], qual: expect.stringContaining('family_memory_cleanup_scope'), with_check: 'false' },
+    ]);
+    expect(cleanup[0]?.qual).toContain('A1001');
+    expect(cleanup[1]?.qual).toBe(cleanup[0]?.qual);
+    expect(policies.rows.filter(row => !cleanup.includes(row)).map(({ tablename, policyname }) => ({ tablename, policyname }))).toEqual([
       { tablename: 'scene_artifacts', policyname: 'scene_artifacts_family_scope' },
       { tablename: 'scene_node_states', policyname: 'scene_node_states_family_scope' },
     ]);
