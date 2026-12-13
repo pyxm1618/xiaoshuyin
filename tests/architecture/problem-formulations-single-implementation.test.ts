@@ -270,7 +270,7 @@ describe('Slice 8 single authoritative implementation (static)', () => {
     expect(occurrences(source, 'CASE_ASSESSMENT_STARTED')).toBe(2);
     expect(occurrences(startCore, 'CASE_ASSESSMENT_STARTED')).toBe(2);
     expect(occurrences(source, 'CASE_PROBLEM_FORMULATION_PRESENTED')).toBe(2);
-    expect(occurrences(presentCore, 'CASE_PROBLEM_FORMULATION_PRESENTED')).toBe(2);
+    expect(occurrences(presentAfterLocks, 'CASE_PROBLEM_FORMULATION_PRESENTED')).toBe(2);
 
     for (const wrapper of [startPublic, startInTransaction, presentPublic, presentInTransaction]) {
       expect(wrapper).not.toContain('lockFamily(');
