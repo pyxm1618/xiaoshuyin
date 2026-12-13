@@ -266,6 +266,27 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     ['professional_publication_use_staff_read', 'staff_assignments', 'SELECT', 'PERMISSIVE'],
   ] as const;
   const familyMemoryMigration = '078_family_memory_foundation.sql';
+  const cleanupMigration = '095_family_memory_a1001_cleanup.sql';
+  const cleanupPolicies = [
+    ['cleanup_profile', 'person_compliance_profiles', 'SELECT'],
+    ['cleanup_profile_lock', 'person_compliance_profiles', 'UPDATE'],
+    ['cleanup_family', 'families', 'SELECT'],
+    ['cleanup_family_lock', 'families', 'UPDATE'],
+    ['cleanup_member', 'family_members', 'SELECT'],
+    ['cleanup_member_lock', 'family_members', 'UPDATE'],
+    ['cleanup_reporter', 'persons', 'SELECT'],
+    ['cleanup_reporter_lock', 'persons', 'UPDATE'],
+    ['cleanup_case', 'cases', 'SELECT'],
+    ['cleanup_case_lock', 'cases', 'UPDATE'],
+    ['cleanup_context', 'digital_use_assessment_context', 'SELECT'],
+    ['cleanup_context_lock', 'digital_use_assessment_context', 'UPDATE'],
+    ['cleanup_event', 'case_events', 'SELECT'],
+    ['cleanup_event_lock', 'case_events', 'UPDATE'],
+    ['cleanup_node', 'scene_node_states', 'SELECT'],
+    ['cleanup_node_lock', 'scene_node_states', 'UPDATE'],
+    ['cleanup_sleep', 'assertions', 'SELECT'],
+    ['cleanup_sleep_lock', 'assertions', 'UPDATE'],
+  ] as const;
   const expectedFamilyMemoryPolicies = [
     ['derived_memories_migrator_all', 'derived_memories', 'ALL', 'PERMISSIVE', 'xiaoshuyin_migrator'],
     ['memory_source_links_migrator_all', 'memory_source_links', 'ALL', 'PERMISSIVE', 'xiaoshuyin_migrator'],
@@ -274,7 +295,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     `SELECT filename FROM schema_migrations WHERE filename = ANY($1::text[])`,
     [[...expectedAuditPolicies.map(([filename]) => filename), projectionMigration, consumptionMigration,
       goalResponsibilityMigration, candidateInsertMigration, aiTaskLifecycleMigration, publicationUseMigration,
-      referralMigration, familyMemoryMigration]]
+      referralMigration, familyMemoryMigration, cleanupMigration]]
   );
   const { rows: policies } = await client.query(
     `SELECT policyname, tablename, permissive, roles::text[] AS roles, cmd
@@ -298,6 +319,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const candidateInsertApplied = appliedMigrations.some(({ filename }) => filename === candidateInsertMigration);
   const publicationUseApplied = appliedMigrations.some(({ filename }) => filename === publicationUseMigration);
   const referralApplied = appliedMigrations.some(({ filename }) => filename === referralMigration);
+  const cleanupApplied = appliedMigrations.some(({ filename }) => filename === cleanupMigration);
   const familyMemoryApplied = appliedMigrations.some(({ filename }) => filename === familyMemoryMigration);
   const expectedAuditCount = expectedAuditPolicies.filter(([filename]) =>
     appliedMigrations.some((migration) => migration.filename === filename)).length;
@@ -313,8 +335,14 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     (referralApplied ? expectedReferralPolicies.length : 0) +
     (a2001FirstAnswerApplied ? 2 : 0) +
     (familyMemoryApplied ? expectedFamilyMemoryPolicies.length : 0) +
+    (cleanupApplied ? cleanupPolicies.length : 0) +
     (dataRequestApplied ? expectedDataRequestPolicies.length : 0) + (claimApplied ? expectedStaffClaimPolicies.length : 0)
   );
+  for (const [policyname, tablename, cmd] of cleanupPolicies) {
+    expect(policies.filter(policy => policy.policyname === policyname)).toEqual(cleanupApplied ? [{
+      policyname, tablename, permissive: 'PERMISSIVE', roles: ['xiaoshuyin_migrator'], cmd,
+    }] : []);
+  }
   for (const [policyname, tablename, permissive, cmd, role] of expectedStaffClaimPolicies) {
     expect(policies.filter(policy => policy.policyname === policyname))
       .toEqual(claimApplied ? [{ policyname, tablename, permissive, roles: [role], cmd }] : []);

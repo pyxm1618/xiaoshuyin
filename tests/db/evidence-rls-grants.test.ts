@@ -159,7 +159,15 @@ describe('Evidence RLS / grants (T015)', () => {
         }))
         : [],
     );
-    expect(assertionPolicies.filter((row) => !markerPolicies.includes(row)).map((row) => row.cmd)).toEqual([
+    const cleanup = assertionPolicies.filter(row => row.policyname.startsWith('cleanup_'));
+    expect(cleanup).toEqual([
+      expect.objectContaining({ policyname: 'cleanup_sleep', cmd: 'SELECT', roles: ['xiaoshuyin_migrator'], with_check: null }),
+      expect.objectContaining({ policyname: 'cleanup_sleep_lock', cmd: 'UPDATE', roles: ['xiaoshuyin_migrator'], with_check: 'false' }),
+    ]);
+    expect(cleanup[0].qual).toContain('family_memory_cleanup_scope');
+    expect(cleanup[0].qual).toContain('DUA:v1:a1001.impact.sleep:');
+    expect(cleanup[1].qual).toBe(cleanup[0].qual);
+    expect(assertionPolicies.filter((row) => !markerPolicies.includes(row) && !cleanup.includes(row)).map((row) => row.cmd)).toEqual([
       'INSERT',
       'SELECT',
       'SELECT',
