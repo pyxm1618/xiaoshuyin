@@ -1,3 +1,4 @@
+import { intakeTestConsumer, prepareIntakeFixture, readIntakePublicationRef } from '../support/intake-publication.js';
 import { updateHistoricalClosedCase } from '../setup/db.js';
 import { execFile } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
@@ -185,6 +186,9 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     expect(scene.currentNode?.nodeCode).toBe(nodeCode);
   }
 
+  let intakeFixture: Awaited<ReturnType<typeof prepareIntakeFixture>>;
+  const intakePublication = intakeTestConsumer(() => intakeFixture);
+
   beforeAll(async () => {
     const noModelEnv = { ...process.env };
     for (const key of Object.keys(noModelEnv)) {
@@ -197,10 +201,11 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       throw new Error('SLICE12_CANONICAL_FIXTURE_NETWORK_ROUTE_TRUTH_FORBIDDEN');
     });
 
-    app = await buildApp({ env: noModelEnv });
+    app = await buildApp({ env: noModelEnv, intakePublication });
     await app.ready();
     admin = createAdminPool();
     appPool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
+    intakeFixture = await prepareIntakeFixture(app, admin, appPool);
     migrator = new pg.Client({ connectionString: process.env['MIGRATION_DATABASE_URL'] });
     await migrator.connect();
 
@@ -298,6 +303,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         expectedCaseVersion: scene.caseVersion,
         expectedNodeRevision: scene.currentNode.revision,
         response,
+        ...await readIntakePublicationRef(app, f.manager.token, f.caseId, nodeCode),
       },
     });
     expect(result.statusCode, result.body).toBe(200);
@@ -483,14 +489,17 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       origin = await app.listen({ host: '127.0.0.1', port: 0 });
     });
 
-    async function realRespond(f: Fixture, nodeCode: string, response: Record<string, unknown>) {
+    async function realRespond(f: Fixture, nodeCode: string, response: Record<string, unknown>,
+      publicationRef?: Awaited<ReturnType<typeof readIntakePublicationRef>>
+    ) {
       const node = f.scene.nodes.find((entry: any) => entry.nodeCode === nodeCode);
       expect(node).toBeDefined();
       const result = await http({
         method: 'POST', url: `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}/responses`,
         headers: commandHeaders(f.manager.token, 'a2001-w-response'),
         payload: { targetPersonId: f.targetPersonId, expectedCaseVersion: f.scene.caseVersion,
-          expectedNodeRevision: node.revision, response },
+          expectedNodeRevision: node.revision, response,
+          ...(publicationRef ?? await readIntakePublicationRef(httpClient, f.manager.token, f.caseId, nodeCode)) },
       });
       expect(result.statusCode).toBe(200);
       f.scene = result.json();
@@ -1134,8 +1143,9 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       const node = await visit(f);
       const before = await writes(f);
       const submission = () => submit(f, payload);
+      const routePublicationRef = await readIntakePublicationRef(httpClient, f.manager.token, f.caseId, '01003');
       const change = async () => {
-        await realRespond(f, '01003', { state: 'KNOWN', selection: 'F' });
+        await realRespond(f, '01003', { state: 'KNOWN', selection: 'F' }, routePublicationRef);
         return undefined;
       };
       const lock = (tx: pg.PoolClient) => tx.query('SELECT id FROM families WHERE id=$1 FOR UPDATE', [f.familyId]);

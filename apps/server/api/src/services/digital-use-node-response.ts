@@ -62,6 +62,7 @@ import {
   resolveRequestedDigitalUseNode,
   exactIntakeQuestion,
   isIntakeQuestionNode,
+  isRecoverableTriageProjection,
   openIntakePublication,
   runIntakePublicationTransaction,
   type A2001FirstAnswerAuthority,
@@ -157,18 +158,6 @@ export function assertNodeCasePreconditions(
   } catch (error) {
     rethrowKnownBusinessError(error);
   }
-}
-
-function isRecoverableTriageNode(nodeCode: string): boolean {
-  return nodeCode === '01002' || nodeCode === '01003';
-}
-
-function isRecoverableTriageProjection(
-  nodeCode: string,
-  status: SceneNodeStateRow['status']
-): boolean {
-  return isRecoverableTriageNode(nodeCode)
-    && (status === 'BLOCKED' || status === 'COMPLETED');
 }
 
 const INTEGRATED_TRIAGE_INSUFFICIENT_REASON = 'INTEGRATED_TRIAGE_INSUFFICIENT';

@@ -4450,7 +4450,7 @@
   "tests/integration/data-request-scope-review-claim.test.ts": { "sourceSha256": "d505f28ad602334d6bc224891a484b18cba1f9505717730f54c18aa1c945c961", "cases": [
     ["lists and claims a live 089 receipt from the Staff member’s exact C3 Case assignment"]
   ] },
-  "tests/integration/data-requests.test.ts": { "sourceSha256": "498d982e7e0f3314a4ee56c32ea41da7908771b0264544902801620209213cb0", "cases": [
+  "tests/integration/data-requests.test.ts": { "sourceSha256": "9071b3e81b37f1785af209bf6ece326ffcf743d0e16656a746adcdac0092a95c", "cases": [
     ["accepts a persisted A2001 answer and reads the exact PENDING receipt from a new session without old identifiers"],
     ["converges simultaneous retries and independent keys and validates scope before replay or conflict"],
     ["discloses whole UTC-second groups, including historic visits, before the 50-group cutoff"],
@@ -4470,7 +4470,7 @@
     ["Dialogue run admission through the authenticated Case message route","commits one input and one run across concurrent retries and recovers only actor-scoped status"],
     ["Dialogue run admission through the authenticated Case message route","rolls back message, audit, run and receipt if the receipt cannot commit"]
   ] },
-  "tests/integration/digital-use-01004-routed-reactivation.test.ts": { "sourceSha256": "042fadd0b8b6d8d3227454a5575bb643004190911ec64fb3fcf5e6a793f82020", "cases": [
+  "tests/integration/digital-use-01004-routed-reactivation.test.ts": { "sourceSha256": "9d7cfe984a43273ee609ba6ea83ac1dd17ee8a56d0c62d5f1b055ba520d42625", "cases": [
     ["Finding #7: authorized routed reactivation of 01004","B3 persists target Manifest source metadata while authorizing with the routed predecessor"],
     ["Finding #7: authorized routed reactivation of 01004","a direct client reopen of the COMPLETED 01004 still fails closed"],
     ["Finding #7: authorized routed reactivation of 01004","allows exactly one of two concurrent CAS attempts at the same revision"],
@@ -4497,7 +4497,7 @@
     ["Slice 15 authority-reconciled A5001 runtime","subject drift and control-plane drift fail closed with zero A5001 truth"],
     ["Slice 15 authority-reconciled A5001 runtime","test-only exact package completes A5001 atomically and leaves A5002 untouched"]
   ] },
-  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "66170b1b9622bf8ff0062b6c6d9547ffd674da8e52e35028eda32075e68e8e07", "cases": [
+  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "233e86d6092a7fbad018bfe9b46958314ff590acb7c40a5944e67627d52e78b9", "cases": [
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-01 creates one visit on real routed entry; reads, resume and replay never create another"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-01 retains a completed single-predecessor visit instead of creating an unauthorized direct re-entry"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","W-01 rotates only a legally superseded route visit and retains row identity and entry time"],
@@ -4894,7 +4894,7 @@
     ["T1218 Digital Use runtime hardening","serializes duplicate TIMELINE artifact revisions under concurrent inserts"],
     ["T1218 Digital Use runtime hardening","serializes mutually-exclusive A2004 branch responses to exactly one legal next node"]
   ] },
-  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "2626c0958e12404480e5d520d0626518302a4eef8c7b29922fc5dfb2925c647d", "cases": [
+  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "fa4a0c894449effbd59bb6bb94c64c1e5600a2432cbc120a25bb9a6e2c08d515", "cases": [
     ["Digital Use vertical convergence","Golden E2E reaches real authority boundary without business-state fabrication"],
     ["Digital Use vertical convergence","T1 canonical deterministic E2E reaches PLANNING only through formal ConfirmGoal"],
     ["Digital Use vertical convergence","exposes every formal Phone Contract / Roleplay runtime route in canonical OpenAPI and keeps malformed requests at 422"],
@@ -4912,7 +4912,8 @@
     ["Digital Use vertical convergence","returns the documented 422 for empty and truncated JSON on Phone Contract and Roleplay commands"],
     ["Digital Use vertical convergence","routes an A1001 correction that re-evaluates to A2003 through the canonical Problem Formulation handoff"],
     ["Digital Use vertical convergence","runs GOALS continuity, parallel lanes, A4003 HOLD independence and retry recovery end to end"],
-    ["Digital Use vertical convergence","serializes HTTP answers and publication withdrawal in both orders"],
+    ["Digital Use vertical convergence","serializes 01002 HTTP answers and publication withdrawal in both orders"],
+    ["Digital Use vertical convergence","serializes 01003 HTTP answers and publication withdrawal in both orders"],
     ["Digital Use vertical convergence","uses exact published 01002 and 01003 over the authenticated HTTP routes"],
     ["Digital Use vertical convergence","withholds intake content and rejects a new HTTP answer without a current publication"]
   ] },

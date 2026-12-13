@@ -1372,6 +1372,10 @@ export function isIntakeQuestionNode(nodeCode: string): nodeCode is IntakeQuesti
   return nodeCode === '01002' || nodeCode === '01003';
 }
 
+export function isRecoverableTriageProjection(nodeCode: string, status: SceneNodeStateRow['status']): boolean {
+  return isIntakeQuestionNode(nodeCode) && (status === 'BLOCKED' || status === 'COMPLETED');
+}
+
 // Canonical professional-content hashes for the six ordered options and
 // question text in V1 product Authority (blob 139cbe39153fcc5303b46a9d0f2b77e37a547030).
 const INTAKE_CONTENT_HASH = {
@@ -1551,7 +1555,10 @@ export async function getDigitalUseNode(
     };
     if (use && publication && referenceAuthority && isIntakeQuestionNode(manifestNode.nodeCode)) {
       const stored = await getSceneNodeState(tx, input.caseId, manifestNode.nodeCode, true);
-      if (!stored) throw sceneError('SCENE_NODE_UNREACHABLE');
+      if (!stored || (stored.status !== 'AVAILABLE' && stored.status !== 'IN_PROGRESS' &&
+          !isRecoverableTriageProjection(stored.node_code, stored.status))) {
+        throw sceneError('SCENE_NODE_UNREACHABLE');
+      }
       if (stored.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION) throw sceneError('STALE_SCENE_PACKAGE');
       return use({
         operation: 'READ',
