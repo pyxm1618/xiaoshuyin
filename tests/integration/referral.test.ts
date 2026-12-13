@@ -1836,7 +1836,7 @@ it('releases no withdrawn Referral path while a real C2 HOLD remains in force', 
     const state = await caseState();
     expect(state).toMatchObject({ status: 'SAFETY_HOLD', version: scenario.caseVersion + 1 });
 
-    const key = 'approved-current-alternative';
+    const key = 'approved-for-c2-hold-withdrawal';
     const headers = createHeaders(scenario.token, state.version);
     const created = await createReferral(scenario, key, headers);
     expect(created.statusCode, created.body).toBe(201);
