@@ -1991,7 +1991,7 @@
     ["Common Core Goal DB guards","rejects constructing a pre-confirmed Goal through the runtime role"],
     ["Common Core Goal DB guards","writes the Case, Goal, Case Event and Business Audit in the persistence primitive"]
   ] },
-  "tests/db/goal-self-responsibility-commit.test.ts": { "sourceSha256": "a5eec04bfcb116b5a842bb6e4e944218c17dbaa940a1f411738874e46184a2e9", "cases": [
+  "tests/db/goal-self-responsibility-commit.test.ts": { "sourceSha256": "85cbf0eeada82af7f037cef642fca2ff9bb133977efb62d5726e2e129af9e33b", "cases": [
     ["maintains exact Goal responsibility on expire a Goal-only baseline"],
     ["maintains exact Goal responsibility on retract"],
     ["maintains exact Goal responsibility on withdraw with dependency"],
