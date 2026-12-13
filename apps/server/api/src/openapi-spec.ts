@@ -1422,7 +1422,7 @@ export function buildOpenApiDocument() {
             ...jsonResponse('Authorized reachable Digital Use node', toJsonSchema(DigitalUseNodeResponse)),
             headers: {
               'Cache-Control': {
-                description: 'Present with an A2001 first-answer challenge.',
+                description: 'Present with an A2001 first-answer challenge or a protected intake publication reference.',
                 schema: toJsonSchema(z.literal('private, no-store')),
               },
             },
@@ -1432,6 +1432,7 @@ export function buildOpenApiDocument() {
           '409': jsonResponse('Scene state/package conflict', toJsonSchema(DigitalUseApiError)),
           '422': jsonResponse('Fabricated/unreachable node or validation failure', toJsonSchema(DigitalUseApiError)),
           '500': jsonResponse('`INTERNAL_ERROR`', toJsonSchema(DigitalUseApiError)),
+          '503': jsonResponse('`DEPENDENCY_UNAVAILABLE`', toJsonSchema(DigitalUseApiError)),
         },
       },
     },

@@ -4894,7 +4894,7 @@
     ["T1218 Digital Use runtime hardening","serializes duplicate TIMELINE artifact revisions under concurrent inserts"],
     ["T1218 Digital Use runtime hardening","serializes mutually-exclusive A2004 branch responses to exactly one legal next node"]
   ] },
-  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "c69a46a9b15dbce4874bce24f297c84f1dd04a69fd3c866bf91645204a0523c8", "cases": [
+  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "2626c0958e12404480e5d520d0626518302a4eef8c7b29922fc5dfb2925c647d", "cases": [
     ["Digital Use vertical convergence","Golden E2E reaches real authority boundary without business-state fabrication"],
     ["Digital Use vertical convergence","T1 canonical deterministic E2E reaches PLANNING only through formal ConfirmGoal"],
     ["Digital Use vertical convergence","exposes every formal Phone Contract / Roleplay runtime route in canonical OpenAPI and keeps malformed requests at 422"],
@@ -4911,7 +4911,10 @@
     ["Digital Use vertical convergence","recovers an A1001 direct-impact INSUFFICIENT through the authorized correction path"],
     ["Digital Use vertical convergence","returns the documented 422 for empty and truncated JSON on Phone Contract and Roleplay commands"],
     ["Digital Use vertical convergence","routes an A1001 correction that re-evaluates to A2003 through the canonical Problem Formulation handoff"],
-    ["Digital Use vertical convergence","runs GOALS continuity, parallel lanes, A4003 HOLD independence and retry recovery end to end"]
+    ["Digital Use vertical convergence","runs GOALS continuity, parallel lanes, A4003 HOLD independence and retry recovery end to end"],
+    ["Digital Use vertical convergence","serializes HTTP answers and publication withdrawal in both orders"],
+    ["Digital Use vertical convergence","uses exact published 01002 and 01003 over the authenticated HTTP routes"],
+    ["Digital Use vertical convergence","withholds intake content and rejects a new HTTP answer without a current publication"]
   ] },
   "tests/integration/embedding-provider-no-persistence.test.ts": { "sourceSha256": "d76ed22ea764eba78341d3b5e0f7f8fe33ddeb110988860f17e2bc0514eba320", "cases": [
     ["Slice 20 AS-021 — embedding provider has no production persistence","keeps every public table row count identical before and after an offline provider call"]

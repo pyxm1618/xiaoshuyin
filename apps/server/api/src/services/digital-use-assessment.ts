@@ -6,8 +6,8 @@
  * second phase transition exists.
  */
 import type pg from 'pg';
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import {
   CURRENT_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE,
   createServerFeatureDescriptor,
@@ -43,6 +43,9 @@ import {
   listSceneArtifacts,
   listCurrentSceneEvidenceStatements,
   listSceneNodeStates,
+  lockFamilyForPrimaryDecision,
+  lockSceneCase,
+  hashProfessionalKnowledgeContent,
   type EvidenceRef,
   ensureSceneNodeAvailable,
   type SceneArtifactRow,
@@ -72,6 +75,7 @@ import {
 } from '@xiaoshuyin/scenes/digital-use';
 import {
   A2001ChoiceResponse,
+  DigitalUseContentQuestion,
   type CaseReturnActionsSummaryType,
   type CaseReturnAssessmentTargetChoicesType,
   type DigitalUseNodeContentResponseType,
@@ -87,6 +91,7 @@ import type { AuthorizedCaseReadContext } from '../auth/case-read-release.js';
 import { verifyToken, type TokenPayload } from '../auth/session-token.js';
 import { requireCurrentFamily } from '../family-context.js';
 import { runIdempotentCommandInTransaction } from '../idempotency.js';
+import { withIntakeQuestionPublicationTransaction } from './professional-knowledge.js';
 import { toHttpError } from '../plugins/error-handler.js';
 import {
   assertAssessmentCaseTargetCompliance,
@@ -195,7 +200,13 @@ export async function assertAssessmentCompliance(
 async function assertAssessmentComplianceRead(
   tx: pg.PoolClient, actorPersonId: string, targetPersonId: string
 ): Promise<Date | null> {
-  const snapshot = await loadComplianceEvaluationSnapshot(drizzle(tx), tx, {
+  const dialect = new PgDialect();
+  const snapshot = await loadComplianceEvaluationSnapshot({
+    execute(query) {
+      const { sql, params } = dialect.sqlToQuery(query);
+      return tx.query(sql, params);
+    },
+  }, tx, {
     descriptor: DIGITAL_USE_ASSESSMENT_FEATURE,
     processingCategory: 'ASSESSMENT',
     actorPersonId,
@@ -1321,6 +1332,113 @@ export async function readAuthorizedSceneInTransaction(
   }
 }
 
+export async function runIntakePublicationTransaction<T>(
+  ...args: Parameters<typeof withIntakeQuestionPublicationTransaction<T>>
+): Promise<T> {
+  try {
+    return await withIntakeQuestionPublicationTransaction(...args);
+  } catch (error) {
+    if (hasErrorCode(error, 'INTAKE_PUBLICATION_EXPECTED_MISMATCH')) {
+      throw sceneError('STALE_NODE_REVISION', 'Refresh the published question before answering');
+    }
+    const publicationDenied = error instanceof Error &&
+      (error.message === 'PROFESSIONAL_PUBLICATION_USE_DENIED' ||
+        error.message === 'PROFESSIONAL_PUBLICATION_USE_EXPIRED');
+    if (publicationDenied || hasErrorCode(error,
+      'INTAKE_PUBLICATION_SELECTION_INVALID', 'INTAKE_PUBLICATION_SELECTION_MISMATCH',
+      'INTAKE_PUBLICATION_APPROVAL_MISMATCH', 'INTAKE_PUBLICATION_CURRENT_APPROVAL_MISMATCH',
+      'INTAKE_PUBLICATION_QUALIFICATION_MISMATCH', 'INTAKE_PUBLICATION_INTERNAL_INVALID',
+      'INTAKE_PUBLICATION_INELIGIBLE', 'INTAKE_PUBLICATION_TIME_INVALID', 'INTAKE_PUBLICATION_FACTS_INVALID')) {
+      throw sceneError('DEPENDENCY_UNAVAILABLE', 'Current intake publication unavailable');
+    }
+    if (typeof error === 'object' && error !== null && 'code' in error &&
+        typeof error.code === 'string' && error.code.startsWith('INTAKE_')) {
+      throw Object.assign(toHttpError('INTERNAL_ERROR'), { cause: error });
+    }
+    throw error;
+  }
+}
+
+export type UseIntakeQuestion = Parameters<Parameters<typeof withIntakeQuestionPublicationTransaction>[2]>[1];
+type IntakePublicationIdentity = NonNullable<Parameters<UseIntakeQuestion>[0]['expectedPublication']>;
+type IntakeQuestionNodeCode = IntakePublicationIdentity['nodeCode'];
+
+export interface IntakeQuestionConsumer {
+  readonly authority: NonNullable<Parameters<typeof withIntakeQuestionPublicationTransaction>[3]>;
+  readonly resolveEligibilityFacts: Parameters<UseIntakeQuestion>[1];
+}
+
+export function isIntakeQuestionNode(nodeCode: string): nodeCode is IntakeQuestionNodeCode {
+  return nodeCode === '01002' || nodeCode === '01003';
+}
+
+// Canonical professional-content hashes for the six ordered options and
+// question text in V1 product Authority (blob 139cbe39153fcc5303b46a9d0f2b77e37a547030).
+const INTAKE_CONTENT_HASH = {
+  '01002': 'ab1f3c5922ecb9bc25bc9a0fab05b3365b113f92a4b0bd496092edb15c5f68b1',
+  '01003': '6325d3aec83e07504256ba9143e2005d7b111f09581b332d331e8d7ffe3d2bf2',
+} as const;
+
+export function exactIntakeQuestion(
+  nodeCode: IntakeQuestionNodeCode,
+  content: Readonly<Record<string, unknown>>
+) {
+  const question = DigitalUseContentQuestion.safeParse(content);
+  if (!question.success || hashProfessionalKnowledgeContent(question.data) !== INTAKE_CONTENT_HASH[nodeCode]) {
+    throw sceneError('DEPENDENCY_UNAVAILABLE', 'Exact intake question content unavailable');
+  }
+  return question.data;
+}
+
+function intakePublicationKey(authority: A2001FirstAnswerAuthority) {
+  const source = firstAnswerAuthorities.get(authority);
+  if (!source) throw sceneError('DEPENDENCY_UNAVAILABLE');
+  return createHmac('sha256', source.key).update('digital-use/intake-publication-ref/v1').digest();
+}
+
+function intakePublicationContext(input: ReadDigitalUseSceneInput, nodeCode: string, revision: number) {
+  return Buffer.from(JSON.stringify([
+    input.actor.accountId, input.actor.personId, input.familyId, input.caseId, nodeCode, revision,
+  ]));
+}
+
+function sealIntakePublication(
+  authority: A2001FirstAnswerAuthority,
+  input: ReadDigitalUseSceneInput,
+  revision: number,
+  identity: IntakePublicationIdentity
+) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', intakePublicationKey(authority), iv);
+  cipher.setAAD(intakePublicationContext(input, identity.nodeCode, revision));
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(identity)), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString('base64url');
+}
+
+export function openIntakePublication(
+  authority: A2001FirstAnswerAuthority,
+  input: ReadDigitalUseSceneInput,
+  nodeCode: IntakeQuestionNodeCode,
+  revision: number,
+  reference: string
+): IntakePublicationIdentity {
+  const key = intakePublicationKey(authority);
+  try {
+    const payload = Buffer.from(reference, 'base64url');
+    if (payload.toString('base64url') !== reference) throw new Error('Invalid encoding');
+    const decipher = createDecipheriv('aes-256-gcm', key, payload.subarray(0, 12));
+    decipher.setAuthTag(payload.subarray(12, 28));
+    decipher.setAAD(intakePublicationContext(input, nodeCode, revision));
+    const identity: IntakePublicationIdentity = JSON.parse(
+      Buffer.concat([decipher.update(payload.subarray(28)), decipher.final()]).toString('utf8')
+    );
+    if (identity.nodeCode !== nodeCode) throw new Error('Mismatched node');
+    return identity;
+  } catch {
+    throw sceneError('STALE_NODE_REVISION', 'Refresh the published question before answering');
+  }
+}
+
 /** Authorized read-only Scene projection. Never creates or advances state. */
 export async function getDigitalUseScene(
   pool: pg.Pool,
@@ -1351,23 +1469,28 @@ export async function getDigitalUseNode(
   input: ReadDigitalUseSceneInput & {
     readonly nodeCode: string;
     readonly firstAnswerSession?: A2001FirstAnswerSession;
-  }
+  },
+  publication?: IntakeQuestionConsumer,
+  referenceAuthority?: A2001FirstAnswerAuthority
 ): Promise<DigitalUseNodeResponseType> {
-  return withRlsTransaction(
-    pool,
-    {
-      familyId: input.familyId,
-      accountId: input.actor.accountId,
-      personId: input.actor.personId,
-      purpose: 'FAMILY_MANAGEMENT',
-      // A concurrent correction can change the route and its visit together.
-      // Read the node, scene envelope and first-answer eligibility in one snapshot.
-      isolationLevel: 'REPEATABLE READ',
-    },
-    async (tx) => {
-      const authorizedCase = await authorizeSceneRead(tx, input);
-      const manifestNode = resolveRequestedDigitalUseNode(input.nodeCode);
-      const intakeQuestion = manifestNode.nodeCode === '01002' || manifestNode.nodeCode === '01003';
+  const scope = {
+    familyId: input.familyId,
+    accountId: input.actor.accountId,
+    personId: input.actor.personId,
+  };
+  const read = async (tx: pg.PoolClient, use?: UseIntakeQuestion): Promise<DigitalUseNodeResponseType> => {
+    const authorizedCase = await authorizeSceneRead(tx, input);
+    const manifestNode = resolveRequestedDigitalUseNode(input.nodeCode);
+    const intakeQuestion = isIntakeQuestionNode(manifestNode.nodeCode);
+    if (use && (!await lockFamilyForPrimaryDecision(tx, input.familyId) || !await lockSceneCase(tx, input.caseId))) {
+      throw sceneError('CASE_NOT_FOUND');
+    }
+    if (use) {
+      await authorizeSceneRead(tx, input);
+      await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
+      await assertBoundAssessmentCompliance(tx, input);
+    }
+    const project = async (publishedContent?: DigitalUseNodeContentResponseType): Promise<DigitalUseNodeResponseType> => {
       const snapshot = intakeQuestion ? await readIntakeQuestionSceneSnapshot(tx, input.caseId) : null;
       if (intakeQuestion && !snapshot) throw sceneError('CASE_NOT_FOUND', 'Case not found');
       const caseRow = snapshot?.caseRow ?? authorizedCase;
@@ -1398,7 +1521,7 @@ export async function getDigitalUseNode(
         ? nodeDto(stored)
         : envelope.nodes.find((entry) => entry.nodeCode === manifestNode.nodeCode);
       if (!node) throw sceneError('SCENE_NODE_UNREACHABLE');
-      const content = await buildDigitalUseNodeContent(tx, node, stored, input.actor, envelope, caseRow);
+      const content = publishedContent ?? await buildDigitalUseNodeContent(tx, node, stored, input.actor, envelope, caseRow);
       const challenge = node.nodeCode === 'A2001'
         ? await issueA2001FirstAnswerChallenge(tx, input, caseRow, stored, input.firstAnswerSession)
         : undefined;
@@ -1425,8 +1548,44 @@ export async function getDigitalUseNode(
             ? await buildDigitalUseTargetCatalog(tx, envelope)
             : null,
       };
+    };
+    if (use && publication && referenceAuthority && isIntakeQuestionNode(manifestNode.nodeCode)) {
+      const stored = await getSceneNodeState(tx, input.caseId, manifestNode.nodeCode, true);
+      if (!stored) throw sceneError('SCENE_NODE_UNREACHABLE');
+      if (stored.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION) throw sceneError('STALE_SCENE_PACKAGE');
+      return use({
+        operation: 'READ',
+        caseId: input.caseId,
+        nodeCode: manifestNode.nodeCode,
+        nodeVersion: stored.revision,
+        sceneCode: DIGITAL_USE_SCENE_CODE,
+        scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+      }, publication.resolveEligibilityFacts, async (protectedTx, published) => {
+        const result = await project({
+          nodeCode: published.identity.nodeCode,
+          availability: 'AVAILABLE',
+          authorityKind: 'PROFESSIONAL_PUBLISHED',
+          contentVersion: published.identity.semanticVersion,
+          provenance: null,
+          body: null,
+          question: exactIntakeQuestion(published.identity.nodeCode, published.content),
+          missing: [],
+          intakePublicationRef: sealIntakePublication(referenceAuthority, input, stored.revision, published.identity),
+        });
+        await authorizeSceneRead(protectedTx, input);
+        return result;
+      });
     }
-  );
+    return project();
+  };
+  if (publication && referenceAuthority && isIntakeQuestionNode(input.nodeCode)) {
+    return runIntakePublicationTransaction(pool, scope, read, publication.authority);
+  }
+  return withRlsTransaction(pool, {
+    ...scope,
+    purpose: 'FAMILY_MANAGEMENT',
+    isolationLevel: 'REPEATABLE READ',
+  }, read);
 }
 
 /**

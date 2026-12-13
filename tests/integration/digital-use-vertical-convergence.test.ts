@@ -1,3 +1,8 @@
+import { withProfessionalKnowledgeAdminTransaction } from '../../apps/server/api/src/db/tx.js';
+import { createKnowledgeCandidate, recordKnowledgeReview, releaseKnowledgeVersion, retireKnowledgeVersion } from '../../apps/server/api/src/services/professional-knowledge.js';
+import { getProfessionalKnowledgeVersion } from '../../packages/domain/src/professional-knowledge-repository.js';
+import { hashProfessionalKnowledgeApprovalBinding, matchesCurrentProfessionalApprovalProof, hashProfessionalKnowledgeContent, hashProfessionalKnowledgeSourceSet, type ProfessionalApprovalProof } from '../../packages/domain/src/professional-knowledge.js';
+import type { IntakeQuestionConsumer } from '../../apps/server/api/src/services/digital-use-assessment.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
@@ -180,6 +185,8 @@ async function ensureVerticalCompliancePolicy(
 
 describe('Digital Use vertical convergence', () => {
   let app: FastifyInstance;
+  let noPublicationApp: FastifyInstance;
+  let intakeFixture: Awaited<ReturnType<typeof prepareIntakeFixture>>;
   let productionBoundaryApp: FastifyInstance;
   let admin: pg.Pool;
   let appPool: pg.Pool;
@@ -202,8 +209,25 @@ describe('Digital Use vertical convergence', () => {
     },
   };
 
+  const intakePublication: IntakeQuestionConsumer = {
+    authority: {
+      resolveSceneBinding: (...args) => intakeFixture.authority.resolveSceneBinding(...args),
+      selectCurrent: (...args) => intakeFixture.authority.selectCurrent(...args),
+      acquireQualification: (...args) => intakeFixture.authority.acquireQualification(...args),
+      acquireApproval: (...args) => intakeFixture.authority.acquireApproval(...args),
+    },
+    async resolveEligibilityFacts(tx, input) {
+      const { rows } = await tx.query<{ phase: string }>(
+        'SELECT phase FROM cases WHERE id=$1 AND family_id=$2', [input.caseId, input.familyId]
+      );
+      return { stage: rows[0]!.phase, ageBand: 'ADULT', locale: 'zh-CN', riskLevel: 'LOW',
+        applicabilityFacts: [], exclusionFacts: [] };
+    },
+  };
+
   beforeAll(async () => {
     app = await buildApp({
+      intakePublication,
       phoneUseContract: {
         roleplayAdapter,
         roleplayProfessionalContent: {
@@ -229,7 +253,9 @@ describe('Digital Use vertical convergence', () => {
       },
     });
     await app.ready();
-    productionBoundaryApp = await buildApp();
+    noPublicationApp = await buildApp();
+    await noPublicationApp.ready();
+    productionBoundaryApp = await buildApp({ intakePublication });
     await productionBoundaryApp.ready();
     admin = createAdminPool();
     appPool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
@@ -237,6 +263,7 @@ describe('Digital Use vertical convergence', () => {
       connectionString: process.env['MIGRATION_DATABASE_URL'],
     });
     await migrator.connect();
+    intakeFixture = await prepareIntakeFixture();
 
     for (const [featureCode, ageRule] of [
       ['DIGITAL_USE_ASSESSMENT_RUNTIME', 'BASELINE'],
@@ -287,6 +314,7 @@ describe('Digital Use vertical convergence', () => {
     await migrator.end().catch(() => undefined);
     await appPool.end().catch(() => undefined);
     await admin.end().catch(() => undefined);
+    await noPublicationApp.close();
     await productionBoundaryApp.close();
     await app.close();
   });
@@ -365,6 +393,17 @@ describe('Digital Use vertical convergence', () => {
     const node = scene.nodes.find((item: any) => item.nodeCode === nodeCode);
     expect(node, `${nodeCode} must be materialized before response`).toBeTruthy();
 
+    let intakeReference: string | undefined;
+    if ((nodeCode === '01002' || nodeCode === '01003') && extra.expectedIntakePublicationRef === undefined) {
+      const prompt = await targetApp.inject({
+        method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}`,
+        headers: auth(f.manager.token),
+      });
+      expect(prompt.statusCode, prompt.body).toBe(200);
+      intakeReference = prompt.json().content.intakePublicationRef;
+      expect(intakeReference).toBeTruthy();
+    }
+
     const result = await targetApp.inject({
       method: 'POST',
       url: `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}/responses`,
@@ -378,6 +417,7 @@ describe('Digital Use vertical convergence', () => {
         expectedNodeRevision: node.revision,
         expectedScenePackageVersion: scene.scenePackageVersion,
         response,
+        ...(intakeReference ? { expectedIntakePublicationRef: intakeReference } : {}),
         ...extra,
       },
     });
@@ -1508,21 +1548,308 @@ describe('Digital Use vertical convergence', () => {
     expect(history.rows.some((row) => row.supersedes_id !== null)).toBe(true);
   });
 
+  async function staff(label: string) {
+    const actor = await loginWithLabel(app, label + crypto.randomUUID());
+    const { accountId, personId } = actor;
+    const { rows: [assignment] } = await admin.query<{ id: string }>(
+      `INSERT INTO staff_assignments (account_id, person_id, capability, scope_type, granted_by_account_id, valid_from)
+       VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1,clock_timestamp() - interval '1 minute') RETURNING id`,
+      [accountId, personId],
+    );
+    return { ...actor, assignmentId: assignment!.id };
+  }
+
+  type Reviewer = Awaited<ReturnType<typeof staff>>;
+
+  async function preparePublication(options: {
+    reviewer?: Reviewer;
+    approvalWindowMs?: number;
+    bindContentPackage?: boolean;
+    content?: Readonly<Record<string, unknown>>;
+    stage?: string;
+    applicability?: readonly string[];
+    exclusions?: readonly string[];
+  } = {}) {
+    const author = await staff('author');
+    const reviewer = options.reviewer ?? await staff('reviewer');
+    const content = options.content ?? { body: 'Isolated publication-use mechanism fixture' };
+    const sources = [{
+      sourceRef: 'fixture:' + crypto.randomUUID(), sourceVersion: '1', sourceHash: 'a'.repeat(64),
+      locator: null, metadata: {},
+    }];
+    const scope = {
+      product: 'V1' as const, sceneCode: 'DIGITAL_USE', scenePackageVersion: 'v1',
+      stages: options.stage ? [options.stage] : ['ASSESSMENT', 'PROBLEM_FORMULATION', 'GOALS'], ageBands: ['ADULT' as const], locale: 'zh-CN',
+    };
+    const professionalContentPackageRef = options.bindContentPackage
+      ? { packageId: 'ipu-content', packageVersion: '1.0.0', contentHash: hashProfessionalKnowledgeContent(content) }
+      : null;
+    const candidate = {
+      knowledgeKey: 'ipu-' + crypto.randomUUID(), semanticVersion: '1.0.0', content, sources,
+      contentHash: hashProfessionalKnowledgeContent(content), sourceSetHash: hashProfessionalKnowledgeSourceSet(sources),
+      scope: {
+        ...scope, applicability: options.applicability ?? [], exclusions: options.exclusions ?? [],
+        riskLevels: ['LOW' as const], professionalContentPackageRef,
+      },
+    };
+    const createInput = { pool: appPool, ...author, idempotencyKey: crypto.randomUUID(), candidate };
+    const created = await createKnowledgeCandidate(createInput);
+    const now = Date.now();
+    const qualification = {
+      status: 'RESOLVED' as const, qualificationRef: 'ipu-fixture', reviewerIdentity: 'ipu-fixture-reviewer',
+      reviewerAccountId: reviewer.accountId, reviewerPersonId: reviewer.personId, scope,
+      validFrom: new Date(now - 60_000).toISOString(), validTo: new Date(now + 300_000).toISOString(),
+    };
+    const qualificationProvider = { async resolve() { return qualification; } };
+    await recordKnowledgeReview({
+      pool: appPool, ...reviewer, idempotencyKey: crypto.randomUUID(), versionId: created.versionId,
+      expectedRevision: created.revision, outcome: 'REVIEWED', qualificationProvider,
+      reviewerIdentity: qualification.reviewerIdentity, qualificationRef: qualification.qualificationRef,
+    });
+    const version = await withProfessionalKnowledgeAdminTransaction(appPool, reviewer,
+      (tx) => getProfessionalKnowledgeVersion(tx, created.versionId));
+    expect(version).not.toBeNull();
+
+    const proof: ProfessionalApprovalProof = {
+      proofId: 'ipu-proof-' + crypto.randomUUID(), knowledgeId: created.knowledgeId,
+      semanticVersion: candidate.semanticVersion, contentHash: candidate.contentHash, sourceSetHash: candidate.sourceSetHash,
+      semanticBindingHash: hashProfessionalKnowledgeApprovalBinding(version!), sourceRefs: sources.map(({ sourceRef }) => sourceRef),
+      scope, professionalContentPackageRef, reviewerIdentity: qualification.reviewerIdentity, reviewerAccountId: reviewer.accountId,
+      reviewerPersonId: reviewer.personId, staffAssignmentRef: reviewer.assignmentId, staffCapability: 'PROFESSIONAL_REVIEW',
+      qualificationRef: qualification.qualificationRef, qualificationScope: scope,
+      approvalStatus: 'APPROVED', publicationStatus: 'EFFECTIVE',
+      reviewedAt: new Date(now - 1000).toISOString(), effectiveFrom: new Date(now - 1000).toISOString(),
+      effectiveTo: new Date(now + (options.approvalWindowMs ?? 300_000)).toISOString(),
+    };
+    expect(matchesCurrentProfessionalApprovalProof(version!, proof, new Date())).toBe(true);
+    const releaseKey = crypto.randomUUID();
+    const release = () => releaseKnowledgeVersion({
+      pool: appPool, ...reviewer, idempotencyKey: releaseKey, versionId: created.versionId,
+      expectedRevision: version!.revision, approvalProofId: proof.proofId, qualificationProvider,
+      approvalProvider: {
+        async resolve() { return { status: 'RESOLVED', proof }; },
+        async revalidate() { return { status: 'RESOLVED', proof }; },
+      },
+      sceneBindingResolver(scenePackageVersion) {
+        return { status: 'RESOLVED', sceneCode: scope.sceneCode, scenePackageVersion, refs: [{
+          knowledgeId: proof.knowledgeId, semanticVersion: proof.semanticVersion,
+          contentHash: proof.contentHash, sourceSetHash: proof.sourceSetHash,
+        }] };
+      },
+    });
+    return { reviewer, release, proof, qualificationProvider, candidateVersionId: created.versionId, candidateRevision: version!.revision };
+  }
+
+
+  async function prepareIntakeFixture() {
+    const document = readFileSync(
+      new URL('../../Docs/V1产品需求.md', import.meta.url), 'utf8'
+    );
+    const inputs = (['01002', '01003'] as const).map(nodeCode => {
+      const heading = nodeCode === '01002' ? '<td>01002</td>' : '<td>01003 亲子关系</td>';
+      const row = document.split('</tr>').find(entry => entry.includes(heading));
+      const text = row?.match(/<p>(最近[^<]+：)<\/p>/)?.[1];
+      const options = [...(row ?? '').matchAll(/<p>([A-F]) ([^<]+)<\/p>/g)]
+        .map(([, value, label]) => ({ value, label }));
+      expect(text).toBeDefined();
+      expect(options.map(option => option.value).join('')).toBe('ABCDEF');
+      return { nodeCode, content: {
+        text, options, minSelections: 1, maxSelections: nodeCode === '01002' ? 2 : 1,
+        submissionKind: 'CHOICE', selection: nodeCode === '01002' ? 'MULTI' : 'SINGLE',
+      } };
+    });
+    type SelectedPublication = Extract<Awaited<ReturnType<
+      IntakeQuestionConsumer['authority']['selectCurrent']
+    >>, { status: 'CURRENT' }>['candidate'];
+    type QualifiedReviewer = Extract<Awaited<ReturnType<
+      IntakeQuestionConsumer['authority']['acquireQualification']
+    >>, { status: 'ACQUIRED' }>['value'];
+    const map = new Map<string, {
+      candidate: SelectedPublication;
+      qualification: QualifiedReviewer;
+      retire: () => ReturnType<typeof retireKnowledgeVersion>;
+    }>();
+    for (const question of inputs) {
+      const item = await preparePublication({content: question.content});
+      await item.release();
+      const version = await withProfessionalKnowledgeAdminTransaction(appPool, item.reviewer,
+        tx => getProfessionalKnowledgeVersion(tx, item.candidateVersionId));
+      const qualification = await item.qualificationProvider.resolve();
+      map.set(question.nodeCode, {
+        candidate: { nodeCode: question.nodeCode, sceneCode: 'DIGITAL_USE', scenePackageVersion: 'v1',
+          version: version!, proof: item.proof },
+        qualification,
+        retire: () => retireKnowledgeVersion({
+          pool: appPool, ...item.reviewer, idempotencyKey: crypto.randomUUID(),
+          versionId: version!.id, expectedRevision: version!.revision,
+        }),
+      });
+    }
+    const authority: IntakeQuestionConsumer['authority'] = {
+      resolveSceneBinding: scenePackageVersion => ({status:'RESOLVED',sceneCode:'DIGITAL_USE',scenePackageVersion,
+        refs:[...map.values()].map(({candidate:{version}})=>({
+          knowledgeId:version.knowledgeId, semanticVersion:version.semanticVersion, contentHash:version.contentHash,sourceSetHash:version.sourceSetHash,
+        }))}),
+      async selectCurrent(request) {
+        const candidate = map.get(request.nodeCode)?.candidate;
+        return candidate ? { status: 'CURRENT', candidate } : { status: 'UNAVAILABLE', reason: 'TEST_CANDIDATE_MISSING' };
+      },
+      acquireQualification: async candidate => {
+        const value = map.get(candidate.nodeCode)!.qualification;
+        return {status:'ACQUIRED',value,validFrom:value.validFrom,validUntil:value.validTo,release:async()=>{}};
+      },
+      acquireApproval: async candidate => ({status:'ACQUIRED',value:candidate,
+        validFrom:candidate.proof.effectiveFrom,validUntil:candidate.proof.effectiveTo,release:async()=>{}}),
+    };
+    return { inputs, authority, retire: (nodeCode: string) => map.get(nodeCode)!.retire() };
+  }
+
+  it('uses exact published 01002 and 01003 over the authenticated HTTP routes', async () => {
+    const { inputs } = intakeFixture;
+    const consumerApp = app;
+    const f=await fixture('protected-exact-intake', consumerApp);
+    await respondNode(f,'A1001',a1001(true),{},consumerApp);
+    let previousRef: string | undefined;
+    for (const item of inputs) {
+      const url=`/api/v1/cases/${f.caseId}/scene/nodes/${item.nodeCode}`;
+      const read=await consumerApp.inject({method:'GET',url,headers:auth(f.manager.token)});
+      expect(read.statusCode,read.body).toBe(200);
+      expect(read.headers['cache-control']).toBe('private, no-store');
+      expect(read.json().content.question).toEqual(item.content);
+      const token=read.json().content.intakePublicationRef;
+      expect(token).toBeTruthy();
+      const versioned = read.json();
+      if (previousRef) {
+        const wrong = await consumerApp.inject({method:'POST',url:url+'/responses',
+          headers:commandHeaders(f.manager.token,crypto.randomUUID()),payload:{
+            targetPersonId:f.targetPersonId,expectedCaseVersion:versioned.caseVersion,expectedNodeRevision:versioned.node.revision,
+            expectedIntakePublicationRef:previousRef,response:{state:'KNOWN',selection:'F'},
+          }});
+        expect(wrong.statusCode, wrong.body).toBe(409);
+      }
+      const response = item.nodeCode==='01002' ? {state:'KNOWN',selections:['A']} : {state:'KNOWN',selection:'F'};
+      const changed=await respondNode(f,item.nodeCode,response,{expectedIntakePublicationRef:token},consumerApp);
+      if (item.nodeCode==='01003') expect(changed.nodes.some((node:any)=>node.nodeCode==='01006')).toBe(true);
+      previousRef=token;
+    }
+  });
+
+  it('serializes HTTP answers and publication withdrawal in both orders', async () => {
+    const publication = await prepareIntakeFixture();
+    const entered = Promise.withResolvers<number>();
+    const resume = Promise.withResolvers<void>();
+    let pause = false;
+    const consumerApp = await buildApp({ intakePublication: {
+      authority: publication.authority,
+      async resolveEligibilityFacts(tx, input) {
+        if (pause) {
+          const { rows } = await tx.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+          entered.resolve(rows[0]!.pid);
+          await resume.promise;
+        }
+        return intakePublication.resolveEligibilityFacts(tx, input);
+      },
+    } });
+    const cases = [];
+    try {
+      for (const name of ['answer-first', 'withdraw-first']) {
+        const f = await fixture(name, consumerApp);
+        await respondNode(f, 'A1001', a1001(true), {}, consumerApp);
+        const url = `/api/v1/cases/${f.caseId}/scene/nodes/01002`;
+        const prompt = await consumerApp.inject({ method: 'GET', url, headers: auth(f.manager.token) });
+        expect(prompt.statusCode, prompt.body).toBe(200);
+        const body = prompt.json();
+        cases.push({ f, answer: () => consumerApp.inject({
+          method: 'POST', url: `${url}/responses`,
+          headers: commandHeaders(f.manager.token, crypto.randomUUID()),
+          payload: { targetPersonId: f.targetPersonId, expectedCaseVersion: body.caseVersion,
+            expectedNodeRevision: body.node.revision, expectedIntakePublicationRef: body.content.intakePublicationRef,
+            response: { state: 'KNOWN', selections: ['A', 'F'] } },
+        }) });
+      }
+
+      pause = true;
+      const answer = cases[0]!.answer();
+      const pid = await Promise.race([entered.promise, answer.then(response => {
+        throw new Error(`Answer ended before acquisition: ${response.statusCode} ${response.body}`);
+      })]);
+      const withdrawal = publication.retire('01002');
+      const outcomes = Promise.all([answer, withdrawal]);
+      try {
+        await expect.poll(async () => {
+          const { rows } = await admin.query<{ waiting: boolean }>(
+            'SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))) AS waiting',
+            [pid]
+          );
+          return rows[0]!.waiting;
+        }).toBe(true);
+      } finally {
+        pause = false;
+        resume.resolve();
+        await outcomes;
+      }
+      const [accepted, retired] = await outcomes;
+      expect(accepted.statusCode, accepted.body).toBe(200);
+      expect(accepted.json().nodes.some((node: any) => node.nodeCode === '01005')).toBe(true);
+      expect(retired.lifecycleStatus).toBe('RETIRED');
+      const before = await getScene(cases[1]!.f, consumerApp);
+      const rejected = await cases[1]!.answer();
+      expect(rejected.statusCode, rejected.body).toBe(503);
+      expect(await getScene(cases[1]!.f, consumerApp)).toEqual(before);
+    } finally {
+      resume.resolve();
+      await consumerApp.close();
+    }
+  });
+
+  it('withholds intake content and rejects a new HTTP answer without a current publication', async () => {
+    const f = await fixture('intake-no-publication');
+    const scene = await respondNode(f, 'A1001', a1001(true), {}, noPublicationApp);
+    const node = scene.nodes.find((entry: any) => entry.nodeCode === '01002');
+    const url = `/api/v1/cases/${f.caseId}/scene/nodes/01002`;
+    const read = await noPublicationApp.inject({ method: 'GET', url, headers: auth(f.manager.token) });
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.json().content).toMatchObject({ availability: 'UNAVAILABLE', question: null });
+    expect(read.json().content).not.toHaveProperty('intakePublicationRef');
+    const answer = await noPublicationApp.inject({
+      method: 'POST',
+      url: `${url}/responses`,
+      headers: commandHeaders(f.manager.token, `missing-publication-${crypto.randomUUID()}`),
+      payload: {
+        targetPersonId: f.targetPersonId,
+        expectedCaseVersion: scene.caseVersion,
+        expectedNodeRevision: node.revision,
+        response: { state: 'KNOWN', selections: ['A'] },
+      },
+    });
+    expect(answer.statusCode, answer.body).toBe(503);
+    expect((await getScene(f, noPublicationApp)).nodes.find((entry: any) => entry.nodeCode === '01002')).toEqual(node);
+  });
+
   it('locks 01003 PRESENT and Scene state before the HTTP response reads triage Evidence', async () => {
     const f = await fixture('01003-present-prelock');
     await respondNode(f, 'A1001', a1001(true));
     await respondNode(f, '01002', { state: 'KNOWN', selections: ['A'] });
 
+    const prompt = await app.inject({
+      method: 'GET', url: `/api/v1/cases/${f.caseId}/scene/nodes/01003`, headers: auth(f.manager.token),
+    });
+    expect(prompt.statusCode, prompt.body).toBe(200);
+    const expectedIntakePublicationRef = prompt.json().content.intakePublicationRef;
+    expect(expectedIntakePublicationRef).toBeTruthy();
     const query = vi.spyOn(pg.Client.prototype, 'query');
     try {
-      const scene = await respondNode(f, '01003', { state: 'KNOWN', selection: 'A' });
+      const scene = await respondNode(f, '01003', { state: 'KNOWN', selection: 'A' }, { expectedIntakePublicationRef });
       expect(scene.nodes.find((node: any) => node.nodeCode === 'A2003')?.status)
         .toBe('AVAILABLE');
 
-      const statements = query.mock.calls.map((args: readonly unknown[]) => ({
-        sql: typeof args[0] === 'string' ? args[0] : '',
-        values: Array.isArray(args[1]) ? args[1] : [],
-      }));
+      const statements = query.mock.calls.map((args: readonly unknown[]) => {
+        const command = args[0];
+        return typeof command === 'string'
+          ? { sql: command, values: Array.isArray(args[1]) ? args[1] : [] }
+          : { sql: (command as pg.QueryConfig | undefined)?.text ?? '',
+              values: (command as pg.QueryConfig | undefined)?.values ?? [] };
+      });
       const presentLock = statements.findIndex(({ sql, values }) =>
         sql.includes('pg_advisory_xact_lock') &&
         typeof values[0] === 'string' &&

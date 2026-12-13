@@ -24,7 +24,7 @@ import { registerGoalRoutes } from './routes/goals.js';
 import { registerReferralRoutes } from './routes/referrals.js';
 import { registerCaregiverActionPlanRoutes } from './routes/caregiver-action-plan.js';
 import { registerDigitalUseAssessmentRoutes } from './routes/digital-use-assessment.js';
-import { createA2001FirstAnswerAuthority } from './services/digital-use-assessment.js';
+import { createA2001FirstAnswerAuthority, type IntakeQuestionConsumer } from './services/digital-use-assessment.js';
 import { registerDigitalUsePhoneContractRoutes } from './routes/digital-use-phone-contract.js';
 import { validatorCompiler, serializerCompiler } from 'fastify-type-provider-zod';
 import { createWechatProvider, loadRuntimeConfig, type RuntimeConfig } from './runtime-env.js';
@@ -823,6 +823,7 @@ export function createSafetyProductionService(
 
 export interface BuildAppOptions {
   env?: NodeJS.ProcessEnv;
+  intakePublication?: IntakeQuestionConsumer;
   /** Test-only sink used to assert log privacy (F11). */
   loggerStream?: NodeJS.WritableStream;
   /** Test-only sink to capture real registered route schemas (contract drift). */
@@ -1005,6 +1006,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   registerDigitalUseAssessmentRoutes(app, pool, {
     evidencePepper: runtime.evidencePepper,
     firstAnswerAuthority,
+    ...(options.intakePublication ? { intakePublication: options.intakePublication } : {}),
     ...(options.digitalUseReview?.professionalContent === undefined
       ? {}
       : {
