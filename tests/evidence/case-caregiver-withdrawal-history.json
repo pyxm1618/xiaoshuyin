@@ -1,0 +1,84 @@
+{
+  "feature": "036-caregiver-case-closure",
+  "tasks": ["TWH01", "TWH02", "TWH03", "TWH04", "TWH05", "TWH06"],
+  "base": {
+    "commit": "48b397c614f0a3373fdb5f3a95c50e5f11393844",
+    "tree": "3afa469edfd35c1aa7f0a228bbdbb14c637ddce3",
+    "authorization": "https://github.com/pyxm1618/xiaoshuyin/pull/431#issuecomment-7640506322",
+    "planningFreeze": "https://github.com/pyxm1618/xiaoshuyin/pull/428#issuecomment-7639289909"
+  },
+  "testEnvironment": {
+    "node": "26.13.0",
+    "bun": "1.4.4",
+    "postgresql": "18.7",
+    "transport": "Real TCP Fastify HTTP on localhost, with independently named synthetic databases",
+    "runtimeRole": "xiaoshuyin_app; non-owner RLS on Case events; no raw private Closure privilege",
+    "localExecution": "Single worker. The shared regression database was migrated and used its own test-only signing keys. The closure suites and historical fixture created additional isolated databases."
+  },
+  "predecessorRed": {
+    "contract": {
+      "failed": 3,
+      "passed": 23,
+      "observed": "The prior generated document had no GET closure path, operation, or strict success and error schemas.",
+      "logSha256": "869d8de0521ab8c4ad90ce4395078f6a713b1e398acfa1cf803fab0a9b7633a0"
+    },
+    "tcp": {
+      "failed": 13,
+      "passed": 15,
+      "observed": "The unimplemented URL returned Fastify's route-not-found response. The existing closure command tests continued to pass.",
+      "logSha256": "e419ad3236ffb008b907049ea48e44cb7d7ae155ae86213a4f90a760afffa2fa"
+    }
+  },
+  "candidateRegression": {
+    "command": "bunx --no-install vitest run --allowOnly=false --maxWorkers=1 tests/integration/case-caregiver-closure.test.ts tests/db/case-caregiver-closure.test.ts tests/integration/openapi-cases.test.ts tests/integration/case-recurrence.test.ts tests/integration/cases-read.test.ts tests/integration/case-return-read.test.ts tests/db/case-return-read.test.ts tests/integration/phase4-caregiver-voluntary-plan-pause.test.ts",
+    "filesPassed": 8,
+    "passed": 109,
+    "failed": 0,
+    "skipped": 0,
+    "logSha256": "0a8ebff11e6ac81d7798d60b74fa673b85e93f00fd8ff08663c38bbb2ccb01da",
+    "AS-WH-01": "TCP logout and login returned the original event's UTC milliseconds and reason, equal to the prior write receipt and independently checked private Closure. The Case timestamp was advanced and Outcome remained UNKNOWN. A separately created synthetic database executed the original migration chain through 083, committed live CloseCase, upgraded through 086 and later migrations, then returned the exact unchanged historical event.",
+    "AS-WH-02": "Foreign and nonexistent Cases, malformed IDs, lost management and membership, ordinary and minor members, Staff, a different currently authorized manager, and ineligible Profiles converged to the identical 404. A real Family lock wait covered membership revocation and session expiry, including an empty read. Actual Profile lock and SQL failure, duplicate evidence and invalid event time returned redacted 500. Receipt release also rechecked the deadline during HTTP serialization. Ordinary OPEN, WAITING and LOST_CONTACT did not infer withdrawal. The voluntary-pause suite independently confirmed the published pause leaves the Case OPEN in REVIEW.",
+    "AS-WH-03": "Real 085 recurrence created B from withdrawn A. Reads returned A's event and 404 for B. Full A/B Case, Closure, event, audit, receipt, schedule and job snapshots were equal before and after. Generated OpenAPI matched the frozen single operation and byte-stable regeneration. Removing only the new path and new success schema left the entire base OpenAPI identical."
+  },
+  "localGates": {
+    "openapiGenerate": "PASS; both generated files byte-identical on repetition",
+    "openapiCheck": "PASS",
+    "typecheck": "PASS",
+    "guardStatic": "PASS",
+    "specGovernance": "PASS",
+    "g1Inventory": {
+      "files": 528,
+      "priorCaseOccurrences": 5861,
+      "candidateCaseOccurrences": 5880,
+      "removed": 0
+    }
+  },
+  "formalSharedChecksRepair": {
+    "predecessorHead": "034132033c6397f956564c90ef66febd0d6dfd27",
+    "formalG1Artifact": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/48910287958/artifacts/16588019227",
+    "caseScope": "Registered only the frozen history GET, path and operation ID. Preserved exact equality for all Case paths, method/path pairs, business operation IDs and empty unexpected sets.",
+    "timestamp": "Frozen #428 and generated closedAt regex are byte-for-byte equal. The exact response reference and field are checked separately, including UTC, three digits and calendar validity. The 007 set equality and unregistered lookalike guard remain strict. openapi:check now retains regex for the frozen withdrawal contract.",
+    "command": "bunx --no-install vitest run --allowOnly=false --maxWorkers=1 tests/integration/case-primary-switch-scope.test.ts tests/integration/openapi-semantic-equivalence.test.ts tests/integration/case-caregiver-closure.test.ts tests/db/case-caregiver-closure.test.ts tests/integration/openapi-cases.test.ts tests/integration/case-recurrence.test.ts",
+    "filesPassed": 6,
+    "passed": 104,
+    "failed": 0,
+    "skipped": 0,
+    "logSha256": "08b2f8712861d1f69b25882638ef33523cfd18e1be953ccc7b853adf4595e2c7",
+    "g1InventoryAfterRepair": { "files": 528, "before": 5880, "after": 5881, "removed": 0 }
+  },
+  "openApiInventoryRepairAndMainSync": {
+    "predecessorHead": "c4e17baf0bb143786ad83910298862d9ce4c8aa7",
+    "syncedMain": "91202bc0bd8fff45e9068d6598c7df53d3f4254b",
+    "g1Shard1": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/48912625590/job/150432144410",
+    "g1Shard2Artifact": "https://github.com/pyxm1618/xiaoshuyin/actions/runs/48912625590/artifacts/16590493376",
+    "repair": "Registered only CaregiverCaseClosure, its GET operation and exact path in the common OpenAPI inventories. Re-generated against Main with 089 and verified that removing just the new path and schema leaves the Main OpenAPI document equal.",
+    "regression": "Eight suites on a migrated isolated PostgreSQL 18 database, including three OpenAPI suites, Case scope and shared vocabulary, TCP withdrawal history, its DB boundary and TCP Data Request intake.",
+    "filesPassed": 8,
+    "passed": 107,
+    "failed": 0,
+    "skipped": 0,
+    "logSha256": "d98498ee6b3f1c84bef5674171644cc874bbece85342c6193822d653f308f5fc",
+    "g1Inventory": { "files": 531, "main": 5872, "candidate": 5892, "removed": 0 }
+  },
+  "formalVerification": "The PR's formal CI runs canonical verify-all with reconciled G1 shards. The independent Audit 2 and any release decision require separately recorded evidence."
+}

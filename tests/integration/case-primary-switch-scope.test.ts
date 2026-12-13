@@ -42,7 +42,7 @@ const W2_ADDED_OPERATION_IDS = ['getInitialProblemStatementReceipt'] as const;
 const SLICE7_ADDED_OPERATION_IDS = ['switchPrimaryCase'] as const;
 
 /** Slice 36 admits only the explicit caregiver exit command. */
-const SLICE36_ADDED_OPERATION_IDS = ['closeCase'] as const;
+const SLICE36_ADDED_OPERATION_IDS = ['closeCase', 'getCaregiverCaseClosure'] as const;
 const SLICE37_ADDED_OPERATION_IDS = ['createCaseRecurrence'] as const;
 
 /** The four Case business operations Slice 8 adds. */
@@ -100,6 +100,7 @@ const KNOWN_CASE_PATHS = [
   '/api/v1/cases/{id}',
   '/api/v1/cases/{id}/return-summary',
   '/api/v1/cases/{id}/close',
+  '/api/v1/cases/{id}/closure',
   '/api/v1/cases/{id}/recurrences',
   '/api/v1/cases/{id}/referrals',
   '/api/v1/cases/{id}/referrals/{referralId}/accept',
@@ -198,6 +199,7 @@ describe('case primary switch scope (T730)', () => {
         'GET /api/v1/cases/{id}',
         'GET /api/v1/cases/{id}/return-summary',
         'POST /api/v1/cases/{id}/close',
+        'GET /api/v1/cases/{id}/closure',
         'POST /api/v1/cases/{id}/recurrences',
         'GET /api/v1/cases/{id}/referrals',
         'POST /api/v1/cases/{id}/referrals',
@@ -263,7 +265,7 @@ describe('case primary switch scope (T730)', () => {
     }
     expect(BASE_CASE_OPERATION_IDS).toHaveLength(4);
 
-    // Final = 45, exact equality (contains/>= would hide an extra operation).
+    // Final = 46, exact equality (contains/>= would hide an extra operation).
     expect(businessOperationIds).toEqual(
       [
         ...BASE_CASE_OPERATION_IDS,
@@ -282,7 +284,7 @@ describe('case primary switch scope (T730)', () => {
         ...PHASE4_REVIEW_OPERATION_IDS,
       ].sort()
     );
-    expect(businessOperationIds).toHaveLength(45);
+    expect(businessOperationIds).toHaveLength(46);
 
     // Slice 7 delta = exactly 1.
     const slice7Delta = businessOperationIds.filter(

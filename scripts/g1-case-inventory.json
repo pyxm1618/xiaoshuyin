@@ -1574,7 +1574,7 @@
     ["Finding #31: Broken DB Client Classifier","recognizes nested cause EPIPE"],
     ["Finding #31: Broken DB Client Classifier","recognizes nested cause ETIMEDOUT"]
   ] },
-  "tests/db/case-caregiver-closure.test.ts": { "sourceSha256": "f39730ebbe47b39a15472e20b2117c25a9f69595f7e0da812a640d0d8a5b8217", "cases": [
+  "tests/db/case-caregiver-closure.test.ts": { "sourceSha256": "51fd343a90cb1e548a89a707519bff71128789bbb2c6a851647b62ef64bb0ef1", "cases": [
     ["classifies the two deadlines using one PostgreSQL sample at each closure boundary"],
     ["registers a protected closure fact with no raw runtime read or write privileges"]
   ] },
@@ -1914,7 +1914,7 @@
     ["Evidence RLS / grants (T015)","without app.family_id: SELECT returns 0 and INSERT is denied"],
     ["Evidence RLS / grants (T015)","wrong Family context cannot see populated victim rows and cannot write"]
   ] },
-  "tests/db/evidence-schema.test.ts": { "sourceSha256": "3fcdcb5b8db1aaa6ef35f6a1391e088e522b9f7fbd0912cdaddb6be1600ff253", "cases": [
+  "tests/db/evidence-schema.test.ts": { "sourceSha256": "bd0ab81ba9a925b574b18595c28778ee168decf8fe956e5cba7a5800c62aeb97", "cases": [
     ["Evidence Core schema (T012)","all three ids default to uuidv7()"],
     ["Evidence Core schema (T012)","assertion_kind is exactly STATEMENT/FACT/HYPOTHESIS (no OBSERVATION)"],
     ["Evidence Core schema (T012)","assertions and observations both carry the shared provenance columns"],
@@ -1926,6 +1926,17 @@
     ["Evidence Core schema (T012)","observations is a separate table with typed-value columns and no kind"],
     ["Evidence Core schema (T012)","recorded_at is server-owned (NOT NULL DEFAULT now) on all three tables"],
     ["Evidence Core schema (T012)","source_kind reuses the Slice 1 provenance_source enum (no second taxonomy)"]
+  ] },
+  "tests/db/family-alliance-assertion-bodies.test.ts": { "sourceSha256": "3ab40ccdd2d70ed4b4c80fe264a0f4eb186af2d36d0ff45e6c849ca21c6eb130", "cases": [
+    ["T1326 applies 094 in the fresh history and the runner replay is a no-op"],
+    ["T1326 applies 094 in the upgrade history and the runner replay is a no-op"],
+    ["T1326 private structured assertion bodies","blocks direct body privileges, marker forgery and ordinary or cross-source correction"],
+    ["T1326 private structured assertion bodies","checks storage input on the protected SQL boundary and preserves prior currentness after rejection"],
+    ["T1326 private structured assertion bodies","does not allow unmatched, short or duplicate body rows and prevents marker/body mutation"],
+    ["T1326 private structured assertion bodies","keeps the UTF-16 boundary inline and round-trips all storage transitions and history"],
+    ["T1326 private structured assertion bodies","refuses partial bodies at the SQL storage boundary for every structured response kind"],
+    ["T1326 private structured assertion bodies","rejects an extension without the completion proof at commit and rolls back the parent and audit"],
+    ["T1326 private structured assertion bodies","rejects an unproven inline completion and ignores ordinary evidence carrying the same prefix"]
   ] },
   "tests/db/family-memory-queue.test.ts": { "sourceSha256": "007ff1a6ab30c48df19910af017a81c5cc4650ef04897a335d86b1cbdf2003b4", "cases": [
     ["A1001 Memory queue installation","grants only the isolated partition INSERT and RETURNING id, with no caller-supplied job outside scope"],
@@ -2156,7 +2167,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "45544311b7d4805f0523b237ae3c7142a29da9e3cf049cab73ebb4f2f7549097", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "23198e1f4d445ec9afd1d50316b540d01db3fe399eb45553183c65ebf705127d", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2170,7 +2181,7 @@
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back the exact Referral migration on registration failure, then applies it once on retry"],
     ["Migration Execution Atomicity (E1 Finding #16)","upgrades the exact pre-073 migration history without changing earlier ledger rows"]
   ] },
-  "tests/db/migration-case-primary-switch-upgrade.test.ts": { "sourceSha256": "a0c746fb8a11975ba40fceef205a87654bd0320bb7982041873b1f55cba3ea99", "cases": [
+  "tests/db/migration-case-primary-switch-upgrade.test.ts": { "sourceSha256": "ebcf06f148b2ac0a877a103b362851aa1fcefef3ee8c0c65a6a614bb84f01fea", "cases": [
     ["current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)","upgrades populated 001–006 through the reviewed 040 schema and preserves every row"],
     ["current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)","upgrades to all current migrations, then replays with zero new migrations and a stable schema"]
   ] },
@@ -3932,12 +3943,29 @@
     ["Cross-Family Authorization (T061)","T061: non-manager member PATCHing member → 403"],
     ["Cross-Family Authorization (T061)","T061: non-manager member creating member → 403"]
   ] },
-  "tests/integration/case-caregiver-closure.test.ts": { "sourceSha256": "cf73cdf1b50036dd018aa2e92504eef4fb53c20b202df699d262c880e1b718de", "cases": [
+  "tests/integration/case-caregiver-closure.test.ts": { "sourceSha256": "18a87fe69a641de5c8c68f938f24b258876a831e93b0cb551de7c313c3d89b3c", "cases": [
     ["closes a current primary exactly once, rejects stale and foreign requests, and preserves authorized history"],
+    ["conceals the original withdrawal when current eligibility changes to FUTURE_PROFILE"],
+    ["conceals the original withdrawal when current eligibility changes to NO_MEMBERSHIP"],
+    ["conceals the original withdrawal when current eligibility changes to NO_PROFILE"],
+    ["conceals the original withdrawal when current eligibility changes to UNKNOWN_PROFILE"],
+    ["conceals withdrawal from ordinary members, children, Staff and a different authorized manager"],
+    ["does not infer withdrawal from ordinary Case states"],
+    ["does not return original withdrawal facts for DUPLICATE event evidence"],
+    ["does not return original withdrawal facts for INVALID_TIME event evidence"],
+    ["does not return original withdrawal facts for MISSING event evidence"],
+    ["does not return original withdrawal facts for WRONG_ACTOR event evidence"],
+    ["does not return original withdrawal facts for WRONG_REASON event evidence"],
+    ["does not return original withdrawal facts for WRONG_VERSION event evidence"],
     ["guards ordinary runtime mutations and reserves no durable pending closure slot"],
     ["keeps Safety and closure outcomes distinct when CLOSURE_FIRST"],
     ["keeps Safety and closure outcomes distinct when SAFETY_FIRST"],
+    ["keeps the original withdrawal separate from the newly created recurrence with no read side effects"],
+    ["reads the unmodified historical event committed under 083 after upgrading the same database"],
     ["rechecks real session expiry after waiting on the Family lock and leaves no closure or receipt"],
+    ["rechecks withdrawal eligibility at a real Family lock wait for EXPIRED_CLOSED"],
+    ["rechecks withdrawal eligibility at a real Family lock wait for EXPIRED_OPEN"],
+    ["rechecks withdrawal eligibility at a real Family lock wait for REVOKED_CLOSED"],
     ["recovers exactly one settlement after ACK_LOST"],
     ["recovers exactly one settlement after COMMIT_REJECTED"],
     ["rejects an alternate reason or client-supplied Outcome through the real route"],
@@ -3948,7 +3976,8 @@
     ["rolls back a closure whose signing key expires while waiting on business_audit_events"],
     ["rolls back a closure whose signing key expires while waiting on reviews"],
     ["settles with a still-accepted retiring key and replays the same receipt with the current key"],
-    ["withholds the receipt and ETag if its session expires during HTTP serialization"]
+    ["withholds the receipt and ETag if its session expires during HTTP serialization"],
+    ["withholds withdrawal on Profile lock conflict or a real event query failure"]
   ] },
   "tests/integration/case-primary-switch-atomicity.test.ts": { "sourceSha256": "c20bb56dcdee3116d11b0a6924c61a783d16bae4c44743ca492d34b49e57a30f", "cases": [
     ["case primary switch atomicity (T729 / S7-III-M04)","A — returns 500 and rolls back every write when the ASSIGNED event insert fails"],
@@ -3973,7 +4002,7 @@
     ["case primary switch conflicts (T726)","returns 404 for a missing target and a malformed uuid"],
     ["case primary switch conflicts (T726)","shape errors (422) win over a stale view (which would be 409)"]
   ] },
-  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "f4ec97fa54a2a466fdfbfd911b5f4280f98ade7d8c355ce4e4b18d72c5fc42c3", "cases": [
+  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "f0abba241f9051e4c629522325577d461c9fb31af349a6fbe3aaece8b80b3cb0", "cases": [
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels only exact live queue jobs and leaves all mismatched, terminal and other Family rows untouched"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels the old mainline future schedule and exact ordinary job atomically, without reactivation on return"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","classifies four owner-created historical states before mutation, rolls back corrupt and write-failed upgrades, and replays with zero changes"],
@@ -4010,7 +4039,7 @@
     ["switch-primary reason persistence (S7-II-M01)","persists a legal Unicode reason unchanged in both events and audit"],
     ["switch-primary reason persistence (S7-II-M01)","rejects U+0000 and isolated surrogates with 422 and zero writes"]
   ] },
-  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "a5bf2892c9c85b1330fb37c5e5f734fc9320dffc1cc176d58ee9a5f243207b10", "cases": [
+  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "d1a24f83f52e4a74b7819a55afa95752f906a420b4e1a7a2957b47fe96e8a264", "cases": [
     ["case primary switch scope (T730)","does not create out-of-scope tables or columns"],
     ["case primary switch scope (T730)","does not register any out-of-scope Case path"],
     ["case primary switch scope (T730)","keeps exactly one primary index per Family"],
@@ -4419,12 +4448,14 @@
   "tests/integration/data-request-scope-review-claim.test.ts": { "sourceSha256": "d505f28ad602334d6bc224891a484b18cba1f9505717730f54c18aa1c945c961", "cases": [
     ["lists and claims a live 089 receipt from the Staff member’s exact C3 Case assignment"]
   ] },
-  "tests/integration/data-requests.test.ts": { "sourceSha256": "bad8cdccb4b404f97c170f179d97290b5975069fb934115b8bba9c87904bc9eb", "cases": [
+  "tests/integration/data-requests.test.ts": { "sourceSha256": "498d982e7e0f3314a4ee56c32ea41da7908771b0264544902801620209213cb0", "cases": [
     ["accepts a persisted A2001 answer and reads the exact PENDING receipt from a new session without old identifiers"],
     ["converges simultaneous retries and independent keys and validates scope before replay or conflict"],
+    ["discloses whole UTC-second groups, including historic visits, before the 50-group cutoff"],
     ["enforces receipt isolation and purpose boundaries in PostgreSQL without application query filters"],
     ["keeps ordinary query behavior and hides other requests, even from a same-family adult"],
     ["preserves existing rights receipts across Case state and access changes but rejects revoked sessions and ineligible profiles"],
+    ["recovers a real historical A2001 source after logout without carrying any old message reference"],
     ["rolls back the request, protected audit and key together when settlement fails, and permits a valid retry"],
     ["uses an accurate account-scoped pagination cursor and never queries receipts on default identity reads"]
   ] },
@@ -4648,6 +4679,15 @@
     ["R07 Digital Use node content & mandatory target delivery","reads the legacy A3082 projection without materializing a node row"],
     ["R07 Digital Use node content & mandatory target delivery","shows preparation advice and a caregiver-readable timeline prompt"]
   ] },
+  "tests/integration/digital-use-family-alliance-capacity.test.ts": { "sourceSha256": "070b16e0bb3df61c7964f2dac3d91871aafe3c08c2ec19399bb07bc8bd55e93e", "cases": [
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","A3112 TCP transport budget","accepts a compact legal maximum whose fields use six-byte JSON escapes"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","A3112 TCP transport budget","counts actual bytes in chunked bodies, preserves 413, and accepts a corrected same-key submission"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","A3112 TCP transport budget","counts actual bytes in fixed bodies, preserves 413, and accepts a corrected same-key submission"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","A3112 TCP transport budget","keeps the ordinary budget for other nodes, path and query lookalikes, and other routes"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","keeps ordinary prefix lookalikes current and corrects only a proven legacy Scene source"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","preserves long feasibility, progress and help originals with separate note references"],
+    ["Slice 13 FAMILY_ALLIANCE evidence capacity","round trips capacity boundaries, corrections and public validation over real TCP and PostgreSQL"]
+  ] },
   "tests/integration/digital-use-family-alliance-runtime.test.ts": { "sourceSha256": "da938764bb22e012c4770d6421d7717e1b3ed2aed7e0cb744f90e20c1ba0789c", "cases": [
     ["Slice 13 FAMILY_ALLIANCE canonical runtime","AS-01..AS-13 executes legal entry, parallel target management and all ten exact target families"],
     ["Slice 13 FAMILY_ALLIANCE canonical runtime","AS-03/06/09/38 preserves A3000, A3002 and help/reselection history on re-entry"],
@@ -4752,7 +4792,7 @@
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 package v2 reassessment appends a new A5001 artifact and never rewrites package v1 history"],
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 re-entry appends/supersedes A5001 history without destructive overwrite"]
   ] },
-  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "fdefb836632ece1003e737adfd83b0f9ca5457fd6b1d6cacc77aadf475ab8f45", "cases": [
+  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "bac68b6a3499a94470c3c63e7595b7310737ba2025465aae0ad5799a200475cb", "cases": [
     ["T1218 Digital Use runtime hardening","A2 ACTIVE NEEDS_REVIEW blocks every execution branch and recovers unchanged same-version authority"],
     ["T1218 Digital Use runtime hardening","A4003 approved test content plus unavailable production adapter remains recoverable HOLD"],
     ["T1218 Digital Use runtime hardening","A4003 fails closed as recoverable HOLD when Professional Content authority is unassigned"],
@@ -4774,8 +4814,10 @@
     ["T1218 Digital Use runtime hardening","D42 examples rejects publication withdrawal during the final Case authority check"],
     ["T1218 Digital Use runtime hardening","D42 examples rejects revocation during the final Case authority check"],
     ["T1218 Digital Use runtime hardening","D42 faq rejects expiration during the final Case authority check"],
+    ["T1218 Digital Use runtime hardening","D42 faq rejects publication timeout during the final Case authority check"],
     ["T1218 Digital Use runtime hardening","D42 faq rejects publication withdrawal during the final Case authority check"],
     ["T1218 Digital Use runtime hardening","D42 faq rejects revocation during the final Case authority check"],
+    ["T1218 Digital Use runtime hardening","D42 serves explicitly selected examples and FAQ versions independently of the template over TCP"],
     ["T1218 Digital Use runtime hardening","Finding #12 lets a parent reach PENDING_CONFIRMATION for an unregistered child without fabricating participation"],
     ["T1218 Digital Use runtime hardening","Finding #27: roleplay endpoints fold authorization denials to 404 CASE_NOT_FOUND (anti-enumeration)"],
     ["T1218 Digital Use runtime hardening","R3 binds a minor and records GUARDIAN_RELAY provenance"],
@@ -5538,7 +5580,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "3dd093172346b9c1561ee34caa261ad5f9855e8dddba2357f27ddd5ddefb704c", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "49101c32632a63816c2c04a1c55033d44560c636122564a45072799654a6fda8", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -5562,6 +5604,7 @@
     ["Generated OpenAPI — Case operations (T078)","publishes the exact approved Case transition operations and forbids unapproved transitions"],
     ["Generated OpenAPI — Case operations (T078)","requires the exact Plan binding for feasibility and confirmation and exposes only the current authorized result"],
     ["Generated OpenAPI — Case operations (T078)","每个 operation 声明 frozen operationId 与 bearerAuth"],
+    ["publishes only the authenticated exact Case withdrawal receipt and canonical errors"],
     ["publishes opt-in return choices without changing the seven required fields"],
     ["publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D11, T1304)"]
   ] },
@@ -5590,7 +5633,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "728c13f76e4c44ec49c9ec20fb9ceb426cd080e1a99763dc83148e624840655f", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "1e3b6757e1d61399337357c8578ab77688041af8e6f455e6975aa9a538d699ee", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -5598,10 +5641,12 @@
     ["007 timestamp pattern integrity (S7-II-M02)","frozen and generated timestamp pattern strings are identical"],
     ["007 timestamp pattern integrity (S7-II-M02)","never exempts an unregistered offset-aware lookalike from the old timestamp check"],
     ["007 timestamp pattern integrity (S7-II-M02)","rejects invalid timestamps in both schemas"],
+    ["A2001 source choice UTC second timestamps","checks the frozen exact recordedAt branches and non-null nextCursor individually"],
     ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","keeps OPEN and completed history timestamps UTC-only"],
     ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","preserves the frozen offset-aware calendar pattern in both CONTINUE request projections"],
     ["Caregiver RESUME_PLAN nextReview.dueAt timestamp pattern","preserves the frozen offset-aware pattern on the component and the public POST request branch"],
     ["Caregiver proposal reviewAt timestamp pattern","preserves the frozen offset-aware pattern only for the proposal request field"],
+    ["Caregiver withdrawal history timestamp pattern","preserves the frozen UTC millisecond pattern at the exact closure response field"],
     ["Current confirmed return dueAt timestamp pattern","requires six UTC fraction digits only on the arranged response"],
     ["Current confirmed return dueAt timestamp pattern","requires the same six UTC fraction digits on the scheduled Review entry"],
     ["OpenAPI semantic normalizer (T097)","a bad fixture that folds the true union is rejected by the comparator"],
@@ -5612,7 +5657,7 @@
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "5af9134cbe53eb667d6ccdf0f328bc9378606c1dae4d69ad9a9980f9f2a2c79f", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "f5a9d8a0e73a754fffbb67b0d1ce19e7e702045a65da63ad44487e4162db81c1", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],

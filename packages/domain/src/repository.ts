@@ -835,9 +835,11 @@ export async function getAssertionSupersedeTarget(
   subject_person_id: string | null;
   source_kind: string;
   source_person_id: string | null;
+  family_alliance_source_key: string | null;
 } | null> {
   const { rows } = await tx.query(
-    `SELECT id, family_id, case_id, kind, subject_person_id, source_kind, source_person_id
+    `SELECT id, family_id, case_id, kind, subject_person_id, source_kind, source_person_id,
+            family_alliance_source_key
        FROM assertions WHERE id = $1`,
     [id]
   );
@@ -881,9 +883,64 @@ export interface AssertionInsertRow {
   content: string;
 }
 
+export const FAMILY_ALLIANCE_BODY_MARKER_PREFIX = 'DUFA:internal:v1:';
+
+interface FamilyAllianceBodyScope {
+  actorAccountId: string;
+  actorPersonId: string;
+  sourceKey: string;
+}
+
+export async function getFamilyAllianceStatementBody(
+  tx: Tx,
+  input: FamilyAllianceBodyScope & { assertionId: string; familyId: string; caseId: string }
+): Promise<string | null> {
+  const { rows: [result] } = await tx.query<{ body: string | null }>(
+    'SELECT app.read_family_alliance_assertion_body($1,$2,$3,$4,$5,$6) AS body',
+    [input.assertionId, input.familyId, input.caseId, input.actorAccountId,
+      input.actorPersonId, input.sourceKey]
+  );
+  return result?.body ?? null;
+}
+
+async function insertFamilyAllianceAssertion(
+  tx: Tx,
+  row: AssertionInsertRow,
+  scope: FamilyAllianceBodyScope
+): Promise<EvidenceInsertResult> {
+  try {
+    const { rows: [inserted] } = await tx.query<EvidenceInsertResult>(
+      `SELECT id, recorded_at FROM app.write_family_alliance_assertion(
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+      [row.familyId, row.caseId, scope.actorAccountId, scope.actorPersonId,
+        scope.sourceKey, row.subjectPersonId, row.sourceKind, row.sourcePersonId,
+        row.kind, row.sourceMessageId, row.occurredTimeState, row.occurredAt,
+        row.validFrom, row.validUntil, row.confirmationStatus, row.supersedesId, row.content]
+    );
+    return inserted!;
+  } catch (error) {
+    if (error instanceof Error && 'constraint' in error) {
+      if (error.constraint === 'family_alliance_assertion_lineage') {
+        throw Object.assign(new Error('Evidence supersedes reference is invalid'), {
+          name: 'EvidenceDomainError',
+          code: 'EVIDENCE_SUPERSEDES_INVALID',
+        });
+      }
+      if (error.constraint === 'family_alliance_assertion_content') {
+        throw Object.assign(new Error('Evidence content is invalid'), {
+          name: 'EvidenceDomainError',
+          code: 'EVIDENCE_CONTENT_INVALID',
+        });
+      }
+    }
+    throw error;
+  }
+}
+
 export async function insertEvidenceAssertion(
   tx: Tx,
-  row: AssertionInsertRow
+  row: AssertionInsertRow,
+  familyAlliance?: FamilyAllianceBodyScope
 ): Promise<EvidenceInsertResult> {
   // Execute the same frozen provenance matrix as the controlled writer.
   // FACT still reaches the database hard guard when its provenance is otherwise
@@ -896,6 +953,8 @@ export async function insertEvidenceAssertion(
   await validateEvidenceConfirmationAuthority(tx, row);
   await verifyEvidenceSourceMessage(tx, row);
   await assertEvidencePersonProcessingAllowed(tx, row.subjectPersonId, row.sourcePersonId);
+
+  if (familyAlliance) return insertFamilyAllianceAssertion(tx, row, familyAlliance);
 
   const { rows } = await tx.query(
     `INSERT INTO assertions

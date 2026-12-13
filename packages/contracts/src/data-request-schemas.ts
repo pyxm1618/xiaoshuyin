@@ -34,6 +34,26 @@ export const MeWithDataRequestReceiptsResponse = MeResponse.extend({
 });
 export const DataRequestCacheControl = z.literal('private, no-store');
 
+export const DataRequestSourceChoiceView = z.literal('DATA_REQUEST_A2001_SOURCE_CHOICES');
+export const DataRequestSourceSecond = z.iso.datetime({ precision: 0 }).refine(value => !value.startsWith('0000-'));
+export const DataRequestSourceChoiceQuery = z.strictObject({
+  view: DataRequestSourceChoiceView,
+  caseId: DataRequestId,
+  cursor: DataRequestSourceSecond.optional(),
+});
+const sourceChoiceFields = { kind: z.literal('A2001_FIRST_ANSWER'), recordedAt: DataRequestSourceSecond };
+export const DataRequestSourceChoice = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('SELECTABLE'), ...sourceChoiceFields, messageId: DataRequestId }),
+  z.strictObject({ state: z.literal('UNIDENTIFIABLE'), ...sourceChoiceFields }),
+]);
+export const MeWithDataRequestSourceChoicesResponse = MeResponse.extend({
+  dataRequestSourceChoices: z.strictObject({
+    items: z.array(DataRequestSourceChoice).max(50),
+    hasUnavailableSource: z.boolean(),
+    nextCursor: DataRequestSourceSecond.nullable(),
+  }),
+});
+
 export const StaffDataRequestListQuery = z.strictObject({ cursor: DataRequestCursorQuery.optional() });
 export const StaffDataRequestClaimBody = z.strictObject({});
 export const StaffDataRequestCaseParams = z.strictObject({ caseId: DataRequestId });

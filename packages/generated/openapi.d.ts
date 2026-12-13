@@ -468,6 +468,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cases/{id}/closure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getCaregiverCaseClosure"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cases/{id}/close": {
         parameters: {
             query?: never;
@@ -1708,6 +1724,70 @@ export interface components {
                 decision: "UNKNOWN";
             };
         };
+        MeWithDataRequestSourceChoicesResponse: {
+            account: {
+                /** Format: uuid */
+                id: string;
+                /** Format: date-time */
+                createdAt: string;
+                /** @enum {string} */
+                status: "ACTIVE" | "DISABLED";
+            };
+            person: {
+                /** Format: uuid */
+                id: string;
+                /** Format: date-time */
+                createdAt: string;
+                accountBound?: boolean;
+                profile?: {
+                    /** @enum {string} */
+                    ageBand: "ADULT" | "MINOR_14_17" | "UNDER_14" | "UNKNOWN";
+                    minorMode: boolean;
+                    guardianPersonId?: string | null;
+                    guardianConsentVersion?: number | null;
+                    verifiedSource: string;
+                    /** Format: date-time */
+                    effectiveAt?: string;
+                };
+                values?: {
+                    /** Format: uuid */
+                    id: string;
+                    /** @enum {string} */
+                    attribute: "DISPLAY_NAME";
+                    value: string;
+                    /** @enum {string} */
+                    source: "SELF_STATEMENT" | "GUARDIAN_OBSERVATION" | "GUARDIAN_RELAY" | "OTHER_MEMBER_RELAY";
+                    providedByPersonId?: string | null;
+                    observedAt?: string | null;
+                    /** Format: date-time */
+                    recordedAt: string;
+                    /** @enum {string} */
+                    status: "RECORDED" | "SUPERSEDED" | "RETRACTED";
+                    supersedesId?: string | null;
+                }[];
+            };
+            dataRequestSourceChoices: {
+                items: ({
+                    /** @constant */
+                    state: "SELECTABLE";
+                    /** @constant */
+                    kind: "A2001_FIRST_ANSWER";
+                    /** Format: date-time */
+                    recordedAt: string;
+                    /** Format: uuid */
+                    messageId: string;
+                } | {
+                    /** @constant */
+                    state: "UNIDENTIFIABLE";
+                    /** @constant */
+                    kind: "A2001_FIRST_ANSWER";
+                    /** Format: date-time */
+                    recordedAt: string;
+                })[];
+                hasUnavailableSource: boolean;
+                nextCursor: string | null;
+            };
+        };
         CreateDataRequestBody: {
             /** @constant */
             type: "DELETE";
@@ -2553,6 +2633,14 @@ export interface components {
             /** @constant */
             phase: "CLOSED";
             caseVersion: number;
+            /** @constant */
+            closureReason: "USER_WITHDREW";
+            /** Format: date-time */
+            closedAt: string;
+        };
+        CaregiverCaseClosure: {
+            /** Format: uuid */
+            caseId: string;
             /** @constant */
             closureReason: "USER_WITHDREW";
             /** Format: date-time */
@@ -10191,7 +10279,8 @@ export interface operations {
     getMe: {
         parameters: {
             query?: {
-                view?: "DATA_REQUEST_RECEIPTS";
+                view?: "DATA_REQUEST_RECEIPTS" | "DATA_REQUEST_A2001_SOURCE_CHOICES";
+                caseId?: string;
                 cursor?: string;
             };
             header?: never;
@@ -10207,7 +10296,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MeResponse"] | components["schemas"]["MeWithDataRequestReceiptsResponse"];
+                    "application/json": components["schemas"]["MeResponse"] | components["schemas"]["MeWithDataRequestReceiptsResponse"] | components["schemas"]["MeWithDataRequestSourceChoicesResponse"];
                 };
             };
             /** @description `UNAUTHENTICATED` */
@@ -10222,6 +10311,26 @@ export interface operations {
             };
             /** @description Data request error */
             403: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            404: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            409: {
                 headers: {
                     "Cache-Control": "private, no-store";
                     [name: string]: unknown;
@@ -11618,6 +11727,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getCaregiverCaseClosure: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The authenticated caregiver's own recorded withdrawal */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverCaseClosure"];
+                };
+            };
+            /** @description Invalid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthenticatedError"];
+                };
+            };
+            /** @description No disclosable withdrawal record for this Case */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseNotFoundError"];
+                };
+            };
+            /** @description An internal error occurred */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalError"];
                 };
             };
         };

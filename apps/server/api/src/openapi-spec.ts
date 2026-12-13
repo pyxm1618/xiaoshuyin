@@ -8,7 +8,7 @@
  * equivalence without hand-editing the generated artifact.
  */
 
-import { CloseCaseReceipt, CloseCaseRequest } from '../../../../packages/contracts/src/case-closure-schemas.js';
+import { CaregiverCaseClosure, CloseCaseReceipt, CloseCaseRequest } from '../../../../packages/contracts/src/case-closure-schemas.js';
 import {
   CaseRecurrenceError, CaseRecurrenceNotFound, CreateCaseRecurrenceReceipt, CreateCaseRecurrenceRequest,
 } from '../../../../packages/contracts/src/case-recurrence-schemas.js';
@@ -16,7 +16,8 @@ import { z } from 'zod';
 import {
   CreateDataRequestBody, DataRequestCacheControl, DataRequestClaimDetailQuery, DataRequestCursorQuery,
   DataRequestDetails, DataRequestDetailsWithClaim, DataRequestId,
-  DataRequestKey, DataRequestReceipt, DataRequestReceiptItem, DataRequestView, MeWithDataRequestReceiptsResponse,
+  DataRequestKey, DataRequestReceipt, DataRequestReceiptItem, DataRequestSourceChoiceView, DataRequestView,
+  MeWithDataRequestReceiptsResponse, MeWithDataRequestSourceChoicesResponse,
   StaffDataRequestClaimBody, StaffDataRequestClaimReceipt, StaffDataRequestList,
 } from '../../../../packages/contracts/src/data-request-schemas.js';
 
@@ -256,6 +257,7 @@ export function buildOpenApiDocument() {
     .add(PersonSummary, { id: 'PersonSummary' })
     .add(DataRequestReceiptItem, { id: 'DataRequestReceiptItem' });
   const schemas: Record<string, JsonSchema> = {
+    MeWithDataRequestSourceChoicesResponse: toJsonSchema(MeWithDataRequestSourceChoicesResponse),
     CreateDataRequestBody: toJsonSchema(CreateDataRequestBody, undefined, 'input'),
     DataRequestReceiptItem: toJsonSchema(DataRequestReceiptItem),
     DataRequestReceipt: toJsonSchema(DataRequestReceipt),
@@ -299,6 +301,7 @@ export function buildOpenApiDocument() {
     CaseReturnCurrentAssessmentStartChoicesResponse: toJsonSchema(CaseReturnCurrentAssessmentStartChoicesResponse),
     CloseCaseRequest: toJsonSchema(CloseCaseRequest),
     CloseCaseReceipt: toJsonSchema(CloseCaseReceipt),
+    CaregiverCaseClosure: toJsonSchema(CaregiverCaseClosure),
     CreateCaseRecurrenceRequest: toJsonSchema(CreateCaseRecurrenceRequest),
     CreateCaseRecurrenceReceipt: toJsonSchema(CreateCaseRecurrenceReceipt),
     CaseRecurrenceError: toJsonSchema(CaseRecurrenceError),
@@ -525,15 +528,20 @@ export function buildOpenApiDocument() {
         operationId: 'getMe',
         security: [{ bearerAuth: [] }],
         parameters: [
-          { name: 'view', in: 'query', required: false, schema: toJsonSchema(DataRequestView) },
+          { name: 'view', in: 'query', required: false, schema: toJsonSchema(z.union([DataRequestView, DataRequestSourceChoiceView])) },
+          { name: 'caseId', in: 'query', required: false, schema: toJsonSchema(DataRequestId) },
           { name: 'cursor', in: 'query', required: false, schema: toJsonSchema(DataRequestCursorQuery) },
         ],
         responses: {
           '200': dataRightsResponse(jsonResponse('当前身份及按需回执', {
-            anyOf: [ref('MeResponse'), ref('MeWithDataRequestReceiptsResponse')],
+            anyOf: [
+              ref('MeResponse'), ref('MeWithDataRequestReceiptsResponse'), ref('MeWithDataRequestSourceChoicesResponse'),
+            ],
           }), false),
           '401': dataRightsResponse(errorResponse('`UNAUTHENTICATED`'), false),
           '403': dataRightsError(),
+          '404': dataRightsError(),
+          '409': dataRightsError(),
           '422': dataRightsError(),
           '500': dataRightsError(false),
         },
@@ -858,6 +866,23 @@ export function buildOpenApiDocument() {
           '404': refResponse('`CURRENT_FAMILY_NOT_FOUND`', 'CurrentFamilyNotFoundError'),
           '409': errorResponse('`CURRENT_FAMILY_AMBIGUOUS`'),
           '500': errorResponse('`INTERNAL_ERROR`'),
+        },
+      },
+    },
+    '/api/v1/cases/{id}/closure': {
+      get: {
+        tags: ['case'],
+        operationId: 'getCaregiverCaseClosure',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          '200': {
+            ...refResponse("The authenticated caregiver's own recorded withdrawal", 'CaregiverCaseClosure'),
+            headers: { 'Cache-Control': { schema: { type: 'string', const: 'private, no-store' } } },
+          },
+          '401': refResponse('Invalid session', 'UnauthenticatedError'),
+          '404': refResponse('No disclosable withdrawal record for this Case', 'CaseNotFoundError'),
+          '500': refResponse('An internal error occurred', 'InternalError'),
         },
       },
     },

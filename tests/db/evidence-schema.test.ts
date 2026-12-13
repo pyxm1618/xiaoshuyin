@@ -170,9 +170,11 @@ describe('Evidence Core schema (T012)', () => {
 
   it('assertions has exactly the frozen assertion columns', async () => {
     const { rows: [migration] } = await client.query(
-      "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '059_goal_self_responsibility.sql') AS applied"
+      `SELECT
+         EXISTS (SELECT FROM schema_migrations WHERE filename = '059_goal_self_responsibility.sql') AS responsibility_applied,
+         EXISTS (SELECT FROM schema_migrations WHERE filename = '094_family_alliance_assertion_bodies.sql') AS structured_bodies_applied`
     );
-    const responsibilityColumns = migration.applied ? [
+    const responsibilityColumns = migration.responsibility_applied ? [
       'responsibility_basis_goal_row_id',
       'responsibility_event',
       'responsibility_lineage_expected',
@@ -180,7 +182,11 @@ describe('Evidence Core schema (T012)', () => {
       'responsibility_participation_id',
     ] : [];
     expect(await columnsOf(client, 'assertions')).toEqual(
-      [...ASSERTION_COLUMNS, ...responsibilityColumns].sort()
+      [
+        ...ASSERTION_COLUMNS,
+        ...responsibilityColumns,
+        ...(migration.structured_bodies_applied ? ['family_alliance_source_key'] : []),
+      ].sort()
     );
   });
 

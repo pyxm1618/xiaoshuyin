@@ -59,6 +59,7 @@ import {
   applyFamilyAllianceNodeSemantics,
   familyAllianceTargetIdentity,
   legacyEr1ProgressAvailableSince,
+  InvalidFamilyAllianceEvidenceCharacter,
 } from './family-alliance-semantics.js';
 import {
   assertDigitalUseCaseLifecycle,
@@ -89,6 +90,12 @@ function familyHttpError(
 }
 
 function rethrowFamilyBusinessError(error: unknown): never {
+  if (error instanceof InvalidFamilyAllianceEvidenceCharacter) {
+    throw familyHttpError(
+      'SCENE_RESPONSE_INVALID',
+      'The response contains an invalid character. Edit the text and try again.'
+    );
+  }
   const code =
     typeof error === 'object' && error !== null
       ? (error as { code?: unknown }).code

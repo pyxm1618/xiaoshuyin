@@ -12,6 +12,7 @@ import {
   getCurrentDigitalUseTargetItem,
   getLatestSceneArtifact,
   insertSceneArtifact,
+  listCurrentFamilyAllianceStatementSources,
   listCurrentSceneEvidenceStatements,
   recordStatement,
   replaceDigitalUseTargetSelection,
@@ -92,26 +93,40 @@ function requireTargetRevision(value: number | undefined): number {
   return value;
 }
 
-function evidencePrefix(code: string): string {
-  return `DUFA:v1:${code}:`;
+export class InvalidFamilyAllianceEvidenceCharacter extends Error {
+  constructor() {
+    super('Invalid character in structured family alliance evidence');
+  }
+}
+
+function assertValidEvidenceCharacters(value: unknown): void {
+  if (typeof value === 'string') {
+    if (value.includes('\u0000') || !value.isWellFormed()) {
+      throw new InvalidFamilyAllianceEvidenceCharacter();
+    }
+  } else if (value !== null && typeof value === 'object') {
+    for (const field of Object.values(value)) assertValidEvidenceCharacters(field);
+  }
 }
 
 async function recordFamilyStatement(
   context: FamilyAllianceSemanticContext,
-  code: string,
+  sourceKey: string,
   value: unknown
 ): Promise<StoredSceneRef> {
-  const prefix = evidencePrefix(code);
-  const existing = await listCurrentSceneEvidenceStatements(
-    context.tx,
-    context.caseId,
-    prefix
-  );
-  const actorOwned = existing.filter(
-    (row) =>
-      row.subject_person_id === context.actor.personId &&
-      row.source_person_id === context.actor.personId
-  );
+  const prefix = `DUFA:v1:${sourceKey}:`;
+  const structured = context.node.nodeCode !== 'A3000';
+  const actorPersonId = context.actor.personId;
+  const actorOwned = structured
+    ? await listCurrentFamilyAllianceStatementSources(context.tx, {
+        familyId: context.familyId,
+        caseId: context.caseId,
+        actorPersonId,
+        sourceKey,
+      })
+    : (await listCurrentSceneEvidenceStatements(context.tx, context.caseId, prefix)).filter(
+        (row) => row.subject_person_id === actorPersonId && row.source_person_id === actorPersonId
+      );
   if (actorOwned.length > 1) familyError('INTEGRATED_TRIAGE_BLOCKED');
 
   const result = await recordStatement(
@@ -120,7 +135,7 @@ async function recordFamilyStatement(
       familyId: context.familyId,
       caseId: context.caseId,
       actorAccountId: context.actor.accountId,
-      actorPersonId: context.actor.personId,
+      actorPersonId,
       purpose: 'FAMILY_MANAGEMENT',
     },
     {
@@ -131,7 +146,8 @@ async function recordFamilyStatement(
       confirmationStatus: 'UNCONFIRMED',
       ...(actorOwned[0] === undefined ? {} : { supersedesId: actorOwned[0].id }),
       content: `${prefix}${canonicalJson(value)}`,
-    }
+    },
+    structured ? { familyAllianceSourceKey: sourceKey } : undefined
   );
   return { type: 'ASSERTION', id: result.id };
 }
@@ -350,6 +366,7 @@ async function applyTargetFamily(
   if (identity.role === 'FEASIBILITY') {
     const parsed = FamilyAllianceFeasibilityResponse.safeParse(context.response);
     if (!parsed.success) familyError('SCENE_RESPONSE_INVALID');
+    assertValidEvidenceCharacters(parsed.data);
 
     // Frozen Evidence boundary: need/motivation/ability/resistance ratings are
     // user-provided substantive statements. Evidence owns that source truth;
@@ -390,6 +407,7 @@ async function applyTargetFamily(
   if (identity.role === 'PROGRESS') {
     const parsed = FamilyAllianceProgressResponse.safeParse(context.response);
     if (!parsed.success) familyError('SCENE_RESPONSE_INVALID');
+    assertValidEvidenceCharacters(parsed.data);
 
     const expectedKind =
       identity.targetCode === 'EMOTION_REGULATION_1'
@@ -441,6 +459,7 @@ async function applyTargetFamily(
 
   const parsed = FamilyAllianceHelpResponse.safeParse(context.response);
   if (!parsed.success) familyError('SCENE_RESPONSE_INVALID');
+  assertValidEvidenceCharacters(parsed.data);
   const currentNoteRefs: StoredSceneRef[] = [];
   if (parsed.data.note !== undefined) {
     currentNoteRefs.push(
