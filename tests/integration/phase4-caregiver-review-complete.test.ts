@@ -98,6 +98,20 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     return rejected;
   }
 
+  it('does not carry CONTINUE feasibility across an unrelated Case revision', async () => {
+    const f = await activeFixture();
+    const original = await open(f);
+    const result = await mutate(f, completeBody(f, original.review, 'CONTINUE'), headers(f, original.review.caseVersion));
+    expect(result.statusCode).toBe(200);
+    const changed = await fixture.admin.query('UPDATE cases SET version=version+1 WHERE id=$1 AND version=$2',
+      [f.caseId, result.json().caseVersion]);
+    expect(changed.rowCount).toBe(1);
+    const stale = await request({ url: `/api/v1/plans/${f.plan.id}`, headers: auth(f.manager.token) });
+    expect(stale.statusCode).toBe(200);
+    expect(stale.json().reviewState).toBe('NEEDS_REVIEW');
+    expect(stale.json()).not.toHaveProperty('feasibility');
+  });
+
   it.each(['CONTINUE', 'ADJUST_PLAN', 'REASSESS'] as const)('TC-AS01 commits %s and exact version-2 history, preserving OPEN and old receipts', async action => {
     const f = await activeFixture();
     const original = await open(f);
@@ -136,7 +150,13 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
       // PostgreSQL JSON uses +00:00; HTTP uses Z. Compare the exact instant,
       // never a local wall clock or a newly calculated/defaulted due date.
       expect(new Date(after.schedules[1].due_at).toISOString()).toBe(payload.nextReview!.dueAt);
-      const next = await mutate(f, { operation: 'OPEN', planVersionId: f.plan.id }, headers(f, receipt.caseVersion));
+      const returning = await login(fixture.api, f.signInCode);
+      const continued = await request({ url: `/api/v1/plans/${f.plan.id}`, headers: auth(returning.token) });
+      expect(continued.statusCode).toBe(200);
+      expect(continued.json()).toMatchObject({ id: f.plan.id, caseVersion: receipt.caseVersion,
+        status: 'ACTIVE', reviewState: 'CURRENT', feasibility: { answer: 'CAN_EXECUTE' } });
+      const resumed = { ...f, manager: returning };
+      const next = await mutate(resumed, { operation: 'OPEN', planVersionId: f.plan.id }, headers(resumed, receipt.caseVersion));
       expect(next.statusCode, next.body).toBe(200); expect(next.json().id).not.toBe(receipt.id);
     } else if (action === 'ADJUST_PLAN') {
       expect(after.plans[0].status).toBe('PAUSED'); expect(after.tasks.every((t: any) => t.state === 'PAUSED')).toBe(true);

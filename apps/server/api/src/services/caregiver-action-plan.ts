@@ -329,7 +329,7 @@ export function getCaregiverDraftVersion(
       return withProtectedUse(client, protectedScope, {
         actor: scope, familyId, caseId, sessionExpiresAt, definition: planRelease(plan),
       }, async (protectedUse) => projectCaregiverPlan(client, scope, caseRow, plan, {
-        protectiveFacts, sessionExpiresAt, protectedUse, releaseOnly: mode === 'release',
+        protectiveFacts, sessionExpiresAt, session: input.session, protectedUse, releaseOnly: mode === 'release',
       }));
     }, protectedUseLedger);
   const historicalFallback = (error: unknown) => {
@@ -1217,9 +1217,10 @@ function requireOrdinaryPlanCase(kase: CaseRow) {
 
 async function projectCaregiverPlan(
   client: pg.PoolClient, scope: DraftScope, kase: CaseRow, plan: ExactCaregiverPlan,
-  { protectiveFacts, checkedValidation, sessionExpiresAt, protectedUse, releaseOnly = false }: {
+  { protectiveFacts, checkedValidation, sessionExpiresAt, session, protectedUse, releaseOnly = false }: {
     protectiveFacts: CaregiverProtectiveFactsResolver | undefined;
     checkedValidation?: StoredValidation;
+    session?: PlanCommandInput['session'];
     releaseOnly?: boolean;
     sessionExpiresAt?: Date;
     protectedUse?: ProtectedUseContext;
@@ -1248,12 +1249,20 @@ async function projectCaregiverPlan(
       }
     }
   }
-  const matchesResumedExecution = current && validation && isLatest && plan.status === 'ACTIVE' &&
+  const needsExecutionProof = current && validation && isLatest && plan.status === 'ACTIVE' &&
     kase.phase === 'EXECUTION' && validation.validation_basis.digest === current.basis.digest &&
-    !matchesCurrentValidation(validation, current.basis, kase, plan)
+    !matchesCurrentValidation(validation, current.basis, kase, plan);
+  const matchesResumedExecution = current && needsExecutionProof
     ? await readCaregiverResumedVersion(client, { caseId: kase.id, planVersionId: plan.id,
       caseVersion: kase.version, executionDigest: current.basis.digest })
     : false;
+  // A settled CONTINUE advances Case independently of Plan confirmation.
+  // Only the latest signed, still scheduled return can explain this exact revision.
+  const matchesContinuation = needsExecutionProof && !matchesResumedExecution &&
+    !releaseOnly && session && sessionExpiresAt && await authorizedConfirmedReturn(
+      client, scope, { actor: scope, session, caseId: kase.id, view: 'CURRENT_CONFIRMED_RETURN' },
+      kase, sessionExpiresAt, plan.id,
+    );
   if (current || sessionExpiresAt) {
     // This is the final database await even for a historical-only read.
     const live = await readPlanAuthorityLiveness(client, current, sessionExpiresAt);
@@ -1263,7 +1272,7 @@ async function projectCaregiverPlan(
     }
     if (current && live.release_live) interventionReviewState = plan.intervention_review_state;
     if (current && !releaseOnly && live.proof_live && isLatest && validation &&
-        (matchesCurrentValidation(validation, current.basis, kase, plan) || matchesResumedExecution) &&
+        (matchesCurrentValidation(validation, current.basis, kase, plan) || matchesResumedExecution || matchesContinuation) &&
         (plan.status !== 'ACTIVE' || interventionReviewState === 'CURRENT')) {
       feasibility = validation.validation_result;
     }
@@ -2014,6 +2023,7 @@ type ConfirmedReturnView = 'CURRENT_CONFIRMED_RETURN' | 'CURRENT_CONFIRMED_RETUR
 
 async function authorizedConfirmedReturn(client: pg.PoolClient, scope: DraftScope,
   input: ConfirmedReturnInput & { view: ConfirmedReturnView }, kase: CaseRow, sessionExpiresAt: Date,
+  executionPlanId?: string,
 ) {
   const row = await readCaregiverCurrentConfirmedReturn(client, scope.caseId);
   if (!row) caseNotFound();
@@ -2021,6 +2031,7 @@ async function authorizedConfirmedReturn(client: pg.PoolClient, scope: DraftScop
   if (row.candidate === null) return null;
   const candidate = confirmedReturnCandidate.parse(row.candidate);
   const { planVersionId, reviewId, state } = candidate;
+  if (executionPlanId && (state !== 'SCHEDULED' || planVersionId !== executionPlanId)) return null;
   if (view === 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY') {
     if (state !== 'SCHEDULED' || !kase.is_primary || kase.status !== 'OPEN' || kase.phase !== 'EXECUTION') return null;
     try {
@@ -2042,6 +2053,7 @@ async function authorizedConfirmedReturn(client: pg.PoolClient, scope: DraftScop
     const [snapshot] = completed;
     if (completed.length !== 1 || !snapshot || snapshot.planVersionId !== planVersionId ||
         snapshot.nextAction !== 'CONTINUE') return null;
+    if (executionPlanId && snapshot.caseVersion !== kase.version) return null;
     await authorizeStoredReview(client, scope, snapshot);
   } catch (error) {
     if ((error as { code?: unknown } | null)?.code === 'CASE_NOT_FOUND') return null;
