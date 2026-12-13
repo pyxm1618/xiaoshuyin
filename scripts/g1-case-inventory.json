@@ -6109,13 +6109,15 @@
     ["S8 direct RLS and migration rollback","forced 008 failure leaves no partial enum/table/policy/grant/CHECK object"],
     ["S8 direct RLS and migration rollback","problem_formulations obeys family context and least privilege"]
   ] },
-  "tests/integration/problem-formulations-same-transaction.test.ts": { "sourceSha256": "d45cc99cbd78edbdb2a188978d79ffcb8dd074fc703c183958d3eaee6c2a2e04", "cases": [
+  "tests/integration/problem-formulations-same-transaction.test.ts": { "sourceSha256": "b0346687a596ef5854763f9095258df1f4dc0934fd98ace0a73cc09609464853", "cases": [
     ["Slice 8 same-transaction composition seam","PresentProblemFormulation rolls back completely when the caller transaction fails afterwards"],
     ["Slice 8 same-transaction composition seam","StartAssessment rolls back completely when the caller transaction fails afterwards"],
     ["Slice 8 same-transaction composition seam","composes StartAssessment + PresentProblemFormulation in one caller-owned transaction"],
+    ["Slice 8 same-transaction composition seam","continues PRESENT after owner prelocks with the original slot/savepoint semantics"],
     ["Slice 8 same-transaction composition seam","fails closed when the caller client has no RLS context"],
     ["Slice 8 same-transaction composition seam","fails closed when the caller client identity does not match the acting actor"],
     ["Slice 8 same-transaction composition seam","keeps the caller transaction usable after an in-tx business 4xx"],
+    ["Slice 8 same-transaction composition seam","prepares candidate-independent PRESENT locks without slot/hash/savepoint or phase enforcement"],
     ["Slice 8 same-transaction composition seam","replays the same key + payload in-tx and rejects a different payload"],
     ["Slice 8 same-transaction composition seam","replays the same key + payload in-tx for PresentProblemFormulation and rejects a different payload"],
     ["Slice 8 same-transaction composition seam","uses only the provided client and never opens or commits its own transaction"]
