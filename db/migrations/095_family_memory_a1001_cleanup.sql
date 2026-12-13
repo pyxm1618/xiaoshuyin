@@ -27,6 +27,11 @@ BEGIN
        AND NOT pg_has_role(r.oid,'xiaoshuyin_migrator','MEMBER')) THEN
     RETURN false;
   END IF;
+  IF NOT EXISTS (SELECT FROM app.family_memory_a1001_technical_scopes t
+    WHERE (t.family_id,t.case_id,t.actor_account_id,t.reporter_person_id,t.target_person_id)
+      =(g.family_id,g.case_id,g.actor_account_id,g.reporter_person_id,g.target_person_id)) THEN
+    RETURN false;
+  END IF;
   SELECT * INTO STRICT w FROM app.family_memory_policy_window(clock_timestamp(),g.target_person_id);
   RETURN EXISTS (
     SELECT FROM app.family_memory_a1001_technical_scopes t
@@ -93,6 +98,26 @@ BEGIN
   SELECT data INTO STRICT payload FROM pgboss.job
    WHERE name='family-memory-a1001' AND id=j AND singleton_key=g.job_key AND state='active'
      AND retry_count=n AND xmin=pg_current_xact_id_if_assigned()::xid;
+  -- All mutable inputs remain pinned through settlement. A concurrent owner
+  -- update wins before these locks or waits until this transaction finishes.
+  PERFORM FROM app.family_memory_a1001_technical_scopes t
+    JOIN public.cases c ON c.id=t.case_id AND c.family_id=t.family_id AND c.status='OPEN'
+    JOIN public.digital_use_assessment_context d ON d.case_id=t.case_id AND d.target_person_id=t.target_person_id
+    JOIN public.scene_node_states s ON s.case_id=c.id AND s.node_code='A1001'
+    JOIN public.case_events e ON e.id=(payload->>'eventId')::uuid AND e.case_id=c.id
+    JOIN public.families f ON f.id=t.family_id AND f.created_by_person_id=t.reporter_person_id
+    JOIN public.family_members m ON m.family_id=f.id AND m.person_id=t.reporter_person_id
+    JOIN public.persons p ON p.id=m.person_id AND p.account_id=t.actor_account_id
+    JOIN public.accounts b ON b.id=p.account_id AND b.status='ACTIVE'
+    JOIN public.person_compliance_profiles r ON r.person_id=p.id
+    JOIN public.person_compliance_profiles target ON target.person_id=t.target_person_id
+   WHERE (t.family_id,t.case_id,t.actor_account_id,t.reporter_person_id,t.target_person_id)
+       =(g.family_id,g.case_id,g.actor_account_id,g.reporter_person_id,g.target_person_id)
+   FOR SHARE OF t,c,d,s,e,f,m,p,b,r,target NOWAIT;
+  IF NOT FOUND OR NOT pg_try_advisory_xact_lock_shared(hashtextextended(
+      'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'||chr(31)||'v1',0)) THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_AUTHORITY_NOT_LOCKED' USING ERRCODE='55P03';
+  END IF;
   IF NOT app.family_memory_cleanup_allowed(j,g.job_key,payload) THEN
     RAISE EXCEPTION 'FAMILY_MEMORY_CLEANUP_DENIED' USING ERRCODE='42501';
   END IF;
@@ -128,6 +153,11 @@ REVOKE ALL ON FUNCTION app.cleanup_family_memory_a1001(uuid,integer) FROM PUBLIC
 CREATE FUNCTION app.check_family_memory_cleanup_settlement() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
+  -- pg-boss runs under Drizzle's explicit, standalone COMMIT. An eager
+  -- constraint flush, a combined statement or PREPARE must never settle it.
+  IF lower(btrim(current_query())) IS DISTINCT FROM 'commit' THEN
+    RAISE EXCEPTION 'FAMILY_MEMORY_FINAL_COMMIT_REQUIRED';
+  END IF;
   IF NOT app.family_memory_cleanup_allowed(NEW.id,NEW.singleton_key,NEW.data)
     OR NOT EXISTS (
       SELECT FROM app.family_memory_cleanup_grants g JOIN pgboss.job j ON j.id=g.job_id
@@ -245,3 +275,26 @@ CREATE POLICY cleanup_sleep_lock ON public.assertions FOR UPDATE TO xiaoshuyin_m
     WHERE (assertions.family_id,assertions.case_id,assertions.source_person_id,assertions.subject_person_id)
       =(g.family_id,g.case_id,g.reporter_person_id,g.target_person_id)
       AND starts_with(assertions.content,'DUA:v1:a1001.impact.sleep:'))) WITH CHECK(false);
+
+-- PostgreSQL requires UPDATE visibility even for SELECT FOR SHARE.
+-- Keep the identical scope and admit no new row images.
+CREATE POLICY cleanup_profile_lock ON public.person_compliance_profiles FOR UPDATE TO xiaoshuyin_migrator
+  USING (EXISTS (SELECT FROM app.family_memory_cleanup_scope g
+    WHERE person_compliance_profiles.person_id IN (g.reporter_person_id,g.target_person_id))) WITH CHECK (false);
+CREATE POLICY cleanup_family_lock ON public.families FOR UPDATE TO xiaoshuyin_migrator
+  USING (EXISTS (SELECT FROM app.family_memory_cleanup_scope g WHERE families.id=g.family_id)) WITH CHECK (false);
+CREATE POLICY cleanup_member_lock ON public.family_members FOR UPDATE TO xiaoshuyin_migrator
+  USING (EXISTS (SELECT FROM app.family_memory_cleanup_scope g
+    WHERE (family_members.family_id,family_members.person_id)=(g.family_id,g.reporter_person_id))) WITH CHECK (false);
+CREATE POLICY cleanup_reporter_lock ON public.persons FOR UPDATE TO xiaoshuyin_migrator
+  USING (EXISTS (SELECT FROM app.family_memory_cleanup_scope g WHERE persons.id=g.reporter_person_id)) WITH CHECK (false);
+CREATE POLICY cleanup_case_lock ON public.cases FOR UPDATE TO xiaoshuyin_migrator
+  USING (EXISTS (SELECT FROM app.family_memory_cleanup_scope g WHERE cases.id=g.case_id)) WITH CHECK (false);
+CREATE POLICY cleanup_context_lock ON public.digital_use_assessment_context FOR UPDATE TO xiaoshuyin_migrator
+  USING (EXISTS (SELECT FROM app.family_memory_cleanup_scope g WHERE digital_use_assessment_context.case_id=g.case_id)) WITH CHECK (false);
+CREATE POLICY cleanup_event_lock ON public.case_events FOR UPDATE TO xiaoshuyin_migrator
+  USING (EXISTS (SELECT FROM app.family_memory_cleanup_scope g
+    WHERE case_events.id::text=g.event_ref AND case_events.case_id=g.case_id)) WITH CHECK (false);
+CREATE POLICY cleanup_node_lock ON public.scene_node_states FOR UPDATE TO xiaoshuyin_migrator
+  USING (node_code='A1001' AND EXISTS (SELECT FROM app.family_memory_cleanup_scope g
+    WHERE scene_node_states.case_id=g.case_id)) WITH CHECK (false);
