@@ -908,7 +908,13 @@ export function buildSceneEnvelope(input: {
   }
   const projected = nodes.map(nodeDto);
   const correctionReason = 'SOLUTION_STAGE_CORRECTION_REQUIRED';
+  // Mirror the R1 write gate without making completed A1001 generally re-enterable.
+  const repairReason = recovery?.correctionTargetNodeCode === 'A1001' && hasHeldIntakeQuestion(input.nodes)
+    ? recovery.reasonCode : null;
+  const isRepairTarget = (row: SceneNodeProjection) =>
+    row.node_code === 'A1001' && row.status === 'COMPLETED' && repairReason !== null;
   const reachableRows = nodes.filter((row) => {
+    if (isRepairTarget(row)) return true;
     if (solutionHeld && (row.node_code === 'A2010' || row.node_code === 'A2007')) {
       return row.node_code === correction;
     }
@@ -945,7 +951,8 @@ export function buildSceneEnvelope(input: {
         interactionRefs: [...manifest.interactionRefs],
         outputRefs: [...manifest.outputRefs],
         helpOrReentryRefs: [...manifest.helpOrReentryRefs],
-        reasonCode: row.node_code === correction ? correctionReason :
+        reasonCode: isRepairTarget(row) && repairReason !== null ? repairReason :
+          row.node_code === correction ? correctionReason :
           row.status === 'COMPLETED'
             ? 'MANIFEST_REENTRY_AVAILABLE'
             : row.branch_reason_codes.at(-1) ?? 'SCENE_NODE_AVAILABLE',
