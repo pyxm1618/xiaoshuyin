@@ -209,6 +209,14 @@ const presentCore = extractFunctionBody(
   source,
   'async function presentProblemFormulationAuthoritativeCommand('
 );
+const presentPrelock = extractFunctionBody(
+  source,
+  'export async function preparePresentProblemFormulationInTransaction('
+);
+const presentAfterLocks = extractFunctionBody(
+  source,
+  'async function presentProblemFormulationAfterOwnerLocks('
+);
 const startPublic = extractFunctionBody(source, 'export async function startAssessment(');
 const startInTransaction = extractFunctionBody(
   source,
@@ -262,7 +270,7 @@ describe('Slice 8 single authoritative implementation (static)', () => {
     expect(occurrences(source, 'CASE_ASSESSMENT_STARTED')).toBe(2);
     expect(occurrences(startCore, 'CASE_ASSESSMENT_STARTED')).toBe(2);
     expect(occurrences(source, 'CASE_PROBLEM_FORMULATION_PRESENTED')).toBe(2);
-    expect(occurrences(presentCore, 'CASE_PROBLEM_FORMULATION_PRESENTED')).toBe(2);
+    expect(occurrences(presentAfterLocks, 'CASE_PROBLEM_FORMULATION_PRESENTED')).toBe(2);
 
     for (const wrapper of [startPublic, startInTransaction, presentPublic, presentInTransaction]) {
       expect(wrapper).not.toContain('lockFamily(');
@@ -274,7 +282,7 @@ describe('Slice 8 single authoritative implementation (static)', () => {
   });
 
   it('caller-owned seams never open, commit or independently roll back', () => {
-    for (const seam of [startInTransaction, presentInTransaction]) {
+    for (const seam of [startInTransaction, presentInTransaction, presentPrelock]) {
       expect(seam).not.toContain('BEGIN');
       expect(seam).not.toContain('COMMIT');
       expect(seam).not.toContain('ROLLBACK');
@@ -286,15 +294,47 @@ describe('Slice 8 single authoritative implementation (static)', () => {
     expect(source).not.toContain('pool.connect(');
   });
 
-  it('keeps the canonical Family -> Case -> Problem Formulation lock order', () => {
-    for (const core of [startCore, presentCore]) {
-      expect(occurrences(core, 'lockFamily(')).toBe(1);
-      expect(occurrences(core, 'lockCase(')).toBe(1);
-      expect(core.indexOf('lockFamily(')).toBeLessThan(core.indexOf('lockCase('));
-    }
-    expect(presentCore.indexOf('lockCase(')).toBeLessThan(
-      presentCore.indexOf('lockCurrentProblemFormulation(')
+  it('keeps candidate-independent PRESENT serialization before Family -> Case -> Problem Formulation', () => {
+    expect(presentCore).toContain('preparePresentProblemFormulationInTransaction(tx, input)');
+    expect(presentCore).toContain('prepared.present(input.content)');
+
+    expect(occurrences(startCore, 'lockFamily(')).toBe(1);
+    expect(occurrences(startCore, 'lockCase(')).toBe(1);
+    expect(startCore.indexOf('lockFamily(')).toBeLessThan(startCore.indexOf('lockCase('));
+
+    expect(occurrences(presentPrelock, 'lockIdempotencyKey(')).toBe(1);
+    expect(occurrences(presentPrelock, 'lockFamily(')).toBe(1);
+    expect(occurrences(presentPrelock, 'lockCase(')).toBe(1);
+    expect(occurrences(presentPrelock, 'lockCurrentProblemFormulation(')).toBe(1);
+    expect(presentPrelock.indexOf('lockIdempotencyKey(')).toBeLessThan(
+      presentPrelock.indexOf('lockFamily(')
     );
+    expect(presentPrelock.indexOf('lockFamily(')).toBeLessThan(
+      presentPrelock.indexOf('lockCase(')
+    );
+    expect(presentPrelock.indexOf('lockCase(')).toBeLessThan(
+      presentPrelock.indexOf('lockCurrentProblemFormulation(')
+    );
+  });
+
+  it('keeps the prelock seam candidate-free and preserves the original hash/slot/savepoint stage', () => {
+    for (const forbidden of [
+      'requestHash(',
+      'acquireSlot(',
+      'executeIdempotentBusiness(',
+      'assertCaseGuards(',
+      'validateAccessibleFormulationContent(',
+      'insertProblemFormulationVersion(',
+      'advanceCasePhaseAndVersion(',
+      'insertProblemFormulationCaseEvent(',
+      'insertProblemFormulationAudit(',
+    ]) {
+      expect(presentPrelock).not.toContain(forbidden);
+    }
+    expect(presentAfterLocks).toContain('requestHash(');
+    expect(presentAfterLocks).toContain('acquireSlot(');
+    expect(presentAfterLocks).toContain('executeIdempotentBusiness(');
+    expect(presentAfterLocks).toContain('assertCaseGuards(');
   });
 
   it('keeps a savepoint (never a nested transaction) with caller-safe unique names', () => {
