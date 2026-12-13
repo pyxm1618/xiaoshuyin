@@ -4004,7 +4004,7 @@
     ["case primary switch conflicts (T726)","returns 404 for a missing target and a malformed uuid"],
     ["case primary switch conflicts (T726)","shape errors (422) win over a stale view (which would be 409)"]
   ] },
-  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "0996cd742047e386db6d6ae3fb1fa1f990c62da9e4d37ecc277ff065069488a0", "cases": [
+  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "845280e84f57fd37270aacd1dd5c109c96daf0643f9de0bea1f9d4ee57f6abbc", "cases": [
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels only exact live queue jobs and leaves all mismatched, terminal and other Family rows untouched"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels the old mainline future schedule and exact ordinary job atomically, without reactivation on return"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","classifies four owner-created historical states before mutation, rolls back corrupt and write-failed upgrades, and replays with zero changes"],
@@ -4894,7 +4894,7 @@
     ["T1218 Digital Use runtime hardening","serializes duplicate TIMELINE artifact revisions under concurrent inserts"],
     ["T1218 Digital Use runtime hardening","serializes mutually-exclusive A2004 branch responses to exactly one legal next node"]
   ] },
-  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "822ed11a8ffe4ff1f94bb4c7aa72c5d08f76a0427a2596e7ed1926ec8fd9c39a", "cases": [
+  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "c84c4dc0aa2451b01d6205b7808dce765cef8b49c08c767caade33869c9998ea", "cases": [
     ["Digital Use vertical convergence","Golden E2E reaches real authority boundary without business-state fabrication"],
     ["Digital Use vertical convergence","T1 canonical deterministic E2E reaches PLANNING only through formal ConfirmGoal"],
     ["Digital Use vertical convergence","exposes every formal Phone Contract / Roleplay runtime route in canonical OpenAPI and keeps malformed requests at 422"],

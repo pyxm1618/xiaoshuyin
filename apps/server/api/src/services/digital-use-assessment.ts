@@ -6,6 +6,7 @@
  * second phase transition exists.
  */
 import type pg from 'pg';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import {
@@ -1335,28 +1336,41 @@ export async function readAuthorizedSceneInTransaction(
 export async function runIntakePublicationTransaction<T>(
   ...args: Parameters<typeof withIntakeQuestionPublicationTransaction<T>>
 ): Promise<T> {
-  try {
-    return await withIntakeQuestionPublicationTransaction(...args);
-  } catch (error) {
-    if (hasErrorCode(error, 'INTAKE_PUBLICATION_EXPECTED_MISMATCH')) {
-      throw sceneError('STALE_NODE_REVISION', 'Refresh the published question before answering');
+  const retryDelays = [10, 25, 60, 140, 300, 650];
+  for (const retryDelay of [...retryDelays, null]) {
+    try {
+      return await withIntakeQuestionPublicationTransaction(...args);
+    } catch (error) {
+      const publicationBusy = hasErrorCode(error, '55P03') && error instanceof Error &&
+        (error.message === 'Professional publication actor lock unavailable' ||
+          error.message === 'Professional publication reviewer lock unavailable');
+      if (publicationBusy && retryDelay !== null) {
+        // The previous protected transaction has rolled back and released its
+        // leases. Re-enter from fresh authorization without holding any lock.
+        await delay(retryDelay);
+        continue;
+      }
+      if (hasErrorCode(error, 'INTAKE_PUBLICATION_EXPECTED_MISMATCH')) {
+        throw sceneError('STALE_NODE_REVISION', 'Refresh the published question before answering');
+      }
+      const publicationDenied = error instanceof Error &&
+        (error.message === 'PROFESSIONAL_PUBLICATION_USE_DENIED' ||
+          error.message === 'PROFESSIONAL_PUBLICATION_USE_EXPIRED');
+      if (publicationBusy || publicationDenied || hasErrorCode(error,
+        'INTAKE_PUBLICATION_SELECTION_INVALID', 'INTAKE_PUBLICATION_SELECTION_MISMATCH',
+        'INTAKE_PUBLICATION_APPROVAL_MISMATCH', 'INTAKE_PUBLICATION_CURRENT_APPROVAL_MISMATCH',
+        'INTAKE_PUBLICATION_QUALIFICATION_MISMATCH', 'INTAKE_PUBLICATION_INTERNAL_INVALID',
+        'INTAKE_PUBLICATION_INELIGIBLE', 'INTAKE_PUBLICATION_TIME_INVALID', 'INTAKE_PUBLICATION_FACTS_INVALID')) {
+        throw sceneError('DEPENDENCY_UNAVAILABLE', 'Current intake publication unavailable');
+      }
+      if (typeof error === 'object' && error !== null && 'code' in error &&
+          typeof error.code === 'string' && error.code.startsWith('INTAKE_')) {
+        throw Object.assign(toHttpError('INTERNAL_ERROR'), { cause: error });
+      }
+      throw error;
     }
-    const publicationDenied = error instanceof Error &&
-      (error.message === 'PROFESSIONAL_PUBLICATION_USE_DENIED' ||
-        error.message === 'PROFESSIONAL_PUBLICATION_USE_EXPIRED');
-    if (publicationDenied || hasErrorCode(error,
-      'INTAKE_PUBLICATION_SELECTION_INVALID', 'INTAKE_PUBLICATION_SELECTION_MISMATCH',
-      'INTAKE_PUBLICATION_APPROVAL_MISMATCH', 'INTAKE_PUBLICATION_CURRENT_APPROVAL_MISMATCH',
-      'INTAKE_PUBLICATION_QUALIFICATION_MISMATCH', 'INTAKE_PUBLICATION_INTERNAL_INVALID',
-      'INTAKE_PUBLICATION_INELIGIBLE', 'INTAKE_PUBLICATION_TIME_INVALID', 'INTAKE_PUBLICATION_FACTS_INVALID')) {
-      throw sceneError('DEPENDENCY_UNAVAILABLE', 'Current intake publication unavailable');
-    }
-    if (typeof error === 'object' && error !== null && 'code' in error &&
-        typeof error.code === 'string' && error.code.startsWith('INTAKE_')) {
-      throw Object.assign(toHttpError('INTERNAL_ERROR'), { cause: error });
-    }
-    throw error;
   }
+  throw new Error('Intake publication retry sequence exhausted');
 }
 
 export type UseIntakeQuestion = Parameters<Parameters<typeof withIntakeQuestionPublicationTransaction>[2]>[1];

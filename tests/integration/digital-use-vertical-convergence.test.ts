@@ -1668,6 +1668,7 @@ describe('Digital Use vertical convergence', () => {
       const reached = Promise.withResolvers<void>();
       const continueWrite = Promise.withResolvers<void>();
       let activeRelease: Promise<void> | undefined;
+      let protectedXid: string | undefined;
       let revoked = false;
       let pause = false;
       // Test provider owns the lease and the revoke operation. The application
@@ -1681,6 +1682,11 @@ describe('Digital Use vertical convergence', () => {
         const released = Promise.withResolvers<void>();
         activeRelease = released.promise;
         return { ...value, async release() {
+          expect(protectedXid).toBeDefined();
+          const { rows: [settlement] } = await admin.query<{ status: string }>(
+            'SELECT pg_xact_status($1::xid8) AS status', [protectedXid]
+          );
+          expect(settlement?.status).toBe('committed');
           await value.release?.();
           released.resolve();
         } };
@@ -1694,6 +1700,10 @@ describe('Digital Use vertical convergence', () => {
         authority,
         async resolveEligibilityFacts(tx, input) {
           if (pause) {
+            const { rows: [identity] } = await tx.query<{ xid: string }>(
+              'SELECT pg_current_xact_id()::text AS xid'
+            );
+            protectedXid = identity!.xid;
             reached.resolve();
             await continueWrite.promise;
           }

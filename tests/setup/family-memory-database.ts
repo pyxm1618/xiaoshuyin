@@ -70,6 +70,11 @@ export async function createFamilyMemoryTestDatabase(): Promise<() => Promise<vo
       },
       timeout: 120_000,
     });
+    execFileSync(process.execPath, ['db/operations/provision-professional-knowledge-commit-key.mjs', 'install'], {
+      cwd: root,
+      env: { ...process.env, PROFESSIONAL_KNOWLEDGE_COMMIT_PROVISIONING_DATABASE_URL: target[2]!.url },
+      timeout: 15_000,
+    });
     for (const { name, url } of target) process.env[name] = url;
     return close;
   } catch (error) {

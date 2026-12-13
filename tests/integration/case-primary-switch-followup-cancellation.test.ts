@@ -832,7 +832,8 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
         const failures = [neverSwitched, demotedHistory, returnedHistory, firstActivationHistory]
           .flatMap(result => result.status === 'rejected' ? [result.reason] : []);
         if (failures.length === 1) throw failures[0];
-        throw new AggregateError(failures, 'Could not build predecessor Case histories');
+        const summaries = failures.map(failure => failure instanceof Error ? failure.message : String(failure));
+        throw new AggregateError(failures, `Could not build predecessor Case histories: ${summaries.join(' | ')}`);
       }
       const { stillDemoted, sameFamilyOtherCase } = demotedHistory.value;
       const { switchedBack, switchedBackTarget, former } = returnedHistory.value;
