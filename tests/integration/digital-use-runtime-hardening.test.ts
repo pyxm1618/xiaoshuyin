@@ -1,3 +1,4 @@
+import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/intake-publication.js';
 import * as familyAuthorization from '../../apps/server/api/src/authz.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -125,7 +126,7 @@ describe('T1218 Digital Use runtime hardening', () => {
   let migrator: pg.Client;
 
   beforeAll(async () => {
-    app = await buildApp();
+    app = await buildIntakeFixtureApp();
     await app.ready();
     admin = createAdminPool();
     appPool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
@@ -789,7 +790,7 @@ describe('T1218 Digital Use runtime hardening', () => {
     );
   }
 
-  function respondSceneNode(
+  async function respondSceneNode(
     f: Fixture,
     nodeCode: string,
     nodeRevision: number,
@@ -809,6 +810,7 @@ describe('T1218 Digital Use runtime hardening', () => {
         expectedCaseVersion,
         expectedNodeRevision: nodeRevision,
         response,
+        ...await readIntakePublicationRef(app, f.manager.token, f.caseId, nodeCode),
       },
     });
   }
@@ -1563,6 +1565,7 @@ describe('T1218 Digital Use runtime hardening', () => {
       targetPersonId: f.targetPersonId,
       expectedCaseVersion: prepared.caseVersion,
       expectedNodeRevision: prepared.currentNode.revision,
+      ...await readIntakePublicationRef(app, f.manager.token, f.caseId, '01003'),
       response: { state: 'KNOWN', selection: 'A' },
     };
     const submit = (body = payload, key = 'r3-replay-01003', token = f.manager.token) =>
@@ -1628,6 +1631,7 @@ describe('T1218 Digital Use runtime hardening', () => {
         targetPersonId: f.targetPersonId,
         expectedCaseVersion: scene.caseVersion,
         expectedNodeRevision: scene.currentNode.revision,
+        ...await readIntakePublicationRef(app, f.manager.token, f.caseId, '01002'),
         response: { state: 'KNOWN', selections: ['A'] },
       },
     });
@@ -1675,6 +1679,7 @@ describe('T1218 Digital Use runtime hardening', () => {
           targetPersonId: f.targetPersonId,
           expectedCaseVersion: scene.caseVersion,
           expectedNodeRevision: scene.currentNode.revision,
+...await readIntakePublicationRef(app, f.manager.token, f.caseId, '01003'),
           response: { state: 'KNOWN', selection: 'A' },
         },
       });
@@ -2190,6 +2195,7 @@ describe('T1218 Digital Use runtime hardening', () => {
         targetPersonId: f.targetPersonId,
         expectedCaseVersion: scene.caseVersion,
         expectedNodeRevision: scene.currentNode.revision,
+...await readIntakePublicationRef(app, f.manager.token, f.caseId, '01002'),
         response: { state: 'KNOWN', selections: ['A'] },
       },
     });
@@ -2205,6 +2211,7 @@ describe('T1218 Digital Use runtime hardening', () => {
         targetPersonId: f.targetPersonId,
         expectedCaseVersion: scene.caseVersion,
         expectedNodeRevision: scene.currentNode.revision,
+...await readIntakePublicationRef(app, f.manager.token, f.caseId, '01003'),
         response: { state: 'KNOWN', selection: 'B' },
       },
     });

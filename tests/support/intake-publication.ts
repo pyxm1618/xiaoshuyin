@@ -5,7 +5,8 @@ import { hashProfessionalKnowledgeApprovalBinding, matchesCurrentProfessionalApp
 import type { IntakeQuestionConsumer } from '../../apps/server/api/src/services/digital-use-assessment.js';
 import { expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import type pg from 'pg';
+import pg from 'pg';
+import { buildApp, type BuildAppOptions } from '../../apps/server/api/src/app.js';
 import type { FastifyInstance } from 'fastify';
 import { auth, loginWithLabel } from '../setup/api.js';
 
@@ -202,4 +203,26 @@ export function intakeTestConsumer(
         applicabilityFacts: [], exclusionFacts: [] };
     },
   };
+}
+
+// Integration fixtures supply a real published row through the existing
+// services. The production app and HTTP request handling stay unchanged.
+export async function buildIntakeFixtureApp(options: BuildAppOptions = {}) {
+  const env = options.env ?? process.env;
+  if (!env['DATABASE_URL'] || !env['TEST_ADMIN_DATABASE_URL']) {
+    throw new Error('Intake integration fixture requires explicit app and test admin database URLs');
+  }
+  let fixture: Awaited<ReturnType<typeof prepareIntakeFixture>>;
+  const app = await buildApp({ ...options, intakePublication: intakeTestConsumer(() => fixture) });
+  const admin = new pg.Pool({ connectionString: env['TEST_ADMIN_DATABASE_URL'] });
+  const pool = new pg.Pool({ connectionString: env['DATABASE_URL'] });
+  try {
+    fixture = await prepareIntakeFixture(app, admin, pool);
+    return app;
+  } catch (error) {
+    await app.close();
+    throw error;
+  } finally {
+    await Promise.all([admin.end(), pool.end()]);
+  }
 }

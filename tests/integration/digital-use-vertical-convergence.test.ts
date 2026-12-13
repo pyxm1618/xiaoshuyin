@@ -1,4 +1,5 @@
-import { intakeTestConsumer, prepareIntakeFixture } from '../support/intake-publication.js';
+import { runIdempotentCommandInTransaction } from '../../apps/server/api/src/idempotency.js';
+import { intakeTestConsumer, prepareIntakeFixture, readIntakePublicationRef } from '../support/intake-publication.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
@@ -6,7 +7,7 @@ import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import type { RoleplayAdapter } from '../../apps/server/api/src/services/digital-use-roleplay-adapter.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
-import { getRoleplaySession, readIntakeQuestionSceneSnapshot, recordStatement } from '@xiaoshuyin/domain';
+import { hashPayload, getRoleplaySession, readIntakeQuestionSceneSnapshot, recordStatement } from '@xiaoshuyin/domain';
 import { resolveFamilyAllianceContent } from '@xiaoshuyin/scenes/digital-use';
 import { createAdminPool } from '../setup/db.js';
 import {
@@ -1635,6 +1636,142 @@ describe('Digital Use vertical convergence', () => {
       }
     }
   );
+
+  it('requires the new exact publication reference after the selected version changes', async () => {
+    let publication = await prepareIntakeFixture(app, admin, appPool);
+    const consumer = await buildApp({ intakePublication: intakeTestConsumer(() => publication) });
+    try {
+      const f = await fixture('replacement-intake-version', consumer);
+      const scene = await respondNode(f, 'A1001', a1001(true), {}, consumer);
+      const node = scene.nodes.find((row: any) => row.nodeCode === '01002');
+      const url = `/api/v1/cases/${f.caseId}/scene/nodes/01002`;
+      const original = await readIntakePublicationRef(consumer, f.manager.token, f.caseId, '01002');
+      publication = await prepareIntakeFixture(app, admin, appPool);
+      const stale = await consumer.inject({
+        method: 'POST', url: url + '/responses', headers: commandHeaders(f.manager.token, crypto.randomUUID()),
+        payload: { ...original, targetPersonId: f.targetPersonId, expectedCaseVersion: scene.caseVersion,
+          expectedNodeRevision: node.revision, response: { state: 'KNOWN', selections: ['A'] } },
+      });
+      expect(stale.statusCode, stale.body).toBe(409);
+      expect(await getScene(f, consumer)).toEqual(scene);
+      await respondNode(f, '01002', { state: 'KNOWN', selections: ['A'] }, {}, consumer);
+    } finally {
+      await consumer.close();
+    }
+  });
+
+  it.each(['acquireQualification', 'acquireApproval'] as const)(
+    'holds the synthetic external %s lease until HTTP answer settlement',
+    async method => {
+      const publication = await prepareIntakeFixture(app, admin, appPool);
+      const authority = { ...publication.authority };
+      const reached = Promise.withResolvers<void>();
+      const continueWrite = Promise.withResolvers<void>();
+      let activeRelease: Promise<void> | undefined;
+      let revoked = false;
+      let pause = false;
+      // Test provider owns the lease and the revoke operation. The application
+      // must release it only after the actual PostgreSQL transaction settles.
+      const acquire = <T extends { status: string; release?: () => Promise<void> }>(
+        access: () => Promise<T>
+      ) => async (): Promise<T | { status: 'UNAVAILABLE'; reason: string }> => {
+        if (revoked) return { status: 'UNAVAILABLE', reason: 'FIXTURE_REVOKED' };
+        const value = await access();
+        if (value.status !== 'ACQUIRED' || !pause) return value;
+        const released = Promise.withResolvers<void>();
+        activeRelease = released.promise;
+        return { ...value, async release() {
+          await value.release?.();
+          released.resolve();
+        } };
+      };
+      if (method === 'acquireQualification') {
+        authority.acquireQualification = (...args) => acquire(() => publication.authority.acquireQualification(...args))();
+      } else {
+        authority.acquireApproval = (...args) => acquire(() => publication.authority.acquireApproval(...args))();
+      }
+      const consumer = await buildApp({ intakePublication: {
+        authority,
+        async resolveEligibilityFacts(tx, input) {
+          if (pause) {
+            reached.resolve();
+            await continueWrite.promise;
+          }
+          return intakePublication.resolveEligibilityFacts(tx, input);
+        },
+      } });
+      try {
+        const commands = [];
+        for (const order of ['first-answer', 'first-withdrawal']) {
+          const f = await fixture(`${method}-${order}`, consumer);
+          const scene = await respondNode(f, 'A1001', a1001(true), {}, consumer);
+          const node = scene.nodes.find((row: any) => row.nodeCode === '01002');
+          const version = await readIntakePublicationRef(consumer, f.manager.token, f.caseId, '01002');
+          commands.push({ f, scene, send: () => consumer.inject({
+            method: 'POST', url: `/api/v1/cases/${f.caseId}/scene/nodes/01002/responses`,
+            headers: commandHeaders(f.manager.token, crypto.randomUUID()),
+            payload: { ...version, targetPersonId: f.targetPersonId, expectedCaseVersion: scene.caseVersion,
+              expectedNodeRevision: node.revision, response: { state: 'KNOWN', selections: ['A'] } },
+          }) });
+        }
+        pause = true;
+        const pending = commands[0]!.send();
+        await Promise.race([reached.promise, pending.then(result => {
+          throw new Error(`Answer ended before acquiring protection: ${result.statusCode}`);
+        })]);
+        expect(activeRelease).toBeDefined();
+        const withdrawal = (async () => { await activeRelease; revoked = true; })();
+        await Promise.resolve();
+        expect(revoked).toBe(false);
+        pause = false;
+        continueWrite.resolve();
+        const [accepted] = await Promise.all([pending, withdrawal]);
+        expect(accepted.statusCode, accepted.body).toBe(200);
+        expect(revoked).toBe(true);
+        const denied = await commands[1]!.send();
+        expect(denied.statusCode, denied.body).toBe(503);
+        expect(await getScene(commands[1]!.f, consumer)).toEqual(commands[1]!.scene);
+      } finally {
+        continueWrite.resolve();
+        await consumer.close();
+      }
+    }
+  );
+
+  it('replays the exact pre-upgrade no-reference HTTP receipt without using a publication', async () => {
+    const f = await fixture('legacy-intake-replay');
+    const scene = await respondNode(f, 'A1001', a1001(true));
+    const nodeCode = '01002';
+    const node = scene.nodes.find((row: any) => row.nodeCode === nodeCode);
+    const payload = {
+      targetPersonId: f.targetPersonId, expectedCaseVersion: scene.caseVersion,
+      expectedNodeRevision: node.revision, response: { state: 'KNOWN', selections: ['A'] },
+    };
+    const committed = await respondNode(f, nodeCode, payload.response);
+    const key = crypto.randomUUID();
+    const identity = { familyId: f.familyId, accountId: f.manager.accountId, personId: f.manager.personId,
+      purpose: 'FAMILY_MANAGEMENT' as const };
+    // Upgrade fixture: materialize the pre-442 fingerprint and receipt in the
+    // actual idempotency repository, using the real committed Scene response.
+    await withRlsTransaction(appPool, identity, tx => runIdempotentCommandInTransaction(tx, {
+      ...identity, commandType: 'DIGITAL_USE_NODE_RESPONSE', idempotencyKey: key,
+      requestHash: hashPayload({
+        familyId: f.familyId, caseId: f.caseId, nodeCode,
+        expectedCaseVersion: payload.expectedCaseVersion, expectedNodeRevision: payload.expectedNodeRevision,
+        expectedScenePackageVersion: null, expectedSelectionRevision: null, expectedTargetRevision: null,
+        response: payload.response,
+      }),
+    }, async () => ({ status: 200, body: committed })));
+    const sql = 'SELECT count(*) AS count FROM assertions WHERE case_id=$1';
+    const before = (await admin.query(sql, [f.caseId])).rows;
+    const result = await noPublicationApp.inject({
+      method: 'POST', url: `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}/responses`,
+      headers: { ...auth(f.manager.token), 'idempotency-key': key }, payload,
+    });
+    expect(result.statusCode, result.body).toBe(200);
+    expect(result.json()).toEqual(committed);
+    expect((await admin.query(sql, [f.caseId])).rows).toEqual(before);
+  });
 
   it('withholds intake content and rejects a new HTTP answer without a current publication', async () => {
     const f = await fixture('intake-no-publication');

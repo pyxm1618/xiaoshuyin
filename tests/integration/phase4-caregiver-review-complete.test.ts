@@ -340,6 +340,7 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     expect(node.statusCode, node.body).toBe(200);
     const reassessed = await request({ method: 'POST', url: `/api/v1/cases/${f.caseId}/scene/nodes/01003/responses`, headers: commandHeaders(f.manager.token),
       payload: { targetPersonId: f.childId, expectedCaseVersion: completed.json().caseVersion, expectedNodeRevision: node.json().node.revision,
+        expectedIntakePublicationRef: node.json().content.intakePublicationRef,
         response: { state: 'KNOWN', selection: 'A' } } });
     expect(reassessed.statusCode, reassessed.body).toBe(200);
     const current = await request({ url: `/api/v1/cases/${f.caseId}/problem-formulations/current`, headers: auth(f.manager.token) });

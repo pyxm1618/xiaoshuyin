@@ -1,10 +1,10 @@
+import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/intake-publication.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CompleteDigitalUseNodeRequest, DigitalUseSceneResponse } from '@xiaoshuyin/contracts';
 import type { StoredSceneRef } from '@xiaoshuyin/domain';
-import { buildApp } from '../../apps/server/api/src/app.js';
 import { produceA1001FamilyMemory } from '../../apps/server/api/src/db/family-memory-queue.js';
 import { admitFamilyMemoryFromA1001, readFamilyMemoryProjection } from '../../apps/server/api/src/services/family-memory.js';
 import { authorizeFamilyMemoryA1001Producer, publishFamilyMemoryTechnicalPolicy } from '../support/family-memory-technical-scope.js';
@@ -33,7 +33,7 @@ beforeAll(async () => {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !/(OPENAI|ANTHROPIC|LLM|RAG|EMBEDDING|MODEL_PROVIDER)/i.test(key))
   );
-  app = await buildApp({ env });
+  app = await buildIntakeFixtureApp({ env });
   const origin = await app.listen({ host: '127.0.0.1', port: 0 });
   // The existing owner fixture takes an inject-shaped transport. Send its
   // actual requests through the production listener on a loopback socket.
@@ -104,7 +104,8 @@ async function respondOverHttp(
     method: 'POST',
     url: `/api/v1/cases/${fixture.caseId}/scene/nodes/${nodeCode}/responses`,
     headers: commandHeaders(fixture.manager.token, randomUUID()),
-    payload: await makeNodeCommand(fixture, nodeCode, response),
+    payload: { ...await makeNodeCommand(fixture, nodeCode, response),
+      ...await readIntakePublicationRef(httpApp, fixture.manager.token, fixture.caseId, nodeCode) },
   });
   expect(result.statusCode, result.body).toBe(200);
   return DigitalUseSceneResponse.parse(result.json());

@@ -1,3 +1,4 @@
+import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/intake-publication.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
@@ -35,7 +36,7 @@ afterAll(async () => {
 
 async function buildGoalTestApp() {
   process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
-  const app = await buildApp();
+  const app = await buildIntakeFixtureApp();
   await app.ready();
   let closingAdminPool = false;
   const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] }).on(
@@ -132,6 +133,7 @@ async function setupDigitalUseConfirmedFormulationScenario(
         expectedCaseVersion: scene.caseVersion,
         expectedNodeRevision: scene.currentNode.revision,
         response,
+        ...await readIntakePublicationRef(app, manager.token, casePath.split('/').at(-1)!, nodeCode),
       },
     });
     expect(res.statusCode, res.body).toBe(200);
@@ -999,6 +1001,7 @@ it('B-2 / Concurrency matrix: samples releaseAt after downstream compliance/cons
           expectedCaseVersion: scene.caseVersion,
           expectedNodeRevision: scene.currentNode.revision,
           response,
+          ...await readIntakePublicationRef(app, manager.token, casePath.split('/').at(-1)!, nodeCode),
         },
       });
       expect(res.statusCode, res.body).toBe(200);

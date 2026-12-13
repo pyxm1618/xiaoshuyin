@@ -1,3 +1,4 @@
+import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/intake-publication.js';
 import { updateHistoricalClosedCase } from '../setup/db.js';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -6,7 +7,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
-import { buildApp } from '../../apps/server/api/src/app.js';
 import type { ReadProtectedCaregiverGoalFacts } from '../../apps/server/api/src/services/caregiver-action-plan.js';
 import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
@@ -141,7 +141,7 @@ describe('T007 real network caregiver execution feedback', () => {
   }
 
   beforeAll(async () => {
-    app = await buildApp();
+    app = await buildIntakeFixtureApp();
     base = await app.listen({ host: '127.0.0.1', port: 0 });
     // Shared helpers call this facade, never Fastify.inject: every family-user
     // request, including login/assessment/Goal/activation, crosses a TCP socket.
@@ -228,7 +228,8 @@ describe('T007 real network caregiver execution feedback', () => {
     const respond = async (node: string, response: unknown) => {
       expect(scene.currentNode.nodeCode).toBe(node);
       const result = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/scene/nodes/${node}/responses`, headers: commandHeaders(manager.token),
-        payload: { targetPersonId: childId, expectedCaseVersion: scene.caseVersion, expectedNodeRevision: scene.currentNode.revision, response } });
+        payload: { targetPersonId: childId, expectedCaseVersion: scene.caseVersion, expectedNodeRevision: scene.currentNode.revision, response,
+          ...await readIntakePublicationRef(app, manager.token, caseId, node) } });
       expect(result.statusCode, result.body).toBe(200); scene = result.json();
     };
     await respond('A1001', { devices: ['PHONE'], purposeDurations: {

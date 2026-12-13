@@ -1,3 +1,4 @@
+import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/intake-publication.js';
 import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
 import { TEST_ONLY_QUALIFICATION_PROVIDER, interventionSemantic } from '../support/intervention.js';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -5,7 +6,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { auth, commandHeaders, createFamily, createMember, loginWithLabel } from '../setup/api.js';
 import { candidateSession, confirmerDecision, startBinding } from '../setup/identity-binding.js';
-import { acceptInvite, buildParticipationApp, createCase, invite, withdrawParticipation } from '../setup/participation.js';
+import { acceptInvite, createCase, invite, withdrawParticipation } from '../setup/participation.js';
 import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
 
 let closeDatabase: (() => Promise<void>) | undefined;
@@ -17,8 +18,9 @@ afterAll(async () => {
 });
 
 it('records and retracts an active minor’s explicit Goal responsibility while preserving ordinary replies', async () => {
-  const harness = await buildParticipationApp();
-  const { app } = harness;
+  const app = await buildIntakeFixtureApp();
+  const admin = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+  const harness = { app, admin, close: async () => { await admin.end(); await app.close(); } };
   const applicationPool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
   const migrator = new pg.Client({ connectionString: process.env['MIGRATION_DATABASE_URL'] });
   const policyEvidenceRef = `evidence://tests/goal-self-responsibility/${randomUUID()}`;
@@ -78,6 +80,7 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
         payload: {
           targetPersonId, expectedCaseVersion: scene.caseVersion,
           expectedNodeRevision: scene.currentNode.revision, response,
+          ...await readIntakePublicationRef(app, manager.token, casePath.split('/').at(-1)!, nodeCode),
         },
       });
       expect(result.statusCode, result.body).toBe(200);
