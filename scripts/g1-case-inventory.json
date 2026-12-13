@@ -4497,7 +4497,7 @@
     ["Slice 15 authority-reconciled A5001 runtime","subject drift and control-plane drift fail closed with zero A5001 truth"],
     ["Slice 15 authority-reconciled A5001 runtime","test-only exact package completes A5001 atomically and leaves A5002 untouched"]
   ] },
-  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "23af58dd3ec767730c630827f00bc4f090828778552a0ddbc4f664891421b857", "cases": [
+  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "7c7973ec7ee794cd896515b5a148d9ff0b1dc5b6c01e2d62f4320790042ecd30", "cases": [
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M denies an expired token, a foreign case and an actually revoked session"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M observes a real current-slot route change in READ_FIRST order"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M observes a real current-slot route change in ROUTE_FIRST order"],

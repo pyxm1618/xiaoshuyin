@@ -1078,7 +1078,14 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       const payload = await firstAnswer(f);
       const key = crypto.randomUUID();
       const original = committed ? await submit(f,payload,key) : null;
-      if (original) expect(original.statusCode).toBe(201);
+      const readMetadata = () => readCurrentA2001FirstAnswerMetadata({
+        pool: appPool, actor: f.manager, caseId: f.caseId,
+        authorizationHeader: auth(f.manager.token).authorization, sessionSecret: process.env['SESSION_SECRET']!,
+      });
+      if (original) {
+        expect(original.statusCode).toBe(201);
+        expect((await readMetadata())?.messageId).toBe(original.json().message_id);
+      }
       // The lawful admission was made against MINOR_14_17. Change only this
       // test's current age/consent facts using the existing fixture. V1 D5
       // limits the v1 grant to consent administration even before revocation;
@@ -1092,6 +1099,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       const revoked = await revokeConsent(httpClient,f.manager.token,'a2001-w-revoke',consentId);
       expect(revoked.statusCode).toBe(200);
       expect(revoked.json()).toMatchObject({ decision:'REVOKED',version:2 });
+      expect(await readMetadata()).toBeNull();
       expectUnavailable(await submit(f,payload));
       const detail = await readQuestion(f);
       expect(detail.statusCode).toBe(200);
@@ -1137,6 +1145,14 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     it('W-04 observes real Assessment policy withdrawal and recovers only from its current policy', async () => {
       const f = await realFixture('policy-withdrawal');
       const payload = await firstAnswer(f);
+      const metadataCase = await realFixture('metadata-policy-withdrawal');
+      const saved = await submit(metadataCase, await firstAnswer(metadataCase));
+      expect(saved.statusCode).toBe(201);
+      const readMetadata = () => readCurrentA2001FirstAnswerMetadata({
+        pool: appPool, actor: metadataCase.manager, caseId: metadataCase.caseId,
+        authorizationHeader: auth(metadataCase.manager.token).authorization, sessionSecret: process.env['SESSION_SECRET']!,
+      });
+      expect((await readMetadata())?.messageId).toBe(saved.json().message_id);
       const { rows: [policy] } = await admin.query(`SELECT id,policy_version FROM compliance_feature_policies
         WHERE feature_code='DIGITAL_USE_ASSESSMENT_RUNTIME' AND feature_contract_revision='v1'
           AND effective_from <= now() AND (effective_until IS NULL OR effective_until > now())`);
@@ -1144,6 +1160,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       try {
         await admin.query("UPDATE compliance_feature_policies SET effective_until=now()-interval '1 second' WHERE id=$1", [policy.id]);
         expectUnavailable(await submit(f, payload));
+        expect(await readMetadata()).toBeNull();
         expect(await writes(f)).toEqual(before);
         const detail = await readQuestion(f);
         expect(detail.statusCode).toBe(200);
@@ -1158,6 +1175,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           'migration:slice12-w-policy-recovery')`, [policy.policy_version + 1]);
       }
       expect((await submit(f, await firstAnswer(f))).statusCode).toBe(201);
+      expect((await readMetadata())?.messageId).toBe(saved.json().message_id);
     });
 
     it('W-04 rejects an exited and a new-visit credential; W-07 replays history without reoccupying the new slot', async () => {
