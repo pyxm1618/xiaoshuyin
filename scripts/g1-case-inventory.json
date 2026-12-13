@@ -3811,7 +3811,7 @@
     ["Provenance Provider Validation (T051)","member relay + valid family provider → 201"],
     ["Provenance Provider Validation (T051)","no-account ADULT SELF_STATEMENT about self → 201"]
   ] },
-  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "1bd60dd11fe48b3ecf21a76120a64289afa01bd51db44f90967c3c70243907fd", "cases": [
+  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "0a529a34c170d8be052110218d91dfcfc788d096d12014d39e1db66ec6c3d749", "cases": [
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks bound HTTPS without egress approval at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks caller mutation after proof consumption at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks database cancellation at the A2001 boundary"],
@@ -3822,6 +3822,7 @@
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks raw total mismatch at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks unverifiable raw text at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks workspace drift at send fence at the A2001 boundary"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","composes controlled S3 candidate with 032 revocation and 033 release evidence"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes A01 (2 sources) with exact byte match, single local HTTP POST and real PG evidence"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes A04 (3 sources) with exact byte match, single local HTTP POST and real PG evidence"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes P02 (4094 exact cap boundary) with exact byte match, single local HTTP POST and real PG evidence"],
