@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "changeId": "031-a2001-final-send-receipt",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "031-ai-task-runtime-foundation",
+      "specPath": "specs/031-ai-task-runtime-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/ai/task-runtime/execute.ts"
+      ]
+    }
+  ]
+}
