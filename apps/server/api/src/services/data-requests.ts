@@ -3,7 +3,7 @@ import {
   getComplianceProfileForCaseAuthorization, getComplianceProfileForUpdate, hasKnownAgeAuthority,
 } from '@xiaoshuyin/compliance';
 import {
-  acquireIdempotencySlot, canonicalJson, caseIdempotencyKeyBytes, completeIdempotency,
+  accessOwnReturnExport, locateOwnReturnExport, acquireIdempotencySlot, canonicalJson, caseIdempotencyKeyBytes, completeIdempotency,
   getAccountById, getCaseForUpdate, getPersonByAccountId, getSelfDataRequest, hashPayload, hasOwnDialogueSource,
   listOwnA2001SourceChoices, listSelfDataRequests, lockFamilyForPrimaryDecision, lockFamilyMemberForRead, lockPersonForRead,
   recordOrFindDataRequest, sampleDatabaseReleaseClock, setDataRequestReadContext, setDataRequestSubmitContext,
@@ -13,9 +13,10 @@ import {
 import type pg from 'pg';
 import type { z } from 'zod';
 import {
-  CreateDataRequestBody, DataRequestDetails, DataRequestDetailsWithClaim, DataRequestReceipt, DataRequestReceiptItem,
+  CreateOwnReturnExport, OwnReturnAttachment, OwnReturnReceipt, CreateDataRequestBody, DataRequestDetails, DataRequestDetailsWithClaim, DataRequestReceipt, DataRequestReceiptItem,
   StaffDataRequestClaimReceipt, StaffDataRequestList,
 } from '../../../../../packages/contracts/src/data-request-schemas.js';
+import { withCurrentConfirmedCaregiverReturn } from './caregiver-action-plan.js';
 import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
 import { verifyToken } from '../auth/session-token.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
@@ -76,7 +77,8 @@ async function withSession<T>(pool: pg.Pool, input: SessionInput, run: (tx: pg.P
   });
 }
 
-async function authorizeDataRequestSelf(tx: pg.PoolClient, session: LockedSession, purpose: typeof readPurpose | typeof submitPurpose | typeof sourceChoicePurpose) {
+async function authorizeDataRequestSelf(tx: pg.PoolClient, session: LockedSession, purpose: typeof readPurpose | typeof submitPurpose | typeof sourceChoicePurpose | 'DATA_RIGHTS_SELF_EXPORT',
+  exportAction?: 'DATA_REQUEST_EXPORT_CREATE_SELF' | 'DATA_REQUEST_EXPORT_DOWNLOAD_SELF') {
   const profile = await getComplianceProfileForCaseAuthorization(tx, session.personId);
   const adult = profile?.is_effective && profile.age_band === 'ADULT' && !profile.minor_mode &&
     hasKnownAgeAuthority({ ageBand: profile.age_band, verifiedSource: profile.verified_source });
@@ -84,7 +86,7 @@ async function authorizeDataRequestSelf(tx: pg.PoolClient, session: LockedSessio
     actor: session, product: 'V1', family: null, case: null,
     resource: { type: 'SELF', personId: session.personId }, purpose,
     action: purpose === readPurpose ? 'DATA_REQUEST_READ_SELF' :
-      purpose === submitPurpose ? createAction : 'DATA_REQUEST_SELECT_OWN_A2001_SOURCE',
+      purpose === submitPurpose ? createAction : exportAction ?? 'DATA_REQUEST_SELECT_OWN_A2001_SOURCE',
     facts: { membership: false, familyCreatedByPersonId: null, actorAgeBand: adult ? 'ADULT' : null,
       guardianPersonId: null, targetIsFamilyMember: false },
   });
@@ -329,4 +331,53 @@ export function claimDataRightsWorkItem(
   return executeStaffDataRights(pool, input, caseId, 'DATA_REQUEST_STAFF_CLAIM', async (tx, session) =>
     StaffDataRequestClaimReceipt.parse(await claimStaffDataRightsRequest(tx, session, requestId,
       caseIdempotencyKeyBytes(key), hashPayload({ caseId, requestId }))));
+}
+
+type ReturnOperation = { body: z.infer<typeof CreateOwnReturnExport>; idempotencyKey: string; ttlMs: number | undefined }
+  | { id: string };
+
+export async function accessSelfReturnFile(pool: pg.Pool, input: SessionInput, operation: ReturnOperation) {
+  const session = input.authorization?.startsWith('Bearer ') ?
+    verifyToken(input.authorization.slice(7), input.sessionSecret, -1) : null;
+  if (!session) fail('UNAUTHENTICATED');
+  const action = 'id' in operation ? 'DATA_REQUEST_EXPORT_DOWNLOAD_SELF' : 'DATA_REQUEST_EXPORT_CREATE_SELF';
+  const { actor, caseId } = await withSession(pool, input, async (tx, actor) => {
+    await authorizeDataRequestSelf(tx, actor, 'DATA_RIGHTS_SELF_EXPORT', action);
+    const caseId = 'id' in operation ? await locateOwnReturnExport(tx, operation.id) : operation.body.scope.caseId.toLowerCase();
+    if (!caseId) fail('DATA_REQUEST_NOT_FOUND');
+    return { actor, caseId };
+  });
+  const { accountId, personId } = actor;
+  try {
+    return await withCurrentConfirmedCaregiverReturn(pool, { actor: { accountId, personId }, session, caseId },
+      async (tx, scope, source) => {
+        await authorizeDataRequestSelf(tx, actor, 'DATA_RIGHTS_SELF_EXPORT', action);
+        const { state, dueAt, timezone } = source;
+        const confirmed = { state, dueAt, timezone };
+        if ('id' in operation) {
+          const file = await accessOwnReturnExport(tx, scope.caseId, source, operation);
+          if (!file) fail('DATA_REQUEST_NOT_FOUND');
+          if (file.status !== 200 || !Buffer.isBuffer(file.payload)) fail('INTERNAL_ERROR');
+          const saved = OwnReturnAttachment.parse(JSON.parse(file.payload.toString('utf8')));
+          if (canonicalJson(saved) !== canonicalJson(confirmed)) fail('INTERNAL_ERROR');
+          return { status: 200, bytes: file.payload };
+        }
+        const selection = operation.body.scope;
+        if (source.caseVersion !== selection.expectedCaseVersion ||
+            canonicalJson(confirmed) !== canonicalJson(selection.confirmedReturn)) fail('DATA_REQUEST_CASE_CONTEXT_CONFLICT');
+        if (operation.ttlMs === undefined) fail('DEPENDENCY_UNAVAILABLE');
+        const file = await accessOwnReturnExport(tx, scope.caseId, source, {
+          key: caseIdempotencyKeyBytes(operation.idempotencyKey), hash: hashPayload(operation.body), ttlMs: operation.ttlMs,
+        });
+        if (!file) fail('DATA_REQUEST_NOT_FOUND');
+        if (file.status !== 201 && file.status !== 200) fail('INTERNAL_ERROR');
+        return { status: file.status, body: OwnReturnReceipt.parse(file.receipt) };
+      });
+  } catch (error) {
+    const code = (error as { code?: string } | null)?.code;
+    if (code === 'P9690' || code === '23505') fail('IDEMPOTENCY_PAYLOAD_MISMATCH');
+    if (code === 'CASE_NOT_FOUND' || code === 'P9604') fail('DATA_REQUEST_NOT_FOUND');
+    if (code === 'STALE_CASE_VERSION') fail('DATA_REQUEST_CASE_CONTEXT_CONFLICT');
+    throw error;
+  }
 }

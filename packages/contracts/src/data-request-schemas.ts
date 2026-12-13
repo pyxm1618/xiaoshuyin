@@ -67,3 +67,25 @@ export const DataRequestClaimDetailQuery = z.strictObject({ view: z.literal('SCO
 export const DataRequestDetailsWithClaim = DataRequestDetails.extend({
   scopeReviewClaim: StaffDataRequestClaimReceipt.omit({ requestId: true }).nullable(),
 });
+
+export const OwnReturnAttachment = z.strictObject({
+  state: z.enum(['SCHEDULED', 'CANCELLED']),
+  dueAt: z.iso.datetime({ precision: 6 }),
+  timezone: z.string().min(1),
+});
+export const CreateOwnReturnExport = z.strictObject({
+  type: z.literal('EXPORT'),
+  scope: z.strictObject({
+    kind: z.literal('OWN_CONFIRMED_RETURN'),
+    caseId: DataRequestId,
+    expectedCaseVersion: z.number().int().min(1).max(2147483647),
+    confirmedReturn: OwnReturnAttachment,
+  }),
+});
+export const OwnReturnReceipt = z.strictObject({
+  id: DataRequestId, type: z.literal('EXPORT'), scopeKind: z.literal('OWN_CONFIRMED_RETURN'),
+  status: z.literal('READY'), expiresAt: z.iso.datetime(),
+});
+export const DataRequestSubmission = z.discriminatedUnion('type', [CreateDataRequestBody, CreateOwnReturnExport]);
+export const DataRequestSubmissionReceipt = z.discriminatedUnion('type', [DataRequestReceipt, OwnReturnReceipt]);
+export const OwnReturnDisposition = 'attachment; filename="confirmed-return.json"';

@@ -137,4 +137,4 @@ export const aiRuns = pgTable('ai_runs', {
   `),
 ]).enableRLS();
 
-export { dataRequests } from '../../packages/domain/src/data-request-schema.js';
+export { dataRequests, dataRequestOwnReturnExports } from '../../packages/domain/src/data-request-schema.js';

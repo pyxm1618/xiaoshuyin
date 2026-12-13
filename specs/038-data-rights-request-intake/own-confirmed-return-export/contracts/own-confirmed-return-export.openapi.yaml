@@ -3,10 +3,10 @@ info:
   title: Slice 38 own confirmed return export
   description: Additive EXPORT branch only. Existing DELETE contracts remain unchanged.
   version: 1.0.0
-security: [{ bearerAuth: [] }]
 paths:
   /api/v1/data-requests:
     post:
+      security: [{ bearerAuth: [] }]
       operationId: createDataRequest
       parameters:
         - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 128 } }
@@ -14,21 +14,7 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [type, scope]
-              properties:
-                type: { const: EXPORT }
-                scope:
-                  type: object
-                  additionalProperties: false
-                  required: [kind, caseId, expectedCaseVersion, confirmedReturn]
-                  properties:
-                    kind: { const: OWN_CONFIRMED_RETURN }
-                    caseId: { type: string, format: uuid }
-                    expectedCaseVersion: { type: integer, minimum: 1, maximum: 2147483647 }
-                    confirmedReturn: { $ref: '#/components/schemas/ConfirmedReturn' }
+            schema: { $ref: '#/components/schemas/CreateOwnReturnExport' }
       responses:
         '200': { $ref: '#/components/responses/Ready' }
         '201': { $ref: '#/components/responses/Ready' }
@@ -41,9 +27,10 @@ paths:
         '503': { $ref: '#/components/responses/Error' }
   /api/v1/data-requests/{id}/download:
     get:
+      security: [{ bearerAuth: [] }]
       operationId: downloadDataRequest
       parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid, pattern: '^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$' } }
       responses:
         '200':
           description: Original UTF-8 JSON bytes
@@ -62,13 +49,38 @@ components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer }
   schemas:
+    CreateOwnReturnExport:
+      type: object
+      additionalProperties: false
+      required: [type, scope]
+      properties:
+        type: { type: string, const: EXPORT }
+        scope:
+          type: object
+          additionalProperties: false
+          required: [kind, caseId, expectedCaseVersion, confirmedReturn]
+          properties:
+            kind: { type: string, const: OWN_CONFIRMED_RETURN }
+            caseId: { type: string, format: uuid, pattern: '^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$' }
+            expectedCaseVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+            confirmedReturn: { $ref: '#/components/schemas/ConfirmedReturn' }
+    OwnReturnReceipt:
+      type: object
+      additionalProperties: false
+      required: [id, type, scopeKind, status, expiresAt]
+      properties:
+        id: { type: string, format: uuid, pattern: '^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$' }
+        type: { type: string, const: EXPORT }
+        scopeKind: { type: string, const: OWN_CONFIRMED_RETURN }
+        status: { type: string, const: READY }
+        expiresAt: { type: string, format: date-time, pattern: '^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$' }
     ConfirmedReturn:
       type: object
       additionalProperties: false
       required: [state, dueAt, timezone]
       properties:
         state: { type: string, enum: [SCHEDULED, CANCELLED] }
-        dueAt: { type: string, format: date-time, pattern: '\.\d{6}Z$' }
+        dueAt: { type: string, format: date-time, pattern: '^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{6}(?:Z))$' }
         timezone: { type: string, minLength: 1 }
   responses:
     Ready:
@@ -76,15 +88,10 @@ components:
       headers: { Cache-Control: *private }
       content:
         application/json:
-          schema:
-            type: object
-            additionalProperties: false
-            required: [id, type, scopeKind, status, expiresAt]
-            properties:
-              id: { type: string, format: uuid }
-              type: { const: EXPORT }
-              scopeKind: { const: OWN_CONFIRMED_RETURN }
-              status: { const: READY }
-              expiresAt: { type: string, format: date-time, pattern: 'Z$' }
+          schema: { $ref: '#/components/schemas/OwnReturnReceipt' }
     Error:
-      $ref: '../../contracts/data-requests-api.openapi.yaml#/components/responses/DataRequestError'
+      description: Data request error
+      headers: { Cache-Control: *private }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }

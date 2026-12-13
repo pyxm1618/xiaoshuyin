@@ -20,6 +20,11 @@ const ROOT = new URL('..', import.meta.url).pathname;
 const GENERATED = join(ROOT, 'packages', 'generated', 'openapi.json');
 const FROZEN_DOCS = [
   {
+    label: '038-own-confirmed-return-export',
+    path: join(ROOT, 'specs', '038-data-rights-request-intake', 'own-confirmed-return-export', 'contracts',
+      'own-confirmed-return-export.openapi.yaml'),
+  },
+  {
     label: '012-published-intake-questions',
     path: join(ROOT, 'specs', '012-digital-use-assessment-runtime', 'published-intake-questions',
       'contracts', 'assessment-intake-answers.openapi.yaml'),
@@ -366,11 +371,25 @@ function compareDataRequestContract(frozen, generated, label) {
   const frozenComponents = { ...frozen.components.schemas, ...shared };
   const normalizeOperation = (value, document, schemas) =>
     normalizeReferralContract(value, { ...document, components: { ...document.components, schemas } },
-      label === '038-self-a2001-source-choice');
+      label === '038-self-a2001-source-choice' || label === '038-own-confirmed-return-export');
   const generatedOps = collectOperations(generated);
   const operations = [];
   for (const [key, expected] of collectOperations(frozen)) {
     let actual = generatedOps.get(key);
+    if (key === 'POST /api/v1/data-requests' && actual) {
+      const branch = label === '038-own-confirmed-return-export' ? 1 : 0;
+      const project = (message, members) => {
+        const schema = message.content?.['application/json']?.schema;
+        if (!equal(schema, { oneOf: members.map(name => ({ $ref: `#/components/schemas/${name}` })) })) {
+          fail(`[${label}] data request union differs`);
+        }
+        return { ...message, content: { 'application/json': { schema: schema.oneOf[branch] } } };
+      };
+      const responses = { ...actual.responses };
+      for (const code of ['200', '201']) responses[code] = project(responses[code], ['DataRequestReceipt', 'OwnReturnReceipt']);
+      if (!branch) delete responses['503'];
+      actual = { ...actual, requestBody: project(actual.requestBody, ['CreateDataRequestBody', 'CreateOwnReturnExport']), responses };
+    }
     if (label === '038-data-rights-request-intake' && key === 'GET /api/v1/data-requests/{id}' && actual) {
       const response = actual.responses?.['200'];
       const schema = response?.content?.['application/json']?.schema?.anyOf?.[0];
@@ -617,7 +636,7 @@ function main() {
       console.log('Review Audit 1 acknowledged UUID/UTC pattern differences:', JSON.stringify(result.acknowledgedPatterns));
       continue;
     }
-    if (doc.label === '038-data-rights-request-intake'
+    if (doc.label === '038-own-confirmed-return-export' || doc.label === '038-data-rights-request-intake'
       || doc.label === '038-staff-scope-review-claim' || doc.label === '038-self-a2001-source-choice') {
       const result = compareDataRequestContract(doc.spec, generated, doc.label);
       for (const op of result.operations) unionOps.add(op);

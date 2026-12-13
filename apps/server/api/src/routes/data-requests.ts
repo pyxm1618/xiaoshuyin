@@ -4,18 +4,18 @@ import { ErrorSchema } from '@xiaoshuyin/contracts';
 import { toHttpError } from '../plugins/error-handler.js';
 import { z } from 'zod';
 import {
-  CreateDataRequestBody, DataRequestCacheControl, DataRequestClaimDetailQuery, DataRequestDetails,
-  DataRequestDetailsWithClaim, DataRequestId, DataRequestKey, DataRequestReceipt,
+  OwnReturnDisposition, OwnReturnAttachment, DataRequestSubmission, DataRequestCacheControl, DataRequestClaimDetailQuery, DataRequestDetails,
+  DataRequestDetailsWithClaim, DataRequestId, DataRequestKey, DataRequestSubmissionReceipt,
   StaffDataRequestCaseParams, StaffDataRequestClaimBody, StaffDataRequestClaimParams,
   StaffDataRequestClaimReceipt, StaffDataRequestList, StaffDataRequestListQuery,
 } from '../../../../../packages/contracts/src/data-request-schemas.js';
-import { claimDataRightsWorkItem, createSelfDataRequest, getSelfDataRequestDetails, listDataRightsWorkItems } from '../services/data-requests.js';
+import { accessSelfReturnFile, claimDataRightsWorkItem, createSelfDataRequest, getSelfDataRequestDetails, listDataRightsWorkItems } from '../services/data-requests.js';
 
 export function setPrivateDataRequestCache(reply: FastifyReply): void {
   reply.header('Cache-Control', DataRequestCacheControl.value);
 }
 
-export function registerDataRequestRoutes(app: FastifyInstance, pool: pg.Pool, sessionSecret: string) {
+export function registerDataRequestRoutes(app: FastifyInstance, pool: pg.Pool, sessionSecret: string, ttlMs?: number) {
   const prepare = {
     onRequest: async (req: FastifyRequest, reply: FastifyReply) => {
       setPrivateDataRequestCache(reply);
@@ -23,16 +23,33 @@ export function registerDataRequestRoutes(app: FastifyInstance, pool: pg.Pool, s
     },
   };
 
-  app.post<{ Body: z.infer<typeof CreateDataRequestBody> }>('/api/v1/data-requests', {
+  app.post<{ Body: z.infer<typeof DataRequestSubmission> }>('/api/v1/data-requests', {
     ...prepare,
-    schema: { body: CreateDataRequestBody, headers: z.object({ 'idempotency-key': DataRequestKey }),
-      response: { 200: DataRequestReceipt, 201: DataRequestReceipt } },
+    schema: { body: DataRequestSubmission, headers: z.object({ 'idempotency-key': DataRequestKey }),
+      response: { 200: DataRequestSubmissionReceipt, 201: DataRequestSubmissionReceipt } },
   }, async (req, reply) => {
     const idempotencyKey = DataRequestKey.parse(req.headers['idempotency-key']);
+    if (req.body.type === 'EXPORT') {
+      const result = await accessSelfReturnFile(pool, {
+        actor: req.actor, authorization: req.headers.authorization, sessionSecret,
+      }, { body: req.body, idempotencyKey, ttlMs });
+      return reply.code(result.status).send(result.body);
+    }
     const result = await createSelfDataRequest(pool, {
       actor: req.actor, authorization: req.headers.authorization, sessionSecret, body: req.body, idempotencyKey,
     });
     return reply.code(result.status).send(result.body);
+  });
+
+  app.get<{ Params: { id: string } }>('/api/v1/data-requests/:id/download', {
+    ...prepare,
+    schema: { params: z.strictObject({ id: DataRequestId }), response: { 200: OwnReturnAttachment } },
+  }, async (req, reply) => {
+    const file = await accessSelfReturnFile(pool, {
+      actor: req.actor, authorization: req.headers.authorization, sessionSecret,
+    }, { id: req.params.id });
+    if (!file.bytes) throw toHttpError('INTERNAL_ERROR');
+    return reply.type('application/json').header('Content-Disposition', OwnReturnDisposition).send(file.bytes);
   });
 
   app.get<{ Params: { id: string } }>('/api/v1/data-requests/:id', {
