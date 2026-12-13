@@ -752,7 +752,9 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         authorizationHeader: auth(f.manager.token).authorization,
         sessionSecret: process.env['SESSION_SECRET']!,
       });
-      const route = () => realRespond(f, '01003', { state: 'KNOWN', selection: 'F' });
+      // Resolve the publication first so the lock observer sees the POST, not its preparatory GET.
+      const publicationRef = await readIntakePublicationRef(httpClient, f.manager.token, f.caseId, '01003');
+      const route = () => realRespond(f, '01003', { state: 'KNOWN', selection: 'F' }, publicationRef);
       const lock = (tx: pg.PoolClient) => tx.query('SELECT id FROM families WHERE id=$1 FOR UPDATE', [f.familyId]);
       const metadata = order === 'READ_FIRST'
         ? (await runInObservedLockOrder(lock, read, route))[0]
