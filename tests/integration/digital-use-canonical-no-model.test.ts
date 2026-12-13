@@ -1,3 +1,4 @@
+import { readCurrentA2001FirstAnswerMetadata } from '../../apps/server/api/src/services/digital-use-assessment.js';
 import { updateHistoricalClosedCase } from '../setup/db.js';
 import { execFile } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
@@ -700,6 +701,134 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expect(await visit(f)).toEqual(first);
     });
 
+    it('reads only the current A2001 slot metadata and rejects a retired visit', async () => {
+      const f = await realFixture('metadata-only-current-slot');
+      const input = {
+        pool: appPool, actor: f.manager, caseId: f.caseId,
+        authorizationHeader: auth(f.manager.token).authorization,
+        sessionSecret: process.env['SESSION_SECRET']!,
+      };
+      expect(await readCurrentA2001FirstAnswerMetadata(input)).toBeNull();
+      const created = await submit(f, await firstAnswer(f));
+      expect(created.statusCode).toBe(201);
+      const before = await writes(f);
+      const stored = await visit(f);
+      const actual = await readCurrentA2001FirstAnswerMetadata(input);
+      expect(actual).toEqual({
+        actorAccountId: f.manager.accountId, actorPersonId: f.manager.personId, familyId: f.familyId,
+        caseId: f.caseId, caseVersion: f.scene.caseVersion,
+        nodeCode: 'A2001', sceneCode: 'DIGITAL_USE', scenePackageVersion: 'v1',
+        nodeId: stored.id, visitId: stored.a2001_visit_id,
+        caregiverPersonId: f.manager.personId,
+        questionVersion: 'digital-use-family-triage-content-v1',
+        messageId: created.json().message_id, recordedAt: expect.any(String),
+        messageVersion: 'dialogue-message-immutable/v1',
+      });
+      expect(await writes(f)).toEqual(before);
+      await expect(readCurrentA2001FirstAnswerMetadata({
+        ...input, actor: { ...f.manager, personId: crypto.randomUUID() },
+      })).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+      await realRespond(f, '01003', { state: 'KNOWN', selection: 'F' });
+      expect(await readCurrentA2001FirstAnswerMetadata(input)).toBeNull();
+      await realRespond(f, '01003', { state: 'KNOWN', selection: 'A' });
+      expect(await readCurrentA2001FirstAnswerMetadata(input)).toBeNull();
+    });
+
+    it.each(['READ_FIRST', 'ROUTE_FIRST'])('M observes a real current-slot route change in %s order', async order => {
+      const f = await realFixture(`metadata-route-${order}`);
+      const answer = await submit(f, await firstAnswer(f));
+      expect(answer.statusCode).toBe(201);
+      const read = () => readCurrentA2001FirstAnswerMetadata({
+        pool: appPool, actor: f.manager, caseId: f.caseId,
+        authorizationHeader: auth(f.manager.token).authorization,
+        sessionSecret: process.env['SESSION_SECRET']!,
+      });
+      const route = () => realRespond(f, '01003', { state: 'KNOWN', selection: 'F' });
+      const lock = (tx: pg.PoolClient) => tx.query('SELECT id FROM families WHERE id=$1 FOR UPDATE', [f.familyId]);
+      const metadata = order === 'READ_FIRST'
+        ? (await runInObservedLockOrder(lock, read, route))[0]
+        : (await runInObservedLockOrder(lock, route, read))[1];
+      if (order === 'READ_FIRST') expect(metadata?.messageId).toBe(answer.json().message_id);
+      else expect(metadata).toBeNull();
+      expect(await read()).toBeNull();
+    });
+
+    it('M denies an expired token, a foreign case and an actually revoked session', async () => {
+      const f = await realFixture('metadata-denials');
+      const foreign = await realFixture('metadata-foreign-case');
+      expect((await submit(f, await firstAnswer(f))).statusCode).toBe(201);
+      const sessionSecret = process.env['SESSION_SECRET']!;
+      const input = {
+        pool: appPool, actor: f.manager, caseId: f.caseId,
+        authorizationHeader: auth(f.manager.token).authorization, sessionSecret,
+      };
+      const claims = verifyToken(f.manager.token, sessionSecret, -1)!;
+      const expired = signToken({ ...claims, exp: Math.floor(Date.now() / 1000) - 1 }, sessionSecret);
+      await expect(readCurrentA2001FirstAnswerMetadata({
+        ...input, authorizationHeader: auth(expired).authorization,
+      })).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+      await expect(readCurrentA2001FirstAnswerMetadata({
+        ...input, caseId: foreign.caseId,
+      })).rejects.toMatchObject({ code: 'CASE_NOT_FOUND' });
+      const logout = await http({ method: 'POST', url: '/api/v1/auth/logout', headers: auth(f.manager.token) });
+      expect(logout.statusCode).toBe(204);
+      await expect(readCurrentA2001FirstAnswerMetadata(input)).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+    });
+
+    it('M withholds metadata when the current policy expires while its Scene read is waiting', async () => {
+      const f = await realFixture('metadata-release-expiry');
+      expect((await submit(f, await firstAnswer(f))).statusCode).toBe(201);
+      const { rows: [active] } = await admin.query<{ id: string; policy_version: number }>(
+        `SELECT id, policy_version FROM compliance_feature_policies
+          WHERE feature_code='DIGITAL_USE_ASSESSMENT_RUNTIME' AND feature_contract_revision='v1'
+            AND effective_from <= clock_timestamp()
+            AND (effective_until IS NULL OR effective_until > clock_timestamp())`
+      );
+      expect(active).toBeDefined();
+      const blocker = await admin.connect();
+      let pending: ReturnType<typeof readCurrentA2001FirstAnswerMetadata> | undefined;
+      let cutoff: Date | undefined;
+      try {
+        await blocker.query('BEGIN');
+        await blocker.query("SELECT id FROM scene_node_states WHERE case_id=$1 AND node_code='A2001' FOR UPDATE", [f.caseId]);
+        const { rows: [owner] } = await blocker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        const { rows: [window] } = await admin.query<{ effective_until: Date }>(
+          `UPDATE compliance_feature_policies SET effective_until=clock_timestamp()+interval '1500 milliseconds'
+            WHERE id=$1 RETURNING effective_until`, [active!.id]
+        );
+        cutoff = window!.effective_until;
+        pending = readCurrentA2001FirstAnswerMetadata({
+          pool: appPool, actor: f.manager, caseId: f.caseId,
+          authorizationHeader: auth(f.manager.token).authorization, sessionSecret: process.env['SESSION_SECRET']!,
+        });
+        await Promise.race([
+          vi.waitFor(async () => {
+            const { rows: [state] } = await admin.query<{ before_cutoff: boolean; waiting: boolean }>(
+              `SELECT clock_timestamp() < $2 AS before_cutoff,
+                EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))) AS waiting`,
+              [owner!.pid, cutoff]
+            );
+            expect(state).toEqual({ before_cutoff: true, waiting: true });
+          }, { interval: 20, timeout: 1200 }),
+          pending.then(() => { throw new Error('Metadata returned before the Scene lock barrier'); }),
+        ]);
+        await admin.query('SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp()))))', [cutoff]);
+        await blocker.query('COMMIT');
+        expect(await pending).toBeNull();
+      } finally {
+        await blocker.query('ROLLBACK').finally(() => blocker.release());
+        await Promise.allSettled([pending]);
+        if (cutoff) {
+          await migrator.query(`SELECT app.publish_compliance_feature_policy(
+            'DIGITAL_USE_ASSESSMENT_RUNTIME','v1',NULL,$1,
+            'NOT_APPLICABLE','BASELINE','BASELINE','BASELINE','BASELINE',
+            'Restore test processing after M release cutoff','evidence://slice12/m-release-expiry',
+            GREATEST(now(),$2::timestamptz),'migration:slice12-m-policy-recovery')`,
+            [active!.policy_version + 1, cutoff]);
+        }
+      }
+    });
+
     it('W-02 links the exact production message and returns only the original terminal receipt and Location', async () => {
       const f = await realFixture('first-message');
       const payload = await firstAnswer(f);
@@ -1003,7 +1132,14 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       const payload = await firstAnswer(f);
       const key = crypto.randomUUID();
       const original = committed ? await submit(f,payload,key) : null;
-      if (original) expect(original.statusCode).toBe(201);
+      const readMetadata = () => readCurrentA2001FirstAnswerMetadata({
+        pool: appPool, actor: f.manager, caseId: f.caseId,
+        authorizationHeader: auth(f.manager.token).authorization, sessionSecret: process.env['SESSION_SECRET']!,
+      });
+      if (original) {
+        expect(original.statusCode).toBe(201);
+        expect((await readMetadata())?.messageId).toBe(original.json().message_id);
+      }
       // The lawful admission was made against MINOR_14_17. Change only this
       // test's current age/consent facts using the existing fixture. V1 D5
       // limits the v1 grant to consent administration even before revocation;
@@ -1017,6 +1153,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       const revoked = await revokeConsent(httpClient,f.manager.token,'a2001-w-revoke',consentId);
       expect(revoked.statusCode).toBe(200);
       expect(revoked.json()).toMatchObject({ decision:'REVOKED',version:2 });
+      expect(await readMetadata()).toBeNull();
       expectUnavailable(await submit(f,payload));
       const detail = await readQuestion(f);
       expect(detail.statusCode).toBe(200);
@@ -1062,6 +1199,14 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     it('W-04 observes real Assessment policy withdrawal and recovers only from its current policy', async () => {
       const f = await realFixture('policy-withdrawal');
       const payload = await firstAnswer(f);
+      const metadataCase = await realFixture('metadata-policy-withdrawal');
+      const saved = await submit(metadataCase, await firstAnswer(metadataCase));
+      expect(saved.statusCode).toBe(201);
+      const readMetadata = () => readCurrentA2001FirstAnswerMetadata({
+        pool: appPool, actor: metadataCase.manager, caseId: metadataCase.caseId,
+        authorizationHeader: auth(metadataCase.manager.token).authorization, sessionSecret: process.env['SESSION_SECRET']!,
+      });
+      expect((await readMetadata())?.messageId).toBe(saved.json().message_id);
       const { rows: [policy] } = await admin.query(`SELECT id,policy_version FROM compliance_feature_policies
         WHERE feature_code='DIGITAL_USE_ASSESSMENT_RUNTIME' AND feature_contract_revision='v1'
           AND effective_from <= now() AND (effective_until IS NULL OR effective_until > now())`);
@@ -1069,6 +1214,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       try {
         await admin.query("UPDATE compliance_feature_policies SET effective_until=now()-interval '1 second' WHERE id=$1", [policy.id]);
         expectUnavailable(await submit(f, payload));
+        expect(await readMetadata()).toBeNull();
         expect(await writes(f)).toEqual(before);
         const detail = await readQuestion(f);
         expect(detail.statusCode).toBe(200);
@@ -1083,6 +1229,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           'migration:slice12-w-policy-recovery')`, [policy.policy_version + 1]);
       }
       expect((await submit(f, await firstAnswer(f))).statusCode).toBe(201);
+      expect((await readMetadata())?.messageId).toBe(saved.json().message_id);
     });
 
     it('W-04 rejects an exited and a new-visit credential; W-07 replays history without reoccupying the new slot', async () => {
