@@ -1,6 +1,8 @@
 import { registerCaregiverReviewCompleteFixture } from '../support/caregiver-review-complete-fixture.js';
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { verifyToken } from '../../apps/server/api/src/auth/session-token.js';
+import { withCurrentConfirmedCaregiverReturn } from '../../apps/server/api/src/services/caregiver-action-plan.js';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { auth, commandHeaders, login, revokeConsent } from '../setup/api.js';
 
@@ -24,9 +26,31 @@ describe('T3816 confirmed return attachment over TCP', () => {
     expect(current.json()).toEqual({ ...confirmedReturn, view: 'CURRENT_CONFIRMED_RETURN', trackingMode: 'USER_INITIATED_RETURN' });
     expect(current.headers.etag).toBe(`"case-v${result.json().caseVersion}"`);
     const expectedCaseVersion = Number(current.headers.etag!.slice(7, -1));
-    return { f, body: { type: 'EXPORT', scope: { kind: 'OWN_CONFIRMED_RETURN', caseId: f.caseId,
+    return { f, reviewId: review.id, body: { type: 'EXPORT', scope: { kind: 'OWN_CONFIRMED_RETURN', caseId: f.caseId,
       expectedCaseVersion, confirmedReturn } } };
   }
+
+  it('T3817 binds the transaction to the exact confirmed source and blocks callbacks after revocation', async () => {
+    const { f, reviewId, body } = await selectReturn();
+    const session = verifyToken(f.manager.token, process.env.SESSION_SECRET!, -1);
+    if (!session) throw new Error('Expected a valid fixture session');
+    const actor = { accountId: session.accountId, personId: f.manager.personId };
+    let calls = 0;
+    const read = () => withCurrentConfirmedCaregiverReturn(fixture.pool, { actor, session, caseId: f.caseId },
+      async (client, scope, source) => {
+        calls++;
+        expect(scope).toEqual({ ...actor, familyId: f.familyId, caseId: f.caseId });
+        const { rows } = await client.query('SELECT version FROM cases WHERE id=$1 FOR UPDATE NOWAIT', [scope.caseId]);
+        expect(rows).toEqual([{ version: body.scope.expectedCaseVersion }]);
+        return source;
+      });
+    expect(await read()).toEqual({ ...body.scope.confirmedReturn, caseVersion: body.scope.expectedCaseVersion,
+      planVersionId: f.plan.id, reviewId });
+    const revoked = await revokeConsent(fixture.api, f.manager.token, randomUUID(), f.consentId!);
+    expect(revoked.statusCode, revoked.body).toBe(200);
+    await expect(read()).rejects.toMatchObject({ code: 'CASE_NOT_FOUND' });
+    expect(calls).toBe(1);
+  });
 
   it('requires a configured lifetime even when the selection is current', async () => {
     const { f, body } = await selectReturn();
