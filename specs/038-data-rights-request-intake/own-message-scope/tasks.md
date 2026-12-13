@@ -6,9 +6,9 @@
 
 ## Phase B — Minimal Implementation
 
-- [ ] T3822 [REQ:U18 V1-C27/C28/C33 FR-01/02/04 AS2/4] 仅当前驱和准入生效，增量迁移及原模型表达精确核定、直接读取限制和传播清单。核对全部 092 触发器、审计、RLS、ACL、并发唯一和回滚。 [VERIFY:bunx vitest run --allowOnly=false tests/db/data-request-own-message-scope.test.ts；冷迁及实际 098 升级、失败回滚重跑，普通角色直接读写拒绝，核定后永不倒退]
-- [ ] T3823 [REQ:U18 V1-C21/C31/C34 FR-03 AS3] 原写者接入消息重放、当前首答、运行、证据和真实消费者最终保护。保留同秒不可辨、历史占位和独立其他访次，枚举 037 两端。 [VERIFY:bunx vitest run --allowOnly=false tests/integration/data-request-own-message-scope.test.ts tests/integration/dialogue-run-ingress.test.ts tests/integration/digital-use-canonical-no-model.test.ts；两向竞争、旧键、异案、异人、旧快照、直接与衍生引用逐项核对]
-- [ ] T3824 [REQ:U18 V1-C20/C27/C33 FR-01/02/04 AS1/2/4] 仅在停用接点完备后接通核定操作和本人进度。原提交及认领回执、096 导出不变。 [VERIFY:bun run openapi:generate；bun run openapi:check；bunx vitest run --allowOnly=false tests/integration/openapi.test.ts tests/integration/data-request-own-message-scope.test.ts；原认领链与撤权竞争、重登、倒计时不重置、分项失败和日志脱敏]
+- [ ] T3822 [REQ:U18 V1-C27/C28/C33 FR-01/02/04 AS2/4] 仅当前驱和准入生效，增量迁移及原模型表达精确核定、直接读取限制和传播清单。核对全部 092 触发器、审计、RLS、ACL、并发唯一和回滚。 [VERIFY:bunx vitest run --allowOnly=false tests/db/data-request-own-message-scope.test.ts tests/db/migration-atomicity.test.ts tests/db/data-request-scope-review-claim.test.ts；冷迁及实际 098 升级、失败回滚重跑，普通角色直接读写拒绝，核定后永不倒退]
+- [ ] T3823 [REQ:U18 V1-C21/C31/C34 FR-03 AS3] 原写者接入消息重放、当前首答、运行、证据和真实消费者最终保护。保留同秒不可辨、历史占位和独立其他访次，枚举 037 两端。 [VERIFY:bunx vitest run --allowOnly=false tests/integration/data-request-own-message-scope.test.ts tests/integration/dialogue-run-ingress.test.ts tests/integration/digital-use-canonical-no-model.test.ts tests/integration/case-recurrence.test.ts tests/db/case-recurrence.test.ts tests/integration/ai-task-runtime-a2001-seam.test.ts；037 一入两出及三槽逐件原值、旧键授权重放、错配不漏计，070/071及届时097消费者两向竞争、旧键、异案、异人、旧快照、直接与衍生引用逐项核对]
+- [ ] T3824 [REQ:U18 V1-C20/C27/C33 FR-01/02/04 AS1/2/4] 仅在停用接点完备后接通核定操作和本人进度。原提交及认领回执、096 导出不变。 [VERIFY:bun run openapi:generate；bun run openapi:check；bunx vitest run --allowOnly=false tests/integration/openapi.test.ts tests/integration/data-request-own-message-scope.test.ts tests/integration/data-request-scope-review-claim.test.ts tests/integration/data-requests.test.ts tests/integration/own-confirmed-return-export.test.ts；已核行原提交与原认领键合法重放、新键拒绝、原认领链与撤权竞争、重登、倒计时不重置、分项失败和日志脱敏]
 
 ## Phase C — Integration / Boundary Verification
 
@@ -16,7 +16,7 @@
 
 ## Dependencies & Execution Order
 
-T3821 → T3822 → T3823 → T3824 → T3825。099 暂留，不占用 097/098。未准入不得实施，路径变化返回有限复审。
+T3821 → T3822 → T3823 → T3824 → T3825。099 仅在联合准入经 Owner 合入且 097 → 098 已正式交付后执行。未准入不得实施，路径变化返回有限复审。
 
 ## Completion Contract
 
