@@ -1,3 +1,4 @@
+import { readCurrentA2001FirstAnswerMetadata } from '../../apps/server/api/src/services/digital-use-assessment.js';
 import { updateHistoricalClosedCase } from '../setup/db.js';
 import { execFile } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
@@ -698,6 +699,39 @@ describe('Slice 12 canonical no-model production orchestration', () => {
           [f.caseId, nodeCode]))).rejects.toMatchObject({ code: '23514' });
       }
       expect(await visit(f)).toEqual(first);
+    });
+
+    it('reads only the current A2001 slot metadata and rejects a retired visit', async () => {
+      const f = await realFixture('metadata-only-current-slot');
+      const input = {
+        pool: appPool, actor: f.manager, caseId: f.caseId,
+        authorizationHeader: auth(f.manager.token).authorization,
+        sessionSecret: process.env['SESSION_SECRET']!,
+      };
+      expect(await readCurrentA2001FirstAnswerMetadata(input)).toBeNull();
+      const created = await submit(f, await firstAnswer(f));
+      expect(created.statusCode).toBe(201);
+      const before = await writes(f);
+      const stored = await visit(f);
+      const actual = await readCurrentA2001FirstAnswerMetadata(input);
+      expect(actual).toEqual({
+        actorAccountId: f.manager.accountId, actorPersonId: f.manager.personId, familyId: f.familyId,
+        caseId: f.caseId, caseVersion: f.scene.caseVersion,
+        nodeCode: 'A2001', sceneCode: 'DIGITAL_USE', scenePackageVersion: 'v1',
+        nodeId: stored.id, visitId: stored.a2001_visit_id,
+        caregiverPersonId: f.manager.personId,
+        questionVersion: 'digital-use-family-triage-content-v1',
+        messageId: created.json().message_id, recordedAt: expect.any(String),
+        messageVersion: 'dialogue-message-immutable/v1',
+      });
+      expect(await writes(f)).toEqual(before);
+      await expect(readCurrentA2001FirstAnswerMetadata({
+        ...input, actor: { ...f.manager, personId: crypto.randomUUID() },
+      })).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+      await realRespond(f, '01003', { state: 'KNOWN', selection: 'F' });
+      expect(await readCurrentA2001FirstAnswerMetadata(input)).toBeNull();
+      await realRespond(f, '01003', { state: 'KNOWN', selection: 'A' });
+      expect(await readCurrentA2001FirstAnswerMetadata(input)).toBeNull();
     });
 
     it('W-02 links the exact production message and returns only the original terminal receipt and Location', async () => {
