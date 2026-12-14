@@ -6,6 +6,7 @@ import {
   endA4003UsageEpisode,
   enterA4003UsageEpisode,
   readA4003Usage,
+  readCreatedA4003ReminderBatches,
   readOpenA4003UsageEpisode,
   recordCertifiedA4003Observation,
 } from '../../apps/server/api/src/services/a4003-usage-storage.js';
@@ -227,5 +228,85 @@ describe('A4003 server-owned training episode persistence', () => {
       await tx.query('ROLLBACK');
       tx.release();
     }
+  });
+});
+
+describe('A4003 creation facts across episodes', () => {
+  function read(actor: Actor, context: string) {
+    return withActor(resumedApp, actor, async tx => {
+      const batches = [];
+      for await (const page of readCreatedA4003ReminderBatches(tx, actor, context)) batches.push(page);
+      return batches;
+    });
+  }
+
+  async function snapshot(actor: Actor) {
+    const { rows } = await admin.query(`SELECT
+      (SELECT jsonb_agg(to_jsonb(e) ORDER BY episode_id) FROM app.a4003_usage_episodes e WHERE person_id=$1) episodes,
+      (SELECT jsonb_agg(to_jsonb(o) ORDER BY observation_id) FROM app.a4003_usage_observations o WHERE person_id=$1) observations,
+      (SELECT jsonb_agg(to_jsonb(r) ORDER BY episode_id,milestone) FROM app.a4003_usage_reminders r WHERE person_id=$1) reminders`,
+      [actor.personId]);
+    return rows;
+  }
+
+  it('retains ended reminders without opening a new episode and isolates identity and context', async () => {
+    const actor = await createActor();
+    const other = await createActor();
+    const context = randomUUID();
+    const first = await withActor(app, actor, tx => enterA4003UsageEpisode(tx, actor, context));
+    await withActor(app, actor, tx => recordCertifiedA4003Observation(tx, actor, certifiedInterval(actor, context, first.episodeId)));
+    await withActor(app, actor, tx => endA4003UsageEpisode(tx, actor, { policyApplicabilityContext: context, episodeId: first.episodeId }));
+    const before = await snapshot(actor);
+    expect(await read(actor, context)).toMatchObject([[{ episodeId: first.episodeId, milestone: 1, episodeState: 'ENDED' }]]);
+    expect(await read(actor, randomUUID())).toEqual([]);
+    expect(await read(other, context)).toEqual([]);
+    await expect(withActor(app, other, tx => readCreatedA4003ReminderBatches(tx, actor, context).next())).rejects.toThrow();
+    expect(await snapshot(actor)).toEqual(before);
+    const second = await withActor(app, actor, tx => enterA4003UsageEpisode(tx, actor, context));
+    await withActor(app, actor, tx => recordCertifiedA4003Observation(tx, actor, certifiedInterval(actor, context, second.episodeId)));
+    expect((await read(actor, context)).flat()).toMatchObject([
+      { episodeId: first.episodeId, episodeState: 'ENDED' }, { episodeId: second.episodeId, episodeState: 'OPEN' },
+    ]);
+  });
+
+  it('keeps orphan facts unverified across exact ties and sub-millisecond page boundaries', async () => {
+    const actor = await createActor();
+    const context = randomUUID();
+    const episode = randomUUID();
+    await admin.query(`INSERT INTO app.a4003_usage_reminders
+      (person_id,policy_applicability_context,episode_id,milestone,created_at)
+      SELECT $1,$2,$3,n,timestamptz '2026-01-01T00:00:00.000001Z' +
+        CASE WHEN n=1 THEN interval '1 microsecond' ELSE interval '0' END
+      FROM generate_series(1,22) n`, [actor.personId, context, episode]);
+    const before = await snapshot(actor);
+    const pages = await read(actor, context);
+    expect(pages.map(page => page.length)).toEqual([20, 2]);
+    expect(pages.flat().map(row => row.milestone)).toEqual([...Array.from({length: 21}, (_, i) => i+2), 1]);
+    expect(pages.flat().every(row => row.episodeState === 'UNVERIFIED')).toBe(true);
+    expect(pages[1]!.map(row => row.createdAt)).toEqual(['2026-01-01T00:00:00.000001Z','2026-01-01T00:00:00.000002Z']);
+    expect(await snapshot(actor)).toEqual(before);
+  });
+
+  it('waits for the scope writer and never reads rolled-back milestones', async () => {
+    const actor = await createActor();
+    const context = randomUUID();
+    const episode = await withActor(app, actor, tx => enterA4003UsageEpisode(tx, actor, context));
+    const before = await snapshot(actor);
+    const waiting = Promise.withResolvers<number>();
+    let reader: Promise<IteratorResult<readonly unknown[], void>> | undefined;
+    await expect(withActor(app, actor, async tx => {
+      await recordCertifiedA4003Observation(tx, actor, certifiedInterval(actor, context, episode.episodeId));
+      const writer = (await tx.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+      reader = withActor(resumedApp, actor, async client => {
+        waiting.resolve((await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
+        return readCreatedA4003ReminderBatches(client, actor, context).next();
+      });
+      const pid = await waiting.promise;
+      await expect.poll(async () => (await admin.query('SELECT pg_blocking_pids($1) AS blockers', [pid])).rows[0].blockers)
+        .toContain(writer);
+      throw new Error('ROLLBACK_OBSERVATION');
+    })).rejects.toThrow('ROLLBACK_OBSERVATION');
+    await expect(reader).resolves.toMatchObject({ done: true });
+    expect(await snapshot(actor)).toEqual(before);
   });
 });
