@@ -3818,6 +3818,12 @@
     ["Provenance Provider Validation (T051)","member relay + valid family provider → 201"],
     ["Provenance Provider Validation (T051)","no-account ADULT SELF_STATEMENT about self → 201"]
   ] },
+  "tests/integration/ai-task-expiry.test.ts": { "sourceSha256": "0c4ccf84265b941c4fe5d9b9934fbfb7f12aaf0e36dd0e38d6b7e67b75ec7df3", "cases": [
+    ["restricts recovery to the isolated login and bounded sweeps"],
+    ["rolls back the entire batch and gives the deadline precedence over an expired reservation"],
+    ["skips locked rows and does not expire an unreserved claim before deadline"],
+    ["starts independently and settles an expired reservation without any read request"]
+  ] },
   "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "ddce763a898fe3fbd1f1570ea590945a0f5ac5350602c120198e91cbedb468c7", "cases": [
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks bound HTTPS without egress approval at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks caller mutation after proof consumption at the A2001 boundary"],
