@@ -1619,7 +1619,7 @@
     ["case primary switch schema (T722)","rejects CASE_VIEWED and unknown event types"],
     ["case primary switch schema (T722)","rejects extra keys, non-boolean primary, bad version, blank/oversized reason"]
   ] },
-  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "509f5a99524a534bffaca9f2b89be6d85d946b0e502b4e7d2646d230778e7f77", "cases": [
+  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "1325e61cea1f870206a3e11175753114ab58466b430e7d13e475c64b6b1ad241", "cases": [
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.event_type preserves the exact reviewed vocabulary of the applied migrations"],
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.resource_type preserves the exact reviewed vocabulary through Phase 5 C3"],
     ["shared CHECK vocabulary (S7-II-H01)","case_events.event_type is the exact reviewed vocabulary of the applied migrations"],
@@ -2177,7 +2177,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "42d6170e371a35396245b1fdb461b54454c10d683366c5944f864cf1a8a92b47", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "76c6c0cb92dcb267162e670b13b3e6a81cfd598e5899d9af5a7b06f4a0bc9c9c", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2383,7 +2383,7 @@
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous DISPUTED legacy row and keeps NEEDS_REVIEW"],
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous PRESENTED legacy row and keeps NEEDS_REVIEW"]
   ] },
-  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "60cbf4255b1ea570d1bec91d141415689af0c3e54fbfd07afcd160884aa4378c", "cases": [
+  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "dfa8079b2c8c5e1fc687ce026a2779ebf8ed9591bba708edc213c3ee79535bb5", "cases": [
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","008 alone is immediately legal on a Slice 9 database and yields the union"],
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","official migrator SKIPs 009, APPLYs 008 then 010, and preserves Safety rows"]
   ] },
@@ -4472,7 +4472,7 @@
     ["gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes"],
     ["serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REVIEW preservation, old-F binding separation, no HEAD, and zero business writes"]
   ] },
-  "tests/integration/data-request-own-message-scope.test.ts": { "sourceSha256": "669d2178660432fb80f81caabacfd87061a86c39ec1e3fd717c9e8afaea4a1a7", "cases": [
+  "tests/integration/data-request-own-message-scope.test.ts": { "sourceSha256": "13ad743b59b77320c83d0d2de66a39dcf4bc42bb9579d522179806aa921c8b6e", "cases": [
     ["denies stopped receipt replay, run recovery and current metadata without reopening the answer slot"],
     ["requires explicit verification after a real claim and preserves both historical receipts"],
     ["serializes a normal reader against stop and propagates to exact evidence and run rows"]
@@ -5717,7 +5717,7 @@
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "e8d3f019b1d9d415b0d3d1f798b0c971a8aea1db2fa28d12fbe89aa1df7d650b", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "1099c4cba8d4e7fd8c02d132d513a69315b73567c636ac31d00d7cff338b66f9", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],

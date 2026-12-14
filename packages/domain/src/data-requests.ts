@@ -157,6 +157,37 @@ export async function claimStaffDataRightsRequest(
   return rows[0]?.receipt;
 }
 
+export async function verifyStaffDataRequestScope(
+  tx: pg.PoolClient, session: StaffDataRightsSession, requestId: string, key: Buffer, requestHash: string,
+) {
+  const { rows: [grant] } = await tx.query<{ allowed: boolean }>(`
+    SELECT has_function_privilege(current_user,
+      'app.verify_staff_own_message_scope(uuid,uuid,integer,timestamptz,uuid,uuid,bytea,text)','EXECUTE') AS allowed`);
+  if (!grant?.allowed) return null;
+  const { rows } = await tx.query<{ receipt: unknown }>(
+    'SELECT app.verify_staff_own_message_scope($1,$2,$3,$4,$5,$6,$7,$8) AS receipt',
+    [session.caseId, requestId, session.epoch, session.expiresAt, session.assignmentId, session.parentGrantId,
+      key, requestHash]);
+  return rows[0]?.receipt;
+}
+
+export async function getVerifiedSubmission(tx: pg.PoolClient, scope: OwnDialogueScope, key: Buffer, hash: string) {
+  const { rows } = await tx.query<{ code: number; receipt: unknown }>(
+    'SELECT * FROM app.own_verified_submission($1,$2,$3,$4,$5)',
+    [scope.familyId, scope.caseId, scope.messageId, key, hash]);
+  return rows[0];
+}
+
+export async function getSelfVerificationClock(tx: pg.PoolClient, actor: Requester, id: string) {
+  const { rows } = await tx.query(`
+    SELECT to_char(verified_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "verifiedAt",
+      to_char(online_due_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "onlineDueAt",
+      app.own_scope_progress(id) AS "pendingCategories"
+    FROM public.data_requests WHERE id=$1 AND requester_account_id=$2 AND requester_person_id=$3
+      AND verified_at IS NOT NULL`, [id, actor.accountId, actor.personId]);
+  return rows[0];
+}
+
 export async function getSelfDataRequestClaimTime(tx: pg.PoolClient, actor: Requester, id: string) {
   const { rows } = await tx.query<{ claimedAt: string | null }>(`
     SELECT to_char(scope_review_claimed_at AT TIME ZONE 'UTC',

@@ -1,3 +1,4 @@
+import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
 import { readCurrentA2001FirstAnswerMetadata } from '../../apps/server/api/src/services/digital-use-assessment.js';
 import { intakeTestConsumer, prepareIntakeFixture, readIntakePublicationRef } from '../support/intake-publication.js';
 import { randomUUID } from 'node:crypto';
@@ -29,7 +30,9 @@ const client = { inject(input: { method: string; url: string; headers?: Record<s
   return http(input.method, input.url, input.headers, input.payload);
 } } as unknown as FastifyInstance;
 
+let closeDatabase: (() => Promise<void>) | undefined;
 beforeAll(async () => {
+  closeDatabase = await createGoalResponsibilityTestDatabase();
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !/(OPENAI|ANTHROPIC|LLM|RAG|EMBEDDING|MODEL_PROVIDER)/i.test(key)));
   app = await buildApp({ env, intakePublication: intakeTestConsumer(() => intakeFixture) });
@@ -59,6 +62,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await app?.close();
   await admin?.end();
+  await closeDatabase?.();
 });
 
 async function firstAnswerFixture() {
@@ -148,12 +152,12 @@ async function claimFirstAnswer() {
   const claimHeaders = commandHeaders(staff.token, 'scope-claim');
   const claimed = await http('POST', `${requestPath}/claim`, claimHeaders, {});
   expect(claimed.statusCode).toBe(200);
-  return { parent, caseId, familyId, messageId, staff, requestPath, requestId, createHeaders,
+  return { operator, grantId: global.json().id, parent, caseId, familyId, messageId, staff, requestPath, requestId, createHeaders,
     accepted, submission, claimHeaders, claimed };
 }
 
 it('requires explicit verification after a real claim and preserves both historical receipts', async () => {
-  const { parent, caseId, familyId, messageId, staff, requestPath, requestId, createHeaders,
+  const { operator, grantId, parent, caseId, familyId, messageId, staff, requestPath, requestId, createHeaders,
     accepted, submission, claimHeaders, claimed } = await claimFirstAnswer();
   const pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
   try {
@@ -169,7 +173,39 @@ it('requires explicit verification after a real claim and preserves both histori
     expect(await read()).toMatchObject({ caseId, messageId, familyId, caregiverPersonId: parent.personId });
     const headers = commandHeaders(staff.token, 'scope-verify');
     const verify = () => http('POST', `${requestPath}/verify-scope`, headers, {});
-    const response = await verify();
+    // Only the newly created, disposable synthetic database is admitted.
+    expect((await verify()).statusCode).toBe(404);
+    await admin.query('GRANT EXECUTE ON FUNCTION app.verify_staff_own_message_scope(uuid,uuid,integer,timestamptz,uuid,uuid,bytea,text) TO xiaoshuyin_app');
+    expect((await http('POST', `${requestPath}/verify-scope`, headers, { extra: true })).statusCode).toBe(422);
+    expect((await http('POST', `${requestPath}/verify-scope`, commandHeaders(parent.token, 'not-staff'), {})).statusCode).toBe(404);
+    const source = [familyId, caseId, messageId, parent.personId];
+    await admin.query(`INSERT INTO public.assertions (family_id,case_id,source_message_id,source_person_id,
+      source_kind,occurred_time_state,confirmation_status,kind,content)
+      VALUES ($1,$2,$3,$4,'SELF_STATEMENT','UNKNOWN','UNCONFIRMED','STATEMENT','Synthetic')`, source);
+    await admin.query(`INSERT INTO public.observations (family_id,case_id,source_message_id,source_person_id,
+      source_kind,occurred_time_state,confirmation_status,observation_code,value_state)
+      VALUES ($1,$2,$3,$4,'SELF_STATEMENT','UNKNOWN','UNCONFIRMED','scope_test','UNKNOWN')`, source);
+    await admin.query(`CREATE FUNCTION public.s38_verify_abort() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'VERIFY_SETTLEMENT_ABORT'; END; $$;
+      CREATE CONSTRAINT TRIGGER s38_verify_abort AFTER INSERT ON public.idempotency_keys
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.command_type = 'DATA_REQUEST_VERIFY_SCOPE')
+      EXECUTE FUNCTION public.s38_verify_abort()`);
+    try {
+      expect((await verify()).statusCode).toBe(500);
+      expect((await detail()).json().status).toBe('PENDING');
+      expect(await read()).toMatchObject({ messageId });
+      expect((await admin.query(`SELECT
+        (SELECT count(*)::int FROM app.own_message_propagation WHERE request_id=$1) AS manifest,
+        (SELECT count(*)::int FROM public.business_audit_events WHERE resource_id=$1
+          AND event_type='DATA_REQUEST_SCOPE_VERIFIED') AS audits,
+        (SELECT count(*)::int FROM public.idempotency_keys WHERE actor_account_id=$2
+          AND command_type='DATA_REQUEST_VERIFY_SCOPE') AS receipts`, [requestId,staff.accountId])).rows)
+        .toEqual([{ manifest: 0, audits: 0, receipts: 0 }]);
+    } finally {
+      await admin.query('DROP TRIGGER s38_verify_abort ON public.idempotency_keys; DROP FUNCTION public.s38_verify_abort()');
+    }
+    const [response, repeated] = await Promise.all([verify(), verify()]);
+    expect(repeated.json()).toEqual(response.json());
     expect(response.statusCode).toBe(200);
     expect(response.headers.get('cache-control')).toBe('private, no-store');
     const utc = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/);
@@ -177,6 +213,11 @@ it('requires explicit verification after a real claim and preserves both histori
     const { verifiedAt, onlineDueAt } = response.json();
     expect(Date.parse(onlineDueAt) - Date.parse(verifiedAt)).toBe(168 * 3600_000);
     expect((await verify()).json()).toEqual(response.json());
+    expect((await admin.query(`SELECT count(DISTINCT category)::int AS categories,
+      count(*) FILTER (WHERE state='UNVERIFIED')::int AS unresolved,
+      array_agg(reference_kind ORDER BY reference_kind) FILTER (WHERE state='PENDING') AS pending
+      FROM app.own_message_propagation WHERE request_id=$1 AND message_id=$2`, [requestId,messageId])).rows)
+      .toEqual([{ categories: 9, unresolved: 8, pending: ['ASSERTION','MESSAGE','OBSERVATION','RUN'] }]);
     expect(await read()).toBeNull();
     expect((await detail()).json()).toMatchObject({
       id: requestId, status: 'IN_PROGRESS', verifiedAt, onlineDueAt,
@@ -184,6 +225,13 @@ it('requires explicit verification after a real claim and preserves both histori
     });
     expect((await http('POST', '/api/v1/data-requests', createHeaders, submission)).json()).toEqual(accepted.json());
     expect((await http('POST', `${requestPath}/claim`, claimHeaders, {})).json()).toEqual(claimed.json());
+    const path = `/api/v1/data-requests/${requestId}`;
+    expect((await http('GET', path, auth(staff.token))).statusCode).toBe(403);
+    expect((await http('GET', path + '?view=SCOPE_REVIEW_CLAIM', auth(parent.token))).json())
+      .toEqual({ ...(await detail()).json(), scopeReviewClaim: { claimedAt: claimed.json().claimedAt } });
+    expect((await http('POST', `/api/v1/staff/capability-grants/${grantId}/revoke`,
+      commandHeaders(operator.token, 'scope-revoke'))).statusCode).toBe(200);
+    expect((await verify()).statusCode).toBe(404);
   } finally {
     await pool.end();
   }

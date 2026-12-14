@@ -614,6 +614,10 @@ async function assertFinding15SecurityDefinerPosture(
     expectedDefiners['app.a4011_feedback_settlement'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
   }
   if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [ownMessageScopeMigration])).rowCount === 1) {
+    expectedDefiners['app.own_scope_progress'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+    expectedDefiners['app.own_verified_submission'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+    expectedDefiners['app.verify_staff_own_message_scope'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
+    expectedDefiners['app.require_verified_own_scope'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
     expectedDefiners['app.lock_own_message_for_use'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
   }
   const actualKeys = rows
