@@ -145,8 +145,15 @@ BEGIN
       $old$'CASE_COMPLETE_REVIEW', 'CASE_PAUSE_PLAN', 'CASE_RESUME_PLAN'$old$,
       $new$'CASE_COMPLETE_REVIEW', 'CASE_PAUSE_PLAN', 'CASE_RESUME_PLAN', 'CASE_ENTER_MAINTENANCE'$new$),
     ('app.read_caregiver_case_reviews(text,text,bytea)',
-      $old$r.next_action IS DISTINCT FROM 'PAUSE'$old$,
-      $new$r.next_action IS DISTINCT FROM 'PAUSE' AND r.next_action IS DISTINCT FROM 'MAINTENANCE'$new$),
+      $old$coalesce(r.case_overall_open_snapshot,r.case_overall_completed_snapshot)$old$,
+      $new$CASE WHEN r.next_action='MAINTENANCE' THEN
+        (SELECT (v.case_overall_open_snapshot-'assessmentStatus') || r.case_overall_completed_snapshot
+           FROM public.reviews v JOIN app.case_maintenance_entries m
+             ON m.review_id=v.review_id AND m.case_id=v.case_id AND m.family_id=v.family_id
+           WHERE v.review_id=r.review_id AND v.version=1 AND v.case_id=r.case_id AND v.family_id=r.family_id
+             AND v.plan_version_id=r.plan_version_id AND v.reviewer_source=r.reviewer_source
+             AND m.person_id=public.app_person_id() AND m.account_id=public.app_account_id())
+        ELSE coalesce(r.case_overall_open_snapshot,r.case_overall_completed_snapshot) END$new$),
     ('app.guard_review_history()',
       $old$p.operation IN ('CASE_COMPLETE_REVIEW','CASE_PAUSE_PLAN')$old$,
       $new$p.operation IN ('CASE_COMPLETE_REVIEW','CASE_PAUSE_PLAN','CASE_ENTER_MAINTENANCE')$new$),
@@ -184,7 +191,7 @@ DECLARE
     'purpose','sessionEpoch','sessionExpiresAt','expectedCaseVersion','planVersionId','requestHash',
     'idempotencyKeyHash','issuedAt','expiresAt','resultId','snapshot','inputDigest'];
   result_fields constant text[] := ARRAY['state','bindingDigest','policy','criteriaDigest','release','action','actionSupport',
-    'evidenceRefs','outcomeCandidate','benefits','adverseObservations','protectiveConditionObservations','uncertainty','validUntil','maintenance'];
+    'evidenceRefs','outcomeCandidate','benefits','adverseObservations','protectiveConditionObservations','uncertainty','validUntil','maintenance','protectionEvidence'];
   root_key bytea; scoped_key bytea; expected_mac bytea; key_cutoff timestamptz; crypto_schema name; difference integer:=0;
   envelope jsonb; private_input jsonb; request jsonb; body jsonb; binding jsonb; result jsonb; source jsonb; field text;
   issued timestamptz; deadline timestamptz; session_deadline timestamptz; valid_publication record;
@@ -318,7 +325,11 @@ BEGIN
     FOREACH field IN ARRAY ARRAY['evidenceRefs','benefits','adverseObservations','protectiveConditionObservations'] LOOP
       IF app.caregiver_review_refs_valid(result->field) IS NOT TRUE THEN RAISE EXCEPTION 'REVIEW_COMPLETION_TRUSTED_ENVELOPE_INVALID' USING ERRCODE='42501'; END IF;
     END LOOP;
-    IF jsonb_array_length(result->'protectiveConditionObservations')=0
+    IF jsonb_typeof(result->'protectionEvidence') IS DISTINCT FROM 'array'
+      OR jsonb_array_length(result->'protectionEvidence')<>jsonb_array_length(result->'protectiveConditionObservations')
+      OR EXISTS(SELECT FROM jsonb_array_elements(result->'protectiveConditionObservations') WITH ORDINALITY AS x(ref,n)
+        WHERE result->'protectionEvidence'->(n::int-1) IS DISTINCT FROM jsonb_build_object('conditionIndex',n-1,'observation',ref))
+      OR jsonb_array_length(result->'protectiveConditionObservations')=0
       OR EXISTS (SELECT FROM jsonb_array_elements(result->'protectiveConditionObservations') ref
         WHERE ref->>'type' IS DISTINCT FROM 'OBSERVATION'
           OR NOT (body->'sourceRefs' @> jsonb_build_array(ref))
@@ -495,7 +506,7 @@ BEGIN
     OR goal.review_state<>'CURRENT' OR formulation.review_state<>'CURRENT'
     OR goal.baseline_refs IS DISTINCT FROM opened.baseline_refs
     OR goal.protective_conditions IS DISTINCT FROM opened.case_overall_open_snapshot#>'{goal,protectiveConditions}'
-    OR jsonb_array_length(result->'protectiveConditionObservations')<jsonb_array_length(goal.protective_conditions)
+    OR jsonb_array_length(result->'protectiveConditionObservations')<>jsonb_array_length(goal.protective_conditions)
     OR EXISTS(SELECT 1 FROM public.plan_versions newer WHERE newer.case_id=plan.case_id AND newer.version>plan.version)
     OR EXISTS(SELECT 1 FROM public.tasks t WHERE t.plan_version_id=plan.id AND (t.review_state<>'CURRENT' OR t.state IN ('PAUSED','CANCELLED')))
   THEN RAISE EXCEPTION 'MAINTENANCE_PLAN_NOT_CURRENT' USING ERRCODE='P4R11'; END IF;
@@ -597,6 +608,11 @@ BEGIN
     WHERE m.id::text=proof.decision->'receipt'->>'id' AND m.review_id=proof.review_id AND m.case_id=proof.case_id
       AND m.person_id=proof.person_id AND m.account_id=proof.account_id AND m.family_id=proof.family_id
       AND m.case_version=proof.old_version+1 AND m.plan_version_id=proof.plan_version_id
+      AND to_jsonb(m.stable_conditions)=proof.decision#>'{receipt,stableConditions}'
+      AND to_jsonb(m.retained_practices)=proof.decision#>'{receipt,retainedPractices}'
+      AND to_jsonb(m.relapse_signals)=proof.decision#>'{receipt,relapseSignals}'
+      AND to_jsonb(m.reentry_conditions)=proof.decision#>'{receipt,reentryConditions}'
+      AND m.checkpoints=ARRAY(SELECT value::timestamptz FROM jsonb_array_elements_text(proof.decision#>'{receipt,checkpoints}'))
       AND m.xmin=pg_current_xact_id()::xid AND e.xmin=pg_current_xact_id()::xid
   ) OR EXISTS(
     SELECT FROM public.case_followup_schedules s WHERE s.plan_version_id=proof.plan_version_id
@@ -645,6 +661,10 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'REVIEW_SCOPE_UNAVAILABLE' USING ERRCODE='P4R04'; END IF;
   sources:=(decision->>'bindingCanonical')::jsonb->'currentSources';
   SELECT jsonb_agg(entry->'ref' ORDER BY entry->'ref'->>'type',entry->'ref'->>'id') INTO refs FROM jsonb_array_elements(sources) entry;
+  IF EXISTS (SELECT FROM jsonb_array_elements(sources) e
+      WHERE decision#>'{result,protectiveConditionObservations}' @> jsonb_build_array(e->'ref')
+        AND ((e->>'validFrom')::timestamptz>clock_timestamp() OR (e->>'validUntil')::timestamptz<=clock_timestamp()))
+    THEN RAISE EXCEPTION 'REVIEW_SOURCE_SCOPE_CHANGED' USING ERRCODE='P4R04'; END IF;
   IF refs IS NULL OR app.caregiver_review_source_index((envelope->>'caseId')::uuid,(envelope->>'planVersionId')::uuid,refs)
       IS DISTINCT FROM sources THEN RAISE EXCEPTION 'REVIEW_SOURCE_SCOPE_CHANGED' USING ERRCODE='P4R04'; END IF;
   IF (envelope->>'sessionExpiresAt')::timestamptz<=clock_timestamp() THEN RAISE EXCEPTION 'REVIEW_SESSION_EXPIRED' USING ERRCODE='P4R01'; END IF;

@@ -494,7 +494,9 @@ export const CaregiverReviewCompletedView = CaregiverReviewOpenView.omit({ asses
 });
 export type CaregiverCompletedReview = z.infer<typeof CaregiverReviewCompletedView>;
 export const CaregiverReviewVersionView = z.discriminatedUnion('version', [CaregiverReviewOpenView, CaregiverReviewCompletedView]);
-export const CaregiverReviewFullHistoryCollection = z.strictObject({ planVersionId: commandUuid, items: z.array(CaregiverReviewVersionView) });
+export const CaregiverReviewFullHistoryCollection = z.strictObject({ planVersionId: commandUuid, items: z.array(z.union([
+  CaregiverReviewVersionView, CaregiverReviewCompletedView.extend({ nextAction: z.literal('MAINTENANCE'), completionBasis: z.null() }),
+])) });
 export const CaregiverReviewMutationResponse = z.union([CaregiverReviewVersionView, CaregiverVoluntaryPlanReceipt, CaregiverReviewWaitReceipt, CaregiverMaintenanceView]);
 export const CaregiverReviewReadResponse = z.union([CaregiverReviewFullHistoryCollection, CaregiverVoluntaryPlanView, CaregiverReviewWaitView, CaregiverMaintenanceView]);
 export const CaregiverReviewNotFound = CaregiverFeedbackError.extend({ code: z.literal('CASE_NOT_FOUND') });

@@ -12,7 +12,7 @@ import {
   CaregiverExecutionTaskCollection, CaregiverCurrentPlanTasks, CaregiverExecutionFollowupCollection, type CaregiverCurrentConfirmedReturn, type CaregiverConfirmedReturnReviewEntry,
   CaregiverOpenReviewRequest, CaregiverReviewOpenView, CaregiverReviewCollection, CaregiverReviewSourceIndexEntry,
   CaregiverReviewPlanSnapshot, type CaregiverReviewSnapshot,
-  CaregiverMaintenanceRequest, CaregiverMaintenanceView, CaregiverCompleteReviewRequest, CaregiverReviewCompletedView, CaregiverReviewVersionView,
+  CaregiverMaintenanceRequest, CaregiverMaintenanceView, CaregiverCompleteReviewRequest, CaregiverReviewCompletedView,
   CaregiverReviewFullHistoryCollection, type CaregiverReviewCompletionRequest, type CaregiverCompletedReview,
   CaregiverVoluntaryPlanHistory, CaregiverVoluntaryPlanView, CaregiverVoluntaryPlanMutation, CaregiverVoluntaryPlanReceipt,
   CaregiverReviewWaitView, CaregiverReviewWaitRequest, CaregiverReviewWaitReceipt, CaregiverReviewWaitHistoryEntry,
@@ -453,6 +453,9 @@ async function persistProtectedCommand(
   );
   if (rowCount !== 1) {
     if (!await draftDeadlineIsCurrent(client, sessionExpiresAt)) throwUnauthenticated();
+    if (command.commandType === 'CASE_ENTER_MAINTENANCE' && await draftDeadlineIsCurrent(client, new Date(deadline))) {
+      throw new Error('MAINTENANCE_RECEIPT_NOT_PERSISTED');
+    }
     draftConflict('ELIGIBILITY_UNVERIFIED');
   }
   return { action: 'EXECUTED', ...response };
@@ -1950,7 +1953,7 @@ async function reviewSnapshotSources(client: pg.PoolClient, scope: DraftScope,
 }
 
 async function authorizeStoredReview(client: pg.PoolClient, scope: DraftScope,
-  snapshot: z.infer<typeof CaregiverReviewVersionView>) {
+  snapshot: z.infer<typeof CaregiverReviewFullHistoryCollection>['items'][number]) {
   if (snapshot.caseId !== scope.caseId || snapshot.reviewerSource !== scope.personId) caseNotFound();
   const plan = await readExactCaregiverDraft(client, { id: snapshot.planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
   if (!plan || plan.case_id !== scope.caseId || plan.content_hash !== snapshot.planSnapshot.contentHash ||
@@ -1995,8 +1998,16 @@ async function signedReviewRows(client: pg.PoolClient, scope: DraftScope, input:
 }
 
 async function discloseReviewVersion(client: pg.PoolClient, scope: DraftScope,
-  snapshot: z.infer<typeof CaregiverReviewVersionView>) {
+  snapshot: z.infer<typeof CaregiverReviewFullHistoryCollection>['items'][number]) {
   await authorizeStoredReview(client, scope, snapshot);
+  if (snapshot.nextAction === 'MAINTENANCE') {
+    await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: snapshot.planVersionId },
+      snapshot.protectiveConditionObservations, snapshot.executionSnapshot.checkins);
+    for (const ref of snapshot.protectiveConditionObservations) {
+      const source = snapshot.sourceIndex.find(entry => entry.ref.type === ref.type && entry.ref.id === ref.id);
+      if (!source || (source.validUntil && !await draftDeadlineIsCurrent(client, new Date(source.validUntil)))) caseNotFound();
+    }
+  }
   if (snapshot.version === 1 || snapshot.completionBasis === null) return snapshot;
   // Only independently restricted completion text may be redacted. The base
   // and every public result/source-index field were authorized above.
@@ -2251,6 +2262,8 @@ const maintenanceDecision = reviewRuleDecision.extend({
   state: z.literal('PASS'), action: z.literal('MAINTENANCE'), actionSupport: z.literal('PROTECTED_IMPROVEMENT'),
   outcomeCandidate: z.literal('IMPROVED'), protectiveConditionObservations: ruleRefList.min(1),
   validUntil: z.iso.datetime(),
+  protectionEvidence: z.array(z.strictObject({ conditionIndex: z.number().int().nonnegative(),
+    observation: z.strictObject({ type: z.literal('OBSERVATION'), id: z.string().uuid() }) })).min(1),
   maintenance: CaregiverMaintenanceView.pick({ stableConditions: true, retainedPractices: true,
     checkpoints: true, relapseSignals: true, reentryConditions: true }),
 });
@@ -2286,13 +2299,19 @@ async function requireSupportedReviewRule(client: pg.PoolClient, input: Caregive
   if (input.request.operation === 'ENTER_MAINTENANCE') {
     const observed = result.protectiveConditionObservations;
     const conditions = input.snapshot.goal.protectiveConditions;
-    if (result.action !== 'MAINTENANCE' || conditions.length === 0 || observed.length < conditions.length ||
+    if (result.action !== 'MAINTENANCE' || conditions.length === 0 || observed.length !== conditions.length ||
+        result.protectionEvidence.length !== conditions.length || new Set(observed.map(ref => ref.id)).size !== observed.length ||
+        result.protectionEvidence.some((pair, index) => pair.conditionIndex !== index || pair.observation.id !== observed[index]?.id) ||
         observed.some(ref => ref.type !== 'OBSERVATION' ||
           !input.request.sourceRefs.some(requested => requested.type === ref.type && requested.id === ref.id) ||
           !input.currentSources.some(source =>
           source.ref.type === ref.type && source.ref.id === ref.id && source.observationValueState === 'KNOWN' &&
           source.confirmationStatus !== 'DISPUTED' && source.conflictGroupId === null))) {
       draftConflict('REVIEW_EVIDENCE_UNVERIFIED');
+    }
+    for (const ref of observed) {
+      const source = input.currentSources.find(entry => entry.ref.type === ref.type && entry.ref.id === ref.id);
+      if (source?.validUntil) use.boundary.restrictTo(source.validUntil);
     }
   } else if (result.action !== input.request.requestedNextAction || result.actionSupport !== support[input.request.requestedNextAction]) {
     draftConflict('REVIEW_EVIDENCE_BLOCKED');
@@ -2355,7 +2374,7 @@ export function completeCaregiverPlanReview(pool: pg.Pool, input: CaregiverComma
     const original = rows.items.find((row): row is CaregiverReviewSnapshot => row.id === requestBody.review.id && row.version === 1);
     if (!original || original.planVersionId !== requestBody.planVersionId) caseNotFound();
     await authorizeStoredReview(client, scope, original);
-    const completed = rows.items.find((row): row is CaregiverCompletedReview => row.id === original.id && row.version === 2);
+    const completed = rows.items.find((row): row is CaregiverCompletedReview => row.id === original.id && row.version === 2 && row.nextAction !== 'MAINTENANCE');
     if (prior?.action === 'REPLAY') {
       if (requestBody.operation === 'ENTER_MAINTENANCE') {
         const receipt = await currentMaintenance(client, scope, { ...input, planVersionId: requestBody.planVersionId }, kase, sessionExpiresAt);

@@ -213,7 +213,8 @@ export function compareReviewCompleteOpenApi(opened,total,generated) {
   }};
   const versionView={oneOf:[openView,completed]};
   const collection=fromOpen('ReviewCollection');
-  const fullHistory={...collection,properties:{...collection.properties,items:{...collection.properties.items,items:versionView}}};
+  const maintenanceHistory = {...completed,properties:{...completed.properties,nextAction:{enum:['MAINTENANCE']},completionBasis:{type:'null'}}};
+  const fullHistory={...collection,properties:{...collection.properties,items:{...collection.properties.items,items:{anyOf:[versionView,maintenanceHistory]}}}};
   const conflict=fromOpen('ConflictError');
   const extendedConflict={...conflict,properties:{...conflict.properties,code:{...conflict.properties.code,enum:[
     ...conflict.properties.code.enum,'REVIEW_EVIDENCE_UNVERIFIED','REVIEW_EVIDENCE_BLOCKED','PLAN_NOT_CURRENT','REVIEW_ALREADY_COMPLETE',

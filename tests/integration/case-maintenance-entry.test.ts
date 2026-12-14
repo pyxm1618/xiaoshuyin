@@ -1,9 +1,12 @@
+import { registerCaregiverReviewCompleteFixture, type ActiveFixture } from '../support/caregiver-review-complete-fixture.js';
 import { randomUUID } from 'node:crypto';
-import { recordObservation } from '@xiaoshuyin/domain';
+import { createCase } from '../setup/participation.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
+import { recordObservation, runSafetyPrecheck, type ApprovedPolicyIdentity } from '@xiaoshuyin/domain';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
-import { auth, login } from '../setup/api.js';
+import { auth, commandHeaders, login } from '../setup/api.js';
 import { describe, expect, it } from 'vitest';
-import { registerCaregiverReviewCompleteFixture } from '../support/caregiver-review-complete-fixture.js';
 
 describe('039 maintenance entry', () => {
   const fixture = registerCaregiverReviewCompleteFixture();
@@ -26,12 +29,24 @@ describe('039 maintenance entry', () => {
     expect(result.statusCode, result.body).toBe(409);
   });
 
-  async function eligible() {
+  async function eligible(withCheckin = false, observationLifetime?: number) {
     const f = await fixture.activeFixture();
+    let target: { taskId: string; checkinId: string } | undefined;
+    if (withCheckin) {
+      const tasks = await fixture.request({ url: `/api/v1/cases/${f.caseId}/tasks?planVersionId=${f.plan.id}`, headers: auth(f.manager.token) });
+      expect(tasks.statusCode).toBe(200);
+      const taskId = tasks.json().items[0].id;
+      const checkin = await fixture.request({ method: 'POST', url: `/api/v1/cases/${f.caseId}/checkins`,
+        headers: fixture.headers(f), payload: { clientSubmissionId: randomUUID(), planVersionId: f.plan.id, taskId,
+          executionState: 'PARTIAL', barriers: [], observedChanges: [], newConcerns: [], sourceRefs: [] } });
+      expect(checkin.statusCode).toBe(201);
+      target = { taskId, checkinId: checkin.json().id };
+    }
     const { review } = await fixture.open(f);
     const guardian = await fixture.admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2 AND guardian_person_id IS NULL',
       [f.manager.personId, f.childId]);
     expect(guardian.rowCount).toBe(1);
+    const expires = observationLifetime ? new Date(Date.now() + observationLifetime) : null;
     const observation = await withRlsTransaction(fixture.pool,
       { ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' }, tx => recordObservation(tx, {
         familyId: f.familyId, caseId: f.caseId, actorAccountId: f.manager.accountId,
@@ -39,6 +54,7 @@ describe('039 maintenance entry', () => {
       }, {
         subjectPersonId: f.childId, sourcePersonId: f.manager.personId, sourceKind: 'GUARDIAN_OBSERVATION',
         occurredTimeState: 'UNKNOWN', confirmationStatus: 'UNCONFIRMED',
+        validUntil: expires,
         observationCode: 'test_only.maintenance.' + randomUUID(),
         value: { state: 'KNOWN', type: 'NUMBER', valueNumber: 8, unit: 'hours' },
       }));
@@ -50,14 +66,15 @@ describe('039 maintenance entry', () => {
     };
     f.authority.ruleExpiry = new Date(Date.now() + 60000).toISOString();
     f.authority.transformRule = (result, input) => {
+      if (input.request.operation === 'COMPLETE') return result;
       expect(input.request.operation).toBe('ENTER_MAINTENANCE');
       expect(input.currentSources).toContainEqual(expect.objectContaining({ ref, observationValueState: 'KNOWN' }));
       return { ...result, action: 'MAINTENANCE', actionSupport: 'PROTECTED_IMPROVEMENT',
-        outcomeCandidate: 'IMPROVED', protectiveConditionObservations: [ref], maintenance };
+        outcomeCandidate: 'IMPROVED', protectiveConditionObservations: [ref], protectionEvidence: [{ conditionIndex: 0, observation: ref }], maintenance };
     };
     const body = { operation: 'ENTER_MAINTENANCE', planVersionId: f.plan.id,
       review: { id: review.id, version: 1 }, sourceRefs: [ref] };
-    return { f, review, body, maintenance, headers: fixture.headers(f, review.caseVersion) };
+    return { f, review, body, maintenance, target, expires, headers: fixture.headers(f, review.caseVersion) };
   }
 
   it('enters once from the signed review and reads the same private record after login', async () => {
@@ -67,6 +84,14 @@ describe('039 maintenance entry', () => {
     const receipt = result.json();
     expect(receipt).toMatchObject({ ...maintenance, planVersionId: f.plan.id, version: 1,
       review: { id: review.id, version: 2 }, caseVersion: review.caseVersion + 1 });
+    const history = await fixture.history(f, true);
+    expect(history.statusCode, history.body).toBe(200);
+    expect(history.json().items).toMatchObject([{ id: review.id, version: 1 },
+      { id: review.id, version: 2, nextAction: 'MAINTENANCE', completionBasis: null }]);
+    const stored = await fixture.admin.query(`SELECT stable_conditions AS "stableConditions", retained_practices AS "retainedPractices",
+      checkpoints, relapse_signals AS "relapseSignals", reentry_conditions AS "reentryConditions"
+      FROM app.case_maintenance_entries WHERE id=$1 AND case_id=$2`, [receipt.id, f.caseId]);
+    expect(stored.rows).toEqual([{ ...maintenance, checkpoints: maintenance.checkpoints.map(t => new Date(t)) }]);
     const replay = await fixture.mutate(f, body, headers);
     expect(replay.statusCode, replay.body).toBe(200);
     expect(replay.json()).toEqual(receipt);
@@ -80,6 +105,19 @@ describe('039 maintenance entry', () => {
     expect(read.statusCode, read.body).toBe(200);
     expect(read.json()).toEqual(receipt);
     expect(read.headers['cache-control']).toBe('no-store');
+  });
+
+  it('expires the protected read, history and replay when the observation expires', async () => {
+    const { f, body, headers, expires } = await eligible(false, 4000);
+    const entry = await fixture.mutate(f, body, headers);
+    expect(entry.statusCode, entry.body).toBe(200);
+    expect(expires).toBeTruthy();
+    await fixture.admin.query('SELECT pg_sleep(greatest(0,extract(epoch FROM $1::timestamptz-clock_timestamp())))', [expires]);
+    const read = await fixture.request({ url: `/api/v1/cases/${f.caseId}/reviews?view=MAINTENANCE&planVersionId=${f.plan.id}`,
+      headers: auth(f.manager.token) });
+    expect(read.statusCode).toBe(404);
+    expect((await fixture.history(f, true)).statusCode).toBe(404);
+    expect((await fixture.mutate(f, body, headers)).statusCode).toBe(404);
   });
 
   it('denies both current read and replay after loss of guardian scope', async () => {
@@ -105,6 +143,21 @@ describe('039 maintenance entry', () => {
     expect((await fixture.effects(f)).reviews).toHaveLength(2);
   });
 
+  it.each(['unbound condition', 'expired decision', 'worsening'] as const)('rejects %s without closing the review', async kind => {
+    const { f, body, headers } = await eligible();
+    const before = await fixture.effects(f);
+    const decision = f.authority.transformRule!;
+    f.authority.transformRule = (result, input) => {
+      const signed = decision(result, input);
+      if (kind === 'unbound condition') return { ...signed, protectionEvidence: [{ conditionIndex: 1, observation: body.sourceRefs[0] }] };
+      if (kind === 'expired decision') return { ...signed, validUntil: new Date(Date.now() - 60000).toISOString() };
+      return { ...signed, outcomeCandidate: 'WORSENED' };
+    };
+    const denied = await fixture.mutate(f, body, headers);
+    expect(denied.statusCode, denied.body).toBe(409);
+    expect(await fixture.effects(f)).toEqual(before);
+  });
+
   it('rolls back the entire transition if the command receipt is missing', async () => {
     const { f, body, headers } = await eligible();
     const before = await fixture.effects(f);
@@ -115,12 +168,102 @@ describe('039 maintenance entry', () => {
       EXECUTE FUNCTION public.${name}()`);
     try {
       const denied = await fixture.mutate(f, body, headers);
-      expect(denied.statusCode, denied.body).toBe(409);
-      expect(denied.json().code).toBe('REVIEW_EVIDENCE_UNVERIFIED');
+      expect(denied.statusCode, denied.body).toBe(500);
+      expect(denied.json().code).toBe('INTERNAL_ERROR');
       expect(await fixture.effects(f)).toEqual(before);
     } finally {
       await fixture.admin.query(`DROP TRIGGER ${name} ON public.idempotency_keys; DROP FUNCTION public.${name}()`);
     }
     expect((await fixture.mutate(f, body, headers)).statusCode).toBe(200);
+  });
+
+  it.each(['separate key', 'ordinary completion', 'wait'] as const)('allows only one transition against %s', async kind => {
+    const { f, review, body, headers, target } = await eligible(kind === 'wait');
+    const other = kind === 'separate key' ? body : kind === 'ordinary completion' ? fixture.completeBody(f, review, 'CONTINUE') :
+      { operation: 'WAIT', planVersionId: f.plan.id, review: body.review, ...target, reason: '本人再观察一次。' };
+    const responses = await Promise.all([fixture.mutate(f, body, headers),
+      fixture.mutate(f, other, fixture.headers(f, review.caseVersion))]);
+    expect(responses.map(r => r.statusCode).sort()).toEqual([200, 409]);
+    const after = await fixture.effects(f);
+    expect(after.kase.version).toBe(review.caseVersion + 1);
+    expect(after.reviews).toHaveLength(after.kase.status === 'WAITING' ? 1 : 2);
+  });
+
+  it('uses the resumed case version without replacing the open review', async () => {
+    const { f, body, headers, target } = await eligible(true);
+    const wait = await fixture.mutate(f, { operation: 'WAIT', planVersionId: f.plan.id, review: body.review,
+      ...target, reason: '本人再观察一次。' }, headers);
+    expect(wait.statusCode, wait.body).toBe(200);
+    const waitId = wait.json().waitId;
+    const report = await fixture.mutate(f, { operation: 'REPORT_WAIT_OBSERVATION', waitId,
+      answer: { state: 'OBSERVED_CHANGE', statement: '晚间观察到变化。' } }, fixture.headers(f, wait.json().caseVersion));
+    expect(report.statusCode, report.body).toBe(200);
+    const resume = await fixture.mutate(f, { operation: 'RESUME_AFTER_INFORMATION', waitId,
+      reportId: report.json().reportId }, fixture.headers(f, report.json().caseVersion));
+    expect(resume.statusCode, resume.body).toBe(200);
+    const entry = await fixture.mutate(f, { ...body, sourceRefs: [...body.sourceRefs, report.json().result.sourceRef] },
+      fixture.headers(f, resume.json().caseVersion));
+    expect(entry.statusCode, entry.body).toBe(200);
+    expect(entry.json()).toMatchObject({ caseVersion: resume.json().caseVersion + 1, review: { id: body.review.id, version: 2 } });
+  });
+  async function hold(f: ActiveFixture) {
+    const { rows: [kase] } = await fixture.admin.query('SELECT version,status FROM cases WHERE id=$1', [f.caseId]);
+    const identity: ApprovedPolicyIdentity = { policyRef: 'TEST_ONLY:039:maintenance-safety', policyVersion: '1', ruleRef: 'TEST_ONLY:039:maintenance-safety-rule', ruleVersion: '1' };
+    return enterSafetyHold(fixture.pool, { accountId: f.manager.accountId, personId: f.manager.personId, caseId: f.caseId, expectedCaseVersion: kase.version,
+      idempotencyKey: randomUUID(), trustedPolicyIdentity: identity, decision: runSafetyPrecheck({
+        case: { caseId: f.caseId, status: kase.status, version: kase.version }, trustedPolicyIdentity: identity,
+        approvedEvaluation: { ...identity, outcome: 'HOLD_REQUIRED', riskCategoryRef: 'TEST_ONLY:039:maintenance-risk', evidenceRefs: [{ kind: 'EVIDENCE', ref: f.messageId }] } }) });
+  }
+
+  async function waitForDatabaseWaiter(blockingPid: number) {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const { rows: [wait] } = await fixture.admin.query('SELECT EXISTS(SELECT FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))) AS blocked', [blockingPid]);
+      if (wait.blocked) return;
+      await delay(15);
+    }
+    throw new Error('Maintenance did not reach the expected PostgreSQL lock');
+  }
+
+  it.each(['Safety', 'withdrawal', 'demotion'] as const)('rechecks %s after the owner of the case lock commits', async kind => {
+    const { f, review, body, headers } = await eligible();
+    const candidate = kind === 'demotion' ? await createCase(fixture.api, f.manager.token, 'maintenance-' + randomUUID()) : null;
+    if (candidate) expect(candidate.statusCode, candidate.body).toBe(201);
+    const competing = async (version: number) => {
+      if (kind === 'Safety') {
+        try {
+          return (await hold(f)).status;
+        } catch (error) {
+          if ((error as { code?: string }).code === 'SAFETY_PRECHECK_STALE') return 409;
+          throw error;
+        }
+      }
+      const response = candidate ? await fixture.request({ method: 'POST', url: `/api/v1/cases/${candidate.json().id}/switch-primary`,
+        headers: commandHeaders(f.manager.token), payload: { reason: '合成主线切换', expectedPrimaryCaseId: f.caseId, expectedPrimaryVersion: version } }) :
+        await fixture.request({ method: 'POST', url: `/api/v1/cases/${f.caseId}/close`,
+          headers: fixture.headers(f, version), payload: { reason: 'USER_WITHDREW' } });
+      return response.statusCode;
+    };
+    const reached = Promise.withResolvers<number>();
+    const proceed = Promise.withResolvers<void>();
+    f.authority.beforeRule = async tx => {
+      reached.resolve((await tx.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
+      await proceed.promise;
+    };
+    const submitted = fixture.mutate(f, body, headers);
+    const pid = await Promise.race([reached.promise, submitted.then(r => { throw new Error('Early HTTP ' + r.statusCode); })]);
+    const blocked = competing(review.caseVersion);
+    try { await waitForDatabaseWaiter(pid); } finally { proceed.resolve(); }
+    const entry = await submitted;
+    expect(entry.statusCode, entry.body).toBe(200);
+    expect(await blocked).toBe(409);
+    expect(await competing(entry.json().caseVersion)).toBe(200);
+    const after = await fixture.effects(f);
+    expect(after.kase).toMatchObject(kind === 'Safety' ? { status: 'SAFETY_HOLD' } :
+      kind === 'withdrawal' ? { status: 'CLOSED' } : { is_primary: false });
+    expect(after.schedules.every((s: { status: string }) => s.status === 'CANCELLED')).toBe(true);
+    expect(after.jobs.every((j: { state: string }) => j.state === 'cancelled')).toBe(true);
+    const replay = await fixture.mutate(f, body, headers);
+    expect([404, 409]).toContain(replay.statusCode);
+    expect(await fixture.effects(f)).toEqual(after);
   });
 });

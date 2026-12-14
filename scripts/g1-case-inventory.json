@@ -4011,12 +4011,23 @@
     ["withholds the receipt and ETag if its session expires during HTTP serialization"],
     ["withholds withdrawal on Profile lock conflict or a real event query failure"]
   ] },
-  "tests/integration/case-maintenance-entry.test.ts": { "sourceSha256": "e6f0670ce8ede271ba0a33c4c35b990bd18c51d3278df552ba0b28eec8bafc86", "cases": [
+  "tests/integration/case-maintenance-entry.test.ts": { "sourceSha256": "db7c10deebc447e8f769dedf38d0d55168f842b9ebbbe8fc8098e45266d414fd", "cases": [
+    ["039 maintenance entry","allows only one transition against ordinary completion"],
+    ["039 maintenance entry","allows only one transition against separate key"],
+    ["039 maintenance entry","allows only one transition against wait"],
     ["039 maintenance entry","denies both current read and replay after loss of guardian scope"],
     ["039 maintenance entry","enters once from the signed review and reads the same private record after login"],
+    ["039 maintenance entry","expires the protected read, history and replay when the observation expires"],
+    ["039 maintenance entry","rechecks Safety after the owner of the case lock commits"],
+    ["039 maintenance entry","rechecks demotion after the owner of the case lock commits"],
+    ["039 maintenance entry","rechecks withdrawal after the owner of the case lock commits"],
     ["039 maintenance entry","recognizes the command but cannot infer stable conditions from a missing observation"],
+    ["039 maintenance entry","rejects expired decision without closing the review"],
+    ["039 maintenance entry","rejects unbound condition without closing the review"],
+    ["039 maintenance entry","rejects worsening without closing the review"],
     ["039 maintenance entry","rolls back the entire transition if the command receipt is missing"],
-    ["039 maintenance entry","serializes racing identical keys and rejects caller-supplied conclusions"]
+    ["039 maintenance entry","serializes racing identical keys and rejects caller-supplied conclusions"],
+    ["039 maintenance entry","uses the resumed case version without replacing the open review"]
   ] },
   "tests/integration/case-primary-switch-atomicity.test.ts": { "sourceSha256": "c20bb56dcdee3116d11b0a6924c61a783d16bae4c44743ca492d34b49e57a30f", "cases": [
     ["case primary switch atomicity (T729 / S7-III-M04)","A — returns 500 and rolls back every write when the ASSIGNED event insert fails"],
