@@ -32,7 +32,20 @@ export async function createGoalResponsibilityTestDatabase(): Promise<() => Prom
   const close = async () => {
     for (const { name, url } of original) process.env[name] = url;
     try {
-      await admin.query(`DROP DATABASE "${database}" WITH (FORCE)`);
+      // A local pool may resolve end() before its last backend disconnects.
+      // Never terminate a client or hide a leaked connection during teardown.
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const sessions = await admin.query(
+          "SELECT 1 FROM pg_stat_activity WHERE datname = $1 AND backend_type = 'client backend' LIMIT 1",
+          [database],
+        );
+        if (sessions.rowCount === 0) {
+          await admin.query(`DROP DATABASE "${database}"`);
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      throw new Error(`Test database still has connected clients: ${database}`);
     } finally {
       await admin.end();
     }
