@@ -16,6 +16,7 @@ CREATE TABLE app.a4011_own_execution_feedback (
  key_bytes bytea NOT NULL CHECK(octet_length(key_bytes) BETWEEN 8 AND 512),
  note text NOT NULL CHECK(note=btrim(note) AND app.family_alliance_assertion_utf16_length(note) BETWEEN 1 AND 4000),
  session_expires_at timestamptz NOT NULL,
+ policy_expires_at timestamptz,
  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  FOREIGN KEY(contract_id,case_id,family_id) REFERENCES public.digital_use_contract_versions(id,case_id,family_id),
  FOREIGN KEY(case_id,version) REFERENCES public.digital_use_contract_versions(case_id,version),
@@ -40,7 +41,7 @@ DECLARE
   root_key bytea; signing_key bytea; expected bytea; crypto_schema name;
   difference integer := 0; intent jsonb;
   a uuid := public.app_account_id(); m uuid := public.app_person_id(); fam uuid := public.app_family_id();
-  case_ref uuid; contract_ref uuid; contract_version integer; expires timestamptz;
+  case_ref uuid; contract_ref uuid; contract_version integer; expires timestamptz; policy_expires timestamptz;
   prior app.a4011_own_execution_feedback%ROWTYPE;
 BEGIN
   IF session_user <> 'xiaoshuyin_app' OR public.app_current_purpose() IS DISTINCT FROM 'FAMILY_MANAGEMENT'
@@ -73,6 +74,10 @@ BEGIN
   contract_ref:=(intent->>'contractId')::uuid;
   contract_version:=(intent->>'version')::integer;
   expires:=to_timestamp((intent->>'exp')::double precision);
+  IF NOT (intent ? 'policyExpires') THEN
+    RAISE EXCEPTION 'A4011_AUTHORITY_REQUIRED' USING ERRCODE='42501';
+  END IF;
+  policy_expires:=(intent->>'policyExpires')::timestamptz;
   PERFORM FROM public.families f JOIN public.persons p ON p.id=f.created_by_person_id
     JOIN public.family_members fm ON fm.family_id=f.id AND fm.person_id=p.id
     JOIN public.accounts acc ON acc.id=p.account_id AND acc.status='ACTIVE'
@@ -101,13 +106,16 @@ BEGIN
       RAISE EXCEPTION 'A4011_REPLAY_CONFLICT' USING ERRCODE='P4F03';
     END IF;
   ELSIF intent->>'action'='WRITE' THEN
-    INSERT INTO app.a4011_own_execution_feedback(family_id,case_id,account_id,author_id,contract_id,version,key_bytes,note,session_expires_at)
-      VALUES(fam,case_ref,a,m,contract_ref,contract_version,p_key,p_note,expires);
+    INSERT INTO app.a4011_own_execution_feedback(family_id,case_id,account_id,author_id,contract_id,version,key_bytes,note,session_expires_at,policy_expires_at)
+      VALUES(fam,case_ref,a,m,contract_ref,contract_version,p_key,p_note,expires,policy_expires);
   ELSE
     RAISE EXCEPTION 'A4011_AUTHORITY_REQUIRED' USING ERRCODE='42501';
   END IF;
   IF expires IS NULL OR expires<=clock_timestamp() THEN
     RAISE EXCEPTION 'A4011_SESSION_INVALID' USING ERRCODE='P4F01';
+  END IF;
+  IF policy_expires<=clock_timestamp() THEN
+    RAISE EXCEPTION 'A4011_POLICY_EXPIRED' USING ERRCODE='P4F04';
   END IF;
 END $access$;
 REVOKE ALL ON FUNCTION app.a4011_access_own_feedback(text,text,bytea,bytea,text) FROM PUBLIC;
@@ -118,6 +126,9 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $settle$
 BEGIN
   IF NEW.session_expires_at<=clock_timestamp() THEN
     RAISE EXCEPTION 'A4011_SESSION_INVALID' USING ERRCODE='P4F01';
+  END IF;
+  IF NEW.policy_expires_at<=clock_timestamp() THEN
+    RAISE EXCEPTION 'A4011_POLICY_EXPIRED' USING ERRCODE='P4F04';
   END IF;
   IF NOT EXISTS (SELECT FROM public.idempotency_keys k WHERE k.actor_account_id=NEW.account_id
     AND k.command_type='DIGITAL_USE_NODE_RESPONSE' AND convert_to(k.idempotency_key,'UTF8')=NEW.key_bytes

@@ -7,7 +7,7 @@
  */
 import type pg from 'pg';
 import type { TokenPayload } from '../auth/session-token.js';
-import { settleOwnFeedback } from './digital-use-phone-contract.js';
+import { rethrowFeedbackFailure, settleOwnFeedback } from './digital-use-phone-contract.js';
 import {
   assertOrdinaryProgressionAllowedRaw,
   casCompleteSceneNodeState,
@@ -1791,5 +1791,8 @@ export async function completeDigitalUseNodeResponse(
       }
       return outcome.body as DigitalUseSceneResponseType;
     }
-  );
+  ).catch(error => {
+    if (input.nodeCode === 'A4011' && input.response['action'] === 'EXECUTION_FEEDBACK') rethrowFeedbackFailure(error);
+    throw error;
+  });
 }
