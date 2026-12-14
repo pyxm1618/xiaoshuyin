@@ -22,6 +22,8 @@ $preflight$;
 CREATE TABLE app.a2001_task_bindings (
   run_id uuid PRIMARY KEY REFERENCES public.ai_runs(id) ON DELETE RESTRICT,
   issuer_evidence_digest bytea NOT NULL UNIQUE CHECK (octet_length(issuer_evidence_digest) = 32),
+  command_key_digest bytea NOT NULL CHECK (octet_length(command_key_digest)=32),
+  command_request_hash text NOT NULL CHECK (command_request_hash ~ '^[0-9a-f]{64}$'),
   task_binding_digest bytea NOT NULL CHECK (octet_length(task_binding_digest) = 32),
   family_id uuid NOT NULL,
   case_id uuid NOT NULL,
@@ -157,9 +159,9 @@ CREATE POLICY a2001_pending_binding ON app.a2001_task_bindings FOR SELECT TO xia
 
 CREATE FUNCTION app.require_a2001_pointer() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $check$
+DECLARE run_deadline timestamptz;
 BEGIN
-  IF NOT EXISTS (
-    SELECT FROM app.a2001_task_bindings b
+  SELECT r.deadline_at INTO run_deadline FROM app.a2001_task_bindings b
       JOIN public.ai_runs r ON r.id=b.run_id AND r.message_id=b.message_id AND r.case_id=b.case_id
       JOIN public.a2001_first_answer_links l ON l.message_id=b.message_id AND l.visit_id=b.visit_id
       JOIN public.dialogue_messages m ON m.id=l.message_id AND m.case_id=b.case_id
@@ -174,10 +176,12 @@ BEGIN
       AND r.deadline_at>clock_timestamp() AND r.deadline_at<=b.expires_at
       AND sha256(convert_to(r.task_binding::text,'UTF8'))=b.task_binding_digest
       AND r.xmin=pg_current_xact_id()::xid AND l.xmin=pg_current_xact_id()::xid AND m.xmin=pg_current_xact_id()::xid
-      AND app.lock_own_message_for_use(b.family_id,b.case_id,b.message_id)
-  ) OR NOT (SELECT count(*)=1 AND bool_and(k.response_status=202 AND k.xmin=pg_current_xact_id()::xid
+      AND app.lock_own_message_for_use(b.family_id,b.case_id,b.message_id);
+  IF NOT FOUND OR NOT (SELECT count(*)=1 AND bool_and((k.response_status=202 AND k.xmin=pg_current_xact_id()::xid
+      AND k.request_hash=NEW.command_request_hash
+      AND sha256(convert_to(k.idempotency_key,'UTF8'))=NEW.command_key_digest
       AND k.response_body=jsonb_build_object('message_id',NEW.message_id,'run_id',NEW.run_id,
-          'persisted',true,'state','PROCESSING','error_code',NULL))
+          'persisted',true,'state','PROCESSING','error_code',NULL)) IS TRUE)
     FROM public.idempotency_keys k WHERE k.actor_account_id=NEW.actor_account_id
       AND k.command_type='CASE_MESSAGE_CREATE'
       AND (k.response_body->>'message_id'=NEW.message_id::text OR k.response_body->>'run_id'=NEW.run_id::text)
@@ -188,6 +192,9 @@ BEGIN
       AND j.xmin=pg_current_xact_id()::xid AND j.start_after<=clock_timestamp()
       AND j.started_on IS NULL AND j.completed_on IS NULL
   ) THEN RAISE EXCEPTION 'A2001_TRANSACTION_POINTER_REQUIRED' USING ERRCODE='23514'; END IF;
+  IF run_deadline IS NULL OR run_deadline<=clock_timestamp() THEN
+    RAISE EXCEPTION 'A2001_ADMISSION_EXPIRED' USING ERRCODE='23514';
+  END IF;
   RETURN NULL;
 END
 $check$;
