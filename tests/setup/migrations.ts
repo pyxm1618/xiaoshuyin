@@ -274,7 +274,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const stopPolicies = [
     ...['families', 'family_members', 'persons', 'person_compliance_profiles', 'cases',
       'scene_node_states', 'dialogue_messages', 'a2001_first_answer_links', 'ai_runs', 'assertions',
-      'observations', 'idempotency_keys', 'business_audit_events']
+      'observations', 'idempotency_keys', 'business_audit_events', 'case_events']
       .map(table => [`verify_${table}`, table, 'PERMISSIVE', 'SELECT', 'xiaoshuyin_migrator'] as const),
     ...['families', 'family_members', 'persons', 'person_compliance_profiles', 'cases',
       'scene_node_states', 'dialogue_messages']

@@ -333,6 +333,10 @@ CREATE POLICY verify_person_compliance_profiles ON public.person_compliance_prof
 CREATE POLICY verify_person_compliance_profiles_lock ON public.person_compliance_profiles FOR UPDATE TO xiaoshuyin_migrator
   USING (public.app_current_purpose()='DATA_RIGHTS_STAFF_REVIEW'
     AND person_id=nullif(current_setting('app.verify_person',true),'')::uuid) WITH CHECK (false);
+CREATE POLICY verify_case_events ON public.case_events FOR SELECT TO xiaoshuyin_migrator
+  USING (public.app_current_purpose()='DATA_RIGHTS_STAFF_REVIEW'
+    AND actor_account_id=nullif(current_setting('app.verify_account',true),'')::uuid
+    AND family_id=nullif(current_setting('app.verify_family',true),'')::uuid AND event_type='CASE_CREATED');
 CREATE POLICY verify_cases ON public.cases FOR SELECT TO xiaoshuyin_migrator
   USING (public.app_current_purpose()='DATA_RIGHTS_STAFF_REVIEW'
     AND family_id=nullif(current_setting('app.verify_family',true),'')::uuid);
@@ -371,7 +375,8 @@ CREATE POLICY verify_idempotency_keys ON public.idempotency_keys FOR SELECT TO x
 CREATE POLICY verify_business_audit_events ON public.business_audit_events FOR SELECT TO xiaoshuyin_migrator
   USING (public.app_current_purpose()='DATA_RIGHTS_STAFF_REVIEW'
     AND family_id=nullif(current_setting('app.verify_family',true),'')::uuid
-    AND event_type IN ('MESSAGE_RECORDED','DATA_REQUEST_SUBMITTED'));
+    AND (event_type IN ('MESSAGE_RECORDED','DATA_REQUEST_SUBMITTED')
+      OR (event_type='CASE_CREATED' AND actor_account_id=nullif(current_setting('app.verify_account',true),'')::uuid)));
 CREATE POLICY verify_audit_insert ON public.business_audit_events FOR INSERT TO xiaoshuyin_migrator
   WITH CHECK (event_type='DATA_REQUEST_SCOPE_VERIFIED' AND actor_account_id=public.app_account_id()
     AND public.app_current_purpose()='DATA_RIGHTS_STAFF_REVIEW'
@@ -496,15 +501,40 @@ BEGIN
     WHERE l.family_id=r.family_id AND r.case_id IN (l.source_case_id,l.result_case_id)
       AND (i.actor_account_id IS DISTINCT FROM r.requester_account_id
         OR i.command_type IS DISTINCT FROM 'CASE_CREATE_RECURRENCE' OR i.response_status IS DISTINCT FROM 201
-        OR i.response_body->>'sourceCaseId' IS DISTINCT FROM l.source_case_id::text
-        OR i.response_body->>'caseId' IS DISTINCT FROM l.result_case_id::text
-        OR src.version IS DISTINCT FROM l.source_version)) THEN
+        OR src.version IS DISTINCT FROM l.source_version
+        OR src.status IS DISTINCT FROM 'CLOSED' OR src.phase IS DISTINCT FROM 'CLOSED'
+        OR jsonb_typeof(i.response_body->'primaryAtCreation') IS DISTINCT FROM 'boolean'
+        OR NOT (SELECT count(*)=1 AND bool_and(
+          e.metadata=jsonb_build_object('version',1,'primary',i.response_body->'primaryAtCreation')
+          AND a.metadata=e.metadata AND i.response_body=jsonb_build_object(
+            'sourceCaseId',l.source_case_id,'caseId',l.result_case_id,'caseVersionAtCreation',1,
+            'primaryAtCreation',e.metadata->'primary'))
+          FROM public.cases c JOIN public.case_events e ON e.case_id=c.id AND e.family_id=c.family_id
+          JOIN public.business_audit_events a ON a.resource_id=c.id AND a.family_id=c.family_id
+          WHERE c.id=l.result_case_id AND c.family_id=l.family_id AND c.created_by_person_id=r.requester_person_id
+            AND e.actor_account_id=i.actor_account_id AND a.actor_account_id=i.actor_account_id
+            AND a.resource_type='CASE' AND e.event_type='CASE_CREATED' AND a.event_type='CASE_CREATED'))) THEN
     RAISE EXCEPTION 'RECURRENCE_SCOPE_CONFLICT' USING ERRCODE='P9291';
   END IF;
   RETURN run_id;
 END;
 $$;
 REVOKE ALL ON FUNCTION app.verify_own_answer_source(public.data_requests) FROM PUBLIC;
+
+CREATE FUNCTION app.expected_own_propagation(r public.data_requests,p_run uuid)
+RETURNS TABLE(category text,kind text,ref uuid,state text)
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+    SELECT 'SOURCE' AS category,'MESSAGE' AS kind,r.message_id AS ref,'PENDING' AS state
+    UNION ALL SELECT 'AI_RUN_CONTEXT_CACHE','RUN',p_run,'PENDING'
+    UNION ALL SELECT 'EVIDENCE','ASSERTION',a.id,'PENDING' FROM public.assertions a
+      WHERE a.family_id=r.family_id AND a.case_id=r.case_id AND a.source_message_id=r.message_id
+    UNION ALL SELECT 'EVIDENCE','OBSERVATION',o.id,'PENDING' FROM public.observations o
+      WHERE o.family_id=r.family_id AND o.case_id=r.case_id AND o.source_message_id=r.message_id
+    UNION ALL SELECT label,'CATEGORY',r.id,'UNVERIFIED' FROM unnest(ARRAY[
+      'EVIDENCE','CASE_PLAN_TASK','AI_RUN_CONTEXT_CACHE','MEMORY_EMBEDDING_INDEX',
+      'SCHEDULE_JOB','EXPORT','OBSERVABILITY','CONTROLLED_OBJECT']) AS label
+$$;
+REVOKE ALL ON FUNCTION app.expected_own_propagation(public.data_requests,uuid) FROM PUBLIC, xiaoshuyin_app;
 
 CREATE FUNCTION app.verify_staff_own_message_scope(
   p_case uuid, p_request uuid, p_epoch integer, p_expires_at timestamptz,
@@ -568,19 +598,16 @@ BEGIN
   INSERT INTO app.own_message_propagation
     (request_id,message_id,verified_at,scope_version,category,reference_kind,reference_id,state)
   SELECT r.id,r.message_id,verified,1,item.category,item.kind,item.ref,item.state FROM (
-    SELECT 'SOURCE' AS category,'MESSAGE' AS kind,r.message_id AS ref,'PENDING' AS state
-    UNION ALL SELECT 'AI_RUN_CONTEXT_CACHE','RUN',run_id,'PENDING'
-    UNION ALL SELECT 'EVIDENCE','ASSERTION',a.id,'PENDING' FROM public.assertions a
-      WHERE a.family_id=r.family_id AND a.case_id=r.case_id AND a.source_message_id=r.message_id
-    UNION ALL SELECT 'EVIDENCE','OBSERVATION',o.id,'PENDING' FROM public.observations o
-      WHERE o.family_id=r.family_id AND o.case_id=r.case_id AND o.source_message_id=r.message_id
-    UNION ALL SELECT label,'CATEGORY',r.id,'UNVERIFIED' FROM unnest(ARRAY[
-      'EVIDENCE','CASE_PLAN_TASK','AI_RUN_CONTEXT_CACHE','MEMORY_EMBEDDING_INDEX',
-      'SCHEDULE_JOB','EXPORT','OBSERVABILITY','CONTROLLED_OBJECT']) AS label
+    SELECT * FROM app.expected_own_propagation(r,run_id)
   ) item;
   GET DIAGNOSTICS inserted_count = ROW_COUNT;
   IF inserted_count <> expected_count THEN RAISE EXCEPTION 'PROPAGATION_INCOMPLETE' USING ERRCODE='P9291'; END IF;
-  PERFORM set_config('app.verify_count',expected_count::text,true);
+  -- Rebuild the exact reference set while the source lock is held.
+  -- After the stop, restrictive policies also hide these rows from the
+  -- verifier. Preserve only a transaction-local digest for the commit check.
+  PERFORM set_config('app.verify_manifest',encode(sha256(convert_to((
+    SELECT jsonb_agg(jsonb_build_array(category,kind,ref,state) ORDER BY category,kind,ref)::text
+    FROM app.expected_own_propagation(r,run_id)), 'UTF8')),'hex'),true);
   UPDATE public.dialogue_messages SET rights_stopped=true
     WHERE id=r.message_id AND family_id=r.family_id AND case_id=p_case AND NOT rights_stopped;
   IF NOT FOUND THEN RAISE EXCEPTION 'STOP_MISSING' USING ERRCODE='P9291'; END IF;
@@ -625,10 +652,11 @@ BEGIN
         'verifiedAt',to_char(NEW.verified_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
         'onlineDueAt',to_char(NEW.online_due_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
       AND i.xmin=pg_current_xact_id()::xid)
-    OR (SELECT count(DISTINCT category)=9 AND count(*)=nullif(current_setting('app.verify_count',true),'')::integer
-      AND bool_or(reference_kind='RUN') AND bool_or(reference_kind='MESSAGE')
+    OR (SELECT encode(sha256(convert_to(jsonb_agg(jsonb_build_array(category,reference_kind,reference_id,state)
+        ORDER BY category,reference_kind,reference_id)::text,'UTF8')),'hex')
       FROM app.own_message_propagation WHERE request_id=NEW.id AND message_id=NEW.message_id
-        AND verified_at=NEW.verified_at AND xmin=pg_current_xact_id()::xid) IS NOT TRUE THEN
+        AND verified_at=NEW.verified_at AND xmin=pg_current_xact_id()::xid)
+      IS DISTINCT FROM current_setting('app.verify_manifest',true) THEN
     RAISE EXCEPTION 'VERIFIED_SCOPE_UNSETTLED' USING ERRCODE='23514';
   END IF;
   RETURN NULL;

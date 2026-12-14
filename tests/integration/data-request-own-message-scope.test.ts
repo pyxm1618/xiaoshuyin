@@ -1,8 +1,8 @@
 import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
 import { readCurrentA2001FirstAnswerMetadata } from '../../apps/server/api/src/services/digital-use-assessment.js';
 import { intakeTestConsumer, prepareIntakeFixture, readIntakePublicationRef } from '../support/intake-publication.js';
-import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
@@ -35,9 +35,16 @@ beforeAll(async () => {
   closeDatabase = await createGoalResponsibilityTestDatabase();
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !/(OPENAI|ANTHROPIC|LLM|RAG|EMBEDDING|MODEL_PROVIDER)/i.test(key)));
+  admin = createAdminPool();
+  const key = randomBytes(32);
+  env['CAREGIVER_DRAFT_COMMIT_KEY_ID'] = `scope-${randomUUID()}`;
+  env['CAREGIVER_DRAFT_COMMIT_KEY'] = key.toString('hex');
+  vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY_ID', env['CAREGIVER_DRAFT_COMMIT_KEY_ID']);
+  vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY', env['CAREGIVER_DRAFT_COMMIT_KEY']);
+  await admin.query('INSERT INTO app.caregiver_draft_commit_keys(key_id, secret) VALUES ($1,$2)',
+    [env['CAREGIVER_DRAFT_COMMIT_KEY_ID'], key]);
   app = await buildApp({ env, intakePublication: intakeTestConsumer(() => intakeFixture) });
   origin = await app.listen({ host: '127.0.0.1', port: 0 });
-  admin = createAdminPool();
   const appPool = new pg.Pool({ connectionString: env['DATABASE_URL'] });
   try {
     intakeFixture = await prepareIntakeFixture(app, admin, appPool);
@@ -60,12 +67,28 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  vi.unstubAllEnvs();
   await app?.close();
   await admin?.end();
   await closeDatabase?.();
 });
 
-async function firstAnswerFixture() {
+async function closeAndRecur(token: string, caseId: string, version: number, count: number) {
+  const send = (action: string, expected: number, payload: object) =>
+    http('POST', `/api/v1/cases/${caseId}/${action}`, {
+      ...commandHeaders(token, action), 'If-Match': `"case-v${expected}"`,
+    }, payload);
+  expect((await send('close', version, { reason: 'USER_WITHDREW' })).statusCode).toBe(200);
+  const results = [];
+  for (let i = 0; i < count; i++) {
+    const result = await send('recurrences', version + 1, { intent: 'CREATE_RECURRENCE' });
+    expect(result.statusCode).toBe(201);
+    results.push(result.json());
+  }
+  return results;
+}
+
+async function firstAnswerFixture(recurrent = false) {
   const code = `s38-${randomUUID()}`;
   const parent = await login(client, code);
   const family = await createFamily(client, parent.token, 'Slice 38');
@@ -77,7 +100,9 @@ async function firstAnswerFixture() {
   const targetPersonId = child.json().personId;
   const kase = await createCase(client, parent.token, 'Slice 38');
   expect(kase.statusCode).toBe(201);
-  const caseId = kase.json().id;
+  const caseId = recurrent
+    ? (await closeAndRecur(parent.token, kase.json().id, kase.json().version, 1))[0].caseId
+    : kase.json().id;
   const casePath = `/api/v1/cases/${caseId}`;
   const initial = await http('POST', `${casePath}/messages`, commandHeaders(parent.token, 's38-initial'),
     { content: 'Concern about digital use.' });
@@ -125,11 +150,13 @@ async function firstAnswerFixture() {
     expect(answer.json()).toMatchObject({ message_id: expect.any(String), persisted: true, state: 'FAILED' });
     return { messageId: answer.json().message_id as string, runId: answer.json().run_id as string, replay };
   };
-  return { parent, caseId, familyId: family.json().id, ...await saveA2001Answer() };
+  const answer = await saveA2001Answer();
+  if (recurrent) await closeAndRecur(parent.token, caseId, scene.caseVersion, 2);
+  return { parent, caseId, familyId: family.json().id, ...answer };
 }
 
-async function claimFirstAnswer() {
-  const { parent, caseId, familyId, messageId } = await firstAnswerFixture();
+async function claimFirstAnswer(recurrent: boolean) {
+  const { parent, caseId, familyId, messageId } = await firstAnswerFixture(recurrent);
   const operator = await login(client, randomUUID());
   const staff = await login(client, randomUUID());
   const submission = { type: 'DELETE', scope: { kind: 'OWN_DIALOGUE_MESSAGE', caseId, messageId } };
@@ -156,9 +183,9 @@ async function claimFirstAnswer() {
     accepted, submission, claimHeaders, claimed };
 }
 
-it('requires explicit verification after a real claim and preserves both historical receipts', async () => {
+it.each([false, true])('requires explicit verification and preserves receipts (recurrence %s)', async recurrent => {
   const { operator, grantId, parent, caseId, familyId, messageId, staff, requestPath, requestId, createHeaders,
-    accepted, submission, claimHeaders, claimed } = await claimFirstAnswer();
+    accepted, submission, claimHeaders, claimed } = await claimFirstAnswer(recurrent);
   const pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
   try {
     const read = () => readCurrentA2001FirstAnswerMetadata({
@@ -170,7 +197,14 @@ it('requires explicit verification after a real claim and preserves both histori
       id: requestId, type: 'DELETE', scopeKind: 'OWN_DIALOGUE_MESSAGE',
       submittedAt: accepted.json().submittedAt, status: 'PENDING',
     });
-    expect(await read()).toMatchObject({ caseId, messageId, familyId, caregiverPersonId: parent.personId });
+    if (recurrent) expect(await read()).toBeNull();
+    else expect(await read()).toMatchObject({ caseId, messageId, familyId, caregiverPersonId: parent.personId });
+    const history = async () => (await admin.query(`SELECT to_jsonb(l) AS link, to_jsonb(i) AS slot
+      FROM app.case_recurrence_links l JOIN public.idempotency_keys i ON i.id=l.idempotency_slot_id
+      WHERE l.family_id=$1 AND $2 IN (l.source_case_id,l.result_case_id) ORDER BY l.result_case_id`, [familyId,caseId])).rows;
+    const original = await history();
+    expect(original.filter(row => row.link.source_case_id === caseId)).toHaveLength(recurrent ? 2 : 0);
+    expect(original.filter(row => row.link.result_case_id === caseId)).toHaveLength(recurrent ? 1 : 0);
     const headers = commandHeaders(staff.token, 'scope-verify');
     const verify = () => http('POST', `${requestPath}/verify-scope`, headers, {});
     // Only the newly created, disposable synthetic database is admitted.
@@ -178,6 +212,23 @@ it('requires explicit verification after a real claim and preserves both histori
     await admin.query('GRANT EXECUTE ON FUNCTION app.verify_staff_own_message_scope(uuid,uuid,integer,timestamptz,uuid,uuid,bytea,text) TO xiaoshuyin_app');
     expect((await http('POST', `${requestPath}/verify-scope`, headers, { extra: true })).statusCode).toBe(422);
     expect((await http('POST', `${requestPath}/verify-scope`, commandHeaders(parent.token, 'not-staff'), {})).statusCode).toBe(404);
+    // The settled 037 slots are immutable. Disturb only the independent
+    // creation witness in this disposable database, then restore its value.
+    for (const { slot } of original) {
+      const witness = { version: 1, primary: slot.response_body.primaryAtCreation };
+      const replace = (metadata: object) => admin.query(
+        "UPDATE public.case_events SET metadata=$2 WHERE case_id=$1 AND family_id=$3 AND event_type='CASE_CREATED'",
+        [slot.response_body.caseId, metadata, familyId]);
+      try {
+        for (const invalid of [{ version: 2 }, { primary: !witness.primary }]) {
+          expect((await replace({ ...witness, ...invalid })).rowCount).toBe(1);
+          expect((await verify()).statusCode).toBe(409);
+          expect((await detail()).json().status).toBe('PENDING');
+        }
+      } finally {
+        expect((await replace(witness)).rowCount).toBe(1);
+      }
+    }
     const source = [familyId, caseId, messageId, parent.personId];
     await admin.query(`INSERT INTO public.assertions (family_id,case_id,source_message_id,source_person_id,
       source_kind,occurred_time_state,confirmation_status,kind,content)
@@ -193,7 +244,7 @@ it('requires explicit verification after a real claim and preserves both histori
     try {
       expect((await verify()).statusCode).toBe(500);
       expect((await detail()).json().status).toBe('PENDING');
-      expect(await read()).toMatchObject({ messageId });
+      if (!recurrent) expect(await read()).toMatchObject({ messageId });
       expect((await admin.query(`SELECT
         (SELECT count(*)::int FROM app.own_message_propagation WHERE request_id=$1) AS manifest,
         (SELECT count(*)::int FROM public.business_audit_events WHERE resource_id=$1
@@ -203,6 +254,22 @@ it('requires explicit verification after a real claim and preserves both histori
         .toEqual([{ manifest: 0, audits: 0, receipts: 0 }]);
     } finally {
       await admin.query('DROP TRIGGER s38_verify_abort ON public.idempotency_keys; DROP FUNCTION public.s38_verify_abort()');
+    }
+    // A count-only check would accept these substitutions. Exercise the
+    // deferred manifest comparison with otherwise valid, same-size rows.
+    for (const kind of ['RUN', 'ASSERTION', 'OBSERVATION'] as const) {
+      await admin.query(`CREATE FUNCTION public.s38_replace_ref() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN NEW.reference_id := gen_random_uuid(); RETURN NEW; END; $$;
+        CREATE TRIGGER s38_replace_ref BEFORE INSERT ON app.own_message_propagation
+        FOR EACH ROW WHEN (NEW.reference_kind='${kind}') EXECUTE FUNCTION public.s38_replace_ref()`);
+      try {
+        expect((await verify()).statusCode).toBe(500);
+        expect((await detail()).json().status).toBe('PENDING');
+        expect((await admin.query('SELECT 1 FROM app.own_message_propagation WHERE request_id=$1', [requestId])).rows)
+          .toEqual([]);
+      } finally {
+        await admin.query('DROP TRIGGER s38_replace_ref ON app.own_message_propagation; DROP FUNCTION public.s38_replace_ref()');
+      }
     }
     const [response, repeated] = await Promise.all([verify(), verify()]);
     expect(repeated.json()).toEqual(response.json());
@@ -219,6 +286,7 @@ it('requires explicit verification after a real claim and preserves both histori
       FROM app.own_message_propagation WHERE request_id=$1 AND message_id=$2`, [requestId,messageId])).rows)
       .toEqual([{ categories: 9, unresolved: 8, pending: ['ASSERTION','MESSAGE','OBSERVATION','RUN'] }]);
     expect(await read()).toBeNull();
+    expect(await history()).toEqual(original);
     expect((await detail()).json()).toMatchObject({
       id: requestId, status: 'IN_PROGRESS', verifiedAt, onlineDueAt,
       pendingCategories: expect.arrayContaining(['SOURCE', 'AI_RUN_CONTEXT_CACHE']),
@@ -233,6 +301,7 @@ it('requires explicit verification after a real claim and preserves both histori
       commandHeaders(operator.token, 'scope-revoke'))).statusCode).toBe(200);
     expect((await verify()).statusCode).toBe(404);
   } finally {
+    await admin.query('REVOKE EXECUTE ON FUNCTION app.verify_staff_own_message_scope(uuid,uuid,integer,timestamptz,uuid,uuid,bytea,text) FROM xiaoshuyin_app');
     await pool.end();
   }
 });
