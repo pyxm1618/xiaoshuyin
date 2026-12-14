@@ -5680,6 +5680,75 @@ describe('T1218 Digital Use runtime hardening', () => {
 
     expect((await view(initialRef,outside.manager.token)).status).toBe(404);
 
+    // Change only the bindings of two isolated synthetic identities. Keep
+    // both Bearers valid and both Families intact to distinguish a stale
+    // Account from a new Account that now resolves to the signing Person.
+    const preSwap = await fetch(endpoint, { headers: auth(f.manager.token) });
+    expect(preSwap.status).toBe(200);
+    const originalRevision = (await preSwap.json()).node.revision;
+    const signingPerson = f.manager.personId;
+    const signingAccount = f.manager.accountId;
+    const otherPerson = outside.manager.personId;
+    const otherAccount = outside.manager.accountId;
+    const storedFeedback = async () => (await admin.query(
+      `SELECT id, account_id, author_id, contract_id, version, key_bytes, note, recorded_at
+         FROM app.a4011_own_execution_feedback WHERE case_id=$1 ORDER BY id`, [f.caseId])).rows;
+    const beforeSwap = await storedFeedback();
+    expect(beforeSwap).toEqual([expect.objectContaining({
+      id: priorLogin[0].id, account_id: signingAccount, author_id: signingPerson, contract_id: v1.id,
+      version: 1, key_bytes: Buffer.from(firstKeyFeedback, 'utf8'), note: firstText,
+    })]);
+    async function swapFixtureAccounts(first: string, second: string) {
+      const tx = await admin.connect();
+      try {
+        await tx.query('BEGIN');
+        const detached = await tx.query(
+          `UPDATE persons SET account_id=NULL WHERE (id=$1 AND account_id=$2) OR (id=$3 AND account_id=$4)`,
+          [signingPerson, first, otherPerson, second]);
+        expect(detached.rowCount).toBe(2);
+        const rebound = await tx.query(
+          `UPDATE persons SET account_id=CASE WHEN id=$1 THEN $2::uuid ELSE $4::uuid END
+           WHERE id IN ($1,$3) AND account_id IS NULL`, [signingPerson, second, otherPerson, first]);
+        expect(rebound.rowCount).toBe(2);
+        await tx.query('COMMIT');
+      } catch (error) {
+        await tx.query('ROLLBACK');
+        throw error;
+      } finally {
+        tx.release();
+      }
+    }
+    await swapFixtureAccounts(signingAccount, otherAccount);
+    try {
+      for (const token of [f.manager.token, outside.manager.token]) {
+        const denied = await view(initialRef, token);
+        expect(denied.status).toBe(404);
+        expect(await denied.text()).not.toContain(firstText);
+        for (const key of [firstKeyFeedback, crypto.randomUUID()]) {
+          const refused = await fetch(endpoint + '/responses', {
+            method: 'POST',
+            headers: { ...auth(token), 'idempotency-key': key, 'content-type': 'application/json' },
+            body: JSON.stringify({
+              expectedCaseVersion: f.caseVersion, expectedNodeRevision: originalRevision,
+              targetPersonId: f.targetPersonId, response: { action: 'EXECUTION_FEEDBACK',
+                contractVersionId: initialRef.id, contractVersion: initialRef.version, note: firstText },
+            }),
+          });
+          const refusedBody = await refused.json();
+          expect(refused.status, [refusedBody.code, token === f.manager.token ? 'old-account' : 'old-person',
+            key === firstKeyFeedback ? 'replay' : 'new'].join('/')).toBe(404);
+          expect(JSON.stringify(refusedBody)).not.toContain(firstText);
+        }
+      }
+      expect(await storedFeedback()).toEqual(beforeSwap);
+    } finally {
+      await swapFixtureAccounts(otherAccount, signingAccount);
+    }
+    expect(await items(initialRef)).toEqual(priorLogin);
+    expect((await submit(initialRef, firstText, firstKeyFeedback)).status).toBe(200);
+    expect(await storedFeedback()).toEqual(beforeSwap);
+
+
     const previousCaseChoice = await readChildChoice();
     expect(previousCaseChoice).toMatchObject({ expectedCaseVersion: f.caseVersion, openRevision: { version: 2, draftRevision: 1 } });
     const otherCase = await createCase(app, f.manager.token, 'contract-switch');
