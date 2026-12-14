@@ -243,6 +243,12 @@ describe('039 maintenance entry', () => {
           headers: fixture.headers(f, version), payload: { reason: 'USER_WITHDREW' } });
       return response.statusCode;
     };
+    const opened = await fixture.effects(f);
+    expect(opened.schedules).toHaveLength(1);
+    const original = opened.schedules[0];
+    expect(original).toMatchObject({ plan_version_id: f.plan.id, schedule_revision: 1, status: 'CANCELLED' });
+    expect(opened.jobs).toHaveLength(1);
+    expect(opened.jobs[0]).toMatchObject({ singleton_key: original.id + ':' + original.schedule_revision, state: 'cancelled' });
     const reached = Promise.withResolvers<number>();
     const proceed = Promise.withResolvers<void>();
     f.authority.beforeRule = async tx => {
@@ -256,6 +262,10 @@ describe('039 maintenance entry', () => {
     const entry = await submitted;
     expect(entry.statusCode, entry.body).toBe(200);
     expect(await blocked).toBe(409);
+    const entered = await fixture.effects(f);
+    expect(entered.kase.phase).toBe('MAINTENANCE');
+    expect(entered.schedules).toEqual(opened.schedules);
+    expect(entered.jobs).toEqual(opened.jobs);
     expect(await competing(entry.json().caseVersion)).toBe(200);
     const after = await fixture.effects(f);
     expect(after.kase).toMatchObject(kind === 'Safety' ? { status: 'SAFETY_HOLD' } :

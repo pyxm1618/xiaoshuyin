@@ -4011,7 +4011,7 @@
     ["withholds the receipt and ETag if its session expires during HTTP serialization"],
     ["withholds withdrawal on Profile lock conflict or a real event query failure"]
   ] },
-  "tests/integration/case-maintenance-entry.test.ts": { "sourceSha256": "db7c10deebc447e8f769dedf38d0d55168f842b9ebbbe8fc8098e45266d414fd", "cases": [
+  "tests/integration/case-maintenance-entry.test.ts": { "sourceSha256": "02ef5f010a2545107b96a9184baf1693ffb9a5974893f1cd4c976e3ac033b68d", "cases": [
     ["039 maintenance entry","allows only one transition against ordinary completion"],
     ["039 maintenance entry","allows only one transition against separate key"],
     ["039 maintenance entry","allows only one transition against wait"],
