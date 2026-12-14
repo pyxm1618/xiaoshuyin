@@ -154,6 +154,7 @@ DECLARE
   eligible boolean;
   available boolean;
   current_schedule record;
+  reviewed_refs jsonb := '[]'::jsonb;
 BEGIN
   PERFORM 1 FROM public.families WHERE id=i.family_id AND created_by_person_id=i.person_id FOR SHARE;
   active_family := FOUND;
@@ -169,7 +170,7 @@ BEGIN
    WHERE m.family_id=i.family_id AND m.person_id=i.person_id AND a.status='ACTIVE'
    FOR SHARE OF m,p,a;
   available := FOUND;
-  SELECT status,timezone,channel_requirement INTO current_schedule FROM public.case_followup_schedules
+  SELECT status,timezone,channel_requirement,created_reason,review_id,review_version INTO current_schedule FROM public.case_followup_schedules
    WHERE id=i.schedule_id AND schedule_revision=i.revision AND plan_version_id=i.plan_id
      AND case_id=i.case_id AND family_id=i.family_id AND owner_person_id=i.person_id
      AND node_type=i.purpose AND tracking_mode='USER_INITIATED_RETURN' AND due_at=i.due_at
@@ -180,8 +181,43 @@ BEGIN
   IF current_case.status<>'OPEN' OR current_case.phase<>'EXECUTION' OR NOT eligible
     THEN RETURN 'CASE_OR_PLAN_UNAVAILABLE'; END IF;
   IF NOT active_family OR NOT available THEN RETURN 'RECIPIENT_UNAVAILABLE'; END IF;
-  IF EXISTS (SELECT FROM public.checkins WHERE plan_version_id=i.plan_id
-    AND case_id=i.case_id AND family_id=i.family_id AND submitted_by_person_id=i.person_id)
+  -- An unchanged plan retains every checkin. Only the signed Review that
+  -- created this schedule can establish which exact checkins it consumed.
+  IF current_schedule.review_id IS NOT NULL THEN
+    SELECT r.checkin_refs INTO reviewed_refs
+      FROM public.reviews r
+      JOIN public.reviews opened ON opened.review_id=r.review_id AND opened.version=1
+       AND opened.case_id=r.case_id AND opened.family_id=r.family_id AND opened.plan_version_id=r.plan_version_id
+       AND opened.plan_version=r.plan_version AND opened.plan_content_hash=r.plan_content_hash
+       AND opened.reviewer_source=r.reviewer_source AND opened.review_scope=r.review_scope
+       AND opened.completed_at=r.completed_at AND opened.case_overall_open_snapshot IS NOT NULL
+       AND opened.checkin_refs=r.checkin_refs
+      JOIN public.plan_versions p ON p.id=r.plan_version_id AND p.version=r.plan_version
+       AND p.content_hash=r.plan_content_hash AND p.owner_person_id=r.reviewer_source
+      JOIN app.caregiver_case_review_proofs proof ON proof.review_id=r.review_id AND proof.review_version=r.version
+       AND proof.family_id=r.family_id AND proof.case_id=r.case_id AND proof.person_id=r.reviewer_source
+       AND proof.plan_version_id=r.plan_version_id AND proof.plan_version=r.plan_version
+       AND proof.plan_content_hash=r.plan_content_hash AND proof.history_settled AND proof.consumed
+       AND proof.snapshot_digest=encode(sha256(convert_to(r.case_overall_completed_snapshot::text,'UTF8')),'hex')
+      JOIN public.persons actor ON actor.id=i.person_id AND actor.account_id=proof.account_id
+     WHERE r.review_id=current_schedule.review_id AND r.version=current_schedule.review_version AND r.version=2
+       AND r.case_id=i.case_id AND r.family_id=i.family_id AND r.plan_version_id=i.plan_id
+       AND r.review_scope='CASE_OVERALL' AND r.reviewer_source=i.person_id AND r.completed_at IS NOT NULL
+       AND ((current_schedule.created_reason='CAREGIVER_REVIEW_CONTINUED' AND r.next_action='CONTINUE'
+         AND proof.operation='CASE_COMPLETE_REVIEW' AND proof.action='CONTINUE' AND proof.issued_at=r.completed_at
+         AND proof.effects=jsonb_build_array(jsonb_build_object(
+           'type','FOLLOWUP','id',i.schedule_id,'revision',i.revision,'effect','CREATED')))
+       OR (current_schedule.created_reason='CAREGIVER_PLAN_RESUMED' AND r.next_action='PAUSE'
+         AND proof.operation='CASE_RESUME_PLAN' AND proof.action='PAUSE' AND proof.effects IS NOT NULL
+         AND proof.decision->'receipt'->'nextReview'->>'id'=i.schedule_id::text
+         AND proof.decision->'receipt'->'nextReview'->'revision'=to_jsonb(i.revision)));
+    IF NOT FOUND THEN RETURN 'REVIEW_CHECKPOINT_UNAVAILABLE'; END IF;
+  ELSIF current_schedule.created_reason<>'CAREGIVER_PLAN_ACTIVATED' OR i.revision<>1 THEN
+    RETURN 'REVIEW_CHECKPOINT_UNAVAILABLE';
+  END IF;
+  IF EXISTS (SELECT FROM public.checkins c WHERE c.plan_version_id=i.plan_id
+    AND c.case_id=i.case_id AND c.family_id=i.family_id AND c.submitted_by_person_id=i.person_id
+    AND NOT (reviewed_refs @> jsonb_build_array(jsonb_build_object('type','CHECKIN','id',c.id))))
     THEN RETURN 'FEEDBACK_RECORDED'; END IF;
   IF NOT EXISTS (SELECT FROM pg_timezone_names WHERE name=current_schedule.timezone)
     THEN RETURN 'TIMEZONE_UNAVAILABLE'; END IF;

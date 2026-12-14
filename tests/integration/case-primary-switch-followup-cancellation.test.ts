@@ -9,6 +9,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
+import { hashPayload } from '../../packages/domain/src/idempotency.js';
 import { consumeCaregiverFollowup } from '../../apps/server/api/src/worker/caregiver-followup.js';
 import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
 import type { ReadProtectedCaregiverGoalFacts } from '../../apps/server/api/src/services/caregiver-action-plan.js';
@@ -74,7 +75,20 @@ vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async origi
           fixture.feedbackPlan.id === input.planVersionId && fixture.feedbackPlan.contentHash === input.planContentHash &&
           physical.id === input.transactionId;
       },
-    }, publications.ledger) };
+    }, publications.ledger, {
+      async readProtected(tx, input) {
+        const fixture = owners.cases.get(input.caseId);
+        if (!fixture?.feedbackPlan || !fixture.publication || input.request.requestedNextAction !== 'CONTINUE') return null;
+        expect(input).toMatchObject({ familyId: fixture.familyId, personId: fixture.personId, plan: fixture.feedbackPlan,
+          release: { approvalProofRef: fixture.publication.proof.proofId } });
+        expect((await tx.query('SELECT pg_current_xact_id()::text AS id')).rows[0].id).toBe(input.transactionId);
+        return { state: 'PASS', bindingDigest: hashPayload(input),
+          policy: { key: 'TEST_ONLY_T007_REVIEW_RULE', version: '1', contentHash: hashPayload('TEST_ONLY_T007_REVIEW_RULE:1') },
+          criteriaDigest: hashPayload(input.criteria), release: input.release, action: 'CONTINUE', actionSupport: 'UNCHANGED_PLAN',
+          evidenceRefs: input.request.sourceRefs, outcomeCandidate: 'UNKNOWN', benefits: [], adverseObservations: [],
+          protectiveConditionObservations: [], uncertainty: ['TEST_ONLY:真实生活效果仍未知'], validUntil: null };
+      },
+    }) };
 });
 
 describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
@@ -158,11 +172,14 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     return { manager, familyId, childId, caseId: created.json().id, caseVersion: created.json().version };
   }
 
-  async function publishFixtureIntervention() {
+  async function publishFixtureIntervention(continued = false) {
     const reviewer = await login(api, `triage-reviewer-${randomUUID()}`);
     await admin.query(`INSERT INTO staff_assignments(account_id,person_id,capability,scope_type,granted_by_account_id)
       VALUES($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)`, [reviewer.accountId, reviewer.personId]);
-    const semantic = interventionSemantic({ formulation_dependencies: [], supporting_evidence_requirements: [], applicable_conditions: [], exclusion_or_contraindication_conditions: [],
+    const semantic = interventionSemantic({
+      ...(continued ? { review_window_and_criteria: {
+        min_days: 0, max_days: 14, criteria: ['TEST_ONLY_REVIEW_CRITERION'],
+      } } : {}), formulation_dependencies: [], supporting_evidence_requirements: [], applicable_conditions: [], exclusion_or_contraindication_conditions: [],
       age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] },
       participation_and_consent_requirements: { required_participation_refs: [], required_consent_purposes: [] } });
     const definition = await createInterventionDefinitionCandidate(pool, { actor: reviewer, sceneId: 'DIGITAL_USE',
@@ -173,7 +190,8 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
         'id',uuidv7(),'intervention_code',candidate.intervention_code||'_CURRENT','definition_state','CURRENT'))).*
       FROM intervention_definitions candidate WHERE candidate.id=$1 RETURNING id,intervention_code`, [definition.id])).rows[0];
     const release = { definitionId: currentDefinition.id, definitionVersion: definition.version, contentHash: definition.contentHash };
-    const publication = await publishProtectedIntervention({ admin, pool, login: label => login(api, label) }, { definition: release, semantic, scenePackageVersion: 'v1' });
+    const publication = await publishProtectedIntervention({ admin, pool, login: label => login(api, label) }, { definition: release, semantic, scenePackageVersion: 'v1',
+      ...(continued ? { stages: ['ASSESSMENT', 'GOALS', 'PLANNING', 'EXECUTION', 'REVIEW'] } : {}) });
     // PostgreSQL may stamp the real publication slightly ahead of the API clock.
     // Wait for that real boundary before assembling the selection command.
     const publishedAt = Date.parse(publication.snapshot.releasedAt ?? '');
@@ -189,7 +207,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
 
   let predecessorIntervention: ReturnType<typeof publishFixtureIntervention> | undefined;
 
-  async function activeFixture(activate = true, subject?: PrimarySubject) {
+  async function activeFixture(activate = true, subject?: PrimarySubject, continued = false) {
     const { manager, familyId, childId, caseId, caseVersion } = subject ?? await createPrimarySubject();
     const message = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/messages`, headers: commandHeaders(manager.token),
       payload: { content: '孩子拒绝签合约，我愿意改变本人的晚间回应方式。' } });
@@ -239,7 +257,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       payload: { operation: 'CONFIRM', goalId: goal.id, goalVersion: goal.version } });
     expect(goalConfirmed.statusCode, goalConfirmed.body).toBe(200);
 
-    const { code, release, publication } = predecessorSignal
+    const { code, release, publication } = continued ? await publishFixtureIntervention(true) : predecessorSignal
       ? await (predecessorIntervention ??= publishFixtureIntervention())
       : await publishFixtureIntervention();
     owners.cases.set(caseId, { familyId, personId: manager.personId, release, publication,
@@ -253,7 +271,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       caregiverExecution: { triggerOrCadence: '每晚本人回应前', burden: '一分钟', barrierPlan: '困难时先留记录' },
       reviewAt: new Date(Date.now() + 8 * 86400000).toISOString() } });
     expect(proposed.statusCode, proposed.body).toBe(201);
-    const draft = { manager, familyId, childId, caseId, plan: proposed.json(), caseVersion: goalConfirmed.json().caseVersion as number };
+    const draft = { manager, familyId, childId, caseId, messageId: message.json().id, plan: proposed.json(), caseVersion: goalConfirmed.json().caseVersion as number };
     if (!activate) return draft;
     const activated = await activatePlan(draft, draft.caseVersion);
     expect(activated.statusCode, activated.body).toBe(200);
@@ -888,6 +906,52 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       second.release(true);
     }
   }
+
+  it.each([false, true])('binds CONTINUE feedback to its exact review checkpoint (new feedback %s)', async newFeedback => {
+    await withPredecessor(async runScript => {
+      await runScript('scripts/db-migrate.mjs');
+      await withFollowupWorker(async service => {
+        const f = await activeFixture(true, undefined, true);
+        owners.cases.get(f.caseId)!.feedbackPlan = { id: f.plan.id, contentHash: f.plan.contentHash };
+        const report = async (version: number) => {
+          const response = await request({ method: 'POST', url: `/api/v1/cases/${f.caseId}/checkins`,
+            headers: versionHeaders(f, version), payload: { clientSubmissionId: randomUUID(), planVersionId: f.plan.id,
+              executionState: 'UNKNOWN', barriers: [], observedChanges: [], newConcerns: [], sourceRefs: [] } });
+          expect(response.statusCode, response.body).toBe(201);
+          return response.json().id;
+        };
+        const previous = await report(f.caseVersion);
+        const reviews = `/api/v1/cases/${f.caseId}/reviews`;
+        const opened = await request({ method: 'POST', url: reviews, headers: versionHeaders(f, f.caseVersion),
+          payload: { operation: 'OPEN', planVersionId: f.plan.id } });
+        expect(opened.statusCode, opened.body).toBe(200);
+        const review = opened.json();
+        expect(review.checkinRefs).toEqual([{ type: 'CHECKIN', id: previous }]);
+        const dueAt = new Date(Date.now() + 2500).toISOString();
+        const completed = await request({ method: 'POST', url: reviews, headers: versionHeaders(f, review.caseVersion),
+          payload: { operation: 'COMPLETE', planVersionId: f.plan.id, review: { id: review.id, version: 1 },
+            requestedNextAction: 'CONTINUE', rationale: '本人按原计划继续，效果未知。',
+            sourceRefs: [{ type: 'DIALOGUE_MESSAGE', id: f.messageId }], nextReview: { dueAt, timezone: 'Asia/Shanghai' } } });
+        expect(completed.statusCode, completed.body).toBe(200);
+        const receipt = completed.json();
+        expect(receipt.checkinRefs).toEqual(review.checkinRefs);
+        if (newFeedback) expect(await report(receipt.caseVersion)).not.toBe(previous);
+        const before = await snapshot(f);
+        const schedule = before.schedules.find((s: {schedule_revision: number}) => s.schedule_revision === 2);
+        expect(schedule).toMatchObject({ review_id: review.id, review_version: 2, status: 'SCHEDULED' });
+        const job = before.jobs.find((j: {data: {scheduleId: string}}) => j.data.scheduleId === schedule.id);
+        await admin.query('SELECT pg_sleep_until($1::timestamptz)', [dueAt]);
+        expect(await consumeCaregiverFollowup(service)).toBe(newFeedback ? 'CANCELLED' : 'BLOCKED');
+        const { rows } = await admin.query(`SELECT a.reason, j.state FROM caregiver_dispatch.attempts a
+          JOIN caregiver_dispatch.intents i ON i.id=a.intent_id
+          JOIN pgboss.job j ON j.id=i.job_id AND j.name='caregiver-followup'
+          WHERE i.job_id=$1 AND i.schedule_id=$2 AND i.revision=2`, [job.id, schedule.id]);
+        expect(rows).toEqual([{ reason: newFeedback ? 'FEEDBACK_RECORDED' : 'NO_CHANNEL', state: 'cancelled' }]);
+        expect((await snapshot(f)).schedules).toEqual(before.schedules);
+        expect(await consumeCaregiverFollowup(service)).toBe('IDLE');
+      });
+    }, dispatchMigration);
+  }, 90_000);
 
   it('upgrades 099 and settles exact due follow-ups under a restricted login without sending', async () => {
     await withPredecessor(async runScript => {
