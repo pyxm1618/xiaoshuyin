@@ -2181,7 +2181,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "31fad45c4d459c0f365655e7289f3c1fd5ef505538d054c78e3db85c0bc2ac2e", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "45a9f7a5b7f34ab22092c57a4de637636dff29a31a5ef750e762c36b9c61a87c", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -4038,7 +4038,9 @@
     ["case primary switch conflicts (T726)","returns 404 for a missing target and a malformed uuid"],
     ["case primary switch conflicts (T726)","shape errors (422) win over a stale view (which would be 409)"]
   ] },
-  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "0c53fe88acbafee908a4eeac3989dbaad416273452efd12b0b893d2d4cadb6cc", "cases": [
+  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "27f26289919326ba06075f488296599e5a8df1e7796a083c2889834ec32d78af", "cases": [
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","binds CONTINUE feedback to its exact review checkpoint (new feedback false)"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","binds CONTINUE feedback to its exact review checkpoint (new feedback true)"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels only exact live queue jobs and leaves all mismatched, terminal and other Family rows untouched"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels the old mainline future schedule and exact ordinary job atomically, without reactivation on return"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","classifies four owner-created historical states before mutation, rolls back corrupt and write-failed upgrades, and replays with zero changes"],
@@ -4050,6 +4052,7 @@
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes closure and review in both observed write orders"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes closure and switch in both observed write orders"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes review and switch in both observed Case-lock orders"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","upgrades 099 and settles exact due follow-ups under a restricted login without sending"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","waits for the exact queue job while an identical switch waits for its receipt"]
   ] },
   "tests/integration/case-primary-switch-happy.test.ts": { "sourceSha256": "33d163989918c332f5b30efee750110aff6cce64e22a101f904773aecf05777f", "cases": [

@@ -391,6 +391,17 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   await expectPhase4BoundaryInventory(client);
   await expectPhase4ReviewInventory(client);
   const gatewayApplied = await expectPhase4GatewayDefinitionPolicy(client);
+  const dispatchApplied = (await client.query(
+    "SELECT 1 FROM schema_migrations WHERE filename='100_caregiver_followup_dispatch.sql'",
+  )).rowCount === 1;
+  const dispatchTables = ['cases', 'families', 'family_members', 'persons'];
+  for (const [policyname, cmd] of [['followup_inspect', 'SELECT'], ['followup_lock', 'UPDATE']]) {
+    expect(policies.filter(policy => policy.policyname === policyname)
+      .sort((a, b) => a.tablename.localeCompare(b.tablename)))
+      .toEqual(dispatchApplied ? dispatchTables.map(tablename => ({
+        policyname, tablename, permissive: 'PERMISSIVE', roles: ['xiaoshuyin_migrator'], cmd,
+      })) : []);
+  }
   const phase4Tables = new Set<string>(phase4StorageTables);
   const consumptionApplied = appliedMigrations.some(({ filename }) => filename === consumptionMigration);
   const projectionApplied = appliedMigrations.some(({ filename }) => filename === projectionMigration);
@@ -404,7 +415,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const expectedAuditCount = expectedAuditPolicies.filter(([filename]) =>
     appliedMigrations.some((migration) => migration.filename === filename)).length;
   expect(policies.filter(({ tablename }) => !phase4Tables.has(tablename))).toHaveLength(
-    113 + expectedAuditCount + Number(gatewayApplied) +
+    113 + expectedAuditCount + Number(gatewayApplied) + (dispatchApplied ? 2 * dispatchTables.length : 0) +
     (projectionApplied ? expectedProjectionPolicies.length : 0) +
     (consumptionApplied ? expectedConsumptionPolicies.length : 0) +
     (goalResponsibilityApplied ? goalResponsibilityAssertionPolicies.length : 0) +
