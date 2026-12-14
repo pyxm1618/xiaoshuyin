@@ -477,3 +477,55 @@ export function compareTaskModelFallback(request: unknown, snapshot: unknown, no
   }
   return Object.freeze({ status: 'MATCH', route: comparison.route });
 }
+
+const normalResponseKeys = [
+  'source', 'taskName', 'taskRole', 'taskOwnerVersion', 'promptVersion', 'policyVersion', 'purpose', 'routeVersion',
+] as const;
+
+// Isolated comparison only. Matching independent synthetic inputs cannot authorize execution.
+export function compareNormalResponseRoute(
+  task: unknown, request: unknown, snapshot: unknown, evaluation: unknown, now: number,
+): RouteComparison {
+  const owner = readExactRecord(task, [...normalResponseKeys, 'risk']);
+  if (!owner || owner.source !== 'SYNTHETIC' || owner.risk !== 'LOW' ||
+    owner.taskName !== 'generate_response' || owner.taskRole !== 'consultation_normal' ||
+    owner.purpose !== 'generate_response' || !isStableVersion(owner.taskOwnerVersion) ||
+    !isStableVersion(owner.promptVersion)) return refuseRoute('INVALID_REQUEST');
+
+  const validated = validateRouteRequest(request);
+  if (validated.status === 'REFUSED') return validated;
+  const { taskRole, expectedRouteVersion, intendedUse: use } = validated.request;
+  if (taskRole !== owner.taskRole || expectedRouteVersion !== owner.routeVersion ||
+    use.policyVersion !== owner.policyVersion || use.purpose !== owner.purpose ||
+    use.dataClass !== 'SYNTHETIC' || use.externalProcessing || use.externalAiDataPolicyVersion !== undefined ||
+    use.chainConstraints.max_foreground_calls > 2 || use.chainConstraints.max_retries > 1) {
+    return refuseRoute('CONSTRAINT_MISMATCH');
+  }
+
+  const registry = readRegistrySnapshot(snapshot);
+  if (registry?.evidenceSource !== 'SYNTHETIC') return refuseRoute('EVIDENCE_DENIED');
+  const primaryRoutes = readDenseArray(registry.primaryRoutes);
+  const evidence = readDenseArray(registry.evidence);
+  if (primaryRoutes?.length !== 1 || !evidence) return refuseRoute('ROUTE_INVALID');
+  if (readDenseArray(registry.alternateRoutes)?.length !== 0) return refuseRoute('FALLBACK_FORBIDDEN');
+  const result = comparePrimaryRoute(validated.request, { ...registry, primaryRoutes, evidence }, now);
+  if (result.status === 'REFUSED') return result;
+  const { route } = result;
+  if (route.fallbackPolicy !== 'NONE') return refuseRoute('FALLBACK_FORBIDDEN');
+  if (evidence.length !== route.evidenceRefs.length || route.evidenceRefs.length !== baseEvidenceKinds.length) {
+    return refuseRoute('EVIDENCE_INVALID');
+  }
+
+  const binding = readExactRecord(evaluation, [
+    ...normalResponseKeys, 'evalVersion', 'evalRef', 'status', 'validFrom', 'validUntil',
+  ]);
+  const ref = route.evidenceRefs.find(item => item.kind === 'TASK_EVAL');
+  if (!binding || !normalResponseKeys.every(key => binding[key] === owner[key]) ||
+    binding.evalVersion !== route.evalVersion || !sameRef(ref, normalizeEvidenceRef(binding.evalRef)) ||
+    !isEpochMillisecond(binding.validFrom) || !isEpochMillisecond(binding.validUntil)) {
+    return refuseRoute('EVIDENCE_INVALID');
+  }
+  if (binding.status !== 'CURRENT') return refuseRoute('EVIDENCE_DENIED');
+  if (now < binding.validFrom || now >= binding.validUntil) return refuseRoute('EVIDENCE_STALE');
+  return Object.freeze({ status: 'MATCH', route });
+}

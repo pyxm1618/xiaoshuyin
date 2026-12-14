@@ -878,7 +878,7 @@
   "tests/ai/sparsevec-readiness-provider-db.test.ts": { "sourceSha256": "183555173b82ed4da8d1a3dbba0c098a554f3730104f47fa609e9c2c567a417d", "cases": [
     ["Slice 21 T007-T010 — Actual Provider -> DB Linked Run (NOT_EVALUATED)","skipped unless SPARSEVEC_PROVIDER_VERIFY=1 and Stage-A DB RUN mode are active"]
   ] },
-  "tests/ai/task-model-registry.test.ts": { "sourceSha256": "609bef506ae2cbfe31a2c3887afdc78d77ef3eb59ad4ad81257474c635f2dc5b", "cases": [
+  "tests/ai/task-model-registry.test.ts": { "sourceSha256": "63cc2ce41298938e9d28687f20d8be2343b3db467bf5fdd43441592ee8aff6e7", "cases": [
     ["MAJOR-01 bound external policy cannot be bypassed by omitting request version","keeps permitted synthetic processing without an applicable external policy"],
     ["MAJOR-01 bound external policy cannot be bypassed by omitting request version","never promotes synthetic evidence to REAL_CHILD authority, with or without version"],
     ["MAJOR-01 bound external policy cannot be bypassed by omitting request version","never promotes synthetic evidence to REAL_FAMILY authority, with or without version"],
@@ -1072,7 +1072,11 @@
     ["T2808 A2001 controlled real-route admission","refuses an unpermitted region scope"],
     ["T2808 A2001 controlled real-route admission","refuses the admitted fallback request because the route declares NONE"],
     ["T2808 A2001 controlled real-route admission","resolves the admitted route ELIGIBLE only for controlled synthetic use"],
-    ["T2808 A2001 controlled real-route admission","seals the admitted route with the independent oracle"]
+    ["T2808 A2001 controlled real-route admission","seals the admitted route with the independent oracle"],
+    ["ordinary response isolated task comparison","keeps first-answer evidence separate and denies even a correctly resealed fallback policy"],
+    ["ordinary response isolated task comparison","matches only inside the isolated comparator without enabling public response or fallback"],
+    ["ordinary response isolated task comparison","rejects expanded use, chain budgets, fallback and mixed or stale evidence"],
+    ["ordinary response isolated task comparison","requires independent current evidence specific to the task, owner, prompt, policy and route"]
   ] },
   "tests/ai/task-runtime-a2001-seam.test.ts": { "sourceSha256": "abe7f0a162ddf7e0e68942edaedb6c3e10db71d9dbd5329bf5c2c9b320d13403", "cases": [
     ["A2001 exact dispatch seam unit checks","enforces strict v3 acceptance including unclear/missing_evidence coupling, duplicate sourceRefs and duplicate JSON keys"],
