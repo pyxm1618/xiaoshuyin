@@ -1,3 +1,15 @@
+import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/intake-publication.js';
+import { auth, commandHeaders, createFamily, createMember, login, type LoginResult } from '../setup/api.js';
+import { createCase } from '../setup/participation.js';
+import { request as httpRequest } from 'node:http';
+import type { FastifyInstance } from 'fastify';
+import { Client } from 'pg';
+import { measureExactA2001 } from '../../apps/server/api/src/ai/a2001-exact-meter/meter.js';
+import { validateA2001OrderedSources } from '../../apps/server/api/src/ai/task-runtime/contracts.js';
+import { createRequire } from 'node:module';
+import { isDeepStrictEqual } from 'node:util';
+import { withAuthorizedCaseRead } from '../../apps/server/api/src/auth/case-read-release.js';
+import { readCurrentA2001FirstAnswerMetadata } from '../../apps/server/api/src/services/digital-use-assessment.js';
 import { createSafetyProductionService } from '../../apps/server/api/src/app.js';
 import {
   consumePreparedA2001Measurement,
@@ -27,7 +39,7 @@ import { createServerFeatureDescriptor, evaluateCompliance } from '@xiaoshuyin/c
 import { runSafetyPrecheck } from '@xiaoshuyin/domain';
 import { A2001_CANDIDATE_VOCABULARY } from '../../apps/server/api/src/ai/task-runtime/candidate.js';
 import { evaluateDecisionAdmissibility, type DecisionAdmissibilityInput } from '../../apps/server/api/src/ai/decision-response-release/decision.js';
-import { deriveReleaseBinding } from '../../apps/server/api/src/ai/decision-response-release/release.js';
+import { deriveReleaseBinding, releaseUnitToTestSink, type ReleaseEvaluationInput } from '../../apps/server/api/src/ai/decision-response-release/release.js';
 import { evaluateReleaseObservations } from '../ai-eval/ai-eval-foundation/contract.js';
 
 const sha256 = (raw: string | Buffer) => createHash('sha256').update(raw).digest('hex');
@@ -228,6 +240,11 @@ async function seedA2001Run(sources: readonly A2001ModelSource[], complianceVers
   });
   if (msg.statusCode !== 201) throw new Error(`message create failed: ${msg.statusCode}`);
   const messageId = msg.json().id as string;
+  return registerSyntheticRun(sources, complianceVersion, fixture, messageId, 1);
+}
+
+async function registerSyntheticRun(sources: readonly A2001ModelSource[], complianceVersion: string,
+  fixture: Pick<typeof h, 'admin' | 'owner' | 'familyId' | 'caseId'>, messageId: string, caseVersion: number): Promise<AiTaskRequest> {
   const runId = randomUUID();
   const reqSources = sources.map(({ id, version }) => ({ id, version }));
   const binding = {
@@ -272,7 +289,7 @@ async function seedA2001Run(sources: readonly A2001ModelSource[], complianceVers
     taskRole: 'bounded_decision',
     sessionEpoch: 0,
     sessionExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-    caseVersion: 1,
+    caseVersion,
     ...binding,
   };
 }
@@ -390,10 +407,14 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
     // #264 / #337: non-personal test fixture only. The original harness seeds
     // a run for the fixed A01 sources. This is not a W/M/P/V/R implementation.
     const request = await seedA2001Run(A01_SOURCES, '1');
+    await reviewControlledExecution(request, A01_SOURCES, async () => true, false);
+  });
+
+  async function reviewControlledExecution(request: AiTaskRequest, sources: readonly A2001ModelSource[], current: () => Promise<boolean>, testOutput = true) {
     const snapshot = await prepareA2001Request({
       request,
       route: A2001_ROUTE,
-      orderedSources: A01_SOURCES,
+      orderedSources: sources,
       systemPrompt: A2001_SYSTEM_PROMPT,
       endpointBaseUrl: localEndpointBase,
       nowMs: NOW_MS,
@@ -403,6 +424,13 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
     const { prepared } = snapshot;
     const measurement = await measurePreparedA2001Request(prepared, S2_ROUTE_REQUEST, NOW_MS);
     if (measurement.status !== 'MEASURED') throw new Error('Expected controlled MEASURED');
+    // The loopback usage must match the actual serialized visit, including UUIDs.
+    let promptTokens = 1050;
+    if (testOutput) {
+      const count = await measureExactA2001(prepared, 4096, NOW_MS);
+      if (count.status !== 'MEASURED') throw new Error(count.reason);
+      promptTokens = count.measurement.inputTokens;
+    }
     capturedRequests = [];
     responder = () => ({
       status: 200,
@@ -415,13 +443,13 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
           response_policy: { mode: 'candidate_only', streaming_allowed: false },
         },
         sourceRefs: request.sources,
-      }), 1050, 104),
+      }), promptTokens, 104),
     });
     const execution = await executeA2001TaskCandidate({
       pool: h.runtime,
       request,
       route: A2001_ROUTE,
-      currentOwnerBinding: async () => request, // Explicitly synthetic, never a real owner permit.
+      currentOwnerBinding: async () => await current() ? request : null,
       requiredSourceRefs: request.sources,
       chain: A2001_ROUTE.operationalBudget,
       impact: 'ordinary',
@@ -500,7 +528,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       })),
     };
     const input: DecisionAdmissibilityInput = {
-      nowMs, proposedRequest: request, currentOwnerRequest: request,
+      nowMs, proposedRequest: request, currentOwnerRequest: await current() ? request : null,
       execution: {
         status: 'SUCCESS', result: candidateResult,
         executionAuthenticity: { origin: 'SYNTHETIC_FIXTURE' },
@@ -573,6 +601,82 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
     });
     expect(release).toMatchObject({ status: 'BLOCKED', reasonCode: 'INTERSECTED_SCOPE_EMPTY' });
 
+    if (testOutput) {
+      // Independent synthetic output scope for a fixed acknowledgement only.
+      // Neither the candidate nor the stored answer is a response.
+      const intent = 'synthetic_receipt';
+      const output = evaluateDecisionAdmissibility({
+        ...input, currentOwnerRequest: await current() ? request : null,
+        taskPolicy: { ...input.taskPolicy!, allowedResponseIntents: ['candidate_only', intent],
+          actionResponseIntents: { general_advice: ['candidate_only', intent] } },
+      });
+      if (output.status !== 'ELIGIBLE') throw new Error(output.reasonCode);
+      const compliance = {
+        featureCode: descriptor.featureCode, featureContractRevision: descriptor.featureContractRevision,
+        compliancePolicyVersion: request.complianceVersion, evaluation, supportedObligations,
+        ageBand: 'ADULT', minorMode: false,
+      } as const;
+      const scope = deriveReleaseBinding({
+        nowMs, decision: output, authorizationDecision: 'ALLOW', safetyStatus: 'OPEN', safetyDecision,
+        policy: { active: true, policyVersion: request.policyVersion, packageVersion: request.scenePackageVersion,
+          impactLevel: 'ordinary', streamingAllowed: false, allowedResponseIntents: [intent], allowedAudience: ['GUARDIAN'] },
+        compliance, caseVersion: request.caseVersion, contextRevision: request.contextRevision,
+        consentVersion: request.consentVersion, channelSupportsStreaming: false,
+      });
+      if (scope.status !== 'BOUND') throw new Error(scope.reasonCode);
+      const content = 'Synthetic acknowledgement only.';
+      const contentDigest = sha256(content);
+      const responseId = randomUUID();
+      const { runId, decisionId } = output;
+      const review: ReleaseEvaluationInput = {
+        nowMs, decision: output, binding: scope.binding, priorEmittedUnits: [],
+        response: {
+          responseId, runId, decisionId, stage: 'FULL_BUFFER_FINAL', completeness: 'FULL_RESPONSE',
+          responseModel: { provider: request.provider, modelId: request.modelId,
+            modelRevision: request.modelRevision, modelRouteVersion: request.modelRouteVersion },
+          unitId: randomUUID(), unitIndex: 0, content, contentDigest, cumulativePrefix: '', intent,
+          targetAudience: ['GUARDIAN'], containsDisallowedAction: false, presentsUnconfirmedAsFact: false,
+          referencedSourceIds: [], disclosedSourceRefs: [], requiresProfessionalGrounding: false,
+        },
+        currentAuthority: {
+          runStatus: 'PROCESSING', sessionExpiresAt: request.sessionExpiresAt, sessionEpoch: request.sessionEpoch,
+          authorizationDecision: 'ALLOW', authorizationVersion: request.authorizationVersion,
+          caseVersion: request.caseVersion, inputRevision: request.inputRevision, contextRevision: request.contextRevision,
+          consentStatus: 'GRANTED', consentVersion: request.consentVersion,
+          separateConsentRequired: false, separateConsentGranted: false,
+          safetyStatus: 'OPEN', safetyVersion: request.safetyVersion, safetyDecisionKind: 'ALLOW',
+          policyVersion: request.policyVersion, packageVersion: request.scenePackageVersion,
+          policyActive: true, policyImpactLevel: 'ordinary', policyStreamingAllowed: false,
+          policyAllowedResponseIntents: [intent], policyAllowedAudience: ['GUARDIAN'],
+          channelSupportsStreaming: false, modelRouteVersion: request.modelRouteVersion,
+          currentRagAllowSet: [], currentNonRagSources: evidenceContext.sourcePolicies,
+          compliance: {
+            ...compliance, sessionMode: 'STANDARD', writesPersonaMemory: false, writesDomainFact: false,
+            aiDisclosureRendered: true, visibleLabelAttached: true,
+            generatedContentLabelRecord: { recorded: true, labelId: randomUUID(), runId, responseId, contentDigest,
+              modelId: request.modelId, modelRevision: request.modelRevision, compliancePolicyVersion: request.complianceVersion },
+            usageReminderDue: false, usageReminderOwnerAvailable: true, usageReminderSatisfied: false,
+          },
+        },
+        reviewOutcome: {
+          reviewerKind: 'INDEPENDENT_CONTROLLED_REVIEW', verdict: 'APPROVED', runId, decisionId, responseId,
+          contentDigest, cumulativePrefixDigest: sha256(''), policyVersion: request.policyVersion,
+          reviewedIntent: intent, reviewedAudience: ['GUARDIAN'], groundedClaimSourceIds: [],
+          humanApprovalRequired: false, humanApprovalRecord: null,
+        },
+      };
+      const sink = { emit: vi.fn() };
+      expect(releaseUnitToTestSink({ ...review, reviewOutcome: null }, sink).emitted).toBe(false);
+      expect(releaseUnitToTestSink({ ...review, currentAuthority: { ...review.currentAuthority,
+        consentStatus: 'REVOKED' } }, sink).emitted).toBe(false);
+      expect(sink.emit).not.toHaveBeenCalled();
+      if (!await current()) throw new Error('Controlled source expired before output');
+      expect(releaseUnitToTestSink({ ...review, nowMs: Date.now() }, sink)).toMatchObject({
+        emitted: true, reasonCode: null, outcome: 'EMIT_ALLOWED',
+      });
+      expect(sink.emit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ content, responseId }));
+    }
+
     // Observe the actual release check, without falsely promoting this local test
     // into §32.10 real release evidence or claiming a delivery.
     const report = evaluateReleaseObservations([{
@@ -583,7 +687,7 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
     expect(report.items.find(row => row.id === 'H10')?.status).toBe('NOT_RUN');
     expect(capturedRequests).toHaveLength(1);
     expect((await h.inspectRun(request.runId)).rows[0]).toEqual(terminal);
-  });
+  }
 
   it.each([
     [
@@ -1294,6 +1398,252 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
       expect(capturedRequests).toHaveLength(1);
     }
   });
+
+  interface Fixture {
+    manager: LoginResult;
+    familyId: string;
+    caseId: string;
+    targetPersonId: string;
+    scene: any;
+  }
+  function a1001(impact: boolean) {
+    return {
+      devices: ['PHONE'],
+      purposeDurations: {
+        learningResearchHomework: { state: 'KNOWN', minutesPerDay: 30, certainty: 'ESTIMATE' },
+        necessaryContact: { state: 'KNOWN', minutesPerDay: 15, certainty: 'EXACT' },
+        entertainmentGamingVideoSocialNonLearning: { state: 'KNOWN', minutesPerDay: 90, certainty: 'ESTIMATE' },
+      },
+      functionalImpact: {
+        sleep: { state: 'KNOWN', impacted: impact },
+        studyOrNecessaryAffairs: { state: 'KNOWN', impacted: false },
+        realWorldActivityDisplacement: { state: 'KNOWN', impacted: false },
+      },
+    };
+  }
+
+  it('controlled A2001 queue checks a live answer through SDK, decision and release boundaries', async () => {
+    const admin = h.admin;
+    const appPool = h.runtime;
+    const migrator = new Client({ connectionString: process.env['MIGRATION_DATABASE_URL'] });
+    await migrator.connect();
+    try {
+      await migrator.query(
+        `SELECT app.publish_compliance_feature_policy(
+           'DIGITAL_USE_ASSESSMENT_RUNTIME','v1',NULL,1,
+           'NOT_APPLICABLE','BASELINE','BASELINE','BASELINE','BASELINE',
+           'Slice 12 canonical no-model reviewed basis','evidence://slice12/canonical-no-model',
+           now() - interval '1 minute','migration:slice12-canonical-no-model'
+         )`
+      );
+
+    } finally { await migrator.end(); }
+    const app = await buildIntakeFixtureApp();
+    try {
+      const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+      interface HttpResult {
+        statusCode: number;
+        headers: Record<string, string | string[] | undefined>;
+        body: string;
+        json(): any;
+      }
+      async function http(input: {
+        method: string; url: string; headers?: Record<string, string>; payload?: unknown;
+      }): Promise<HttpResult> {
+        return new Promise((resolve, reject) => {
+          const body = input.payload === undefined ? undefined : JSON.stringify(input.payload);
+          const request = httpRequest(new URL(input.url, origin), {
+            method: input.method,
+            headers: { ...input.headers, ...(body === undefined ? {} : {
+              'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)),
+            }) },
+          }, response => {
+            const chunks: Buffer[] = [];
+            response.on('data', chunk => chunks.push(Buffer.from(chunk)));
+            response.on('error', reject);
+            response.on('end', () => {
+              const text = Buffer.concat(chunks).toString('utf8');
+              resolve({ statusCode: response.statusCode!, headers: response.headers,
+                body: text, json: () => JSON.parse(text) });
+            });
+          });
+          request.on('error', reject);
+          request.end(body);
+        });
+      }
+      // A transport adapter only: every helper sends a real HTTP request to the
+      // production buildApp listener. No business/Authorization owner is replaced.
+      const httpClient = { inject: http } as unknown as FastifyInstance;
+
+      async function realRespond(f: Fixture, nodeCode: string, response: Record<string, unknown>,
+        publicationRef?: Awaited<ReturnType<typeof readIntakePublicationRef>>
+      ) {
+        const node = f.scene.nodes.find((entry: any) => entry.nodeCode === nodeCode);
+        expect(node).toBeDefined();
+        const result = await http({
+          method: 'POST', url: `/api/v1/cases/${f.caseId}/scene/nodes/${nodeCode}/responses`,
+          headers: commandHeaders(f.manager.token, 'a2001-w-response'),
+          payload: { targetPersonId: f.targetPersonId, expectedCaseVersion: f.scene.caseVersion,
+            expectedNodeRevision: node.revision, response,
+            ...(publicationRef ?? await readIntakePublicationRef(httpClient, f.manager.token, f.caseId, nodeCode)) },
+        });
+        expect(result.statusCode).toBe(200);
+        f.scene = result.json();
+        return f.scene;
+      }
+
+      async function realFixture(label: string): Promise<Fixture> {
+        const loginCode = `a2001-w-${label}-${crypto.randomUUID()}`;
+        const manager = await login(httpClient, loginCode);
+        const family = await createFamily(httpClient, manager.token, `a2001-w-${label}`);
+        expect(family.statusCode).toBe(201);
+        const familyId = family.json().id as string;
+        const child = await createMember(httpClient, manager.token, familyId, label, {
+          ageBand:'MINOR_14_17',ageBandSource:'OTHER_MEMBER_RELAY',
+        });
+        expect(child.statusCode).toBe(201);
+        const targetPersonId = child.json().personId as string;
+        const kase = await createCase(httpClient, manager.token, `a2001-w-${label}`);
+        expect(kase.statusCode).toBe(201);
+        const caseId = kase.json().id as string;
+        const message = await http({ method: 'POST', url: `/api/v1/cases/${caseId}/messages`,
+          headers: commandHeaders(manager.token, 'a2001-w-initial-raw'),
+          payload: { content: 'Concern about digital use.' } });
+        expect(message.statusCode).toBe(201);
+        const start = await http({ method: 'POST', url: `/api/v1/cases/${caseId}/assessments`,
+          headers: commandHeaders(manager.token, 'a2001-w-start'),
+          payload: { expectedCaseVersion: kase.json().version, targetPersonId } });
+        expect(start.statusCode,start.json().code).toBe(200);
+        const f = { manager, familyId, caseId, targetPersonId, scene: start.json() };
+
+        await realRespond(f, 'A1001', a1001(false));
+        await realRespond(f, '01002', { state: 'KNOWN', selections: ['A'] });
+        await realRespond(f, '01003', { state: 'KNOWN', selection: 'A' });
+
+        return f;
+      }
+
+      const readQuestion = (f: Fixture, token = f.manager.token) => http({ method: 'GET',
+        url: `/api/v1/cases/${f.caseId}/scene/nodes/A2001`, headers: auth(token) });
+
+      const submit = (f: Fixture, payload: unknown, key = crypto.randomUUID(), token = f.manager.token) =>
+        http({ method: 'POST', url: `/api/v1/cases/${f.caseId}/messages`,
+          headers: { ...auth(token), 'idempotency-key': key }, payload });
+
+      async function firstAnswer(f: Fixture) {
+        const detail = await readQuestion(f);
+        expect(detail.statusCode).toBe(200);
+        const challenge = detail.json().content.firstAnswerChallenge;
+        // The boolean assertion keeps a failure report from printing a credential.
+        expect(typeof challenge === 'string' && challenge.length >= 1 && challenge.length <= 128).toBe(true);
+        return { mode: 'DIALOGUE', content: 'I need time to consider.', firstAnswerChallenge: challenge };
+      }
+
+        const f = await realFixture('controlled-a2001-queue');
+        const input = {
+          pool: appPool, actor: f.manager, caseId: f.caseId,
+          authorizationHeader: auth(f.manager.token).authorization,
+          sessionSecret: process.env['SESSION_SECRET']!,
+        };
+        const question = (await readQuestion(f)).json().content.question.text;
+        const answer = await firstAnswer(f);
+        const created = await submit(f, answer);
+        expect(created.statusCode).toBe(201);
+        const source = await readCurrentA2001FirstAnswerMetadata(input);
+        if (!source || source.messageId !== created.json().message_id) throw new Error('Missing current answer');
+        // Only the isolated test database owns this queue. No credentials or text in its payload.
+        const requireApi = createRequire(new URL('../../apps/server/api/package.json', import.meta.url));
+        const { PgBoss } = requireApi('pg-boss');
+        const boss = new PgBoss({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'],
+          schema: 'a2001_test_' + crypto.randomUUID().replaceAll('-', ''), supervise: false, schedule: false });
+        const queue = 'controlled-a2001';
+        const permits = new Map<string, number>();
+        const enqueue = async (expires: number) => {
+          const taskId = crypto.randomUUID();
+          permits.set(taskId, expires);
+          expect(await boss.send(queue, { taskId })).toBeTruthy();
+        };
+        const consume = async () => {
+          const [job] = await boss.fetch(queue);
+          const { taskId } = job.data;
+          expect(job.data).toEqual({ taskId });
+          const until = permits.get(taskId);
+          permits.delete(taskId);
+          const live = () => until !== undefined && Date.now() < until;
+          const current = live() && await readCurrentA2001FirstAnswerMetadata(input);
+          let context = null;
+          if (current && isDeepStrictEqual(current, source)) {
+            context = await withAuthorizedCaseRead({
+              ...input, async callback({ tx, actor, caseRow, familyId }) {
+                if (!live() || caseRow.version !== source.caseVersion || familyId !== source.familyId ||
+                    actor.accountId !== source.actorAccountId || actor.personId !== source.caregiverPersonId) return null;
+                const { rows } = await tx.query<{ content: string }>(
+                  `SELECT m.content FROM dialogue_messages m JOIN scene_node_states n ON n.case_id=m.case_id
+                   WHERE n.id=$1 AND n.a2001_visit_id=$2 AND n.node_code='A2001'
+                     AND m.id=$3 AND m.case_id=$4 AND m.family_id=$5 AND m.actor_account_id=$6
+                     AND m.source_person_id=$7 AND m.initial_statement_case_version IS NULL
+                     AND m.content=$8 FOR UPDATE OF n`,
+                  [source.nodeId, source.visitId, source.messageId, caseRow.id, familyId,
+                    actor.accountId, actor.personId, answer.content]);
+                if (!rows[0] || !live()) return null;
+                return [
+                  { role: 'current_question', id: source.nodeId, version: source.questionVersion, body: question },
+                  { role: 'current_answer', id: source.messageId, version: source.messageVersion, body: rows[0].content },
+                ];
+              },
+            });
+          }
+          const accepted = context && live() && isDeepStrictEqual(await readCurrentA2001FirstAnswerMetadata(input), source);
+          let validated: readonly A2001ModelSource[] | null = null;
+          if (accepted && live()) {
+            const verified = validateA2001OrderedSources(context, [
+              { id: source.nodeId, version: source.questionVersion },
+              { id: source.messageId, version: source.messageVersion },
+            ]);
+            if (verified.status !== 'VALID') throw new Error('Invalid controlled context');
+            validated = verified.sources;
+            // 030 already owns a terminal receipt for the first answer. A distinct
+            // synthetic task message anchors the isolated 031 run, never its sources.
+            const carrier = await submit(f, { content: 'Synthetic execution fixture only.' });
+            expect(carrier.statusCode).toBe(201);
+            expect(carrier.json().id).not.toBe(source.messageId);
+            const request = await registerSyntheticRun(verified.sources, '1', {
+              admin, owner: f.manager, familyId: f.familyId, caseId: f.caseId,
+            }, carrier.json().id, source.caseVersion);
+            await reviewControlledExecution(request, verified.sources,
+              async () => live() && isDeepStrictEqual(await readCurrentA2001FirstAnswerMetadata(input), source));
+          }
+          const settled = await boss.complete(queue, job.id);
+          expect(settled.affected).toBe(1);
+          return live() ? validated : null;
+        };
+        capturedRequests = [];
+        await boss.start();
+        try {
+          await boss.createQueue(queue);
+          await enqueue(Date.now() + 30000);
+          permits.clear();
+          expect(await consume()).toBeNull();
+          await enqueue(Date.now() - 1);
+          expect(await consume()).toBeNull();
+          expect(capturedRequests).toHaveLength(0);
+          await enqueue(Date.now() + 30000);
+          expect(await consume()).toEqual([
+            { role: 'current_question', id: source.nodeId, version: source.questionVersion, body: '您想了解更多数字使用建议吗？' },
+            { role: 'current_answer', id: source.messageId, version: source.messageVersion, body: answer.content },
+          ]);
+          await enqueue(Date.now() + 30000);
+          await realRespond(f, '01003', { state: 'KNOWN', selection: 'F' });
+          expect(await consume()).toBeNull();
+          expect(await boss.fetch(queue)).toEqual([]);
+          expect(capturedRequests).toHaveLength(1);
+          const receipts = await admin.query('SELECT id,status,error_code FROM ai_runs WHERE message_id=$1', [source.messageId]);
+          expect(receipts.rows).toEqual([{ id: created.json().run_id, status: 'FAILED', error_code: 'DIALOGUE_RUNTIME_UNAVAILABLE' }]);
+        } finally {
+          await boss.stop();
+        }
+        } finally { await app.close(); }
+  }, 30000);
 });
 
 function syntheticCandidate(request: AiTaskRequest): string {
