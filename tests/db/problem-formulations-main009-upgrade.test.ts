@@ -17,7 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { expectOwnReturnExportInventory, ownReturnExportVocabulary, dataRequestScopeReviewApplied, dataRequestScopeReviewVocabulary, dataRequestIntakeVocabulary, expectDataRequestMigrationInventory, repoMigrationFiles } from '../setup/migrations.js';
+import { expectOwnReturnExportInventory, ownReturnExportVocabulary, verifyScopeApplied, verifyScopeVocabulary, dataRequestScopeReviewApplied, dataRequestScopeReviewVocabulary, dataRequestIntakeVocabulary, expectDataRequestMigrationInventory, repoMigrationFiles } from '../setup/migrations.js';
 import {
   phase4DraftGatewayApplied, phase4PlanActivationApplied, phase4PlanActivationAuditEvents,
   phase4PlanActivationCaseEvents, phase4PlanActivationCommands,
@@ -463,6 +463,7 @@ async function assertUnionConstraints(
   const referralApplied = referralMigration?.applied === true;
   const dataRequestApplied = await expectDataRequestMigrationInventory(client);
   const claimApplied = await dataRequestScopeReviewApplied(client);
+  const verificationApplied = await verifyScopeApplied(client);
   const exportApplied = await expectOwnReturnExportInventory(client);
   const caseEventSet = new Set([
     'CASE_CREATED',
@@ -578,6 +579,7 @@ async function assertUnionConstraints(
   if (dataRequestApplied) auditEventSet.add(dataRequestIntakeVocabulary.auditEvent);
   if (exportApplied) auditEventSet.add(ownReturnExportVocabulary.auditEvent);
   if (claimApplied) auditEventSet.add(dataRequestScopeReviewVocabulary.auditEvent);
+  if (verificationApplied) auditEventSet.add(verifyScopeVocabulary.auditEvent);
   const auditLiterals = literalsOf(definitions.get('business_audit_events_event_type_check')!);
   expect(new Set(auditLiterals)).toEqual(auditEventSet);
 
@@ -657,6 +659,7 @@ async function assertUnionConstraints(
     ...(dataRequestApplied ? [dataRequestIntakeVocabulary.command] : []),
     ...(exportApplied ? [ownReturnExportVocabulary.command] : []),
     ...(claimApplied ? [dataRequestScopeReviewVocabulary.command] : []),
+    ...(verificationApplied ? [verifyScopeVocabulary.command] : []),
     ...(includeSlice17
       ? [
           'PROFESSIONAL_KNOWLEDGE_CANDIDATE_CREATE',
@@ -708,6 +711,7 @@ async function assertUnionConstraints(
   expect(literalsOf(keyRepresentation).includes(dataRequestIntakeVocabulary.command)).toBe(dataRequestApplied);
   expect(literalsOf(keyRepresentation).includes(ownReturnExportVocabulary.command)).toBe(exportApplied);
   expect(literalsOf(keyRepresentation).includes(dataRequestScopeReviewVocabulary.command)).toBe(claimApplied);
+  expect(literalsOf(keyRepresentation).includes(verifyScopeVocabulary.command)).toBe(verificationApplied);
   expect(keyRepresentation).toContain('idempotency_key_bytes IS NOT NULL');
 }
 

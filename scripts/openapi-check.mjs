@@ -390,6 +390,16 @@ function compareDataRequestContract(frozen, generated, label) {
       if (!branch) delete responses['503'];
       actual = { ...actual, requestBody: project(actual.requestBody, ['CreateDataRequestBody', 'CreateOwnReturnExport']), responses };
     }
+    if (key === 'GET /api/v1/data-requests/{id}' && actual) {
+      const response = actual.responses?.['200'];
+      const schema = response?.content?.['application/json']?.schema;
+      const names = ['DataRequestDetails', 'DataRequestDetailsWithClaim', 'DataRequestProgress', 'DataRequestProgressWithClaim'];
+      if (!equal(schema, { anyOf: names.map(name => ({ $ref: `#/components/schemas/${name}` })) })) {
+        fail(`[${label}] unexpected request detail branches`);
+      }
+      actual = { ...actual, responses: { ...actual.responses, '200': { ...response,
+        content: { 'application/json': { schema: { anyOf: schema.anyOf.slice(0, 2) } } } } } };
+    }
     if (label === '038-data-rights-request-intake' && key === 'GET /api/v1/data-requests/{id}' && actual) {
       const response = actual.responses?.['200'];
       const schema = response?.content?.['application/json']?.schema?.anyOf?.[0];
@@ -665,6 +675,29 @@ function main() {
     fail('A4011 private feedback schema differs');
   }
   const unionSchemas = new Set(['A4011FeedbackRequest', 'A4011FeedbackView']);
+  const verifyPath = '/api/v1/staff/cases/{caseId}/data-requests/{requestId}/verify-scope';
+  const verify = structuredClone(generated.paths[verifyPath.replace('verify-scope', 'claim')].post);
+  verify.operationId = 'verifyStaffDataRequestScope';
+  verify.responses['200'].description = 'Verified scope and online deadline';
+  verify.responses['200'].content['application/json'].schema = feedback.StaffDataRequestVerification;
+  if (!equal(verify, generated.paths[verifyPath]?.post)) fail('Staff verify-scope operation differs');
+  unionOps.add('POST ' + verifyPath);
+  const { requestId, claimedAt } = feedback.StaffDataRequestClaimReceipt.properties;
+  const clock = { ...claimedAt, pattern: claimedAt.pattern.replace(String.raw`(?:\.\d+)?`, String.raw`\.\d{6}`) };
+  const dates = { verifiedAt: clock, onlineDueAt: clock };
+  const progress = { ...feedback.DataRequestReceiptItem.properties,
+    status: { type: 'string', enum: ['IN_PROGRESS', 'FAILED', 'PARTIAL'] }, ...dates,
+    pendingCategories: { minItems: 1, maxItems: 9, type: 'array', items: { type: 'string',
+      enum: ['SOURCE', 'EVIDENCE', 'CASE_PLAN_TASK', 'AI_RUN_CONTEXT_CACHE', 'MEMORY_EMBEDDING_INDEX',
+        'SCHEDULE_JOB', 'EXPORT', 'OBSERVABILITY', 'CONTROLLED_OBJECT'] } } };
+  for (const [name, properties] of Object.entries({
+    StaffDataRequestVerification: { requestId, ...dates },
+    DataRequestProgress: progress,
+    DataRequestProgressWithClaim: { ...progress, scopeReviewClaim: strictResponseBranch({ claimedAt }) },
+  })) {
+    if (!equal(feedback[name], strictResponseBranch(properties))) fail(name + ' schema differs');
+    unionSchemas.add(name);
+  }
   for (const doc of frozenDocs) {
     if (doc.label === 'phase4-caregiver-review-open-read') {
       let result;

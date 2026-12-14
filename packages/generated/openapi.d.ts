@@ -260,6 +260,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/staff/cases/{caseId}/data-requests/{requestId}/verify-scope": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["verifyStaffDataRequestScope"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/staff/me": {
         parameters: {
             query?: never;
@@ -1887,6 +1903,52 @@ export interface components {
             submittedAt: string;
             /** @constant */
             status: "PENDING";
+        };
+        DataRequestProgress: {
+            /** Format: uuid */
+            id: string;
+            /** @constant */
+            type: "DELETE";
+            /** @constant */
+            scopeKind: "OWN_DIALOGUE_MESSAGE";
+            /** Format: date-time */
+            submittedAt: string;
+            /** @enum {string} */
+            status: "IN_PROGRESS" | "FAILED" | "PARTIAL";
+            /** Format: date-time */
+            verifiedAt: string;
+            /** Format: date-time */
+            onlineDueAt: string;
+            pendingCategories: ("SOURCE" | "EVIDENCE" | "CASE_PLAN_TASK" | "AI_RUN_CONTEXT_CACHE" | "MEMORY_EMBEDDING_INDEX" | "SCHEDULE_JOB" | "EXPORT" | "OBSERVABILITY" | "CONTROLLED_OBJECT")[];
+        };
+        DataRequestProgressWithClaim: {
+            /** Format: uuid */
+            id: string;
+            /** @constant */
+            type: "DELETE";
+            /** @constant */
+            scopeKind: "OWN_DIALOGUE_MESSAGE";
+            /** Format: date-time */
+            submittedAt: string;
+            /** @enum {string} */
+            status: "IN_PROGRESS" | "FAILED" | "PARTIAL";
+            /** Format: date-time */
+            verifiedAt: string;
+            /** Format: date-time */
+            onlineDueAt: string;
+            pendingCategories: ("SOURCE" | "EVIDENCE" | "CASE_PLAN_TASK" | "AI_RUN_CONTEXT_CACHE" | "MEMORY_EMBEDDING_INDEX" | "SCHEDULE_JOB" | "EXPORT" | "OBSERVABILITY" | "CONTROLLED_OBJECT")[];
+            scopeReviewClaim: {
+                /** Format: date-time */
+                claimedAt: string;
+            };
+        };
+        StaffDataRequestVerification: {
+            /** Format: uuid */
+            requestId: string;
+            /** Format: date-time */
+            verifiedAt: string;
+            /** Format: date-time */
+            onlineDueAt: string;
         };
         DataRequestDetailsWithClaim: {
             /** Format: uuid */
@@ -11404,7 +11466,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DataRequestDetails"] | components["schemas"]["DataRequestDetailsWithClaim"];
+                    "application/json": components["schemas"]["DataRequestDetails"] | components["schemas"]["DataRequestDetailsWithClaim"] | components["schemas"]["DataRequestProgress"] | components["schemas"]["DataRequestProgressWithClaim"];
                 };
             };
             /** @description Data request error */
@@ -11576,6 +11638,103 @@ export interface operations {
                         requestId: string;
                         /** Format: date-time */
                         claimedAt: string;
+                    };
+                };
+            };
+            /** @description Data request error */
+            401: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            404: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            409: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            422: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            500: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            503: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    verifyStaffDataRequestScope: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                caseId: string;
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Verified scope and online deadline */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        requestId: string;
+                        /** Format: date-time */
+                        verifiedAt: string;
+                        /** Format: date-time */
+                        onlineDueAt: string;
                     };
                 };
             };
