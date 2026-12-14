@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 2,
+  "changeId": "031-worker-expiry",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "031-ai-task-runtime-foundation",
+      "specPath": "specs/031-ai-task-runtime-foundation",
+      "implementationPaths": ["apps/server/api/src/worker/ai-task-expiry.ts", "db/migrations/097_ai_task_worker_expiry.sql"]
+    }
+  ]
+}
