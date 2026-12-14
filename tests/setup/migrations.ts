@@ -16,6 +16,7 @@ export const repoMigrationFiles = readdirSync(new URL('../../db/migrations/', im
   .filter((filename) => filename.endsWith('.sql'))
   .sort();
 
+const expiryMigration = '097_ai_task_worker_expiry.sql';
 export const aiTaskLifecycleMigration = '071_ai_task_runtime_lifecycle.sql';
 
 export async function expectA2001FirstAnswerMigrationInventory(client: Pick<Client, 'query'>): Promise<boolean> {
@@ -169,6 +170,7 @@ export async function expectDialogueRunMigrationInventory(
   const { rows: [state] } = await client.query<{
     applied: boolean;
     lifecycle_applied: boolean;
+    expiry_applied: boolean;
     table_exists: boolean;
     rls_enabled: boolean;
     rls_forced: boolean;
@@ -177,15 +179,16 @@ export async function expectDialogueRunMigrationInventory(
        SELECT 1 FROM schema_migrations WHERE filename = '070_dialogue_run_ingress.sql'
      ) AS applied,
      EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS lifecycle_applied,
+     EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $2) AS expiry_applied,
      relation.oid IS NOT NULL AS table_exists,
      COALESCE(relation.relrowsecurity, false) AS rls_enabled,
      COALESCE(relation.relforcerowsecurity, false) AS rls_forced
      FROM (SELECT to_regclass('public.ai_runs') AS oid) AS lookup
      LEFT JOIN pg_class AS relation ON relation.oid = lookup.oid`,
-    [aiTaskLifecycleMigration]
+    [aiTaskLifecycleMigration, expiryMigration]
   );
   expect(state).toEqual({
-    applied: state.applied, lifecycle_applied: state.lifecycle_applied, table_exists: state.applied, rls_enabled: state.applied, rls_forced: state.applied,
+    applied: state.applied, lifecycle_applied: state.lifecycle_applied, expiry_applied: state.expiry_applied, table_exists: state.applied, rls_enabled: state.applied, rls_forced: state.applied,
   });
 
   const { rows: policies } = await client.query(
@@ -196,6 +199,10 @@ export async function expectDialogueRunMigrationInventory(
     ...(state.lifecycle_applied ? [
       { policyname: 'ai_runs_execution_read', roles: ['xiaoshuyin_migrator'], permissive: 'PERMISSIVE', cmd: 'SELECT' },
       { policyname: 'ai_runs_execution_update', roles: ['xiaoshuyin_migrator'], permissive: 'PERMISSIVE', cmd: 'UPDATE' },
+    ] : []),
+    ...(state.expiry_applied ? [
+      { policyname: 'ai_runs_expiry_read', roles: ['xiaoshuyin_migrator'], permissive: 'PERMISSIVE', cmd: 'SELECT' },
+      { policyname: 'ai_runs_expiry_update', roles: ['xiaoshuyin_migrator'], permissive: 'PERMISSIVE', cmd: 'UPDATE' },
     ] : []),
     { policyname: 'ai_runs_insert_own', roles: ['xiaoshuyin_app'], permissive: 'PERMISSIVE', cmd: 'INSERT' },
     { policyname: 'ai_runs_read_own', roles: ['xiaoshuyin_app'], permissive: 'PERMISSIVE', cmd: 'SELECT' },
@@ -320,7 +327,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const { rows: appliedMigrations } = await client.query<{ filename: string }>(
     `SELECT filename FROM schema_migrations WHERE filename = ANY($1::text[])`,
     [[...expectedAuditPolicies.map(([filename]) => filename), projectionMigration, consumptionMigration,
-      goalResponsibilityMigration, candidateInsertMigration, aiTaskLifecycleMigration, publicationUseMigration,
+      goalResponsibilityMigration, candidateInsertMigration, aiTaskLifecycleMigration, expiryMigration, publicationUseMigration,
       referralMigration, familyMemoryMigration, cleanupMigration, exportMigration]]
   );
   const { rows: policies } = await client.query(
@@ -358,6 +365,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     (candidateInsertApplied ? 1 : 0) +
     (dialogueRunApplied ? 2 : 0) +
     (appliedMigrations.some(({ filename }) => filename === aiTaskLifecycleMigration) ? 2 : 0) +
+    (appliedMigrations.some(({ filename }) => filename === expiryMigration) ? 2 : 0) +
     (publicationUseApplied ? expectedPublicationUsePolicies.length : 0) +
     (referralApplied ? expectedReferralPolicies.length : 0) +
     (a2001FirstAnswerApplied ? 2 : 0) +
