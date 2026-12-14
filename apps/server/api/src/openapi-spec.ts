@@ -26,7 +26,7 @@ import {
   CreateReferralRequest, ReferralCommandRequest, ReferralListResponse, ReferralReceiptResponse,
   StaffReferralWorkItemsResponse, StaffReferralConnectedRequest, StaffReferralContactedRequest, StaffReferralUnreachableRequest,
 } from '../../../../packages/contracts/src/referral-schemas.js';
-import { A1001Response, Assessment01002Answer, Assessment01003Answer, CompleteDigitalUseNodeRequest } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
+import { A4011FeedbackRequest, A4011FeedbackView, A1001Response, Assessment01002Answer, Assessment01003Answer, CompleteDigitalUseNodeRequest } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
 import {
   CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
@@ -270,6 +270,8 @@ export function buildOpenApiDocument() {
     StaffDataRequestClaimReceipt: toJsonSchema(StaffDataRequestClaimReceipt),
     StaffDataRequestList: toJsonSchema(StaffDataRequestList),
     MeWithDataRequestReceiptsResponse: toJsonSchema(MeWithDataRequestReceiptsResponse, dataRequestComponentRefs),
+    A4011FeedbackRequest: toJsonSchema(A4011FeedbackRequest, undefined, 'input'),
+    A4011FeedbackView: toJsonSchema(A4011FeedbackView),
     A1001Response: toJsonSchema(A1001Response, undefined, 'input'),
     Assessment01002Answer: toJsonSchema(Assessment01002Answer, undefined, 'input'),
     Assessment01003Answer: toJsonSchema(Assessment01003Answer, undefined, 'input'),
@@ -1441,13 +1443,19 @@ export function buildOpenApiDocument() {
         parameters: [
           paramRef('CaseId'),
           paramRef('NodeCode'),
+          { name: 'view', in: 'query', required: false, schema: { type: 'string', const: 'OWN_EXECUTION_FEEDBACK' },
+            description: 'Only on A4011. Requires both exact ACTIVE version parameters and the signing parent.' },
+          { name: 'contractVersionId', in: 'query', required: false, schema: { type: 'string', format: 'uuid' } },
+          { name: 'contractVersion', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 2147483647 } },
         ],
         responses: {
           '200': {
-            ...jsonResponse('Authorized reachable Digital Use node', toJsonSchema(DigitalUseNodeResponse)),
+            ...jsonResponse('Authorized node or explicit A4011 private feedback view', {
+              anyOf: [toJsonSchema(DigitalUseNodeResponse), ref('A4011FeedbackView')],
+            }),
             headers: {
               'Cache-Control': {
-                description: 'Present with an A2001 first-answer challenge or a protected intake publication reference.',
+                description: 'Present with an A2001 first-answer challenge, a protected intake publication reference or private A4011 feedback.',
                 schema: toJsonSchema(z.literal('private, no-store')),
               },
             },
@@ -1471,7 +1479,13 @@ export function buildOpenApiDocument() {
           paramRef('NodeCode'),
           paramRef('IdempotencyKeyHeader'),
         ],
-        requestBody: jsonBody(toJsonSchema(CompleteDigitalUseNodeRequest)),
+        description: 'A4011 EXECUTION_FEEDBACK uses the strict A4011FeedbackRequest as response. The receipt contains no private feedback.',
+        requestBody: jsonBody({ anyOf: [
+          { ...toJsonSchema(CompleteDigitalUseNodeRequest), not: {
+            properties: { response: { required: ['action'], properties: { action: { const: 'EXECUTION_FEEDBACK' } } } },
+          } },
+          toJsonSchema(CompleteDigitalUseNodeRequest.extend({ response: A4011FeedbackRequest }), undefined, 'input'),
+        ] }),
         responses: {
           '200': jsonResponse('Node response committed or idempotently replayed', toJsonSchema(DigitalUseSceneResponse)),
           '401': jsonResponse('`UNAUTHENTICATED`', toJsonSchema(DigitalUseApiError)),

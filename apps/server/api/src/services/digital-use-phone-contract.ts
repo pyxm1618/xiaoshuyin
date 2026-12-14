@@ -6,6 +6,9 @@
  * Consent/Participation, Authorization, idempotency, Case Event and Audit
  * remain their existing owners.
  */
+import { createHash, createHmac } from 'node:crypto';
+import type { TokenPayload } from '../auth/session-token.js';
+import { requireCurrentFamily } from '../family-context.js';
 import type pg from 'pg';
 import { z } from 'zod';
 import {
@@ -62,6 +65,9 @@ import {
   routeDigitalUseTopology,
 } from '@xiaoshuyin/scenes/digital-use';
 import {
+  A4011FeedbackQuery,
+  A4011FeedbackRequest,
+  A4011FeedbackView,
   PhoneUseContractExecutionBlockReason,
   PhoneUseContractExamplesResponse,
   PhoneUseContractFaqResponse,
@@ -1373,4 +1379,111 @@ export async function reviewPhoneUseContract(
   if(outcome.action==='MISMATCH') throw contractError('IDEMPOTENCY_PAYLOAD_MISMATCH');
   return outcome.body;
  });
+}
+
+type FeedbackVersion = Pick<z.infer<typeof A4011FeedbackRequest>, 'contractVersionId' | 'contractVersion'>;
+type FeedbackCommand = PhoneUseContractReadScope & {
+  expectedCaseVersion: number;
+  expectedNodeRevision: number;
+  response: unknown;
+  idempotencyKey: string;
+};
+
+async function authorizeFeedbackVersion(
+  tx: pg.PoolClient,
+  input: PhoneUseContractReadScope,
+  ref: FeedbackVersion,
+  command?: FeedbackCommand,
+) {
+  await authorizeManager(tx, input, command ? 'CASE_RESPOND_ASSESSMENT_SCENE' : 'CASE_READ_ASSESSMENT_SCENE');
+  if (!await lockFamilyForPrimaryDecision(tx, input.familyId)
+      || await requireCurrentFamily(tx, input.actor.personId) !== input.familyId) {
+    throw contractError('CASE_NOT_FOUND');
+  }
+  const kase = await lockSceneCase(tx, input.caseId);
+  if (!kase || kase.family_id !== input.familyId) throw contractError('CASE_NOT_FOUND');
+  if (command && kase.version !== command.expectedCaseVersion) throw contractError('STALE_CASE_VERSION');
+  await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
+  const node = await getSceneNodeState(tx, input.caseId, 'A4011', true);
+  if (!node) throw contractError('SCENE_NODE_UNREACHABLE');
+  if (command && node.revision !== command.expectedNodeRevision) throw contractError('STALE_NODE_REVISION');
+  const active = await getCurrentActivePhoneUseContract(tx, input.caseId, true);
+  if (!active || active.id !== ref.contractVersionId || active.version !== ref.contractVersion) {
+    throw contractError('PHONE_USE_CONTRACT_STALE_REVISION');
+  }
+  if (active.parent_confirmation?.personId !== input.actor.personId
+      || active.parent_confirmation.accountId !== input.actor.accountId) throw contractError('CASE_NOT_FOUND');
+  const execution = await readActivePhoneUseContractExecution(tx, input, kase, active, true);
+  if (execution.status !== 'EXECUTABLE') throw contractError(execution.reasonCode);
+  return kase.version;
+}
+
+async function accessOwnFeedback(
+  tx: pg.PoolClient,
+  input: PhoneUseContractReadScope,
+  ref: FeedbackVersion,
+  session: TokenPayload | undefined,
+  mutation?: { command: FeedbackCommand; note: string; replay: boolean },
+) {
+  if (!session || session.accountId !== input.actor.accountId) throw contractError('UNAUTHENTICATED');
+  const caseVersion = await authorizeFeedbackVersion(tx, input, ref, mutation?.command);
+  const keyId = process.env['CAREGIVER_DRAFT_COMMIT_KEY_ID'];
+  const root = process.env['CAREGIVER_DRAFT_COMMIT_KEY'];
+  if (!keyId || !/^[a-zA-Z0-9_-]{1,64}$/.test(keyId) || !root || !/^[a-f0-9]{64}$/.test(root)) {
+    throw contractError('DEPENDENCY_UNAVAILABLE');
+  }
+
+  // DIGITAL_USE_NODE_RESPONSE uses a text idempotency key. Bind the exact UTF-8
+  // bytes of that key and only a digest of the private body to the intent.
+  const key = mutation ? Buffer.from(mutation.command.idempotencyKey, 'utf8') : null;
+  const { rows: [clock] } = await tx.query<{ tx: string }>('SELECT pg_current_xact_id()::text AS tx');
+  const intent = JSON.stringify({
+    tx: clock!.tx, account: session.accountId, person: input.actor.personId, epoch: session.epoch, exp: session.exp,
+    family: input.familyId, caseId: input.caseId, caseVersion, contractId: ref.contractVersionId,
+    version: ref.contractVersion, action: mutation ? (mutation.replay ? 'REPLAY' : 'WRITE') : 'READ',
+    key: key?.toString('hex') ?? null, noteHash: mutation ? createHash('sha256').update(mutation.note).digest('hex') : null,
+  });
+  const protocol = 'xiaoshuyin.012.a4011-feedback.v1';
+  const signingKey = createHmac('sha256', Buffer.from(root, 'hex')).update(`${protocol}:signing-key`).digest();
+  const mac = createHmac('sha256', signingKey).update(`${protocol}:${keyId}:${intent}`).digest();
+  try {
+    const result = await tx.query<{ entry_id: string; body: string; created_at: Date }>(
+      'SELECT * FROM app.a4011_access_own_feedback($1,$2,$3,$4,$5)',
+      [keyId, intent, mac, key, mutation?.note ?? null],
+    );
+    return result.rows;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error) {
+      if (error.code === 'P4F01') throw contractError('UNAUTHENTICATED');
+      if (error.code === 'P4F02') throw contractError('PHONE_USE_CONTRACT_STALE_REVISION');
+      if (error.code === 'P4F03') throw contractError('IDEMPOTENCY_PAYLOAD_MISMATCH');
+    }
+    throw error;
+  }
+}
+
+export async function settleOwnFeedback(
+  tx: pg.PoolClient, command: FeedbackCommand, session: TokenPayload | undefined, replay: boolean,
+) {
+  const parsed = A4011FeedbackRequest.safeParse(command.response);
+  if (!parsed.success) throw contractError('SCENE_RESPONSE_INVALID');
+  await accessOwnFeedback(tx, command, parsed.data, session, { command, replay, note: parsed.data.note });
+}
+
+export async function readOwnFeedback(
+  pool: pg.Pool, input: PhoneUseContractReadScope, query: unknown, session: TokenPayload | undefined,
+) {
+  const parsed = A4011FeedbackQuery.safeParse(query);
+  if (!parsed.success) throw contractError('SCENE_RESPONSE_INVALID');
+  const { contractVersionId, contractVersion } = parsed.data;
+  return withRlsTransaction(pool, { familyId: input.familyId, ...input.actor, purpose: 'FAMILY_MANAGEMENT' }, async tx => {
+    const rows = await accessOwnFeedback(tx, input, parsed.data, session);
+    const view = A4011FeedbackView.parse({
+      contractVersionId, contractVersion,
+      items: rows.map(r => ({ id: r.entry_id, note: r.body, recordedAt: r.created_at.toISOString() })),
+    });
+    const release = await tx.query('SELECT clock_timestamp() < to_timestamp($1) AS valid', [session!.exp]);
+    if (!release.rows[0]?.valid) throw contractError('UNAUTHENTICATED');
+    return view;
+  });
 }
