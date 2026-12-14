@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import type pg from 'pg';
+import pg from 'pg';
 import { APICallError } from '../../apps/server/api/node_modules/ai/dist/index.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { executeBoundedTaskCandidate, type BoundedTaskExecution } from '../../apps/server/api/src/ai/task-runtime/execute.js';
@@ -140,6 +140,72 @@ function slowModel(delayMs: number) {
 }
 
 describe('A2 SDK + PostgreSQL E2E lifecycle', () => {
+  it('settles a disconnected reservation on redelivery without reading sources or sending again', async () => {
+    const seeded = await h.seedRun();
+    const first = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+    try {
+      const fence = await transitionTaskRun(first, seeded.run, { kind: 'CLAIM', claimMs: 2000 });
+      if (!fence?.token) throw new Error('Missing first claim');
+      expect(await transitionTaskRun(first, seeded.run, {
+        kind: 'RESERVE', fence, attempt: 1, inputTokens: 20, outputTokens: 10,
+        estimate: { amount: 0.25, currency: 'CNY', unit: 'MICRO' },
+      })).toMatchObject({ attempts: 1 });
+    } finally {
+      await first.end();
+    }
+    const model = makeModel([]);
+    const currentOwnerBinding = vi.fn(async () => makeRequest(seeded.run));
+    const retry = () => executeBoundedTaskCandidate(options(seeded, model, { currentOwnerBinding }));
+    await h.admin.query(
+      'SELECT pg_sleep(greatest(0,extract(epoch FROM claim_until-clock_timestamp()))) FROM ai_runs WHERE id=$1',
+      [seeded.run.runId],
+    );
+    expect(await retry()).toEqual({ status: 'NOT_CLAIMED' });
+    const settled = (await h.inspectRun(seeded.run.runId)).rows[0];
+    expect(settled).toMatchObject({
+      status: 'INTERRUPTED', outcome_reason: 'ABANDONED', attempt_count: 1,
+      attempt_state: 'UNKNOWN', messages: 1, completed_at: expect.any(Date),
+    });
+    expect((await h.admin.query('SELECT message_id, claim_token, claim_until FROM ai_runs WHERE id=$1',
+      [seeded.run.runId])).rows).toEqual([{ message_id: seeded.run.messageId, claim_token: null, claim_until: null }]);
+    expect(await retry()).toEqual({ status: 'NOT_CLAIMED' });
+    expect((await h.inspectRun(seeded.run.runId)).rows[0]).toEqual(settled);
+    expect(currentOwnerBinding).not.toHaveBeenCalled();
+    expect(model.doGenerateCalls).toHaveLength(0);
+  });
+
+  it('settles overdue runs without touching live claims and propagates expiry failures', async () => {
+    const live = await h.seedRun();
+    const model = makeModel([]);
+    const currentOwnerBinding = vi.fn(async () => makeRequest(live.run));
+    const claim = await transitionTaskRun(h.runtime, live.run, { kind: 'CLAIM', claimMs: 30000 });
+    expect(claim?.token).toBeTruthy();
+    const before = (await h.inspectRun(live.run.runId)).rows[0];
+    expect(await executeBoundedTaskCandidate(options(live, model, { currentOwnerBinding })))
+      .toEqual({ status: 'NOT_CLAIMED' });
+    expect((await h.inspectRun(live.run.runId)).rows[0]).toEqual(before);
+    expect((await h.admin.query('SELECT claim_token FROM ai_runs WHERE id=$1', [live.run.runId])).rows)
+      .toEqual([{ claim_token: claim!.token }]);
+
+    const overdue = await h.seedRun({ deadlineMs: 100 });
+    await h.admin.query(
+      'SELECT pg_sleep(greatest(0,extract(epoch FROM deadline_at-clock_timestamp()))) FROM ai_runs WHERE id=$1',
+      [overdue.run.runId],
+    );
+    const failure = new Error('expiry unavailable');
+    const pool = controlledPool(h.runtime, (_statement, values) =>
+      values[3] === 'EXPIRE' ? Promise.reject(failure) : undefined);
+    await expect(executeBoundedTaskCandidate(options(overdue, model, { pool, currentOwnerBinding })))
+      .rejects.toBe(failure);
+    expect(await executeBoundedTaskCandidate(options(overdue, model, { currentOwnerBinding })))
+      .toEqual({ status: 'NOT_CLAIMED' });
+    expect((await h.inspectRun(overdue.run.runId)).rows[0]).toMatchObject({
+      status: 'FAILED', error_code: 'TIMEOUT', attempt_count: 0, messages: 1, completed_at: expect.any(Date),
+    });
+    expect(currentOwnerBinding).not.toHaveBeenCalled();
+    expect(model.doGenerateCalls).toHaveLength(0);
+  });
+
   it('never sends a second physical POST after a redirect', async () => {
     const seeded = await h.seedRun();
     const posts: string[] = [];

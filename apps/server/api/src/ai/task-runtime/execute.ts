@@ -846,7 +846,13 @@ async function executeTaskCandidate(opts: TaskExecutionOptions): Promise<TaskExe
   const scope = scopeOf(opts.request);
 
   const claim = await transitionTaskRun(opts.pool, scope, { kind: 'CLAIM', claimMs: opts.claimMs });
-  if (!claim || claim.state !== 'PROCESSING' || !claim.token) return { status: 'NOT_CLAIMED' };
+  if (!claim) {
+    // A redelivery may be the first observer of a dead worker. PostgreSQL
+    // rechecks the deadline and reservation under lock without granting a retry.
+    await transitionTaskRun(opts.pool, scope, { kind: 'EXPIRE' });
+    return { status: 'NOT_CLAIMED' };
+  }
+  if (claim.state !== 'PROCESSING' || !claim.token) return { status: 'NOT_CLAIMED' };
   const fence: ClaimFence = { generation: claim.generation, token: claim.token };
 
   // External cancellation before any dispatch: no send, terminal without evidence.

@@ -3889,7 +3889,7 @@
     ["persistent task run transitions","requires a live fence and a real reservation before committing a timed response"],
     ["persistent task run transitions","rolls back a claim and recovers a reserved attempt as unknown after connection loss"]
   ] },
-  "tests/integration/ai-task-runtime-sdk.test.ts": { "sourceSha256": "1a4c945678935ae7d38307f3876301c8e433a902788395013b8583077b7a7406", "cases": [
+  "tests/integration/ai-task-runtime-sdk.test.ts": { "sourceSha256": "ae86b67497f65db56cad35187d1976c0d0de2be1db29e88000cebd4d875b8c88", "cases": [
     ["A2 SDK + PostgreSQL E2E lifecycle","admits an exact decimal cost boundary and refuses one decimal step above it"],
     ["A2 SDK + PostgreSQL E2E lifecycle","bounds a slow call with the per-call timeout and never fabricates a response"],
     ["A2 SDK + PostgreSQL E2E lifecycle","cancels a real in-flight dispatch and records INTERRUPTED without retry"],
@@ -3913,6 +3913,8 @@
     ["A2 SDK + PostgreSQL E2E lifecycle","rejects invalid fences and replayed terminal transitions without changing stored evidence"],
     ["A2 SDK + PostgreSQL E2E lifecycle","retains partial measured usage and fails the known overflowing dimension"],
     ["A2 SDK + PostgreSQL E2E lifecycle","retains persisted provenance when the proposed and current bindings have drifted together"],
+    ["A2 SDK + PostgreSQL E2E lifecycle","settles a disconnected reservation on redelivery without reading sources or sending again"],
+    ["A2 SDK + PostgreSQL E2E lifecycle","settles overdue runs without touching live claims and propagates expiry failures"],
     ["A2 SDK + PostgreSQL E2E lifecycle","uses the PostgreSQL acceptance clock when the application wall clock is behind"]
   ] },
   "tests/integration/app-runtime-consent-isolation.test.ts": { "sourceSha256": "ea24772397a50585232ae20f641b1492341657d80b1258a5b711b1aa211fd9f8", "cases": [
@@ -6232,7 +6234,7 @@
     ["Slice 35 Referral route surface","uses strict Staff schemas without prescribing attempt counts"],
     ["Slice 35 Referral route surface","validates the assigned Staff response as strict four-field work items"]
   ] },
-  "tests/integration/referral.test.ts": { "sourceSha256": "f243b37ec724b021616dadbf8741153976a05915a576429355eade94e9494665", "cases": [
+  "tests/integration/referral.test.ts": { "sourceSha256": "d8eec90bee25aec487451260b65e6a078c4e6a8c95000adfe73169e7d7f145da", "cases": [
     ["Slice 35 Group I user Referral HTTP","allows a currently admitted Referral while Safety Hold keeps the Case unchanged"],
     ["Slice 35 Group I user Referral HTTP","creates, reads, accepts and declines with truthful receipts and ETags"],
     ["Slice 35 Group I user Referral HTTP","decline remains lawful after refusal and does not resurrect or duplicate events"],
@@ -6252,7 +6254,8 @@
     ["Slice 35 Group I user Referral HTTP","serializes resource approval and Case applicability revocation in both orders"],
     ["Slice 35 Group I user Referral HTTP","uses the current offer policy and withholds details or replays when policy applicability is unknown"],
     ["Slice 35 Group I user Referral HTTP","waits for current account authority and suppresses a committed receipt after epoch revocation"],
-    ["authorizes the Staff Referral endpoint only with current C3 authority for its Case"]
+    ["authorizes the Staff Referral endpoint only with current C3 authority for its Case"],
+    ["releases no withdrawn Referral path while a real C2 HOLD remains in force"]
   ] },
   "tests/integration/runtime-env.test.ts": { "sourceSha256": "cff375cc959a5be6f72b80500bc7013a2f2bf6e1ba948393dc50a757f5098b72", "cases": [
     ["Production runtime env boundary (F1)","participation TTL runtime accepts the same integer-like coercion as env schema"],
