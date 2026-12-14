@@ -4013,7 +4013,7 @@
     ["case primary switch conflicts (T726)","returns 404 for a missing target and a malformed uuid"],
     ["case primary switch conflicts (T726)","shape errors (422) win over a stale view (which would be 409)"]
   ] },
-  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "845280e84f57fd37270aacd1dd5c109c96daf0643f9de0bea1f9d4ee57f6abbc", "cases": [
+  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "622b9ad2149c0fd43c7dbc48ab06d417279a478765f68c161c0ce2cd50248045", "cases": [
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels only exact live queue jobs and leaves all mismatched, terminal and other Family rows untouched"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels the old mainline future schedule and exact ordinary job atomically, without reactivation on return"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","classifies four owner-created historical states before mutation, rolls back corrupt and write-failed upgrades, and replays with zero changes"],
@@ -4025,6 +4025,7 @@
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes closure and review in both observed write orders"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes closure and switch in both observed write orders"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes review and switch in both observed Case-lock orders"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","upgrades 099 and settles exact due follow-ups under a restricted login without sending"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","waits for the exact queue job while an identical switch waits for its receipt"]
   ] },
   "tests/integration/case-primary-switch-happy.test.ts": { "sourceSha256": "33d163989918c332f5b30efee750110aff6cce64e22a101f904773aecf05777f", "cases": [

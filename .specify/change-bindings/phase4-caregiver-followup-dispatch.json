@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "changeId": "phase4-caregiver-followup-dispatch",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "phase4-caregiver-action-plan",
+      "specPath": "specs/phase4-caregiver-action-plan",
+      "implementationPaths": [
+        "apps/server/api/src/worker/caregiver-followup.ts",
+        "db/migrations/100_caregiver_followup_dispatch.sql"
+      ]
+    }
+  ]
+}
