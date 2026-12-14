@@ -186,3 +186,68 @@ it('requires explicit verification after a real claim and preserves both histori
     await pool.end();
   }
 });
+
+// Isolate the storage fence from Staff approval. Exercise both orders on one
+// synthetic source, without committing an administrative stop or a request.
+it('serializes a normal reader against stop and propagates to exact evidence and run rows', async () => {
+  const { parent, familyId, caseId, messageId } = await firstAnswerFixture();
+  const scope = [familyId, caseId, messageId];
+  const reader = new pg.Client({ connectionString: process.env['DATABASE_URL'] });
+  const writer = await admin.connect();
+  const lock = 'SELECT app.lock_own_message_for_use($1,$2,$3) AS allowed';
+  const stop = `UPDATE public.dialogue_messages SET rights_stopped = true
+    WHERE family_id=$1 AND case_id=$2 AND id=$3 AND NOT rights_stopped`;
+  const enter = async (client: Pick<pg.Client, 'query'>) => {
+    await client.query("SELECT app.set_identity_context($1,'FAMILY_MANAGEMENT')", [parent.accountId]);
+    await client.query("SELECT app.set_family_context($1,$2,'FAMILY_MANAGEMENT')", [familyId, parent.personId]);
+  };
+  await reader.connect();
+  try {
+    await reader.query('BEGIN');
+    await enter(reader);
+    expect((await reader.query(lock, scope)).rows).toEqual([{ allowed: true }]);
+    expect((await reader.query(lock, [familyId, randomUUID(), messageId])).rows).toEqual([{ allowed: false }]);
+    await writer.query('BEGIN');
+    await writer.query("SET LOCAL lock_timeout = '150ms'");
+    await expect(writer.query(stop, scope)).rejects.toMatchObject({ code: '55P03' });
+    await writer.query('ROLLBACK');
+    await reader.query('ROLLBACK');
+
+    await writer.query('BEGIN');
+    const source = [...scope, parent.personId];
+    const assertion = `INSERT INTO public.assertions (family_id,case_id,source_message_id,source_person_id,
+      source_kind,occurred_time_state,confirmation_status,kind,content)
+      VALUES ($1,$2,$3,$4,'SELF_STATEMENT','UNKNOWN','UNCONFIRMED','STATEMENT','Synthetic')`;
+    await writer.query(assertion, source);
+    await writer.query(`INSERT INTO public.observations (family_id,case_id,source_message_id,source_person_id,
+      source_kind,occurred_time_state,confirmation_status,observation_code,value_state)
+      VALUES ($1,$2,$3,$4,'SELF_STATEMENT','UNKNOWN','UNCONFIRMED','scope_test','UNKNOWN')`, source);
+    expect((await writer.query(stop, scope)).rowCount).toBe(1);
+    await reader.query('BEGIN');
+    await enter(reader);
+    await expect(reader.query(lock, scope)).rejects.toMatchObject({ code: '55P03' });
+    const counts = `SELECT
+      (SELECT count(*)::int FROM public.dialogue_messages WHERE id=$1) AS messages,
+      (SELECT count(*)::int FROM public.ai_runs WHERE message_id=$1) AS runs,
+      (SELECT count(*)::int FROM public.assertions WHERE source_message_id=$1) AS assertions,
+      (SELECT count(*)::int FROM public.observations WHERE source_message_id=$1) AS observations,
+      (SELECT count(*)::int FROM public.a2001_first_answer_links WHERE message_id=$1) AS slots`;
+    expect((await writer.query(counts, [messageId])).rows).toEqual([
+      { messages: 1, runs: 1, assertions: 1, observations: 1, slots: 1 },
+    ]);
+    await writer.query('SET LOCAL ROLE xiaoshuyin_app');
+    await enter(writer);
+    expect((await writer.query(lock, scope)).rows).toEqual([{ allowed: false }]);
+    expect((await writer.query(counts, [messageId])).rows).toEqual([
+      { messages: 0, runs: 0, assertions: 0, observations: 0, slots: 1 },
+    ]);
+    await writer.query('RESET ROLE');
+    await expect(writer.query(assertion, source)).rejects.toMatchObject({ code: '23503',
+      constraint: 'assertions_stop_source_fk' });
+  } finally {
+    await reader.query('ROLLBACK');
+    await reader.end();
+    await writer.query('ROLLBACK');
+    writer.release();
+  }
+});
