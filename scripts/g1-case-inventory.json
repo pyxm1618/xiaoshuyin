@@ -1559,6 +1559,10 @@
     ["A4003 certified usage storage","retains usage and a pending reminder through a fresh identity transaction"],
     ["A4003 certified usage storage","rolls back the observation and pending reminder together"]
   ] },
+  "tests/db/a4011-own-execution-feedback.test.ts": { "sourceSha256": "d55d030dbde0a371232c594d3197f63e0034f72421150fcfbd1538ae79ba422f", "cases": [
+    ["098 confines private rows to the single transaction-bound access function"],
+    ["098 rejects missing signed authority even with family management scope"]
+  ] },
   "tests/db/ai-task-runtime-migration.test.ts": { "sourceSha256": "a533654263d038a6fa3f12fbba1d7770e5ee8fbc9b6fafa2b2a51fbae87a0e8e", "cases": [
     ["071 AI task lifecycle database boundary","keeps FORCE RLS and deny-by-default privileges for runtime"],
     ["071 AI task lifecycle database boundary","retains the exact 070 source FK and has one 071 migration record"]
@@ -1760,6 +1764,9 @@
     ["enforces private ACLs on 059/077 predicates and exposes only the finite proof bridge to xiaoshuyin_app"],
     ["rejects retracted protected assertions, conflicted protected assertions, and recovers 42501 via SAVEPOINT without rolling back COMMIT"],
     ["verifies exact proof envelope, cleans up transient guards on pass/fail/NOWAIT conflict, and rejects forged/replayed/cross-scope inputs"]
+  ] },
+  "tests/db/data-request-own-message-scope.test.ts": { "sourceSha256": "329cf7ba5e1c7dae5ff961b134d5a8aada743f07a7a0ae048110310412bc43f6", "cases": [
+    ["grants only the use lock, never message updates, stopped reads or propagation table access"]
   ] },
   "tests/db/data-request-scope-review-claim.test.ts": { "sourceSha256": "1e71fc873fe13ce0a4653852800ea2db8dd61e9a4822e6800f1c6c035a470296", "cases": [
     ["retains 089 receipt columns while denying the runtime role all private claim columns and table mutations"]
@@ -2169,7 +2176,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "b951801a76719f4948be1cc3c7ce01d38d9e306013e42c0a47db2433b9435b9b", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "ae31fb3dd53010dd5470890cdd3b6f0ada952d073e20b3f49364d3978d16c51a", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2182,6 +2189,8 @@
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 092 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 095 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 096 on ledger failure and applies it exactly once to the actual predecessor chain"],
+    ["Migration Execution Atomicity (E1 Finding #16)","rolls back 098 on ledger failure and applies it exactly once to the actual predecessor chain"],
+    ["Migration Execution Atomicity (E1 Finding #16)","rolls back 099 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back the exact Referral migration on registration failure, then applies it once on retry"],
     ["Migration Execution Atomicity (E1 Finding #16)","upgrades the exact pre-073 migration history without changing earlier ledger rows"]
   ] },
@@ -3818,6 +3827,12 @@
     ["Provenance Provider Validation (T051)","member relay + valid family provider → 201"],
     ["Provenance Provider Validation (T051)","no-account ADULT SELF_STATEMENT about self → 201"]
   ] },
+  "tests/integration/ai-task-expiry.test.ts": { "sourceSha256": "0c4ccf84265b941c4fe5d9b9934fbfb7f12aaf0e36dd0e38d6b7e67b75ec7df3", "cases": [
+    ["restricts recovery to the isolated login and bounded sweeps"],
+    ["rolls back the entire batch and gives the deadline precedence over an expired reservation"],
+    ["skips locked rows and does not expire an unreserved claim before deadline"],
+    ["starts independently and settles an expired reservation without any read request"]
+  ] },
   "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "ddce763a898fe3fbd1f1570ea590945a0f5ac5350602c120198e91cbedb468c7", "cases": [
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks bound HTTPS without egress approval at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks caller mutation after proof consumption at the A2001 boundary"],
@@ -4457,6 +4472,10 @@
     ["gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes"],
     ["serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REVIEW preservation, old-F binding separation, no HEAD, and zero business writes"]
   ] },
+  "tests/integration/data-request-own-message-scope.test.ts": { "sourceSha256": "5d05099d0c00dd0ba27c228b252d2fb649bf3242295ec672a73345fd6c0fda83", "cases": [
+    ["requires explicit verification after a real claim and preserves both historical receipts"],
+    ["serializes a normal reader against stop and propagates to exact evidence and run rows"]
+  ] },
   "tests/integration/data-request-scope-review-claim.test.ts": { "sourceSha256": "d505f28ad602334d6bc224891a484b18cba1f9505717730f54c18aa1c945c961", "cases": [
     ["lists and claims a live 089 receipt from the Staff member’s exact C3 Case assignment"]
   ] },
@@ -4809,7 +4828,7 @@
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 package v2 reassessment appends a new A5001 artifact and never rewrites package v1 history"],
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 re-entry appends/supersedes A5001 history without destructive overwrite"]
   ] },
-  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "a6dde621baf308b5f08eda15fdbdbb2b8f43940823a391b7a09b1fd2330e1de9", "cases": [
+  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "971eb84b2f5dec27c1c98611e43bc7eac46cdaabf16c28916d14f52017f31a98", "cases": [
     ["T1218 Digital Use runtime hardening","A2 ACTIVE NEEDS_REVIEW blocks every execution branch and recovers unchanged same-version authority"],
     ["T1218 Digital Use runtime hardening","A4003 approved test content plus unavailable production adapter remains recoverable HOLD"],
     ["T1218 Digital Use runtime hardening","A4003 fails closed as recoverable HOLD when Professional Content authority is unassigned"],
@@ -5671,7 +5690,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "9c46dc66cb5d4772993452ffea8ea51e725eb2d6e458b8d2a304c3f046b8b0f9", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "e20c9a91796b2bc8085963474dcbcf6418ee69d7a121e19c6e8cbc5c4b65521a", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -5694,7 +5713,8 @@
     ["OpenAPI semantic normalizer (T097)","generated contract exposes /pairing-decision and no attemptId selector route"],
     ["OpenAPI semantic normalizer (T097)","generated pairing request is a strict two-branch decision union"],
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
-    ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
+    ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"],
+    ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
   "tests/integration/openapi.test.ts": { "sourceSha256": "e8d3f019b1d9d415b0d3d1f798b0c971a8aea1db2fa28d12fbe89aa1df7d650b", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],

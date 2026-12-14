@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 2,
+  "changeId": "012-own-execution-feedback",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "012-digital-use-assessment-runtime",
+      "specPath": "specs/012-digital-use-assessment-runtime",
+      "implementationPaths": [
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/digital-use-assessment.ts",
+        "apps/server/api/src/services/digital-use-node-response.ts",
+        "apps/server/api/src/services/digital-use-phone-contract.ts",
+        "db/migrations/098_a4011_own_execution_feedback.sql",
+        "packages/contracts/src/digital-use-assessment-schemas.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

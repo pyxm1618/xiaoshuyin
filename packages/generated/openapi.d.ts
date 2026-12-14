@@ -913,6 +913,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description A4011 EXECUTION_FEEDBACK uses the strict A4011FeedbackRequest as response. The receipt contains no private feedback. */
         post: operations["completeDigitalUseSceneNode"];
         delete?: never;
         options?: never;
@@ -1936,6 +1937,26 @@ export interface components {
                 items: components["schemas"]["DataRequestReceiptItem"][];
                 nextCursor: string | null;
             };
+        };
+        A4011FeedbackRequest: {
+            /** Format: uuid */
+            contractVersionId: string;
+            contractVersion: number;
+            /** @constant */
+            action: "EXECUTION_FEEDBACK";
+            note: string;
+        };
+        A4011FeedbackView: {
+            /** Format: uuid */
+            contractVersionId: string;
+            contractVersion: number;
+            items: {
+                /** Format: uuid */
+                id: string;
+                note: string;
+                /** Format: date-time */
+                recordedAt: string;
+            }[];
         };
         A1001Response: {
             reportedAgeYears?: number;
@@ -15424,7 +15445,12 @@ export interface operations {
     };
     getDigitalUseSceneNode: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only on A4011. Requires both exact ACTIVE version parameters and the signing parent. */
+                view?: "OWN_EXECUTION_FEEDBACK";
+                contractVersionId?: string;
+                contractVersion?: number;
+            };
             header?: never;
             path: {
                 id: components["parameters"]["CaseId"];
@@ -15434,10 +15460,10 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Authorized reachable Digital Use node */
+            /** @description Authorized node or explicit A4011 private feedback view */
             200: {
                 headers: {
-                    /** @description Present with an A2001 first-answer challenge or a protected intake publication reference. */
+                    /** @description Present with an A2001 first-answer challenge, a protected intake publication reference or private A4011 feedback. */
                     "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
@@ -16278,7 +16304,7 @@ export interface operations {
                                 reason: string;
                             }[];
                         } | null;
-                    };
+                    } | components["schemas"]["A4011FeedbackView"];
                 };
             };
             /** @description `UNAUTHENTICATED` */
@@ -16526,6 +16552,24 @@ export interface operations {
                     expectedIntakePublicationRef?: string;
                     response: {
                         [key: string]: unknown;
+                    };
+                } | {
+                    /** Format: uuid */
+                    targetPersonId: string;
+                    expectedCaseVersion: number;
+                    expectedNodeRevision: number;
+                    /** @constant */
+                    expectedScenePackageVersion?: "v1";
+                    expectedSelectionRevision?: number;
+                    expectedTargetRevision?: number;
+                    expectedIntakePublicationRef?: string;
+                    response: {
+                        /** Format: uuid */
+                        contractVersionId: string;
+                        contractVersion: number;
+                        /** @constant */
+                        action: "EXECUTION_FEEDBACK";
+                        note: string;
                     };
                 };
             };

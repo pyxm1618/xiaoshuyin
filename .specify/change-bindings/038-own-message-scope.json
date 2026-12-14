@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "changeId": "038-own-message-scope",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "038-data-rights-request-intake",
+      "specPath": "specs/038-data-rights-request-intake",
+      "implementationPaths": [
+        "db/migrations/099_data_rights_own_message_scope.sql",
+        "packages/domain/src/data-request-schema.ts"
+      ]
+    }
+  ]
+}

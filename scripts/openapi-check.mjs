@@ -452,6 +452,35 @@ function compareSubset(frozen, generated, label, collidingSchemaNames, options =
     }
     if (!g) fail(`[${label}] missing operation ${key}`);
 
+    // Validate both bounded A4011 additions before applying the original comparison to the legacy projection.
+    if (label === '012-digital-use-assessment-runtime') {
+      const nodePath = '/api/v1/cases/{id}/scene/nodes/{nodeCode}';
+      if (key === `GET ${nodePath}`) {
+        const expectedQueries = [
+          { name: 'view', in: 'query', required: false, schema: { type: 'string', const: 'OWN_EXECUTION_FEEDBACK' } },
+          { name: 'contractVersionId', in: 'query', required: false, schema: { type: 'string', format: 'uuid' } },
+          { name: 'contractVersion', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 2147483647 } },
+        ];
+        const success = g.responses['200'];
+        const choices = success.content['application/json'].schema.anyOf;
+        if (!equal(g.parameters.slice(2).map(({ description, ...param }) => param), expectedQueries)
+            || choices?.length !== 2 || !equal(choices[1], { $ref: '#/components/schemas/A4011FeedbackView' })
+            || success.headers?.['Cache-Control']?.schema?.const !== 'private, no-store') {
+          fail('A4011 private read contract differs');
+        }
+        g = { ...g, parameters: g.parameters.slice(0, 2), responses: { ...g.responses,
+          '200': { ...success, content: { 'application/json': { schema: choices[0] } } } } };
+      } else if (key === `POST ${nodePath}/responses`) {
+        const choices = g.requestBody.content['application/json'].schema.anyOf;
+        if (choices?.length !== 2) fail('Missing A4011 write contract');
+        const { not, ...base } = choices[0];
+        const expected = { ...base, properties: { ...base.properties, response: generated.components.schemas.A4011FeedbackRequest } };
+        if (!equal(not, { properties: { response: { required: ['action'], properties: { action: { const: 'EXECUTION_FEEDBACK' } } } } })
+            || !equal(choices[1], expected)) fail('A4011 write differs from strict action or original outer envelope');
+        g = { ...g, requestBody: { ...g.requestBody, content: { 'application/json': { schema: base } } } };
+      }
+    }
+
     const followupsPath = '/api/v1/cases/{id}/followups';
     const tasksPath = '/api/v1/cases/{id}/tasks';
     if (label === 'phase4-caregiver-execution-feedback' && [`GET ${followupsPath}`, `GET ${tasksPath}`].includes(key)) {
@@ -623,7 +652,19 @@ function main() {
 
   const collidingSchemaNames = collectCollidingSchemaNames(frozenDocs);
   const unionOps = new Set();
-  const unionSchemas = new Set();
+  // Frozen 012 own-execution-feedback/plan.md adds just these two named schemas.
+  const feedback = generated.components.schemas;
+  const uuid = feedback.A4011FeedbackRequest?.properties?.contractVersionId;
+  const utc = feedback.A4011FeedbackView?.properties?.items?.items?.properties?.recordedAt;
+  const ref = { contractVersionId: uuid, contractVersion: { type: 'integer', exclusiveMinimum: 0, maximum: 2147483647 } };
+  const note = { type: 'string', minLength: 1, maxLength: 4000 };
+  if (uuid?.format !== 'uuid' || uuid.type !== 'string' || utc?.format !== 'date-time' || utc.type !== 'string'
+      || !equal(feedback.A4011FeedbackRequest, strictResponseBranch({ ...ref, action: { type: 'string', const: 'EXECUTION_FEEDBACK' }, note }))
+      || !equal(feedback.A4011FeedbackView, strictResponseBranch({ ...ref, items: { type: 'array',
+        items: strictResponseBranch({ id: uuid, note, recordedAt: utc }) } }))) {
+    fail('A4011 private feedback schema differs');
+  }
+  const unionSchemas = new Set(['A4011FeedbackRequest', 'A4011FeedbackView']);
   for (const doc of frozenDocs) {
     if (doc.label === 'phase4-caregiver-review-open-read') {
       let result;
