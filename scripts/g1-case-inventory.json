@@ -5637,7 +5637,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "49101c32632a63816c2c04a1c55033d44560c636122564a45072799654a6fda8", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "07712756612083c8a74996951d0fe21c18d82e2dd0684410e32acdd8c516af1e", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
