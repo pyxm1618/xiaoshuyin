@@ -1592,6 +1592,10 @@
     ["idempotency key representation (003)","has no second idempotency table"],
     ["idempotency key representation (003)","keeps Slice 1 command semantics: text required, bytes NULL"]
   ] },
+  "tests/db/case-maintenance-entry.test.ts": { "sourceSha256": "f0384f829956f5ffb0e3ce17e938eeb3e38e6cb1f24ddc6a4605f7bbbb92fec9", "cases": [
+    ["does not give ordinary sessions access to private maintenance entries"],
+    ["rejects incomplete content, retroactive checkpoints and unbound reviews even for the storage owner"]
+  ] },
   "tests/db/case-primary-switch-concurrency.test.ts": { "sourceSha256": "90bd1fcdc83f84384400e15a4c8d3791d5f279f026f425305d5f330b53afd118", "cases": [
     ["case primary switch concurrency (T724)","locks current + target in one ascending-id statement, never a replay-able double lock"],
     ["case primary switch concurrency (T724)","same idempotency key concurrently produces exactly one business result"],
@@ -4004,6 +4008,9 @@
     ["settles with a still-accepted retiring key and replays the same receipt with the current key"],
     ["withholds the receipt and ETag if its session expires during HTTP serialization"],
     ["withholds withdrawal on Profile lock conflict or a real event query failure"]
+  ] },
+  "tests/integration/case-maintenance-entry.test.ts": { "sourceSha256": "ad2677354ff7f4dbbe2339ea0a198539b3eed433bbe32e848539687a13306e0f", "cases": [
+    ["039 maintenance entry","recognizes the command but cannot infer stable conditions from a missing observation"]
   ] },
   "tests/integration/case-primary-switch-atomicity.test.ts": { "sourceSha256": "c20bb56dcdee3116d11b0a6924c61a783d16bae4c44743ca492d34b49e57a30f", "cases": [
     ["case primary switch atomicity (T729 / S7-III-M04)","A — returns 500 and rolls back every write when the ASSIGNED event insert fails"],

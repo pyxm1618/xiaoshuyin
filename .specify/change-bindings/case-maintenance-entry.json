@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 2,
+  "changeId": "case-maintenance-entry",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "002-case-core",
+      "specPath": "specs/002-case-core",
+      "implementationPaths": ["db/migrations/101_case_maintenance_entry.sql"]
+    }
+  ]
+}
