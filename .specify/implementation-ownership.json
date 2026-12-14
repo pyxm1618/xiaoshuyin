@@ -2597,6 +2597,32 @@
       }
     },
     {
+      "id": "family-memory-a1001-attempt-migration-104-034",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/104_family_memory_a1001_attempt.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "034-family-memory-foundation"
+        ]
+      }
+    },
+    {
+      "id": "family-memory-a1001-attempt-worker-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/worker/family-memory-a1001-attempt.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
       "id": "family-memory-a1001-cleanup-migration-095-034",
       "match": {
         "kind": "EXACT",
