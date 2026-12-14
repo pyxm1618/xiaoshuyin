@@ -108,11 +108,12 @@ BEGIN
       AND r.task_binding ->> 'provider' = 'bailian'
       AND r.task_binding ->> 'modelId' = 'deepseek-v4.1-flash-1017'
       AND r.task_binding ->> 'modelRevision' = 'deepseek-v4.1-flash-1017'
-      AND jsonb_array_length(r.task_binding -> 'sources') BETWEEN 2 AND 3
-      AND r.task_binding #>> '{sources,0,id}' = NEW.node_id::text
-      AND r.task_binding #>> '{sources,0,version}' = NEW.question_version
-      AND r.task_binding #>> '{sources,1,id}' = NEW.message_id::text
-      AND r.task_binding #>> '{sources,1,version}' = 'dialogue-message-immutable/v1'
+      -- 080 binds a first answer only. A reply_to_repeat belongs to a
+      -- later turn and cannot inherit the first answer's stop-use lock.
+      AND r.task_binding -> 'sources' = jsonb_build_array(
+        jsonb_build_object('id', NEW.node_id, 'version', NEW.question_version),
+        jsonb_build_object('id', NEW.message_id, 'version', 'dialogue-message-immutable/v1')
+      )
       AND sha256(convert_to(r.task_binding::text, 'UTF8')) = NEW.task_binding_digest
   ) THEN RAISE EXCEPTION 'A2001_BINDING_UNAVAILABLE' USING ERRCODE = '23514'; END IF;
   NEW.bound_at := clock_timestamp();
