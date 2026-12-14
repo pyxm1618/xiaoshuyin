@@ -100,6 +100,11 @@ BEGIN
       AND n.status IN ('AVAILABLE','IN_PROGRESS') AND l.question_version = NEW.question_version
       AND l.node_id = NEW.node_id AND l.visit_id = NEW.visit_id
       AND r.task_binding ->> 'taskOwnerVersion' = 'a2001-reply-intent-task-content-v3'
+      -- Pin the same request tuple as verifyA2001RouteAndRequest. This does not grant dispatch.
+      AND r.task_binding ->> 'modelRouteVersion' = 'sha256:603267baa58ced225304cf6fb7a3da37dfe586d0c88113d4b3e3e2c9c28ea8e9'
+      AND r.task_binding ->> 'provider' = 'bailian'
+      AND r.task_binding ->> 'modelId' = 'deepseek-v4.1-flash-1017'
+      AND r.task_binding ->> 'modelRevision' = 'deepseek-v4.1-flash-1017'
       AND jsonb_array_length(r.task_binding -> 'sources') BETWEEN 2 AND 3
       AND r.task_binding #>> '{sources,0,id}' = NEW.node_id::text
       AND r.task_binding #>> '{sources,0,version}' = NEW.question_version
