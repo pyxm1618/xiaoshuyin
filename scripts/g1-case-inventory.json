@@ -3822,7 +3822,7 @@
     ["Provenance Provider Validation (T051)","member relay + valid family provider → 201"],
     ["Provenance Provider Validation (T051)","no-account ADULT SELF_STATEMENT about self → 201"]
   ] },
-  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "bc36206b1c85059a06c4b4c140cdedce4d0547ddb38e177e15ce913f2e098e92", "cases": [
+  "tests/integration/ai-task-runtime-a2001-seam.test.ts": { "sourceSha256": "ddce763a898fe3fbd1f1570ea590945a0f5ac5350602c120198e91cbedb468c7", "cases": [
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks bound HTTPS without egress approval at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks caller mutation after proof consumption at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks database cancellation at the A2001 boundary"],
@@ -3834,6 +3834,7 @@
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks unverifiable raw text at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","checks workspace drift at send fence at the A2001 boundary"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","composes controlled S3 candidate with 032 revocation and 033 release evidence"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","controlled A2001 queue checks a live answer through SDK, decision and release boundaries"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes A01 (2 sources) with exact byte match, single local HTTP POST and real PG evidence"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes A04 (3 sources) with exact byte match, single local HTTP POST and real PG evidence"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","executes P02 (4094 exact cap boundary) with exact byte match, single local HTTP POST and real PG evidence"],
@@ -3849,14 +3850,14 @@
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses workspace version drift at S3 without reserving tokens or sending a request"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","refuses wrong object at S3 without reserving tokens or sending a request"],
     ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","rejects duplicate sourceRefs, duplicate JSON keys, input usage mismatch and output overflow after response without returning a candidate"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","withholds A2001 dispatch when C2 commits a Safety Hold at the 'final SDK send check'"],
+    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","withholds A2001 dispatch when C2 commits a Safety Hold at the 'pre-send owner check'"],
     ["A2001 original usage and durable send evidence","checks 'cache breakdown mismatch' against the admitted non-thinking format"],
     ["A2001 original usage and durable send evidence","checks 'compatible text details' against the admitted non-thinking format"],
     ["A2001 original usage and durable send evidence","checks 'detail exceeding its total' against the admitted non-thinking format"],
     ["A2001 original usage and durable send evidence","checks 'reasoning tokens' against the admitted non-thinking format"],
     ["A2001 original usage and durable send evidence","checks 'unrecognized billing dimension' against the admitted non-thinking format"],
-    ["A2001 original usage and durable send evidence","orders a lawful cancellation after the POST starts and records its observed send"],
-    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","withholds A2001 dispatch when C2 commits a Safety Hold at the 'pre-send owner check'"],
-    ["A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration","withholds A2001 dispatch when C2 commits a Safety Hold at the 'final SDK send check'"]
+    ["A2001 original usage and durable send evidence","orders a lawful cancellation after the POST starts and records its observed send"]
   ] },
   "tests/integration/ai-task-runtime-lifecycle.test.ts": { "sourceSha256": "95c4b6a6315263d0cffe7661c5ae44f2608bdb8f92ee95f552dfd33241dd3656", "cases": [
     ["persistent task run transitions","accepts and preserves exact pins and rejects invalid pins in the database"],
@@ -3883,7 +3884,7 @@
     ["persistent task run transitions","requires a live fence and a real reservation before committing a timed response"],
     ["persistent task run transitions","rolls back a claim and recovers a reserved attempt as unknown after connection loss"]
   ] },
-  "tests/integration/ai-task-runtime-sdk.test.ts": { "sourceSha256": "1a4c945678935ae7d38307f3876301c8e433a902788395013b8583077b7a7406", "cases": [
+  "tests/integration/ai-task-runtime-sdk.test.ts": { "sourceSha256": "ae86b67497f65db56cad35187d1976c0d0de2be1db29e88000cebd4d875b8c88", "cases": [
     ["A2 SDK + PostgreSQL E2E lifecycle","admits an exact decimal cost boundary and refuses one decimal step above it"],
     ["A2 SDK + PostgreSQL E2E lifecycle","bounds a slow call with the per-call timeout and never fabricates a response"],
     ["A2 SDK + PostgreSQL E2E lifecycle","cancels a real in-flight dispatch and records INTERRUPTED without retry"],
@@ -3907,6 +3908,8 @@
     ["A2 SDK + PostgreSQL E2E lifecycle","rejects invalid fences and replayed terminal transitions without changing stored evidence"],
     ["A2 SDK + PostgreSQL E2E lifecycle","retains partial measured usage and fails the known overflowing dimension"],
     ["A2 SDK + PostgreSQL E2E lifecycle","retains persisted provenance when the proposed and current bindings have drifted together"],
+    ["A2 SDK + PostgreSQL E2E lifecycle","settles a disconnected reservation on redelivery without reading sources or sending again"],
+    ["A2 SDK + PostgreSQL E2E lifecycle","settles overdue runs without touching live claims and propagates expiry failures"],
     ["A2 SDK + PostgreSQL E2E lifecycle","uses the PostgreSQL acceptance clock when the application wall clock is behind"]
   ] },
   "tests/integration/app-runtime-consent-isolation.test.ts": { "sourceSha256": "ea24772397a50585232ae20f641b1492341657d80b1258a5b711b1aa211fd9f8", "cases": [
@@ -6226,7 +6229,7 @@
     ["Slice 35 Referral route surface","uses strict Staff schemas without prescribing attempt counts"],
     ["Slice 35 Referral route surface","validates the assigned Staff response as strict four-field work items"]
   ] },
-  "tests/integration/referral.test.ts": { "sourceSha256": "f243b37ec724b021616dadbf8741153976a05915a576429355eade94e9494665", "cases": [
+  "tests/integration/referral.test.ts": { "sourceSha256": "d8eec90bee25aec487451260b65e6a078c4e6a8c95000adfe73169e7d7f145da", "cases": [
     ["Slice 35 Group I user Referral HTTP","allows a currently admitted Referral while Safety Hold keeps the Case unchanged"],
     ["Slice 35 Group I user Referral HTTP","creates, reads, accepts and declines with truthful receipts and ETags"],
     ["Slice 35 Group I user Referral HTTP","decline remains lawful after refusal and does not resurrect or duplicate events"],
@@ -6246,7 +6249,8 @@
     ["Slice 35 Group I user Referral HTTP","serializes resource approval and Case applicability revocation in both orders"],
     ["Slice 35 Group I user Referral HTTP","uses the current offer policy and withholds details or replays when policy applicability is unknown"],
     ["Slice 35 Group I user Referral HTTP","waits for current account authority and suppresses a committed receipt after epoch revocation"],
-    ["authorizes the Staff Referral endpoint only with current C3 authority for its Case"]
+    ["authorizes the Staff Referral endpoint only with current C3 authority for its Case"],
+    ["releases no withdrawn Referral path while a real C2 HOLD remains in force"]
   ] },
   "tests/integration/runtime-env.test.ts": { "sourceSha256": "cff375cc959a5be6f72b80500bc7013a2f2bf6e1ba948393dc50a757f5098b72", "cases": [
     ["Production runtime env boundary (F1)","participation TTL runtime accepts the same integer-like coercion as env schema"],
