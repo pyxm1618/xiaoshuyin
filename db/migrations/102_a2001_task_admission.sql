@@ -112,3 +112,94 @@ $guard$;
 REVOKE ALL ON FUNCTION app.guard_a2001_task_binding() FROM PUBLIC, xiaoshuyin_app;
 CREATE TRIGGER guard_a2001_task_binding BEFORE INSERT OR UPDATE OR DELETE ON app.a2001_task_bindings
   FOR EACH ROW EXECUTE FUNCTION app.guard_a2001_task_binding();
+
+-- A job is a pointer, never a credential or a second execution record.
+-- No producer or worker privilege is granted by this migration.
+SELECT pgboss.create_queue('a2001-task',
+  '{"policy":"exclusive","partition":true,"retryLimit":0,"notify":false}'::jsonb);
+
+DO $partition$
+DECLARE destination name;
+BEGIN
+  SELECT q.table_name INTO STRICT destination FROM pgboss.queue q
+    JOIN pg_class c ON c.relname=q.table_name AND c.relnamespace='pgboss'::regnamespace
+    JOIN pg_inherits i ON i.inhrelid=c.oid AND i.inhparent='pgboss.job'::regclass
+    WHERE q.name='a2001-task' AND q.partition AND q.policy='exclusive'
+      AND q.retry_limit=0 AND q.dead_letter IS NULL AND q.paused_on IS NULL
+      AND EXISTS (SELECT FROM pgboss.version WHERE version=48);
+  EXECUTE format('REVOKE ALL ON pgboss.%I FROM PUBLIC, xiaoshuyin_app', destination);
+  EXECUTE format('ALTER TABLE pgboss.%I ENABLE ROW LEVEL SECURITY', destination);
+  EXECUTE format($ddl$
+    ALTER TABLE pgboss.%I
+      ADD CONSTRAINT a2001_pointer_binding FOREIGN KEY(id)
+        REFERENCES app.a2001_task_bindings(run_id) ON DELETE RESTRICT,
+      ADD CONSTRAINT a2001_pointer_exact CHECK ((
+        name='a2001-task' AND policy='exclusive' AND singleton_key=id::text
+        AND data=jsonb_build_object('runId',id) AND retry_limit=0 AND retry_count=0
+        AND state<>'retry' AND output IS NULL AND dead_letter IS NULL
+        AND group_id IS NULL AND group_tier IS NULL AND trace_context IS NULL
+        AND source_id IS NULL AND source_name IS NULL AND source_output IS NULL
+        AND NOT blocked AND NOT blocking AND pending_dependencies=0
+      ) IS TRUE)
+  $ddl$, destination);
+END
+$partition$;
+
+CREATE FUNCTION app.require_a2001_pointer() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $check$
+BEGIN
+  IF NEW.expires_at<=clock_timestamp() OR NOT EXISTS (
+    SELECT FROM pgboss.job j
+    WHERE j.name='a2001-task' AND j.id=NEW.run_id AND j.state='created'
+      AND j.data=jsonb_build_object('runId',NEW.run_id) AND j.singleton_key=NEW.run_id::text
+      AND j.xmin=pg_current_xact_id()::xid AND j.start_after<=clock_timestamp()
+      AND j.started_on IS NULL AND j.completed_on IS NULL
+  ) THEN RAISE EXCEPTION 'A2001_TRANSACTION_POINTER_REQUIRED' USING ERRCODE='23514'; END IF;
+  RETURN NULL;
+END
+$check$;
+REVOKE ALL ON FUNCTION app.require_a2001_pointer() FROM PUBLIC, xiaoshuyin_app;
+CREATE CONSTRAINT TRIGGER a2001_binding_requires_pointer
+  AFTER INSERT ON app.a2001_task_bindings DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION app.require_a2001_pointer();
+
+-- Separate from 097: never terminalize a Run here and never expose its content.
+-- A stopped binding needs no visibility through 099's restrictive Run policy.
+CREATE POLICY a2001_terminal_bindings ON app.a2001_task_bindings FOR SELECT TO xiaoshuyin_migrator
+  USING (session_user='xiaoshuyin_a2001_worker');
+CREATE POLICY a2001_terminal_runs ON public.ai_runs FOR SELECT TO xiaoshuyin_migrator
+  USING (session_user='xiaoshuyin_a2001_worker' AND task_name='extract_evidence'
+    AND status IN ('SUCCESS','FAILED','STALE','INTERRUPTED')
+    AND EXISTS (SELECT FROM app.a2001_task_bindings b WHERE b.run_id=ai_runs.id
+      AND b.message_id=ai_runs.message_id AND b.case_id=ai_runs.case_id AND b.family_id=ai_runs.family_id));
+
+CREATE FUNCTION app.reconcile_a2001_jobs() RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $settle$
+DECLARE affected integer;
+BEGIN
+  IF NOT EXISTS (
+    SELECT FROM pg_roles r WHERE r.rolname=session_user AND r.rolname='xiaoshuyin_a2001_worker'
+      AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolinherit OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls)
+      AND NOT EXISTS (SELECT FROM pg_auth_members m WHERE m.member=r.oid)
+      AND NOT has_schema_privilege(r.oid,'pgboss','USAGE')
+  ) THEN RAISE EXCEPTION 'A2001_WORKER_REQUIRED' USING ERRCODE='42501'; END IF;
+  WITH targets AS (
+    SELECT j.id, j.state, j.started_on,
+      CASE WHEN b.rights_stopped OR b.revoked_at IS NOT NULL THEN 'cancelled'
+           WHEN r.status='SUCCESS' THEN 'completed' ELSE 'failed' END AS terminal
+    FROM pgboss.job j JOIN app.a2001_task_bindings b ON b.run_id=j.id
+    LEFT JOIN public.ai_runs r ON r.id=b.run_id AND r.message_id=b.message_id
+      AND r.family_id=b.family_id AND r.case_id=b.case_id AND r.task_name='extract_evidence'
+    WHERE j.name='a2001-task' AND j.state IN ('created','active') AND j.retry_count=0
+      AND j.data=jsonb_build_object('runId',b.run_id) AND j.singleton_key=b.run_id::text
+      AND (b.rights_stopped OR b.revoked_at IS NOT NULL OR r.status IN ('SUCCESS','FAILED','STALE','INTERRUPTED'))
+    ORDER BY j.created_on,j.id LIMIT 32 FOR UPDATE OF j SKIP LOCKED
+  )
+  UPDATE pgboss.job j SET state=t.terminal::pgboss.job_state, completed_on=clock_timestamp()
+    FROM targets t WHERE j.name='a2001-task' AND j.id=t.id AND j.state=t.state
+      AND j.retry_count=0 AND j.started_on IS NOT DISTINCT FROM t.started_on;
+  GET DIAGNOSTICS affected=ROW_COUNT;
+  RETURN affected;
+END
+$settle$;
+REVOKE ALL ON FUNCTION app.reconcile_a2001_jobs() FROM PUBLIC, xiaoshuyin_app;

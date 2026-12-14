@@ -3874,9 +3874,11 @@
     ["A2001 original usage and durable send evidence","checks 'unrecognized billing dimension' against the admitted non-thinking format"],
     ["A2001 original usage and durable send evidence","orders a lawful cancellation after the POST starts and records its observed send"]
   ] },
-  "tests/integration/ai-task-runtime-host.test.ts": { "sourceSha256": "d385cfdaa538cbc6793f66c8ee5424f80b7d25e327d98333438953991c4dbfd9", "cases": [
+  "tests/integration/ai-task-runtime-host.test.ts": { "sourceSha256": "f0fdd8aab4476e77536e09d80df3f394d5e032e8015cd8ef5fcb147f60f8d223", "cases": [
+    ["isolates the one-shot queue and denies application reconciliation"],
     ["keeps physical stop propagation independent of Run expiry and queue consumption"],
-    ["keeps source-bound admission evidence private and denies application issuance"]
+    ["keeps source-bound admission evidence private and denies application issuance"],
+    ["rejects non-pointers before touching a transaction"]
   ] },
   "tests/integration/ai-task-runtime-lifecycle.test.ts": { "sourceSha256": "95c4b6a6315263d0cffe7661c5ae44f2608bdb8f92ee95f552dfd33241dd3656", "cases": [
     ["persistent task run transitions","accepts and preserves exact pins and rejects invalid pins in the database"],
