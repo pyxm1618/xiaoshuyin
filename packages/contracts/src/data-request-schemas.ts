@@ -68,6 +68,23 @@ export const DataRequestDetailsWithClaim = DataRequestDetails.extend({
   scopeReviewClaim: StaffDataRequestClaimReceipt.omit({ requestId: true }).nullable(),
 });
 
+const verificationClock = {
+  verifiedAt: z.iso.datetime({ precision: 6 }),
+  onlineDueAt: z.iso.datetime({ precision: 6 }),
+};
+export const StaffDataRequestVerification = z.strictObject({ requestId: DataRequestId, ...verificationClock });
+export const DataRequestProgress = DataRequestReceiptItem.extend({
+  status: z.enum(['IN_PROGRESS', 'FAILED', 'PARTIAL']),
+  ...verificationClock,
+  pendingCategories: z.array(z.enum([
+    'SOURCE', 'EVIDENCE', 'CASE_PLAN_TASK', 'AI_RUN_CONTEXT_CACHE', 'MEMORY_EMBEDDING_INDEX',
+    'SCHEDULE_JOB', 'EXPORT', 'OBSERVABILITY', 'CONTROLLED_OBJECT',
+  ])).min(1).max(9),
+});
+export const DataRequestProgressWithClaim = DataRequestProgress.extend({
+  scopeReviewClaim: StaffDataRequestClaimReceipt.omit({ requestId: true }),
+});
+
 export const OwnReturnAttachment = z.strictObject({
   state: z.enum(['SCHEDULED', 'CANCELLED']),
   dueAt: z.iso.datetime({ precision: 6 }),

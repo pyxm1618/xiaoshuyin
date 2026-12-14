@@ -365,6 +365,35 @@ describe('096 confirmed return export timestamp integrity', () => {
   });
 });
 
+const verificationResponse = timestampSpec.paths[
+  '/api/v1/staff/cases/{caseId}/data-requests/{requestId}/verify-scope'
+].post.responses['200'].content['application/json'].schema;
+const scopeVerificationSchemas = [
+  timestampSpec.components.schemas.StaffDataRequestVerification,
+  timestampSpec.components.schemas.DataRequestProgress,
+  timestampSpec.components.schemas.DataRequestProgressWithClaim,
+  verificationResponse,
+];
+const scopeVerificationTimes = scopeVerificationSchemas.flatMap(schema => [
+  schema.properties.verifiedAt, schema.properties.onlineDueAt,
+]);
+
+it('099 verification and progress require UTC microseconds for both scope timestamps', () => {
+  expect(verificationResponse).toEqual(timestampSpec.components.schemas.StaffDataRequestVerification);
+  for (const schema of scopeVerificationSchemas) {
+    expect(schema.required).toEqual(expect.arrayContaining(['verifiedAt', 'onlineDueAt']));
+  }
+  for (const field of scopeVerificationTimes) {
+    expect(field).toEqual(confirmedReturnDueAt);
+    const valid = new RegExp(field.pattern);
+    expect(valid.test('2028-02-29T08:45:02.123456Z')).toBe(true);
+    for (const invalid of ['2028-02-29T08:45:02.123Z', '2028-02-29T08:45:02.123456+00:00',
+      '2028-02-29T08:45:02.1234567Z', '2027-02-29T08:45:02.123456Z']) {
+      expect(valid.test(invalid), invalid).toBe(false);
+    }
+  }
+});
+
 describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const yaml = readFileSync(
     join(
@@ -379,7 +408,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const generated = timestampSpec as { paths: Record<string, unknown> };
   const individuallyCheckedTimes = new Set<unknown>([
     proposalReviewAt, ...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt, withdrawalClosedAt,
-    ...exportDueTimes, ...Object.values(generatedSourceChoiceTimes),
+    ...exportDueTimes, ...scopeVerificationTimes, ...Object.values(generatedSourceChoiceTimes),
   ]);
 
   function collectPatterns(node: unknown, acc = new Set<string>()): Set<string> {
@@ -412,7 +441,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
 
   it('never exempts an unregistered offset-aware lookalike from the old timestamp check', () => {
     for (const field of [...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt, withdrawalClosedAt,
-      ...exportDueTimes, ...Object.values(generatedSourceChoiceTimes)]) {
+      ...exportDueTimes, ...scopeVerificationTimes, ...Object.values(generatedSourceChoiceTimes)]) {
       expect(collectPatterns(field)).toEqual(new Set());
       const lookalike = { properties: { updatedAt: { ...field } } };
       const patterns = collectPatterns(lookalike);

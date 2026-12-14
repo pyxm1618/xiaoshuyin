@@ -7,6 +7,7 @@ import {
   getAccountById, getCaseForUpdate, getPersonByAccountId, getSelfDataRequest, hashPayload, hasOwnDialogueSource,
   listOwnA2001SourceChoices, listSelfDataRequests, lockFamilyForPrimaryDecision, lockFamilyMemberForRead, lockPersonForRead,
   recordOrFindDataRequest, sampleDatabaseReleaseClock, setDataRequestReadContext, setDataRequestSubmitContext,
+  getSelfVerificationClock, getVerifiedSubmission, verifyStaffDataRequestScope,
   claimStaffDataRightsRequest, getSelfDataRequestClaimTime, listStaffDataRightsRequests, readStaffDataRightsScope,
   type DataRequestCursor, type DataRequestRow, type StaffDataRightsSession,
 } from '@xiaoshuyin/domain';
@@ -14,6 +15,7 @@ import type pg from 'pg';
 import type { z } from 'zod';
 import {
   CreateOwnReturnExport, OwnReturnAttachment, OwnReturnReceipt, CreateDataRequestBody, DataRequestDetails, DataRequestDetailsWithClaim, DataRequestReceipt, DataRequestReceiptItem,
+  DataRequestProgress, DataRequestProgressWithClaim, StaffDataRequestVerification,
   StaffDataRequestClaimReceipt, StaffDataRequestList,
 } from '../../../../../packages/contracts/src/data-request-schemas.js';
 import { withCurrentConfirmedCaregiverReturn } from './caregiver-action-plan.js';
@@ -148,13 +150,18 @@ export async function createSelfDataRequest(
     try {
       return await withSession(pool, input, async (tx, session) => {
         const scope = { ...await lockAuthorizedDataRequestCase(tx, session, caseId, submitPurpose), messageId };
-        if (!await hasOwnDialogueSource(tx, scope)) fail('DATA_REQUEST_SCOPE_NOT_FOUND');
         const { familyId } = scope;
-
-        await requireUnexpiredSession(tx, session);
-        await setDataRequestSubmitContext(tx, scope);
         const requestHash = hashPayload({ type: input.body.type, scope: { kind: input.body.scope.kind,
           familyId, caseId, messageId } });
+        if (!await hasOwnDialogueSource(tx, scope)) {
+          await setDataRequestReadContext(tx, session.accountId);
+          const replay = await getVerifiedSubmission(tx, scope, keyBytes, requestHash);
+          if (!replay || (replay.code !== 200 && replay.code !== 201)) fail('DATA_REQUEST_SCOPE_NOT_FOUND');
+          await requireUnexpiredSession(tx, session);
+          return { status: replay.code, body: DataRequestReceipt.parse(replay.receipt) };
+        }
+        await requireUnexpiredSession(tx, session);
+        await setDataRequestSubmitContext(tx, scope);
         const key = { actorAccountId: session.accountId, commandType: createAction, keyBytes };
         const slot = await acquireIdempotencySlot(tx, { ...key, requestHash });
         if (slot.kind === 'MISMATCH') fail('IDEMPOTENCY_PAYLOAD_MISMATCH');
@@ -196,6 +203,12 @@ export function getSelfDataRequestDetails(pool: pg.Pool, input: SessionInput, id
     await setDataRequestReadContext(tx, session.accountId);
     const row = await getSelfDataRequest(tx, session, id);
     if (!row) fail('DATA_REQUEST_NOT_FOUND');
+    if (row.status !== 'PENDING') {
+      const progress = DataRequestProgress.parse({ ...row, ...await getSelfVerificationClock(tx, session, id) });
+      if (!includeClaim) return progress;
+      const claimedAt = await getSelfDataRequestClaimTime(tx, session, id);
+      return DataRequestProgressWithClaim.parse({ ...progress, scopeReviewClaim: { claimedAt } });
+    }
     const detail = DataRequestDetails.parse(row);
     if (!includeClaim) return detail;
     const claimedAt = await getSelfDataRequestClaimTime(tx, session, id);
@@ -261,7 +274,7 @@ export async function getMeWithOwnA2001SourceChoices<T>(
 const staffPurpose = 'DATA_RIGHTS_STAFF_REVIEW';
 
 async function executeStaffDataRights<T>(
-  pool: pg.Pool, input: SessionInput, caseId: string, action: 'DATA_REQUEST_STAFF_LIST' | 'DATA_REQUEST_STAFF_CLAIM',
+  pool: pg.Pool, input: SessionInput, caseId: string, action: 'DATA_REQUEST_STAFF_LIST' | 'DATA_REQUEST_STAFF_CLAIM' | 'DATA_REQUEST_STAFF_VERIFY_SCOPE',
   operation: (tx: pg.PoolClient, session: StaffDataRightsSession) => Promise<T>,
 ) {
   const actor = input.actor;
@@ -331,6 +344,17 @@ export function claimDataRightsWorkItem(
   return executeStaffDataRights(pool, input, caseId, 'DATA_REQUEST_STAFF_CLAIM', async (tx, session) =>
     StaffDataRequestClaimReceipt.parse(await claimStaffDataRightsRequest(tx, session, requestId,
       caseIdempotencyKeyBytes(key), hashPayload({ caseId, requestId }))));
+}
+
+export function verifyDataRightsWorkItem(
+  pool: pg.Pool, input: SessionInput, caseId: string, requestId: string, key: string,
+) {
+  return executeStaffDataRights(pool, input, caseId, 'DATA_REQUEST_STAFF_VERIFY_SCOPE', async (tx, session) => {
+    const receipt = await verifyStaffDataRequestScope(tx, session, requestId,
+      caseIdempotencyKeyBytes(key), hashPayload({ caseId, requestId }));
+    if (receipt === null) fail('DATA_RIGHTS_CASE_UNAVAILABLE');
+    return StaffDataRequestVerification.parse(receipt);
+  });
 }
 
 type ReturnOperation = { body: z.infer<typeof CreateOwnReturnExport>; idempotencyKey: string; ttlMs: number | undefined }

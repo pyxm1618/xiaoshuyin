@@ -16,6 +16,15 @@ export const repoMigrationFiles = readdirSync(new URL('../../db/migrations/', im
   .filter((filename) => filename.endsWith('.sql'))
   .sort();
 
+const ownMessageScopeMigration = '099_data_rights_own_message_scope.sql';
+export const verifyScopeVocabulary = {
+  command: 'DATA_REQUEST_VERIFY_SCOPE',
+  auditEvent: 'DATA_REQUEST_SCOPE_VERIFIED',
+} as const;
+export async function verifyScopeApplied(client: Pick<Client, 'query'>): Promise<boolean> {
+  return (await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [ownMessageScopeMigration])).rowCount === 1;
+}
+
 const expiryMigration = '097_ai_task_worker_expiry.sql';
 export const aiTaskLifecycleMigration = '071_ai_task_runtime_lifecycle.sql';
 
@@ -46,6 +55,9 @@ export async function expectA2001FirstAnswerMigrationInventory(client: Pick<Clie
   expect(policies).toEqual([
     { policyname:'a2001_first_answer_links_insert_own',roles:['xiaoshuyin_app'],permissive:'PERMISSIVE',cmd:'INSERT' },
     { policyname:'a2001_first_answer_links_read_own',roles:['xiaoshuyin_app'],permissive:'PERMISSIVE',cmd:'SELECT' },
+    ...(await verifyScopeApplied(client) ? [
+      { policyname:'verify_a2001_first_answer_links',roles:['xiaoshuyin_migrator'],permissive:'PERMISSIVE',cmd:'SELECT' },
+    ] : []),
   ]);
   const { rows: [grants] } = await client.query(`
     SELECT has_table_privilege('xiaoshuyin_app','public.a2001_first_answer_links','SELECT') AS can_read,
@@ -139,6 +151,9 @@ export async function expectDataRequestMigrationInventory(client: Pick<Client, '
     for (const name of ['scope_review_claimed_at', 'scope_review_claim_account_id', 'scope_review_claim_person_id',
       'scope_review_claim_assignment_id', 'scope_review_claim_parent_grant_id']) expected.push([name, false]);
   }
+  if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [ownMessageScopeMigration])).rowCount === 1) {
+    expected.push(['verified_at', false], ['online_due_at', false]);
+  }
   expect(columns).toEqual(state.applied ? expected.map(([name, insertable]) => ({ name, insertable })) : []);
 
   const { rows: triggers } = await client.query(`
@@ -171,6 +186,7 @@ export async function expectDialogueRunMigrationInventory(
     applied: boolean;
     lifecycle_applied: boolean;
     expiry_applied: boolean;
+    scope_applied: boolean;
     table_exists: boolean;
     rls_enabled: boolean;
     rls_forced: boolean;
@@ -180,15 +196,17 @@ export async function expectDialogueRunMigrationInventory(
      ) AS applied,
      EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS lifecycle_applied,
      EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $2) AS expiry_applied,
+     EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $3) AS scope_applied,
      relation.oid IS NOT NULL AS table_exists,
      COALESCE(relation.relrowsecurity, false) AS rls_enabled,
      COALESCE(relation.relforcerowsecurity, false) AS rls_forced
      FROM (SELECT to_regclass('public.ai_runs') AS oid) AS lookup
      LEFT JOIN pg_class AS relation ON relation.oid = lookup.oid`,
-    [aiTaskLifecycleMigration, expiryMigration]
+    [aiTaskLifecycleMigration, expiryMigration, ownMessageScopeMigration]
   );
   expect(state).toEqual({
-    applied: state.applied, lifecycle_applied: state.lifecycle_applied, expiry_applied: state.expiry_applied, table_exists: state.applied, rls_enabled: state.applied, rls_forced: state.applied,
+    applied: state.applied, lifecycle_applied: state.lifecycle_applied, expiry_applied: state.expiry_applied,
+    scope_applied: state.scope_applied, table_exists: state.applied, rls_enabled: state.applied, rls_forced: state.applied,
   });
 
   const { rows: policies } = await client.query(
@@ -206,6 +224,10 @@ export async function expectDialogueRunMigrationInventory(
     ] : []),
     { policyname: 'ai_runs_insert_own', roles: ['xiaoshuyin_app'], permissive: 'PERMISSIVE', cmd: 'INSERT' },
     { policyname: 'ai_runs_read_own', roles: ['xiaoshuyin_app'], permissive: 'PERMISSIVE', cmd: 'SELECT' },
+    ...(state.scope_applied ? [
+      { policyname: 'ai_runs_rights_stop', roles: ['public'], permissive: 'RESTRICTIVE', cmd: 'ALL' },
+      { policyname: 'verify_ai_runs', roles: ['xiaoshuyin_migrator'], permissive: 'PERMISSIVE', cmd: 'SELECT' },
+    ] : []),
   ] : []);
   if (state.applied) {
     const { rows: [grants] } = await client.query(
@@ -249,6 +271,25 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   ] as const;
   const candidateInsertMigration = '063_intervention_definition_candidate_insert.sql';
   const publicationUseMigration = '072_professional_publication_use_guard.sql';
+  const stopPolicies = [
+    ...['families', 'family_members', 'persons', 'person_compliance_profiles', 'cases',
+      'scene_node_states', 'dialogue_messages', 'a2001_first_answer_links', 'ai_runs', 'assertions',
+      'observations', 'idempotency_keys', 'business_audit_events', 'case_events']
+      .map(table => [`verify_${table}`, table, 'PERMISSIVE', 'SELECT', 'xiaoshuyin_migrator'] as const),
+    ...['families', 'family_members', 'persons', 'person_compliance_profiles', 'cases',
+      'scene_node_states', 'dialogue_messages']
+      .map(table => [`verify_${table}_lock`, table, 'PERMISSIVE', 'UPDATE', 'xiaoshuyin_migrator'] as const),
+    ['verify_audit_hidden', 'business_audit_events', 'RESTRICTIVE', 'ALL', 'xiaoshuyin_app'],
+    ['verify_slot_hidden', 'idempotency_keys', 'RESTRICTIVE', 'ALL', 'xiaoshuyin_app'],
+    ['verify_audit_insert', 'business_audit_events', 'PERMISSIVE', 'INSERT', 'xiaoshuyin_migrator'],
+    ['verify_audit_read', 'business_audit_events', 'PERMISSIVE', 'SELECT', 'xiaoshuyin_migrator'],
+    ['verify_self_request', 'data_requests', 'PERMISSIVE', 'SELECT', 'xiaoshuyin_migrator'],
+    ['messages_rights_stop', 'dialogue_messages', 'RESTRICTIVE', 'ALL', 'public'],
+    ['messages_rights_use_lock', 'dialogue_messages', 'PERMISSIVE', 'UPDATE', 'xiaoshuyin_migrator'],
+    ['assertions_rights_stop', 'assertions', 'RESTRICTIVE', 'ALL', 'public'],
+    ['observations_rights_stop', 'observations', 'RESTRICTIVE', 'ALL', 'public'],
+    ['ai_runs_rights_stop', 'ai_runs', 'RESTRICTIVE', 'ALL', 'public'],
+  ] as const;
   const expectedStaffClaimPolicies = [
     ['data_rights_review_staff_self', 'staff_assignments', 'PERMISSIVE', 'SELECT', 'xiaoshuyin_migrator'],
     ['data_rights_review_exact_rows', 'data_requests', 'PERMISSIVE', 'SELECT', 'xiaoshuyin_migrator'],
@@ -327,7 +368,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const { rows: appliedMigrations } = await client.query<{ filename: string }>(
     `SELECT filename FROM schema_migrations WHERE filename = ANY($1::text[])`,
     [[...expectedAuditPolicies.map(([filename]) => filename), projectionMigration, consumptionMigration,
-      goalResponsibilityMigration, candidateInsertMigration, aiTaskLifecycleMigration, expiryMigration, publicationUseMigration,
+      goalResponsibilityMigration, candidateInsertMigration, aiTaskLifecycleMigration, expiryMigration, ownMessageScopeMigration, publicationUseMigration,
       referralMigration, familyMemoryMigration, cleanupMigration, exportMigration]]
   );
   const { rows: policies } = await client.query(
@@ -337,6 +378,11 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   );
 
   const dataRequestApplied = await expectDataRequestMigrationInventory(client);
+  const stopApplied = appliedMigrations.some(({ filename }) => filename === ownMessageScopeMigration);
+  for (const [policyname, tablename, permissive, cmd, role] of stopPolicies) {
+    expect(policies.filter(policy => policy.policyname === policyname))
+      .toEqual(stopApplied ? [{ policyname, tablename, permissive, cmd, roles: [role] }] : []);
+  }
   const claimApplied = await dataRequestScopeReviewApplied(client);
   const dialogueRunApplied = await expectDialogueRunMigrationInventory(client);
   const a2001FirstAnswerApplied = await expectA2001FirstAnswerMigrationInventory(client);
@@ -370,6 +416,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     (referralApplied ? expectedReferralPolicies.length : 0) +
     (a2001FirstAnswerApplied ? 2 : 0) +
     (familyMemoryApplied ? expectedFamilyMemoryPolicies.length : 0) +
+    (stopApplied ? stopPolicies.length : 0) +
     (exportApplied ? exportPolicies.length : 0) +
     (cleanupApplied ? cleanupPolicies.length : 0) +
     (dataRequestApplied ? expectedDataRequestPolicies.length : 0) + (claimApplied ? expectedStaffClaimPolicies.length : 0)

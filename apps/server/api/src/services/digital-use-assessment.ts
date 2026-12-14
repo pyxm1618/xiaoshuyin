@@ -557,6 +557,11 @@ export async function readCurrentA2001FirstAnswerMetadata(
         const slot = firstAnswerSlot(scope, caseRow, node);
         const receipt = await readCurrentA2001FirstAnswerReceipt(tx, slot, actor.accountId);
         if (!receipt) return null;
+        const { rows } = await tx.query<{ allowed: boolean }>(
+          'SELECT app.lock_own_message_for_use($1,$2,$3) AS allowed',
+          [familyId, scope.caseId, receipt.messageId]
+        );
+        if (rows[0]?.allowed !== true) return null;
         registerNonProtectedExpiry(policyExpiresAt);
         return {
           ...slot,

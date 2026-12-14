@@ -49,7 +49,7 @@ describe('FACT hard guard (T016)', () => {
   }
 
   it('keeps ordinary assertion INSERT family-scoped and FACT-free', async () => {
-    const { rows } = await admin.query(
+    const { rows: policies } = await admin.query(
       `SELECT policyname, cmd, permissive, roles::text AS roles, with_check
          FROM pg_policies
         WHERE schemaname = 'public' AND tablename = 'assertions'
@@ -59,6 +59,12 @@ describe('FACT hard guard (T016)', () => {
     const { rows: [migration] } = await admin.query(
       "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '059_goal_self_responsibility.sql') AS applied"
     );
+    const stop = policies.filter(row => row.policyname === 'assertions_rights_stop');
+    expect(stop).toEqual([{
+      policyname: 'assertions_rights_stop', cmd: 'ALL', permissive: 'RESTRICTIVE',
+      roles: '{public}', with_check: '(NOT rights_stopped)',
+    }]);
+    const rows = policies.filter(row => !stop.includes(row));
     expect(rows.map((row) => row.policyname)).toEqual(migration.applied ? [
       'assertions_goal_responsibility_insert',
       'assertions_goal_responsibility_insert_fence',
