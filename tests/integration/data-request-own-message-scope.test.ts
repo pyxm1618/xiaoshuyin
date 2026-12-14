@@ -266,6 +266,19 @@ it('denies stopped receipt replay, run recovery and current metadata without reo
     expect((await replay()).statusCode).toBe(201);
     expect((await recover()).statusCode).toBe(200);
     expect(await read()).toMatchObject({ messageId });
+    const writer = await admin.connect();
+    try {
+      await writer.query('BEGIN');
+      await writer.query('UPDATE dialogue_messages SET rights_stopped=true WHERE family_id=$1 AND case_id=$2 AND id=$3',
+        [familyId, caseId, messageId]);
+      expect((await replay()).statusCode).toBe(404);
+      expect((await recover()).statusCode).toBe(404);
+    } finally {
+      await writer.query('ROLLBACK');
+      writer.release();
+    }
+    expect((await replay()).statusCode).toBe(201);
+    expect((await recover()).statusCode).toBe(200);
     // Synthetic physical stop only. This does not exercise Staff scope verification.
     const stopped = await admin.query(`UPDATE dialogue_messages SET rights_stopped=true
       WHERE family_id=$1 AND case_id=$2 AND id=$3 AND NOT rights_stopped`, [familyId, caseId, messageId]);

@@ -324,10 +324,17 @@ async function recordInitialProblemStatement(
 async function requireUsableDialogueSource(
   tx: pg.PoolClient, familyId: string, caseId: string, messageId: string
 ): Promise<void> {
-  const { rows } = await tx.query<{ allowed: boolean }>(
-    'SELECT app.lock_own_message_for_use($1,$2,$3) AS allowed', [familyId, caseId, messageId]
-  );
-  if (rows[0]?.allowed !== true) throw caseNotFound();
+  try {
+    const { rows } = await tx.query<{ allowed: boolean }>(
+      'SELECT app.lock_own_message_for_use($1,$2,$3) AS allowed', [familyId, caseId, messageId]
+    );
+    if (rows[0]?.allowed !== true) throw caseNotFound();
+  } catch (error) {
+    // A competing stop or stale snapshot must abort the complete read/replay transaction.
+    if (error && typeof error === 'object' && 'code' in error &&
+        (error.code === '55P03' || error.code === '40001')) throw caseNotFound();
+    throw error;
+  }
 }
 
 async function recordDialogueAdmission(
