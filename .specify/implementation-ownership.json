@@ -3038,6 +3038,136 @@
           "038-data-rights-request-intake"
         ]
       }
+    },
+    {
+      "id": "a4011-own-execution-feedback-migration-098",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/098_a4011_own_execution_feedback.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "012-digital-use-assessment-runtime"
+        ]
+      }
+    },
+    {
+      "id": "ai-task-worker-expiry-migration-097",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/097_ai_task_worker_expiry.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
+      "id": "ai-task-expiry-worker-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/worker/ai-task-expiry.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
+      "id": "own-message-scope-099",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/099_data_rights_own_message_scope.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "038-data-rights-request-intake"
+        ]
+      }
+    },
+    {
+      "id": "caregiver-followup-dispatch-100",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/100_caregiver_followup_dispatch.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "caregiver-followup-worker",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/worker/caregiver-followup.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "case-maintenance-entry-101",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/101_case_maintenance_entry.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "002-case-core"
+        ]
+      }
+    },
+    {
+      "id": "a2001-task-admission-102",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/102_a2001_task_admission.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
+      "id": "a2001-task-queue-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/db/a2001-task-queue.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
+      "id": "a2001-task-worker-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/worker/a2001-task.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
     }
   ]
 }

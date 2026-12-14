@@ -1,0 +1,6 @@
+# A4011 本人反馈 · 实施任务
+
+- [ ] EF-01 [REQ:U13,A4011,A4012,V1-D25,V1-D26,FR-1–5] 在真实双签、重登及依赖失效夹具先测原入口和权限，确认当前缺少反馈而非上游缺失。 [VERIFY:bunx vitest run --allowOnly=false tests/integration/digital-use-runtime-hardening.test.ts tests/db/a4011-own-execution-feedback.test.ts；留 PG18 原始失败和上游成功回执]
+- [ ] EF-02 [REQ:V1-C20,V1-C21,V1-C28,FR-1,FR-4,FR-5] 实施 098 专表与有限 SQL、角色及事务接缝。 [VERIFY:bun run db:migrate；bun run db:evidence；bunx vitest run --allowOnly=false tests/db/a4011-own-execution-feedback.test.ts tests/db/migration-atomicity.test.ts；097→098 冷建、升级、重跑、失败回滚，普通角色访问、错目的、非本人、跨案、旧版、私有字段及精确权限库存]
+- [ ] EF-03 [REQ:U13,A4011,A4012,V1-C07,V1-C20,V1-C21,V1-C28,V1-D25,V1-D26,FR-1–5] 实施同事务 POST、按需 GET 及客户端合同。 [VERIFY:bunx vitest run --allowOnly=false tests/integration/digital-use-runtime-hardening.test.ts tests/integration/digital-use-vertical-convergence.test.ts；真实 TCP 双签、重登、两版、精确原键/异参、同键并发、换版/撤权双序、撤回参与、重绑、NEEDS_REVIEW、Safety、失效期限、错误字段、结算故障及第二连接历史回读；主案与共享场景、FAQ、双槽、A4012/A5002 不变]
+- [ ] EF-04 [REQ:V1-C20,V1-C21,V1-C28,V1-D25,V1-D39,FR-2–5] 比对精确公开增量和旧合同，收敛 G1、归属和候选。 [VERIFY:bun run openapi:generate；bun run openapi:check；bunx vitest run --allowOnly=false tests/integration/openapi-semantic-equivalence.test.ts；bun run typecheck；bun run guard:static；bun run verify-all；node .specify/scripts/validate-governance.mjs；正式 CI、独立 Audit 2、唯一合并窗口、Owner 合入及 Main 验收后向前端交接]
