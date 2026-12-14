@@ -2176,7 +2176,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "42d6170e371a35396245b1fdb461b54454c10d683366c5944f864cf1a8a92b47", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "af33e04e658932a222a209e3f56557e3c65d74ebd9cb65baff9b5355e092266b", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
