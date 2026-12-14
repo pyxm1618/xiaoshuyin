@@ -145,10 +145,43 @@ BEGIN
 END
 $partition$;
 
+-- No authority follows from a matching application session. The privileged
+-- reader sees its own uncommitted binding only, not historical permits.
+CREATE POLICY a2001_pending_answer ON public.a2001_first_answer_links FOR SELECT TO xiaoshuyin_migrator
+  USING (caregiver_person_id=public.app_person_id() AND family_id=public.app_family_id()
+    AND public.app_current_purpose()='FAMILY_MANAGEMENT' AND xmin=pg_current_xact_id()::xid);
+CREATE POLICY a2001_pending_binding ON app.a2001_task_bindings FOR SELECT TO xiaoshuyin_migrator
+  USING (actor_account_id=public.app_account_id() AND caregiver_person_id=public.app_person_id()
+    AND family_id=public.app_family_id() AND public.app_current_purpose()='FAMILY_MANAGEMENT'
+    AND xmin=pg_current_xact_id()::xid);
+
 CREATE FUNCTION app.require_a2001_pointer() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $check$
 BEGIN
-  IF NEW.expires_at<=clock_timestamp() OR NOT EXISTS (
+  IF NOT EXISTS (
+    SELECT FROM app.a2001_task_bindings b
+      JOIN public.ai_runs r ON r.id=b.run_id AND r.message_id=b.message_id AND r.case_id=b.case_id
+      JOIN public.a2001_first_answer_links l ON l.message_id=b.message_id AND l.visit_id=b.visit_id
+      JOIN public.dialogue_messages m ON m.id=l.message_id AND m.case_id=b.case_id
+      JOIN public.scene_node_states n ON n.id=b.node_id AND n.a2001_visit_id=b.visit_id
+      JOIN public.cases c ON c.id=b.case_id AND c.family_id=b.family_id
+    WHERE b.run_id=NEW.run_id AND NOT b.rights_stopped AND b.revoked_at IS NULL
+      AND NOT r.rights_stopped AND NOT m.rights_stopped
+      AND c.version=b.case_version AND c.is_primary AND c.status='OPEN'
+      AND n.status IN ('AVAILABLE','IN_PROGRESS') AND n.scene_package_version=b.scene_package_version
+      AND n.node_code='A2001' AND n.case_id=c.id AND l.node_id=n.id AND l.question_version=b.question_version
+      AND r.status='PROCESSING' AND r.claim_token IS NULL AND r.claim_generation=0 AND r.attempt_count=0
+      AND r.deadline_at>clock_timestamp() AND r.deadline_at<=b.expires_at
+      AND sha256(convert_to(r.task_binding::text,'UTF8'))=b.task_binding_digest
+      AND r.xmin=pg_current_xact_id()::xid AND l.xmin=pg_current_xact_id()::xid AND m.xmin=pg_current_xact_id()::xid
+      AND app.lock_own_message_for_use(b.family_id,b.case_id,b.message_id)
+  ) OR NOT (SELECT count(*)=1 AND bool_and(k.response_status=202 AND k.xmin=pg_current_xact_id()::xid
+      AND k.response_body=jsonb_build_object('message_id',NEW.message_id,'run_id',NEW.run_id,
+          'persisted',true,'state','PROCESSING','error_code',NULL))
+    FROM public.idempotency_keys k WHERE k.actor_account_id=NEW.actor_account_id
+      AND k.command_type='CASE_MESSAGE_CREATE'
+      AND (k.response_body->>'message_id'=NEW.message_id::text OR k.response_body->>'run_id'=NEW.run_id::text)
+  ) OR NOT EXISTS (
     SELECT FROM pgboss.job j
     WHERE j.name='a2001-task' AND j.id=NEW.run_id AND j.state='created'
       AND j.data=jsonb_build_object('runId',NEW.run_id) AND j.singleton_key=NEW.run_id::text
@@ -165,6 +198,10 @@ CREATE CONSTRAINT TRIGGER a2001_binding_requires_pointer
 
 -- Separate from 097: never terminalize a Run here and never expose its content.
 -- A stopped binding needs no visibility through 099's restrictive Run policy.
+CREATE TABLE app.a2001_reconciliation_workers (login_oid oid PRIMARY KEY);
+REVOKE ALL ON app.a2001_reconciliation_workers FROM PUBLIC, xiaoshuyin_app;
+CREATE POLICY a2001_terminal_lock ON app.a2001_task_bindings FOR UPDATE TO xiaoshuyin_migrator
+  USING (session_user='xiaoshuyin_a2001_worker') WITH CHECK (false);
 CREATE POLICY a2001_terminal_bindings ON app.a2001_task_bindings FOR SELECT TO xiaoshuyin_migrator
   USING (session_user='xiaoshuyin_a2001_worker');
 CREATE POLICY a2001_terminal_runs ON public.ai_runs FOR SELECT TO xiaoshuyin_migrator
@@ -177,13 +214,17 @@ CREATE FUNCTION app.reconcile_a2001_jobs() RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $settle$
 DECLARE affected integer;
 BEGIN
-  IF NOT EXISTS (
-    SELECT FROM pg_roles r WHERE r.rolname=session_user AND r.rolname='xiaoshuyin_a2001_worker'
+  PERFORM 1 FROM app.a2001_reconciliation_workers w JOIN pg_roles r ON r.oid=w.login_oid
+    WHERE r.rolname=session_user AND r.rolname='xiaoshuyin_a2001_worker'
       AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolinherit OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls)
-      AND NOT EXISTS (SELECT FROM pg_auth_members m WHERE m.member=r.oid)
+      AND NOT EXISTS (SELECT FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid)
+      AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relowner=r.oid AND c.relkind IN ('r','p'))
       AND NOT has_schema_privilege(r.oid,'pgboss','USAGE')
-  ) THEN RAISE EXCEPTION 'A2001_WORKER_REQUIRED' USING ERRCODE='42501'; END IF;
-  WITH targets AS (
+      AND NOT has_schema_privilege(r.oid,'app','CREATE')
+      AND NOT has_table_privilege(r.oid,'app.a2001_reconciliation_workers','SELECT,INSERT,UPDATE,DELETE')
+    FOR SHARE OF w;
+  IF NOT FOUND THEN RAISE EXCEPTION 'A2001_WORKER_REQUIRED' USING ERRCODE='42501'; END IF;
+  WITH targets AS MATERIALIZED (
     SELECT j.id, j.state, j.started_on,
       CASE WHEN b.rights_stopped OR b.revoked_at IS NOT NULL THEN 'cancelled'
            WHEN r.status='SUCCESS' THEN 'completed' ELSE 'failed' END AS terminal
@@ -193,7 +234,7 @@ BEGIN
     WHERE j.name='a2001-task' AND j.state IN ('created','active') AND j.retry_count=0
       AND j.data=jsonb_build_object('runId',b.run_id) AND j.singleton_key=b.run_id::text
       AND (b.rights_stopped OR b.revoked_at IS NOT NULL OR r.status IN ('SUCCESS','FAILED','STALE','INTERRUPTED'))
-    ORDER BY j.created_on,j.id LIMIT 32 FOR UPDATE OF j SKIP LOCKED
+    ORDER BY j.created_on,j.id LIMIT 32 FOR SHARE OF b SKIP LOCKED FOR UPDATE OF j SKIP LOCKED
   )
   UPDATE pgboss.job j SET state=t.terminal::pgboss.job_state, completed_on=clock_timestamp()
     FROM targets t WHERE j.name='a2001-task' AND j.id=t.id AND j.state=t.state
