@@ -179,6 +179,12 @@ BEGIN
     WHERE b.run_id=NEW.run_id AND NOT b.rights_stopped AND b.revoked_at IS NULL
       AND NOT r.rights_stopped AND NOT m.rights_stopped
       AND c.version=b.case_version AND c.is_primary AND c.status='OPEN'
+      AND c.phase NOT IN ('INTAKE','CLOSED')
+      AND m.initial_statement_source IS NULL AND m.initial_statement_case_version IS NULL
+      AND m.actor_account_id=b.actor_account_id AND m.source_person_id=b.caregiver_person_id
+      AND r.actor_account_id=b.actor_account_id AND r.actor_person_id=b.caregiver_person_id
+      AND r.family_id=b.family_id AND r.case_version=b.case_version
+      AND r.purpose='FAMILY_MANAGEMENT' AND r.task_name='extract_evidence' AND r.task_role='bounded_decision'
       AND n.status IN ('AVAILABLE','IN_PROGRESS') AND n.scene_package_version=b.scene_package_version
       AND n.node_code='A2001' AND n.case_id=c.id AND l.node_id=n.id AND l.question_version=b.question_version
       AND r.status='PROCESSING' AND r.claim_token IS NULL AND r.claim_generation=0 AND r.attempt_count=0
