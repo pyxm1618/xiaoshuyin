@@ -80,11 +80,17 @@ CREATE POLICY messages_rights_stop ON public.dialogue_messages AS RESTRICTIVE
     AND id=nullif(current_setting('app.verify_message',true),'')::uuid));
 CREATE POLICY assertions_rights_stop ON public.assertions AS RESTRICTIVE
   USING (NOT rights_stopped OR CASE WHEN current_user = 'xiaoshuyin_app'
-    THEN app.staff_case_authorized(case_id) ELSE false END)
+    THEN app.staff_case_authorized(case_id) ELSE current_user='xiaoshuyin_migrator'
+      AND public.app_current_purpose()='DATA_RIGHTS_STAFF_REVIEW'
+      AND id=nullif(current_setting('app.verify_reference',true),'')::uuid
+      AND source_message_id=nullif(current_setting('app.verify_message',true),'')::uuid END)
   WITH CHECK (NOT rights_stopped);
 CREATE POLICY observations_rights_stop ON public.observations AS RESTRICTIVE
   USING (NOT rights_stopped OR CASE WHEN current_user = 'xiaoshuyin_app'
-    THEN app.staff_case_authorized(case_id) ELSE false END)
+    THEN app.staff_case_authorized(case_id) ELSE current_user='xiaoshuyin_migrator'
+      AND public.app_current_purpose()='DATA_RIGHTS_STAFF_REVIEW'
+      AND id=nullif(current_setting('app.verify_reference',true),'')::uuid
+      AND source_message_id=nullif(current_setting('app.verify_message',true),'')::uuid END)
   WITH CHECK (NOT rights_stopped);
 -- 097 may only perform the original terminal expiry transition. A withdrawn
 -- source can never be claimed, reserved, dispatched or released through 071.
@@ -666,3 +672,110 @@ REVOKE ALL ON FUNCTION app.require_verified_own_scope() FROM PUBLIC;
 CREATE CONSTRAINT TRIGGER verified_own_scope_settlement AFTER UPDATE ON public.data_requests
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (OLD.verified_at IS NULL AND NEW.verified_at IS NOT NULL)
   EXECUTE FUNCTION app.require_verified_own_scope();
+
+-- A recheck proves only the local stop, never deletion. Keep the attempt
+-- history separate from the pending obligation, including after a retry.
+CREATE TABLE app.own_evidence_stop_checks (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  request_id uuid NOT NULL,
+  scope_version integer NOT NULL,
+  category text NOT NULL CHECK (category='EVIDENCE'),
+  reference_kind text NOT NULL CHECK (reference_kind IN ('ASSERTION','OBSERVATION')),
+  reference_id uuid NOT NULL,
+  attempt_key uuid NOT NULL,
+  checked_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  result text NOT NULL CHECK (result IN ('STOP_CONFIRMED','STOP_MISMATCH','DATA_CORRUPTED')),
+  UNIQUE (request_id,attempt_key),
+  FOREIGN KEY (request_id,scope_version,category,reference_kind,reference_id)
+    REFERENCES app.own_message_propagation ON DELETE RESTRICT
+);
+ALTER TABLE app.own_evidence_stop_checks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app.own_evidence_stop_checks FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON app.own_evidence_stop_checks FROM PUBLIC, xiaoshuyin_app;
+CREATE POLICY stop_check_read ON app.own_evidence_stop_checks FOR SELECT TO xiaoshuyin_migrator
+  USING (public.app_current_purpose()='DATA_RIGHTS_STAFF_REVIEW'
+    AND request_id=nullif(current_setting('app.verify_request',true),'')::uuid);
+CREATE POLICY stop_check_insert ON app.own_evidence_stop_checks FOR INSERT TO xiaoshuyin_migrator
+  WITH CHECK (public.app_current_purpose()='DATA_RIGHTS_STAFF_REVIEW'
+    AND request_id=nullif(current_setting('app.verify_request',true),'')::uuid
+    AND reference_id=nullif(current_setting('app.verify_reference',true),'')::uuid);
+CREATE POLICY local_stop_retry ON app.own_message_propagation FOR UPDATE TO xiaoshuyin_migrator
+  USING (public.app_current_purpose()='DATA_RIGHTS_STAFF_REVIEW'
+    AND request_id=nullif(current_setting('app.verify_request',true),'')::uuid
+    AND reference_id=nullif(current_setting('app.verify_reference',true),'')::uuid
+    AND category='EVIDENCE' AND reference_kind IN ('ASSERTION','OBSERVATION'))
+  WITH CHECK (state='FAILED' AND EXISTS (
+    SELECT FROM app.own_evidence_stop_checks proof
+    WHERE proof.id=proof_id AND proof.request_id=own_message_propagation.request_id
+      AND proof.scope_version=own_message_propagation.scope_version
+      AND proof.reference_kind=own_message_propagation.reference_kind
+      AND proof.reference_id=own_message_propagation.reference_id
+      AND proof.result IN ('STOP_MISMATCH','DATA_CORRUPTED') AND proof.xmin=pg_current_xact_id()::xid));
+
+CREATE FUNCTION app.recheck_stopped_evidence(p_case uuid,p_request uuid,p_epoch integer,p_expiry timestamptz,
+  p_kind text,p_ref uuid,p_attempt uuid)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE
+  scope record;
+  r public.data_requests;
+  item app.own_message_propagation;
+  prior app.own_evidence_stop_checks;
+  stopped boolean;
+  outcome text;
+  proof uuid;
+BEGIN
+  SELECT * INTO STRICT scope FROM app.staff_data_rights_scope(p_case,p_epoch,p_expiry);
+  PERFORM set_config('app.data_rights_review_case',p_case::text,true),
+    set_config('app.data_rights_review_family',scope.family_id::text,true);
+  SELECT * INTO STRICT r FROM public.data_requests
+    WHERE id=p_request AND case_id=p_case AND family_id=scope.family_id
+      AND scope_review_claim_account_id=public.app_account_id()
+      AND scope_review_claim_person_id=public.app_person_id()
+      AND scope_review_claim_assignment_id=scope.assignment_id AND scope_review_claim_parent_grant_id=scope.parent_grant_id
+      AND status='IN_PROGRESS' AND verified_at IS NOT NULL AND xmin<>pg_current_xact_id()::xid
+      AND request_type='DELETE' AND scope_kind='OWN_DIALOGUE_MESSAGE' FOR UPDATE NOWAIT;
+  PERFORM set_config('app.verify_request',p_request::text,true),
+    set_config('app.verify_message',r.message_id::text,true), set_config('app.verify_reference',p_ref::text,true);
+  SELECT * INTO STRICT item FROM app.own_message_propagation
+    WHERE request_id=r.id AND message_id=r.message_id AND verified_at=r.verified_at AND scope_version=1
+      AND category='EVIDENCE' AND reference_kind=p_kind AND p_kind IN ('ASSERTION','OBSERVATION')
+      AND reference_id=p_ref AND state IN ('FAILED','PENDING') FOR UPDATE NOWAIT;
+  SELECT * INTO prior FROM app.own_evidence_stop_checks WHERE request_id=r.id AND attempt_key=p_attempt;
+  IF FOUND THEN
+    IF prior.reference_id<>p_ref OR prior.reference_kind<>p_kind THEN
+      RAISE EXCEPTION 'STOP_CHECK_CONFLICT' USING ERRCODE='P9290';
+    END IF;
+    RETURN prior.result;
+  END IF;
+  PERFORM 1 FROM public.dialogue_messages WHERE id=r.message_id AND case_id=p_case
+    AND family_id=r.family_id AND rights_stopped FOR SHARE NOWAIT;
+  IF NOT FOUND OR p_attempt IS NULL THEN RAISE EXCEPTION 'STOP_UNPROVEN' USING ERRCODE='P9291'; END IF;
+
+  -- Only a determinate mismatch or a PostgreSQL data-corruption error at
+  -- this exact read is a failed check. Empty reads and contention abort.
+  BEGIN
+    IF p_kind='ASSERTION' THEN
+      SELECT rights_stopped INTO STRICT stopped FROM public.assertions
+        WHERE id=p_ref AND source_message_id=r.message_id AND case_id=p_case AND family_id=r.family_id;
+    ELSE
+      SELECT rights_stopped INTO STRICT stopped FROM public.observations
+        WHERE id=p_ref AND source_message_id=r.message_id AND case_id=p_case AND family_id=r.family_id;
+    END IF;
+    outcome:=CASE WHEN stopped THEN 'STOP_CONFIRMED' ELSE 'STOP_MISMATCH' END;
+  EXCEPTION WHEN SQLSTATE 'XX001' THEN
+    outcome:='DATA_CORRUPTED';
+  END;
+  INSERT INTO app.own_evidence_stop_checks(request_id,scope_version,category,reference_kind,reference_id,attempt_key,result)
+    VALUES(r.id,item.scope_version,item.category,p_kind,p_ref,p_attempt,outcome) RETURNING id INTO STRICT proof;
+  IF outcome<>'STOP_CONFIRMED' THEN
+    UPDATE app.own_message_propagation SET state='FAILED',proof_id=proof
+      WHERE request_id=r.id AND scope_version=item.scope_version AND category=item.category
+        AND reference_kind=p_kind AND reference_id=p_ref;
+    IF NOT FOUND THEN RAISE EXCEPTION 'STOP_CHECK_UNSETTLED' USING ERRCODE='23514'; END IF;
+  END IF;
+  PERFORM 1 FROM app.staff_data_rights_scope(p_case,p_epoch,p_expiry);
+  RETURN outcome;
+END;
+$$;
+REVOKE ALL ON FUNCTION app.recheck_stopped_evidence(uuid,uuid,integer,timestamptz,text,uuid,uuid)
+  FROM PUBLIC, xiaoshuyin_app;

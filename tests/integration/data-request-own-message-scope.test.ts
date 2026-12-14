@@ -1,3 +1,5 @@
+import { withIdentityTransaction } from '../../apps/server/api/src/db/tx.js';
+import { verifyToken } from '../../apps/server/api/src/auth/session-token.js';
 import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
 import { readCurrentA2001FirstAnswerMetadata } from '../../apps/server/api/src/services/digital-use-assessment.js';
 import { intakeTestConsumer, prepareIntakeFixture, readIntakePublicationRef } from '../support/intake-publication.js';
@@ -152,11 +154,11 @@ async function firstAnswerFixture(recurrent = false) {
   };
   const answer = await saveA2001Answer();
   if (recurrent) await closeAndRecur(parent.token, caseId, scene.caseVersion, 2);
-  return { parent, caseId, familyId: family.json().id, ...answer };
+  return { code, parent, caseId, familyId: family.json().id, ...answer };
 }
 
 async function claimFirstAnswer(recurrent: boolean) {
-  const { parent, caseId, familyId, messageId } = await firstAnswerFixture(recurrent);
+  const { code, parent, caseId, familyId, messageId } = await firstAnswerFixture(recurrent);
   const operator = await login(client, randomUUID());
   const staff = await login(client, randomUUID());
   const submission = { type: 'DELETE', scope: { kind: 'OWN_DIALOGUE_MESSAGE', caseId, messageId } };
@@ -179,12 +181,88 @@ async function claimFirstAnswer(recurrent: boolean) {
   const claimHeaders = commandHeaders(staff.token, 'scope-claim');
   const claimed = await http('POST', `${requestPath}/claim`, claimHeaders, {});
   expect(claimed.statusCode).toBe(200);
-  return { operator, grantId: global.json().id, parent, caseId, familyId, messageId, staff, requestPath, requestId, createHeaders,
+  return { code, operator, grantId: global.json().id, parent, caseId, familyId, messageId, staff, requestPath, requestId, createHeaders,
     accepted, submission, claimHeaders, claimed };
 }
 
+async function exerciseStopCheck(pool: pg.Pool, staff: Awaited<ReturnType<typeof login>>,
+  caseId: string, requestId: string, outsider: string) {
+  const session = verifyToken(staff.token, process.env['SESSION_SECRET']!, -1)!;
+  const signature = 'app.recheck_stopped_evidence(uuid,uuid,integer,timestamptz,text,uuid,uuid)';
+  const items = await admin.query(`SELECT reference_kind, reference_id FROM app.own_message_propagation
+    WHERE request_id=$1 AND category='EVIDENCE' AND state='PENDING' ORDER BY reference_kind`, [requestId]);
+  const [assertion, observation] = items.rows;
+  const run = (row = assertion, attempt: string = randomUUID(), accountId = staff.accountId, expiry = session.exp) =>
+    withIdentityTransaction(pool, { accountId, purpose: 'DATA_RIGHTS_STAFF_REVIEW' }, async tx =>
+      (await tx.query(`SELECT app.recheck_stopped_evidence($1,$2,$3,$4,$5,$6,$7) AS result`,
+        [caseId, requestId, session.epoch, new Date(expiry * 1000), row.reference_kind, row.reference_id, attempt]))
+        .rows[0].result);
+  const proofs = async () => (await admin.query(`SELECT c.result, p.state, p.proof_id=c.id AS linked
+      FROM app.own_evidence_stop_checks c JOIN app.own_message_propagation p
+      USING(request_id,scope_version,category,reference_kind,reference_id)
+      WHERE c.request_id=$1 ORDER BY c.checked_at`, [requestId])).rows;
+  await expect(run()).rejects.toMatchObject({ code: '42501' });
+  await admin.query(`GRANT EXECUTE ON FUNCTION ${signature} TO xiaoshuyin_app`);
+  try {
+    await expect(pool.query('UPDATE app.own_message_propagation SET state=$1 WHERE request_id=$2',
+      ['FAILED', requestId])).rejects.toMatchObject({ code: '42501' });
+    await expect(run(assertion, randomUUID(), outsider)).rejects.toMatchObject({ code: 'P9204' });
+    await expect(run(assertion, randomUUID(), staff.accountId, 1)).rejects.toMatchObject({ code: 'P9201' });
+    await expect(run({ ...assertion, reference_id: randomUUID() })).rejects.toMatchObject({ code: 'P0002' });
+    const lock = await admin.connect();
+    try {
+      await lock.query('BEGIN');
+      await lock.query('SELECT id FROM public.data_requests WHERE id=$1 FOR UPDATE', [requestId]);
+      await expect(run()).rejects.toMatchObject({ code: '55P03' });
+    } finally {
+      await lock.query('ROLLBACK');
+      lock.release();
+    }
+    await admin.query('CREATE POLICY s38_empty ON public.assertions AS RESTRICTIVE FOR SELECT TO xiaoshuyin_migrator USING(false)');
+    try {
+      await expect(run()).rejects.toMatchObject({ code: 'P0002' });
+    } finally {
+      await admin.query('DROP POLICY s38_empty ON public.assertions');
+    }
+    expect(await proofs()).toEqual([]);
+    expect(await run(observation)).toBe('STOP_CONFIRMED');
+    // Fault only the protected read in this disposable database. Neither
+    // the failed status nor a proof identifier can be supplied by the caller.
+    await admin.query(`CREATE FUNCTION public.s38_read_fault() RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'SYNTHETIC_READ_FAILURE' USING ERRCODE='XX001'; END; $$;
+      CREATE POLICY s38_read_error ON public.assertions AS RESTRICTIVE FOR SELECT TO xiaoshuyin_migrator
+        USING(public.s38_read_fault())`);
+    const attempt = randomUUID();
+    try {
+      await admin.query(`CREATE FUNCTION public.s38_check_abort() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'SYNTHETIC_WRITE_FAILURE'; END; $$;
+        CREATE TRIGGER s38_check_abort BEFORE UPDATE ON app.own_message_propagation
+          FOR EACH ROW EXECUTE FUNCTION public.s38_check_abort()`);
+      try {
+        await expect(run(assertion, attempt)).rejects.toMatchObject({ code: 'P0001' });
+        expect(await proofs()).toEqual([{ result: 'STOP_CONFIRMED', state: 'PENDING', linked: null }]);
+      } finally {
+        await admin.query('DROP TRIGGER s38_check_abort ON app.own_message_propagation; DROP FUNCTION public.s38_check_abort()');
+      }
+      expect(await run(assertion, attempt)).toBe('DATA_CORRUPTED');
+    } finally {
+      await admin.query('DROP POLICY s38_read_error ON public.assertions; DROP FUNCTION public.s38_read_fault()');
+    }
+    expect(await run(assertion, attempt)).toBe('DATA_CORRUPTED');
+    await expect(run(observation, attempt)).rejects.toMatchObject({ code: 'P9290' });
+    expect(await run()).toBe('STOP_CONFIRMED');
+    expect(await proofs()).toEqual([
+      { result: 'STOP_CONFIRMED', state: 'PENDING', linked: null },
+      { result: 'DATA_CORRUPTED', state: 'FAILED', linked: true },
+      { result: 'STOP_CONFIRMED', state: 'FAILED', linked: false },
+    ]);
+  } finally {
+    await admin.query(`REVOKE EXECUTE ON FUNCTION ${signature} FROM xiaoshuyin_app`);
+  }
+}
+
 it.each([false, true])('requires explicit verification and preserves receipts (recurrence %s)', async recurrent => {
-  const { operator, grantId, parent, caseId, familyId, messageId, staff, requestPath, requestId, createHeaders,
+  const { code, operator, grantId, parent, caseId, familyId, messageId, staff, requestPath, requestId, createHeaders,
     accepted, submission, claimHeaders, claimed } = await claimFirstAnswer(recurrent);
   const pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
   try {
@@ -286,6 +364,7 @@ it.each([false, true])('requires explicit verification and preserves receipts (r
       FROM app.own_message_propagation WHERE request_id=$1 AND message_id=$2`, [requestId,messageId])).rows)
       .toEqual([{ categories: 9, unresolved: 8, pending: ['ASSERTION','MESSAGE','OBSERVATION','RUN'] }]);
     expect(await read()).toBeNull();
+    await exerciseStopCheck(pool, staff, caseId, requestId, parent.accountId);
     expect(await history()).toEqual(original);
     expect((await detail()).json()).toMatchObject({
       id: requestId, status: 'IN_PROGRESS', verifiedAt, onlineDueAt,
@@ -297,6 +376,9 @@ it.each([false, true])('requires explicit verification and preserves receipts (r
     expect((await http('GET', path, auth(staff.token))).statusCode).toBe(403);
     expect((await http('GET', path + '?view=SCOPE_REVIEW_CLAIM', auth(parent.token))).json())
       .toEqual({ ...(await detail()).json(), scopeReviewClaim: { claimedAt: claimed.json().claimedAt } });
+    const renewed = await login(client, code);
+    expect((await http('GET', `/api/v1/data-requests/${requestId}`, auth(renewed.token))).json())
+      .toMatchObject({ status: 'IN_PROGRESS', verifiedAt, onlineDueAt, pendingCategories: expect.arrayContaining(['EVIDENCE']) });
     expect((await http('POST', `/api/v1/staff/capability-grants/${grantId}/revoke`,
       commandHeaders(operator.token, 'scope-revoke'))).statusCode).toBe(200);
     expect((await verify()).statusCode).toBe(404);
