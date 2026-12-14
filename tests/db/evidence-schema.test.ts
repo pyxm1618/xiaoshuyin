@@ -20,6 +20,7 @@ const DIALOGUE_MESSAGE_COLUMNS = [
   'initial_statement_case_version',
   'initial_statement_source',
   'recorded_at',
+  'rights_stopped',
   'source_person_id',
 ];
 
@@ -34,6 +35,7 @@ const ASSERTION_COLUMNS = [
   'occurred_at',
   'occurred_time_state',
   'recorded_at',
+  'rights_stopped',
   'source_kind',
   'source_message_id',
   'source_person_id',
@@ -53,6 +55,7 @@ const OBSERVATION_COLUMNS = [
   'occurred_at',
   'occurred_time_state',
   'recorded_at',
+  'rights_stopped',
   'source_kind',
   'source_message_id',
   'source_person_id',

@@ -1792,7 +1792,7 @@
     ["T2602 paired PostgreSQL representation","round-trips Float32 weights and zero-based sparse boundary coordinates"],
     ["T2602 paired PostgreSQL representation","uses the exact empty PostgreSQL and ordinary runtime role"]
   ] },
-  "tests/db/digital-use-assessment-runtime-schema.test.ts": { "sourceSha256": "d84801219bea70867b36a7f1eea43f4e3b01d7d476ceb9a2e6f5e779456ccb9f", "cases": [
+  "tests/db/digital-use-assessment-runtime-schema.test.ts": { "sourceSha256": "66842099dc4984c22f184defcd871454d7a6fb9001cb5307e936eb22aea15c26", "cases": [
     ["T1203 Digital Use Scene persistence","enables and forces family-scoped RLS on both tables"],
     ["T1203 Digital Use Scene persistence","has hard A200401, revision, refs, artifact-class and package-binding constraints"],
     ["T1203 Digital Use Scene persistence","keeps artifacts append-only and node updates column-limited"],
@@ -1878,7 +1878,7 @@
     ["Evidence conflict-group DB immutability (R02)","runtime role still has only the conflict_group_id column UPDATE grant"],
     ["Evidence conflict-group DB immutability (R02)","superseding INSERT (append-only correction path) is not blocked by the trigger"]
   ] },
-  "tests/db/evidence-fact-guard.test.ts": { "sourceSha256": "d2a598e94a37595a04d399a10cae752c6eb7c7afd74435b893c23550a9ed4f8c", "cases": [
+  "tests/db/evidence-fact-guard.test.ts": { "sourceSha256": "942a53efdec417811d3bbd737c42b0c01fb48d2bc604dd1a281d0b48e9069125", "cases": [
     ["FACT hard guard (T016)","FACT stays expressible through an isolated privileged fixture only"],
     ["FACT hard guard (T016)","keeps ordinary assertion INSERT family-scoped and FACT-free"],
     ["FACT hard guard (T016)","runtime app role can still INSERT otherwise-valid STATEMENT / HYPOTHESIS"],
@@ -1917,17 +1917,17 @@
     ["ULT-001 raw Evidence writer fail-closed","refuses frozen-disabled provenance and HYPOTHESIS with evidence/audit rows +0"],
     ["ULT-001 raw Evidence writer fail-closed","still admits all four frozen approved provenance combinations"]
   ] },
-  "tests/db/evidence-rls-grants.test.ts": { "sourceSha256": "e8b57cd89b5290ba6a66632f022da56170b031181473d61e72ae2f8deaec6457", "cases": [
+  "tests/db/evidence-rls-grants.test.ts": { "sourceSha256": "4b2f4f60f2cacd582b3c3fa3812c6c25b215ad3b2c4232fea4dcaa468619aaa1", "cases": [
     ["Evidence RLS / grants (T015)","ENABLE + FORCE row level security on all three tables"],
     ["Evidence RLS / grants (T015)","correct Family context allows the legal operations granted to runtime"],
     ["Evidence RLS / grants (T015)","grants are SELECT/INSERT only at table level, with column-level conflict_group_id UPDATE"],
-    ["Evidence RLS / grants (T015)","policies are command-specific and never FOR ALL / DELETE"],
+    ["Evidence RLS / grants (T015)","only 099 restrictive stop policies cover ALL commands and no policy grants DELETE"],
     ["Evidence RLS / grants (T015)","runtime cannot DELETE any Evidence row"],
     ["Evidence RLS / grants (T015)","runtime role is non-owner and NOBYPASSRLS"],
     ["Evidence RLS / grants (T015)","without app.family_id: SELECT returns 0 and INSERT is denied"],
     ["Evidence RLS / grants (T015)","wrong Family context cannot see populated victim rows and cannot write"]
   ] },
-  "tests/db/evidence-schema.test.ts": { "sourceSha256": "bd0ab81ba9a925b574b18595c28778ee168decf8fe956e5cba7a5800c62aeb97", "cases": [
+  "tests/db/evidence-schema.test.ts": { "sourceSha256": "8578c135a9c8b624df16adb7b888d1fd09192062ac10857ffe3767042c5d2db1", "cases": [
     ["Evidence Core schema (T012)","all three ids default to uuidv7()"],
     ["Evidence Core schema (T012)","assertion_kind is exactly STATEMENT/FACT/HYPOTHESIS (no OBSERVATION)"],
     ["Evidence Core schema (T012)","assertions and observations both carry the shared provenance columns"],
@@ -2199,7 +2199,7 @@
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back the exact Referral migration on registration failure, then applies it once on retry"],
     ["Migration Execution Atomicity (E1 Finding #16)","upgrades the exact pre-073 migration history without changing earlier ledger rows"]
   ] },
-  "tests/db/migration-case-primary-switch-upgrade.test.ts": { "sourceSha256": "ebcf06f148b2ac0a877a103b362851aa1fcefef3ee8c0c65a6a614bb84f01fea", "cases": [
+  "tests/db/migration-case-primary-switch-upgrade.test.ts": { "sourceSha256": "b164284c18521811d96a68b2cec383499256796baf7617f400fcc5958a7b678b", "cases": [
     ["current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)","upgrades populated 001–006 through the reviewed 040 schema and preserves every row"],
     ["current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)","upgrades to all current migrations, then replays with zero new migrations and a stable schema"]
   ] },
@@ -6416,7 +6416,7 @@
     ["C3 Staff Assignment Control Plane","serializes live GLOBAL revoke with ResolveRisk in either order"],
     ["C3 Staff Assignment Control Plane","validates graph, identity, vocabulary, scope and window; replays exact operations and audits only actual mutations"]
   ] },
-  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "c387681a156be599281681366c93c427785f5b05e217a40026a05d9cb7889ac8", "cases": [
+  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "9fa8b6682cc417f1457e11dd7973df3ff454bfd3c1e3cc09ab8c12279d731f33", "cases": [
     ["C3 production Staff routes","grants and revokes through buildApp, preserving exact replay, audit and CASE parent semantics"],
     ["C3 production Staff routes","projects only the current Account’s active Staff assignments"],
     ["C3 production Staff routes","registers the three C3 and four Referral Staff operations with matching OpenAPI schemas"],
