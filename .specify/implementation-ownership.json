@@ -3144,6 +3144,19 @@
       }
     },
     {
+      "id": "ai-run-stage-evidence-103",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/103_ai_run_stage_evidence.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
       "id": "a2001-task-queue-031",
       "match": {
         "kind": "EXACT",
