@@ -29,6 +29,8 @@ const SPEC_PATH = join(ROOT, 'packages', 'generated', 'openapi.json');
 
 const FROZEN_SCHEMAS = [
   'A1001Response',
+  'A4011FeedbackRequest',
+  'A4011FeedbackView',
   'Assessment01002Answer',
   'Assessment01003Answer',
   'AgeBand',
@@ -177,8 +179,6 @@ const FROZEN_SCHEMAS = [
   'DataRequestDetailsWithClaim',
   'DataRequestProgress',
   'DataRequestProgressWithClaim',
-  'A4011FeedbackRequest',
-  'A4011FeedbackView',
   'StaffDataRequestVerification',
   'StaffDataRequestClaimReceipt',
   'StaffDataRequestList',

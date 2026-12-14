@@ -359,7 +359,7 @@ const A4011Version = z.strictObject({
 });
 export const A4011FeedbackRequest = A4011Version.extend({
   action: z.literal('EXECUTION_FEEDBACK'),
-  note: z.string().trim().min(1).max(4000).refine(value => value.isWellFormed() && !value.includes('\0')),
+  note: z.string().trim().min(1).max(4000).refine(value => value.length <= 4000 && value.isWellFormed() && !value.includes('\0')),
 });
 export const A4011FeedbackQuery = A4011Version.extend({
   view: z.literal('OWN_EXECUTION_FEEDBACK'),

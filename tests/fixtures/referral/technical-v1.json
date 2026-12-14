@@ -105,6 +105,21 @@
       }
     },
     {
+      "key": "approved-for-c2-hold-withdrawal",
+      "resourceId": "88888888-8888-4888-8888-888888888888",
+      "resourceVersion": 1,
+      "approvalStatus": "APPROVED",
+      "validFromSeconds": -3600,
+      "validUntilSeconds": null,
+      "content": {
+        "displayName": "Technical Test Support C2 withdrawal",
+        "contactPath": "test-channel:referral-c2-hold-withdrawal",
+        "applicableAudience": "TEST_ADULT_GUARDIAN",
+        "applicableRegion": "TEST_REGION_A",
+        "applicablePurpose": "TEST_REFERRAL"
+      }
+    },
+    {
       "key": "approved-to-withdraw",
       "resourceId": "66666666-6666-4666-8666-666666666666",
       "resourceVersion": 1,
@@ -172,6 +187,20 @@
       "sourceRecordVersion": "1",
       "approvalRef": "technical-fixture:referral-technical-v1:approved-current-alternative",
       "contentHash": "c0421df1790ae82f8506552060285bf94b409c25137d0c439930cbb1d050c401",
+      "audience": "TEST_ADULT_GUARDIAN",
+      "region": "TEST_REGION_A",
+      "purpose": "TEST_REFERRAL",
+      "validFromSeconds": -3600,
+      "validUntilSeconds": null
+    },
+    {
+      "resourceId": "88888888-8888-4888-8888-888888888888",
+      "resourceVersion": 1,
+      "sourceId": "referral-fixture:technical-v1",
+      "sourceRecordId": "approved-for-c2-hold-withdrawal",
+      "sourceRecordVersion": "1",
+      "approvalRef": "technical-fixture:referral-technical-v1:approved-for-c2-hold-withdrawal",
+      "contentHash": "27c5a93da3dfb80a4e4c1dc089a0f6f4e1f92a1d9ee81d3567bff6d43af8e4bc",
       "audience": "TEST_ADULT_GUARDIAN",
       "region": "TEST_REGION_A",
       "purpose": "TEST_REFERRAL",

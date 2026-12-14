@@ -9,6 +9,7 @@
       "implementationPaths": [
         "apps/server/api/src/openapi-spec.ts",
         "apps/server/api/src/routes/digital-use-assessment.ts",
+        "apps/server/api/src/services/digital-use-assessment.ts",
         "apps/server/api/src/services/digital-use-node-response.ts",
         "apps/server/api/src/services/digital-use-phone-contract.ts",
         "db/migrations/098_a4011_own_execution_feedback.sql",

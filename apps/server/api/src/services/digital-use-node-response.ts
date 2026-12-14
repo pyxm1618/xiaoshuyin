@@ -7,7 +7,7 @@
  */
 import type pg from 'pg';
 import type { TokenPayload } from '../auth/session-token.js';
-import { settleOwnFeedback } from './digital-use-phone-contract.js';
+import { rethrowFeedbackFailure, settleOwnFeedback } from './digital-use-phone-contract.js';
 import {
   assertOrdinaryProgressionAllowedRaw,
   casCompleteSceneNodeState,
@@ -18,6 +18,7 @@ import {
   casReopenSceneNodeForRouteConvergence,
   ensureSceneNodeAvailable,
   getCaseById,
+  getCurrentActivePhoneUseContract,
   getLatestDigitalUseNodeCompletionRoute,
   getLatestSceneArtifact,
   getSceneNodeState,
@@ -1314,6 +1315,17 @@ export async function completeDigitalUseNodeResponse(
             const caseRow = await lockSceneCase(tx, input.caseId);
             if (!caseRow) throw nodeError('CASE_NOT_FOUND', 'Case not found');
 
+            // A rebound Account can manage this Family without being its signing
+            // Account. Deny before returning any Case-specific progression errors.
+            // This preview cannot grant access. Settlement still locks and verifies
+            // the exact ACTIVE version and both signing identities, even on replay.
+            if (isFeedback) {
+              const active = await getCurrentActivePhoneUseContract(tx, input.caseId);
+              if (active && (active.parent_confirmation?.accountId !== input.actor.accountId ||
+                  active.parent_confirmation.personId !== input.actor.personId)) {
+                throw nodeError('CASE_NOT_FOUND');
+              }
+            }
             assertNodeCasePreconditions(caseRow, node, input.expectedCaseVersion);
             await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
             await assertBoundAssessmentCompliance(tx, input);
@@ -1791,5 +1803,8 @@ export async function completeDigitalUseNodeResponse(
       }
       return outcome.body as DigitalUseSceneResponseType;
     }
-  );
+  ).catch(error => {
+    if (input.nodeCode === 'A4011' && input.response['action'] === 'EXECUTION_FEEDBACK') rethrowFeedbackFailure(error);
+    throw error;
+  });
 }

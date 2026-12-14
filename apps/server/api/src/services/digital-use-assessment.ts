@@ -189,13 +189,13 @@ export async function assertAssessmentCompliance(
   tx: pg.PoolClient,
   actorPersonId: string,
   targetPersonId: string
-): Promise<void> {
+): Promise<Date | null> {
   // Reused by Assessment, Phone Contract and other Digital Use consumers:
   // pin the mutable person + feature-policy authority before the multi-read
   // compliance evaluation instead of widening the whole business transaction.
   await getComplianceProfileForUpdate(tx, targetPersonId);
   await lockComplianceFeatureEvaluationBasis(tx, DIGITAL_USE_ASSESSMENT_FEATURE);
-  await assertAssessmentComplianceRead(tx, actorPersonId, targetPersonId);
+  return assertAssessmentComplianceRead(tx, actorPersonId, targetPersonId);
 }
 
 /** The existing processing decision without taking write-path authority locks. */
@@ -395,9 +395,9 @@ export async function requireDigitalUseAssessmentTarget(
 
 export async function assertBoundAssessmentCompliance(
   tx: pg.PoolClient, input: { actor: DigitalUseActor; caseId: string; targetPersonId?: string }
-): Promise<void> {
+): Promise<Date | null> {
   const target = await requireDigitalUseAssessmentTarget(tx, input.caseId, input.targetPersonId);
-  await assertAssessmentCompliance(tx, input.actor.personId, target);
+  return assertAssessmentCompliance(tx, input.actor.personId, target);
 }
 
 // W is a source-association capability, never an intent decision or model permit.

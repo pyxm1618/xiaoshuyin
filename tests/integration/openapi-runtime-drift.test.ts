@@ -56,8 +56,14 @@ describe('Runtime route status == generated OpenAPI status (MEDIUM-01)', () => {
       required: ['state'], additionalProperties: false,
       properties: { state: { enum: ['UNKNOWN', 'NOT_COLLECTED', 'DECLINED', 'NOT_APPLICABLE'] } },
     });
-    const generic = (current.paths as any)['/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses']
-      .post.requestBody.content['application/json'].schema.properties.response;
+    const body = (current.paths as any)['/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses']
+      .post.requestBody.content['application/json'].schema;
+    expect(body.anyOf).toHaveLength(2);
+    expect(body.anyOf[0].not.properties.response).toEqual({
+      required: ['action'], properties: { action: { const: 'EXECUTION_FEEDBACK' } },
+    });
+    expect(body.anyOf[1].properties.response).toEqual(spec.components.schemas.A4011FeedbackRequest);
+    const generic = body.anyOf[0].properties.response;
     expect(generic).toEqual({ type: 'object', propertyNames: { type: 'string' }, additionalProperties: {} });
   });
   it('aligns the child confirmation query and optional Case version with the live route schema', async () => {
