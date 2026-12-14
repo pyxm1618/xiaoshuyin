@@ -894,7 +894,8 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== phase4ReviewCompletionMigrationFile && filename !== phase4VoluntaryPlanMigrationFile &&
       filename !== currentConfirmedReturnMigration &&
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== reviewReservationMigration &&
-      filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration);
+      filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
+      filename !== ownMessageScopeMigration);
     for (const filename of openOnlyFiles) {
       copyFileSync(join(MIGRATIONS_DIR, filename), join(openOnly, filename));
     }
@@ -944,7 +945,8 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     const completeOnlyFiles = repoMigrationFiles.filter(filename =>
       filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration &&
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== reviewReservationMigration &&
-      filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration);
+      filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
+      filename !== ownMessageScopeMigration);
     const beforeFiles = completeOnlyFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
     for (const filename of completeOnlyFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(completeOnly, filename));
     for (const filename of beforeFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(predecessor, filename));
