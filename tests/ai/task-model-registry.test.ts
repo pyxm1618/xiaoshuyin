@@ -1265,3 +1265,103 @@ describe('T2808 A2001 controlled real-route admission', () => {
     expect(evidence.rawResponsesIncluded).toBe(false);
   });
 });
+
+describe('ordinary response isolated task comparison', () => {
+  const route = seal(unsignedRoute('normal-response'));
+  const use = { ...intendedUse, purpose: 'generate_response', externalProcessing: false };
+  const request = { ...requireRoute(route), intendedUse: use };
+  const isolated = snapshot(route);
+  for (const fact of isolated.evidence) {
+    if (fact.kind === 'TERMS' || fact.kind === 'USE_POLICY') {
+      fact.scope = { ...fact.scope, purposes: ['generate_response'], externalProcessing: false };
+    }
+  }
+  const owner = {
+    source: 'SYNTHETIC', risk: 'LOW', taskName: 'generate_response', taskRole: 'consultation_normal',
+    taskOwnerVersion: 'synthetic-owner-v1', promptVersion: 'synthetic-prompt-v1',
+    policyVersion: 'synthetic-policy-v1', purpose: 'generate_response', routeVersion: route.routeVersion,
+  };
+  const binding = {
+    source: 'SYNTHETIC', taskName: 'generate_response', taskRole: 'consultation_normal',
+    taskOwnerVersion: 'synthetic-owner-v1', promptVersion: 'synthetic-prompt-v1',
+    policyVersion: 'synthetic-policy-v1', purpose: 'generate_response', routeVersion: route.routeVersion,
+    evalRef: reference('TASK_EVAL', 'normal-response'), evalVersion: 'synthetic-eval-v1',
+    status: 'CURRENT', validFrom: now, validUntil: then,
+  };
+
+  it('matches only inside the isolated comparator without enabling public response or fallback', async () => {
+    const compare = await registry('resolve', 'compareNormalResponseRoute');
+    expect(compare(owner, request, isolated, binding, now)).toEqual({ status: 'MATCH', route });
+    const api = await loadRegistryModule('index', 'resolveTaskModelRoute');
+    expect(api).not.toHaveProperty('compareNormalResponseRoute');
+    expect((await registry('index', 'resolveTaskModelRoute'))(request, now).status).toBe('REFUSED');
+    expect((await registry('index', 'resolveTaskModelFallback'))({
+      ...request, alternateRouteVersion: route.routeVersion,
+    }, now).status).toBe('REFUSED');
+  });
+
+  it('requires independent current evidence specific to the task, owner, prompt, policy and route', async () => {
+    const compare = await registry('resolve', 'compareNormalResponseRoute');
+    for (const patch of [
+      { taskName: 'explain_formulation' }, { taskRole: 'bounded_decision' }, { purpose: 'a2001_reply_intent' },
+      { taskOwnerVersion: 'other-v2' }, { promptVersion: 'other-v2' }, { policyVersion: 'other-v2' },
+      { routeVersion: seal(baseRoute).routeVersion }, { source: 'ACTUAL' }, { extra: true },
+    ]) {
+      expect(compare({ ...owner, ...patch }, request, isolated, binding, now).status).toBe('REFUSED');
+      expect(compare(owner, request, isolated, { ...binding, ...patch }, now).status).toBe('REFUSED');
+    }
+    for (const patch of [
+      { evalRef: reference('TASK_EVAL', 'other') }, { evalVersion: 'other-v2' },
+      { evalRef: { ...binding.evalRef, version: 'other-v2' } }, { status: 'REVOKED' },
+      { validUntil: now }, { validFrom: now + 1 }, { validUntil: Infinity },
+    ]) expect(compare(owner, request, isolated, { ...binding, ...patch }, now).status).toBe('REFUSED');
+    const getter = vi.fn(() => 'LOW');
+    for (const invalid of [null, { ...owner, risk: 'UNKNOWN' }, { ...owner, risk: 'HIGH' },
+      Object.defineProperty({ ...owner }, 'risk', { get: getter })]) {
+      expect(compare(invalid, request, isolated, binding, now).status).toBe('REFUSED');
+    }
+    expect(getter).not.toHaveBeenCalled();
+    expect(compare(owner, request, isolated, undefined, now).status).toBe('REFUSED');
+    expect(compare(owner, request, isolated, binding, NaN).status).toBe('REFUSED');
+  });
+
+  it('keeps first-answer evidence separate and denies even a correctly resealed fallback policy', async () => {
+    const compare = await registry('resolve', 'compareNormalResponseRoute');
+    expect(compare(owner, a2001Request(), a2001Snapshot(sealedA2001), binding, a2001Now).status).toBe('REFUSED');
+    expect(compare(owner, request, a2001Snapshot(sealedA2001, 'SYNTHETIC'), binding, now).status).toBe('REFUSED');
+    const publicRoute = await registry('index', 'resolveTaskModelRoute');
+    expect(publicRoute(a2001Request(use), a2001Now).status).toBe('REFUSED');
+
+    const fallback = seal({ ...unsignedRoute('normal-response'), fallbackPolicy: 'APPROVED_MODEL_ONLY' });
+    const routeVersion = fallback.routeVersion;
+    const fallbackRequest = { ...request, expectedRouteVersion: routeVersion };
+    const fallbackSnapshot = {
+      ...isolated, primaryRoutes: [fallback], evidence: isolated.evidence.map(fact => ({ ...fact, routeVersion })),
+    };
+    const generic = await registry('resolve', 'compareTaskModelRoute');
+    expect(generic(fallbackRequest, fallbackSnapshot, now).status).toBe('MATCH');
+    expectRefusal(compare({ ...owner, routeVersion }, fallbackRequest, fallbackSnapshot,
+      { ...binding, routeVersion }, now), 'FALLBACK_FORBIDDEN');
+  });
+
+  it('rejects expanded use, chain budgets, fallback and mixed or stale evidence', async () => {
+    const compare = await registry('resolve', 'compareNormalResponseRoute');
+    for (const patch of [
+      { purpose: 'a2001_reply_intent' }, { purpose: 'FAMILY_MANAGEMENT' }, { dataClass: 'REAL_CHILD' },
+      { dataClass: 'REAL_FAMILY' }, { externalProcessing: true }, { fieldIds: ['other'] },
+      { permittedRegions: ['other'] }, { chainConstraints: { ...use.chainConstraints, max_foreground_calls: 3 } },
+      { chainConstraints: { ...use.chainConstraints, max_retries: 2 } },
+      { chainConstraints: { ...use.chainConstraints, max_output_tokens: 20 } },
+    ]) expect(compare(owner, { ...request, intendedUse: { ...use, ...patch } }, isolated, binding, now).status).toBe('REFUSED');
+    for (const patch of [
+      { evidenceSource: 'ACTUAL' }, { alternateRoutes: [seal(baseRoute)] },
+      { primaryRoutes: [route, seal(unsignedRoute('other', 'bounded_decision'))] },
+      { primaryRoutes: [{ ...route, modelVersionOrRevision: 'other-v2' }] },
+      { primaryRoutes: [{ ...route, fallbackPolicy: 'APPROVED_MODEL_ONLY' }] },
+      { evidence: editFact(isolated.evidence, route, 'TASK_EVAL', { status: 'REVOKED' }) },
+      { evidence: editFact(isolated.evidence, route, 'CAPABILITIES', { scope: { measured: false } }) },
+      { evidence: editFact(isolated.evidence, route, 'PIN', { source: 'ACTUAL' }) },
+      { evidence: [...isolated.evidence, ...facts(seal(baseRoute))] },
+    ]) expect(compare(owner, request, { ...isolated, ...patch }, binding, now).status).toBe('REFUSED');
+  });
+});
