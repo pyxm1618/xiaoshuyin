@@ -3978,7 +3978,24 @@ export interface components {
             waitId: string;
             /** Format: uuid */
             reportId: string;
-        });
+        }) | {
+            /** @constant */
+            operation: "ENTER_MAINTENANCE";
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            sourceRefs: {
+                /** @enum {string} */
+                type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                /** Format: uuid */
+                id: string;
+            }[];
+        };
         CaregiverReviewHistoryQuery: {
             /** Format: uuid */
             planVersionId: string;
@@ -3992,6 +4009,11 @@ export interface components {
         } | {
             /** @constant */
             view: "WAIT_FOR_OWN_OBSERVATION";
+        } | {
+            /** @constant */
+            view: "MAINTENANCE";
+            /** Format: uuid */
+            planVersionId: string;
         };
         CaregiverReviewCompletionBasis: {
             rationale: string;
@@ -6851,7 +6873,28 @@ export interface components {
             };
             /** Format: uuid */
             reportId: string;
-        });
+        }) | {
+            /** Format: uuid */
+            id: string;
+            /** @constant */
+            version: 1;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 2;
+            };
+            /** Format: uuid */
+            planVersionId: string;
+            caseVersion: number;
+            /** Format: date-time */
+            enteredAt: string;
+            stableConditions: string[];
+            retainedPractices: string[];
+            checkpoints: string[];
+            relapseSignals: string[];
+            reentryConditions: string[];
+        };
         CaregiverReviewReadResponse: {
             /** Format: uuid */
             planVersionId: string;
@@ -7830,7 +7873,28 @@ export interface components {
                     reportId: string;
                 } | null;
             }[];
-        });
+        }) | {
+            /** Format: uuid */
+            id: string;
+            /** @constant */
+            version: 1;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 2;
+            };
+            /** Format: uuid */
+            planVersionId: string;
+            caseVersion: number;
+            /** Format: date-time */
+            enteredAt: string;
+            stableConditions: string[];
+            retainedPractices: string[];
+            checkpoints: string[];
+            relapseSignals: string[];
+            reentryConditions: string[];
+        };
         CaregiverReviewPlanSnapshot: {
             /** Format: uuid */
             id: string;
@@ -19945,7 +20009,7 @@ export interface operations {
             query?: {
                 /** @description Required unless view is VOLUNTARY_PAUSE or WAIT_FOR_OWN_OBSERVATION. Omit for WAIT_FOR_OWN_OBSERVATION. */
                 planVersionId?: components["schemas"]["CaregiverFeedbackId"];
-                view?: "FULL_HISTORY" | "VOLUNTARY_PAUSE" | "WAIT_FOR_OWN_OBSERVATION";
+                view?: "FULL_HISTORY" | "VOLUNTARY_PAUSE" | "WAIT_FOR_OWN_OBSERVATION" | "MAINTENANCE";
             };
             header?: never;
             path: {
@@ -19955,7 +20019,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Default OPEN history, explicit revision history, authorized voluntary pause history or caregiver observation wait */
+            /** @description Default OPEN history, explicit revision history, authorized voluntary pause history, caregiver observation wait or maintenance record */
             200: {
                 headers: {
                     ETag?: string;
@@ -20032,7 +20096,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Mechanical OPEN, completed Review, voluntary decision, observation wait decision or exact authorized replay */
+            /** @description Mechanical OPEN, completed Review, voluntary decision, observation wait decision, maintenance record or exact authorized replay */
             200: {
                 headers: {
                     ETag?: string;

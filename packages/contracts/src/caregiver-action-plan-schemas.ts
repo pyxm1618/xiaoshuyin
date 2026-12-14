@@ -390,8 +390,19 @@ export const CaregiverReviewWaitView = z.discriminatedUnion('state', [
   }),
 ]);
 
+export const CaregiverMaintenanceRequest = z.strictObject({
+  operation: z.literal('ENTER_MAINTENANCE'), planVersionId: commandUuid,
+  review: pauseReview, sourceRefs: feedbackSourceRefs.min(1),
+});
+const maintenanceItems = z.array(feedbackText).min(1);
+export const CaregiverMaintenanceView = z.strictObject({
+  id: commandUuid, version: z.literal(1), review: resumedReview, planVersionId: commandUuid,
+  caseVersion: version, enteredAt: feedbackTime, stableConditions: maintenanceItems,
+  retainedPractices: maintenanceItems, checkpoints: z.array(z.iso.datetime()).min(1),
+  relapseSignals: maintenanceItems, reentryConditions: maintenanceItems,
+});
 export const CaregiverReviewMutationRequest = z.union([
-  CaregiverOpenReviewRequest, CaregiverCompleteReviewRequest, CaregiverVoluntaryPlanMutation, CaregiverReviewWaitRequest,
+  CaregiverOpenReviewRequest, CaregiverCompleteReviewRequest, CaregiverVoluntaryPlanMutation, CaregiverReviewWaitRequest, CaregiverMaintenanceRequest,
 ]);
 const voluntaryDecision = {
   caseId: commandUuid, caseVersion: version, plan: voluntaryPlan, review: resumedReview,
@@ -426,6 +437,7 @@ export const CaregiverReviewHistoryQuery = z.union([
   z.strictObject({ planVersionId: commandUuid, view: z.literal('FULL_HISTORY').optional() }),
   z.strictObject({ planVersionId: commandUuid.optional(), view: voluntaryView }),
   z.strictObject({ view: waitView }),
+  z.strictObject({ view: z.literal('MAINTENANCE'), planVersionId: commandUuid }),
 ]);
 const reviewGoal = CaregiverDraftVersionResponse.shape.goal.extend({
   targetDescription: z.string().min(1), observationMethod: z.string().min(1),
@@ -483,8 +495,8 @@ export const CaregiverReviewCompletedView = CaregiverReviewOpenView.omit({ asses
 export type CaregiverCompletedReview = z.infer<typeof CaregiverReviewCompletedView>;
 export const CaregiverReviewVersionView = z.discriminatedUnion('version', [CaregiverReviewOpenView, CaregiverReviewCompletedView]);
 export const CaregiverReviewFullHistoryCollection = z.strictObject({ planVersionId: commandUuid, items: z.array(CaregiverReviewVersionView) });
-export const CaregiverReviewMutationResponse = z.union([CaregiverReviewVersionView, CaregiverVoluntaryPlanReceipt, CaregiverReviewWaitReceipt]);
-export const CaregiverReviewReadResponse = z.union([CaregiverReviewFullHistoryCollection, CaregiverVoluntaryPlanView, CaregiverReviewWaitView]);
+export const CaregiverReviewMutationResponse = z.union([CaregiverReviewVersionView, CaregiverVoluntaryPlanReceipt, CaregiverReviewWaitReceipt, CaregiverMaintenanceView]);
+export const CaregiverReviewReadResponse = z.union([CaregiverReviewFullHistoryCollection, CaregiverVoluntaryPlanView, CaregiverReviewWaitView, CaregiverMaintenanceView]);
 export const CaregiverReviewNotFound = CaregiverFeedbackError.extend({ code: z.literal('CASE_NOT_FOUND') });
 export const CaregiverReviewUnauthenticated = CaregiverFeedbackError.extend({ code: z.literal('UNAUTHENTICATED') });
 export const CaregiverReviewInternalError = CaregiverFeedbackError.extend({ code: z.literal('INTERNAL_ERROR') });

@@ -1592,9 +1592,11 @@
     ["idempotency key representation (003)","has no second idempotency table"],
     ["idempotency key representation (003)","keeps Slice 1 command semantics: text required, bytes NULL"]
   ] },
-  "tests/db/case-maintenance-entry.test.ts": { "sourceSha256": "f0384f829956f5ffb0e3ce17e938eeb3e38e6cb1f24ddc6a4605f7bbbb92fec9", "cases": [
+  "tests/db/case-maintenance-entry.test.ts": { "sourceSha256": "933a6873a5f3edb68076955e84fbb6347a6bbb3d06431163c90831e18d777da6", "cases": [
     ["does not give ordinary sessions access to private maintenance entries"],
-    ["rejects incomplete content, retroactive checkpoints and unbound reviews even for the storage owner"]
+    ["rejects incomplete content, retroactive checkpoints and unbound reviews even for the storage owner"],
+    ["signed maintenance boundary","exposes only signed reads and writes to an ordinary session"],
+    ["signed maintenance boundary","requires the exact maintenance proof even for the owner of an open review"]
   ] },
   "tests/db/case-primary-switch-concurrency.test.ts": { "sourceSha256": "90bd1fcdc83f84384400e15a4c8d3791d5f279f026f425305d5f330b53afd118", "cases": [
     ["case primary switch concurrency (T724)","locks current + target in one ascending-id statement, never a replay-able double lock"],
@@ -4009,8 +4011,12 @@
     ["withholds the receipt and ETag if its session expires during HTTP serialization"],
     ["withholds withdrawal on Profile lock conflict or a real event query failure"]
   ] },
-  "tests/integration/case-maintenance-entry.test.ts": { "sourceSha256": "ad2677354ff7f4dbbe2339ea0a198539b3eed433bbe32e848539687a13306e0f", "cases": [
-    ["039 maintenance entry","recognizes the command but cannot infer stable conditions from a missing observation"]
+  "tests/integration/case-maintenance-entry.test.ts": { "sourceSha256": "e6f0670ce8ede271ba0a33c4c35b990bd18c51d3278df552ba0b28eec8bafc86", "cases": [
+    ["039 maintenance entry","denies both current read and replay after loss of guardian scope"],
+    ["039 maintenance entry","enters once from the signed review and reads the same private record after login"],
+    ["039 maintenance entry","recognizes the command but cannot infer stable conditions from a missing observation"],
+    ["039 maintenance entry","rolls back the entire transition if the command receipt is missing"],
+    ["039 maintenance entry","serializes racing identical keys and rejects caller-supplied conclusions"]
   ] },
   "tests/integration/case-primary-switch-atomicity.test.ts": { "sourceSha256": "c20bb56dcdee3116d11b0a6924c61a783d16bae4c44743ca492d34b49e57a30f", "cases": [
     ["case primary switch atomicity (T729 / S7-III-M04)","A — returns 500 and rolls back every write when the ASSIGNED event insert fails"],
@@ -5874,8 +5880,9 @@
     ["Slice 4 participation withdraw","ACTIVE target withdraws → WITHDRAWN while preserving acceptedAt"],
     ["Slice 4 participation withdraw","PENDING cannot use withdraw as a decline substitute"]
   ] },
-  "tests/integration/phase4-caregiver-command-authorization.test.ts": { "sourceSha256": "66d5bd82ab60fd752da996fa10d1ff49d0daf83e4022934a4365cfd27a617e78", "cases": [
+  "tests/integration/phase4-caregiver-command-authorization.test.ts": { "sourceSha256": "e6108a1607ef9629f00f428b1e983a3eca70dc5ba9caa83fe39d5de83d4a97bb", "cases": [
     ["Phase 4 caregiver command authorization","CASE_CONFIRM_PLAN reads the authenticated manager’s current compliance profile"],
+    ["Phase 4 caregiver command authorization","CASE_ENTER_MAINTENANCE reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_PROPOSE_PLAN reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_RECORD_EXECUTION reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_SELECT_INTERVENTION reads the authenticated manager’s current compliance profile"]

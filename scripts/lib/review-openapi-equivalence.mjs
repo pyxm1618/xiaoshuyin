@@ -236,11 +236,22 @@ export function compareReviewCompleteOpenApi(opened,total,generated) {
   expectedSchemas.CaregiverReviewMutationResponse.anyOf.push(wait.receipt);
   expectedSchemas.CaregiverReviewReadResponse.anyOf.push(wait.view);
   expectedSchemas.CaregiverReviewHistoryQuery.anyOf.push(wait.query);
+  const exact = properties => ({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
+  const id=fromOpen('Id'), time=fromOpen('Time');
+  const list={type:'array',items:fromOpen('Text'),minItems:1};
+  const record=exact({id,version:{enum:[1]},review:exact({id,version:{enum:[2]}}),planVersionId:id,
+    caseVersion:fromOpen('VersionRef').properties.version,enteredAt:time,stableConditions:list,retainedPractices:list,
+    checkpoints:{type:'array',items:time,minItems:1},relapseSignals:list,reentryConditions:list});
+  expectedSchemas.CaregiverReviewMutationRequest.anyOf.push(exact({operation:{enum:['ENTER_MAINTENANCE']},
+    planVersionId:id,review:exact({id,version:{enum:[1]}}),sourceRefs:{...fromOpen('RefList'),minItems:1}}));
+  expectedSchemas.CaregiverReviewMutationResponse.anyOf.push(record);
+  expectedSchemas.CaregiverReviewReadResponse.anyOf.push(record);
+  expectedSchemas.CaregiverReviewHistoryQuery.anyOf.push(exact({view:{enum:['MAINTENANCE']},planVersionId:id}));
   const expected=structuredClone(opened);
   Object.assign(expected.components.schemas,expectedSchemas);
   const path='/api/v1/cases/{id}/reviews', operation=expected.paths[path];
   expected.components.parameters.PlanVersionId.required = false;
-  operation.get.parameters.push({name:'view',in:'query',required:false,schema:{enum:['FULL_HISTORY','VOLUNTARY_PAUSE','WAIT_FOR_OWN_OBSERVATION']}});
+  operation.get.parameters.push({name:'view',in:'query',required:false,schema:{enum:['FULL_HISTORY','VOLUNTARY_PAUSE','WAIT_FOR_OWN_OBSERVATION','MAINTENANCE']}});
   operation.get.responses['200'].content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewReadResponse'};
   operation.post.requestBody.content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewMutationRequest'};
   operation.post.responses['200'].content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewMutationResponse'};
