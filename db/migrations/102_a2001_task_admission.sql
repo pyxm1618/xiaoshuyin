@@ -72,6 +72,9 @@ BEGIN
 
   -- TA-01 does not grant INSERT. Even a future permitted writer must bind a
   -- fresh non-initial answer, not an unrelated tuple or old terminal receipt.
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'A2001_FRESH_SNAPSHOT_REQUIRED' USING ERRCODE = '25000';
+  END IF;
   IF NEW.rights_stopped OR NEW.revoked_at IS NOT NULL
     OR app.lock_own_message_for_use(NEW.family_id, NEW.case_id, NEW.message_id) IS NOT TRUE
   THEN RAISE EXCEPTION 'A2001_SOURCE_UNAVAILABLE' USING ERRCODE = '23514'; END IF;

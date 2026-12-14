@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import type pg from 'pg';
+import { pathToFileURL } from 'node:url';
+import pg from 'pg';
 
 // 097 settles Runs independently. This loop owns only the corresponding
 // terminal queue entries. It must never claim, resend or release an answer.
@@ -25,4 +26,31 @@ export async function runA2001Reconciliation(pool: pg.Pool, signal: AbortSignal)
       throw error;
     }
   }
+}
+
+// Run separately from the API and the 097 sweeper. The database verifies
+// the provisioned session user on every pass, including the first one.
+async function startReconciliation(signal: AbortSignal): Promise<void> {
+  const connectionString = process.env['DATABASE_URL'];
+  if (!connectionString?.trim()) throw new Error('A2001_WORKER_DATABASE_REQUIRED');
+  const pool = new pg.Pool({
+    connectionString, max: 1, connectionTimeoutMillis: 3000,
+    statement_timeout: 5000, query_timeout: 7000, allowExitOnIdle: true,
+  });
+  pool.on('error', () => console.error('A2001_WORKER_IDLE_CONNECTION_FAILED'));
+  try {
+    await runA2001Reconciliation(pool, signal);
+  } finally {
+    await pool.end();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const stop = new AbortController();
+  process.once('SIGINT', () => stop.abort());
+  process.once('SIGTERM', () => stop.abort());
+  startReconciliation(stop.signal).catch(() => {
+    console.error('A2001_RECONCILIATION_FAILED');
+    process.exitCode = 1;
+  });
 }
