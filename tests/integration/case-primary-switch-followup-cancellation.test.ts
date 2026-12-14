@@ -121,7 +121,26 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     base = await app.listen({ host: '127.0.0.1', port: 0 });
     api = { inject: request } as unknown as FastifyInstance;
     await migrator.connect();
+    await migrator.query("SET lock_timeout = '210s'");
     for (const feature of ['DIGITAL_USE_ASSESSMENT_RUNTIME', 'DIGITAL_USE_FAMILY_ALLIANCE_RUNTIME']) {
+      // Match the policy leases used by the other Digital Use TCP fixtures.
+      await migrator.query('SELECT pg_advisory_lock(hashtextextended($1,0))', [`test:compliance-policy:${feature}:v1`]);
+      const { rows: [current] } = await migrator.query<{ policy_version: number; compatible: boolean }>(
+        `SELECT policy_version, (effective_from <= now()
+                AND anthropomorphic_applicability = 'NOT_APPLICABLE'
+                AND minor_access_rule = 'BASELINE' AND ai_disclosure_rule = 'BASELINE'
+                AND generated_content_label_rule = 'BASELINE' AND usage_reminder_rule = 'BASELINE') AS compatible
+           FROM compliance_feature_policies
+          WHERE feature_code = $1 AND feature_contract_revision = 'v1' AND effective_until IS NULL`,
+        [feature],
+      );
+      if (current) {
+        if (!current.compatible) {
+          throw new Error(`Primary switch fixture requires an effective baseline policy for ${feature} v1 (existing version ${current.policy_version})`);
+        }
+        continue;
+      }
+
       const { rows: [revision] } = await admin.query(`SELECT coalesce(max(policy_version),0)+1 AS revision
         FROM compliance_feature_policies WHERE feature_code=$1 AND feature_contract_revision='v1'`, [feature]);
       const { rows: [published] } = await migrator.query(`SELECT app.publish_compliance_feature_policy($1,'v1',NULL,$2,
@@ -134,7 +153,6 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     const { app, admin, pool, migrator, policyIds } = connection;
     try {
       if (removePolicies && admin && policyIds.length) {
-        await admin.query('UPDATE compliance_feature_policies SET superseded_by_policy_id=NULL WHERE superseded_by_policy_id=ANY($1::uuid[])', [policyIds]);
         await admin.query('DELETE FROM compliance_feature_policies WHERE id=ANY($1::uuid[])', [policyIds]);
       }
     } finally {
@@ -148,7 +166,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     } finally {
       sharedConnections = connections();
     }
-  });
+  }, 450_000);
   afterAll(async () => {
     if (sharedConnections) await disconnect(sharedConnections);
     owners.cases.clear();

@@ -54,6 +54,7 @@ import {
   type PhoneUseContractVersionRow,
   type StoredSceneRef,
   readDigitalUseAssessmentTarget,
+  sampleDatabaseReleaseClock,
 } from '@xiaoshuyin/domain';
 import {
   DIGITAL_USE_PACKAGE_VERSION,
@@ -654,7 +655,7 @@ async function readActivePhoneUseContractExecution(
  tx: pg.PoolClient, input: PhoneUseContractReadScope,
  caseRow: NonNullable<Awaited<ReturnType<typeof lockSceneCase>>>,
  active: PhoneUseContractVersionRow, isManager: boolean,
-): Promise<PhoneUseContractExecutionType> {
+): Promise<{ execution: PhoneUseContractExecutionType; effectiveUntil: Date | null }> {
  try {
   assertNodeCasePreconditions(caseRow, resolveDigitalUseRuntimeNode('A4011'), caseRow.version);
   if (!isPhoneUseContractAuthoritativeExecutionBasis(active)) {
@@ -662,7 +663,7 @@ async function readActivePhoneUseContractExecution(
   }
   await assertCurrentDigitalUseProblemFormulation(tx, input.caseId,
    isManager ? 'FAMILY_MANAGEMENT' : 'AUTHORIZED_CONTRACT_CONFIRMATION');
-  if (isManager) await assertBoundAssessmentCompliance(tx, input);
+  const effectiveUntil = isManager ? await assertBoundAssessmentCompliance(tx, input) : null;
   const binding = await getScenePackageBinding(tx, input.caseId);
   if (binding !== DIGITAL_USE_PACKAGE_VERSION) {
    throw contractError(binding === null ? 'SCENE_NODE_UNREACHABLE' : 'STALE_SCENE_PACKAGE');
@@ -689,14 +690,14 @@ async function readActivePhoneUseContractExecution(
     : input.actor,
    familyId: input.familyId, caseId: input.caseId, dependencyRefs: active.dependency_refs,
   });
-  return { status: 'EXECUTABLE' };
+  return { execution: { status: 'EXECUTABLE' }, effectiveUntil };
  } catch (error) {
   if (error instanceof Error && 'code' in error) {
    // The dependency validator reports an invalid stored reference using the input-error code.
    const reason = PhoneUseContractExecutionBlockReason.safeParse(
     error.code === 'PHONE_USE_CONTRACT_INVALID_PAYLOAD' ? 'PHONE_USE_CONTRACT_STALE_REVISION' : error.code,
    );
-   if (reason.success) return { status: 'BLOCKED', reasonCode: reason.data };
+   if (reason.success) return { execution: { status: 'BLOCKED', reasonCode: reason.data }, effectiveUntil: null };
   }
   throw error;
  }
@@ -764,7 +765,7 @@ export async function getPhoneUseContractCurrentVersions(
    return {
     activeVersion: active ? {
      contract: dto(active),
-     execution: await readActivePhoneUseContractExecution(tx, input, caseRow, active, isManager),
+     execution: (await readActivePhoneUseContractExecution(tx, input, caseRow, active, isManager)).execution,
     } : null,
     openRevision: open ? dto(open) : null,
     ...(input.includeChildConfirmationContext ? {
@@ -1413,9 +1414,25 @@ async function authorizeFeedbackVersion(
   }
   if (active.parent_confirmation?.personId !== input.actor.personId
       || active.parent_confirmation.accountId !== input.actor.accountId) throw contractError('CASE_NOT_FOUND');
-  const execution = await readActivePhoneUseContractExecution(tx, input, kase, active, true);
+  const { execution, effectiveUntil } = await readActivePhoneUseContractExecution(tx, input, kase, active, true);
   if (execution.status !== 'EXECUTABLE') throw contractError(execution.reasonCode);
-  return kase.version;
+  return { caseVersion: kase.version, effectiveUntil };
+}
+
+function checkFeedbackDeadline(clock: Date, sessionExpires: number, policyExpires: Date | null) {
+  if (!(clock.getTime() < sessionExpires * 1000)) throw contractError('UNAUTHENTICATED');
+  if (policyExpires && !(clock < policyExpires)) throw contractError('COMPLIANCE_BLOCKED');
+}
+
+// The deferred receipt guard can fail at COMMIT, outside the access function.
+export function rethrowFeedbackFailure(error: unknown): never {
+  if (error instanceof Error && 'code' in error) {
+    if (error.code === 'P4F01') throw contractError('UNAUTHENTICATED');
+    if (error.code === 'P4F02') throw contractError('PHONE_USE_CONTRACT_STALE_REVISION');
+    if (error.code === 'P4F03') throw contractError('IDEMPOTENCY_PAYLOAD_MISMATCH');
+    if (error.code === 'P4F04') throw contractError('COMPLIANCE_BLOCKED');
+  }
+  rethrowKnownPhoneContractBusinessError(error);
 }
 
 async function accessOwnFeedback(
@@ -1426,7 +1443,7 @@ async function accessOwnFeedback(
   mutation?: { command: FeedbackCommand; note: string; replay: boolean },
 ) {
   if (!session || session.accountId !== input.actor.accountId) throw contractError('UNAUTHENTICATED');
-  const caseVersion = await authorizeFeedbackVersion(tx, input, ref, mutation?.command);
+  const { caseVersion, effectiveUntil } = await authorizeFeedbackVersion(tx, input, ref, mutation?.command);
   const keyId = process.env['CAREGIVER_DRAFT_COMMIT_KEY_ID'];
   const root = process.env['CAREGIVER_DRAFT_COMMIT_KEY'];
   if (!keyId || !/^[a-zA-Z0-9_-]{1,64}$/.test(keyId) || !root || !/^[a-f0-9]{64}$/.test(root)) {
@@ -1436,9 +1453,11 @@ async function accessOwnFeedback(
   // DIGITAL_USE_NODE_RESPONSE uses a text idempotency key. Bind the exact UTF-8
   // bytes of that key and only a digest of the private body to the intent.
   const key = mutation ? Buffer.from(mutation.command.idempotencyKey, 'utf8') : null;
-  const { rows: [clock] } = await tx.query<{ tx: string }>('SELECT pg_current_xact_id()::text AS tx');
+  const clock = await sampleDatabaseReleaseClock(tx);
+  checkFeedbackDeadline(clock.releaseAt, session.exp, effectiveUntil);
   const intent = JSON.stringify({
-    tx: clock!.tx, account: session.accountId, person: input.actor.personId, epoch: session.epoch, exp: session.exp,
+    tx: clock.transactionId, policyExpires: effectiveUntil,
+    account: session.accountId, person: input.actor.personId, epoch: session.epoch, exp: session.exp,
     family: input.familyId, caseId: input.caseId, caseVersion, contractId: ref.contractVersionId,
     version: ref.contractVersion, action: mutation ? (mutation.replay ? 'REPLAY' : 'WRITE') : 'READ',
     key: key?.toString('hex') ?? null, noteHash: mutation ? createHash('sha256').update(mutation.note).digest('hex') : null,
@@ -1446,20 +1465,11 @@ async function accessOwnFeedback(
   const protocol = 'xiaoshuyin.012.a4011-feedback.v1';
   const signingKey = createHmac('sha256', Buffer.from(root, 'hex')).update(`${protocol}:signing-key`).digest();
   const mac = createHmac('sha256', signingKey).update(`${protocol}:${keyId}:${intent}`).digest();
-  try {
-    const result = await tx.query<{ entry_id: string; body: string; created_at: Date }>(
-      'SELECT * FROM app.a4011_access_own_feedback($1,$2,$3,$4,$5)',
-      [keyId, intent, mac, key, mutation?.note ?? null],
-    );
-    return result.rows;
-  } catch (error) {
-    if (error instanceof Error && 'code' in error) {
-      if (error.code === 'P4F01') throw contractError('UNAUTHENTICATED');
-      if (error.code === 'P4F02') throw contractError('PHONE_USE_CONTRACT_STALE_REVISION');
-      if (error.code === 'P4F03') throw contractError('IDEMPOTENCY_PAYLOAD_MISMATCH');
-    }
-    throw error;
-  }
+  const result = await tx.query<{ entry_id: string; body: string; created_at: Date }>(
+    'SELECT * FROM app.a4011_access_own_feedback($1,$2,$3,$4,$5)',
+    [keyId, intent, mac, key, mutation?.note ?? null],
+  );
+  return { rows: result.rows, effectiveUntil, sessionExpires: session.exp };
 }
 
 export async function settleOwnFeedback(
@@ -1467,7 +1477,9 @@ export async function settleOwnFeedback(
 ) {
   const parsed = A4011FeedbackRequest.safeParse(command.response);
   if (!parsed.success) throw contractError('SCENE_RESPONSE_INVALID');
-  await accessOwnFeedback(tx, command, parsed.data, session, { command, replay, note: parsed.data.note });
+  const access = await accessOwnFeedback(tx, command, parsed.data, session, { command, replay, note: parsed.data.note });
+  const clock = await sampleDatabaseReleaseClock(tx);
+  checkFeedbackDeadline(clock.releaseAt, access.sessionExpires, access.effectiveUntil);
 }
 
 export async function readOwnFeedback(
@@ -1477,13 +1489,13 @@ export async function readOwnFeedback(
   if (!parsed.success) throw contractError('SCENE_RESPONSE_INVALID');
   const { contractVersionId, contractVersion } = parsed.data;
   return withRlsTransaction(pool, { familyId: input.familyId, ...input.actor, purpose: 'FAMILY_MANAGEMENT' }, async tx => {
-    const rows = await accessOwnFeedback(tx, input, parsed.data, session);
+    const { rows, effectiveUntil, sessionExpires } = await accessOwnFeedback(tx, input, parsed.data, session);
     const view = A4011FeedbackView.parse({
       contractVersionId, contractVersion,
       items: rows.map(r => ({ id: r.entry_id, note: r.body, recordedAt: r.created_at.toISOString() })),
     });
-    const release = await tx.query('SELECT clock_timestamp() < to_timestamp($1) AS valid', [session!.exp]);
-    if (!release.rows[0]?.valid) throw contractError('UNAUTHENTICATED');
+    const release = await sampleDatabaseReleaseClock(tx);
+    checkFeedbackDeadline(release.releaseAt, sessionExpires, effectiveUntil);
     return view;
-  });
+  }).catch(rethrowFeedbackFailure);
 }

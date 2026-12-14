@@ -9,7 +9,7 @@ import pg from 'pg';
 import { createAdminPool } from '../setup/db.js';
 import {
   expectOwnReturnExportInventory, ownReturnExportVocabulary,
-  dataRequestScopeReviewApplied, dataRequestScopeReviewVocabulary, dataRequestIntakeVocabulary, expectDataRequestMigrationInventory, goalResponsibilityMigration, referralMigration,
+  verifyScopeApplied, verifyScopeVocabulary, dataRequestScopeReviewApplied, dataRequestScopeReviewVocabulary, dataRequestIntakeVocabulary, expectDataRequestMigrationInventory, goalResponsibilityMigration, referralMigration,
 } from '../setup/migrations.js';
 import {
   phase4DraftGatewayApplied, phase4PlanActivationApplied, phase4PlanActivationAuditEvents,
@@ -230,6 +230,7 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(await expectDataRequestMigrationInventory(admin) ? [dataRequestIntakeVocabulary.auditEvent] : []),
       ...(await expectOwnReturnExportInventory(admin) ? [ownReturnExportVocabulary.auditEvent] : []),
       ...(await dataRequestScopeReviewApplied(admin) ? [dataRequestScopeReviewVocabulary.auditEvent] : []),
+      ...(await verifyScopeApplied(admin) ? [verifyScopeVocabulary.auditEvent] : []),
     ]));
   });
 
@@ -270,6 +271,7 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(await expectDataRequestMigrationInventory(admin) ? [dataRequestIntakeVocabulary.command] : []),
       ...(await expectOwnReturnExportInventory(admin) ? [ownReturnExportVocabulary.command] : []),
       ...(await dataRequestScopeReviewApplied(admin) ? [dataRequestScopeReviewVocabulary.command] : []),
+      ...(await verifyScopeApplied(admin) ? [verifyScopeVocabulary.command] : []),
     ]));
   });
 

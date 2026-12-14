@@ -19,6 +19,7 @@ import {
   DataRequestDetails, DataRequestDetailsWithClaim, DataRequestId,
   DataRequestKey, DataRequestReceipt, DataRequestReceiptItem, DataRequestSourceChoiceView, DataRequestView,
   MeWithDataRequestReceiptsResponse, MeWithDataRequestSourceChoicesResponse,
+  DataRequestProgress, DataRequestProgressWithClaim, StaffDataRequestVerification,
   StaffDataRequestClaimBody, StaffDataRequestClaimReceipt, StaffDataRequestList,
 } from '../../../../packages/contracts/src/data-request-schemas.js';
 
@@ -266,6 +267,9 @@ export function buildOpenApiDocument() {
     DataRequestReceiptItem: toJsonSchema(DataRequestReceiptItem),
     DataRequestReceipt: toJsonSchema(DataRequestReceipt),
     DataRequestDetails: toJsonSchema(DataRequestDetails),
+    DataRequestProgress: toJsonSchema(DataRequestProgress),
+    DataRequestProgressWithClaim: toJsonSchema(DataRequestProgressWithClaim),
+    StaffDataRequestVerification: toJsonSchema(StaffDataRequestVerification),
     DataRequestDetailsWithClaim: toJsonSchema(DataRequestDetailsWithClaim),
     StaffDataRequestClaimReceipt: toJsonSchema(StaffDataRequestClaimReceipt),
     StaffDataRequestList: toJsonSchema(StaffDataRequestList),
@@ -602,7 +606,7 @@ export function buildOpenApiDocument() {
         ],
         responses: {
           '200': dataRightsResponse(jsonResponse('Current recorded progress', {
-            anyOf: [ref('DataRequestDetails'), ref('DataRequestDetailsWithClaim')],
+            anyOf: [ref('DataRequestDetails'), ref('DataRequestDetailsWithClaim'), ref('DataRequestProgress'), ref('DataRequestProgressWithClaim')],
           })),
           '401': dataRightsError(),
           '403': dataRightsError(),
@@ -639,6 +643,23 @@ export function buildOpenApiDocument() {
         requestBody: jsonBody(toJsonSchema(StaffDataRequestClaimBody, undefined, 'input')),
         responses: {
           '200': dataRightsResponse(jsonResponse('Recorded scope review claim', toJsonSchema(StaffDataRequestClaimReceipt))),
+          '401': dataRightsError(), '404': dataRightsError(), '409': dataRightsError(), '422': dataRightsError(),
+          '503': dataRightsError(), '500': dataRightsError(),
+        },
+      },
+    },
+    '/api/v1/staff/cases/{caseId}/data-requests/{requestId}/verify-scope': {
+      post: {
+        operationId: 'verifyStaffDataRequestScope',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'caseId', in: 'path', required: true, schema: toJsonSchema(DataRequestId) },
+          { name: 'requestId', in: 'path', required: true, schema: toJsonSchema(DataRequestId) },
+          { name: 'Idempotency-Key', in: 'header', required: true, schema: toJsonSchema(DataRequestKey) },
+        ],
+        requestBody: jsonBody(toJsonSchema(StaffDataRequestClaimBody, undefined, 'input')),
+        responses: {
+          '200': dataRightsResponse(jsonResponse('Verified scope and online deadline', toJsonSchema(StaffDataRequestVerification))),
           '401': dataRightsError(), '404': dataRightsError(), '409': dataRightsError(), '422': dataRightsError(),
           '503': dataRightsError(), '500': dataRightsError(),
         },

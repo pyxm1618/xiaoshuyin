@@ -321,6 +321,22 @@ async function recordInitialProblemStatement(
   });
 }
 
+async function requireUsableDialogueSource(
+  tx: pg.PoolClient, familyId: string, caseId: string, messageId: string
+): Promise<void> {
+  try {
+    const { rows } = await tx.query<{ allowed: boolean }>(
+      'SELECT app.lock_own_message_for_use($1,$2,$3) AS allowed', [familyId, caseId, messageId]
+    );
+    if (rows[0]?.allowed !== true) throw caseNotFound();
+  } catch (error) {
+    // A competing stop or stale snapshot must abort the complete read/replay transaction.
+    if (error && typeof error === 'object' && 'code' in error &&
+        (error.code === '55P03' || error.code === '40001')) throw caseNotFound();
+    throw error;
+  }
+}
+
 async function recordDialogueAdmission(
   pool: pg.Pool,
   ctx: CaseContext,
@@ -354,7 +370,7 @@ async function recordDialogueAdmission(
     if (await requireCurrentFamily(tx, ctx.personId) !== ctx.familyId) throw caseNotFound();
     await requireAuthorizedCase(tx, ctx);
 
-    return runLockedIdempotentCommandInTransaction(tx, config, async (commandTx) => {
+    const outcome = await runLockedIdempotentCommandInTransaction(tx, config, async (commandTx) => {
       // Replay/mismatch retain the old fresh authorization above and never
       // parse a W session or revalidate a historical prompt/visit/slot.
       let prompt: CurrentA2001FirstAnswerPrompt | undefined;
@@ -391,6 +407,11 @@ async function recordDialogueAdmission(
       });
       return { status: 201, body: receipt };
     });
+    if (outcome.action === 'REPLAY') {
+      const receipt = DialogueRunReceiptResponse.parse(outcome.body);
+      await requireUsableDialogueSource(tx, ctx.familyId, ctx.caseId, receipt.message_id);
+    }
+    return outcome;
   });
 }
 
@@ -581,6 +602,7 @@ export function registerMessageRoutes(
           const run = await readDialogueRun(tx, runId);
           if (!run) throw caseNotFound();
           await requireAuthorizedCase(tx, { ...context, caseId: run.caseId });
+          await requireUsableDialogueSource(tx, familyId, run.caseId, run.receipt.message_id);
           return run.receipt;
         }
       );

@@ -17,6 +17,14 @@ export const repoMigrationFiles = readdirSync(new URL('../../db/migrations/', im
   .sort();
 
 const ownMessageScopeMigration = '099_data_rights_own_message_scope.sql';
+export const verifyScopeVocabulary = {
+  command: 'DATA_REQUEST_VERIFY_SCOPE',
+  auditEvent: 'DATA_REQUEST_SCOPE_VERIFIED',
+} as const;
+export async function verifyScopeApplied(client: Pick<Client, 'query'>): Promise<boolean> {
+  return (await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [ownMessageScopeMigration])).rowCount === 1;
+}
+
 const expiryMigration = '097_ai_task_worker_expiry.sql';
 export const aiTaskLifecycleMigration = '071_ai_task_runtime_lifecycle.sql';
 
@@ -47,6 +55,9 @@ export async function expectA2001FirstAnswerMigrationInventory(client: Pick<Clie
   expect(policies).toEqual([
     { policyname:'a2001_first_answer_links_insert_own',roles:['xiaoshuyin_app'],permissive:'PERMISSIVE',cmd:'INSERT' },
     { policyname:'a2001_first_answer_links_read_own',roles:['xiaoshuyin_app'],permissive:'PERMISSIVE',cmd:'SELECT' },
+    ...(await verifyScopeApplied(client) ? [
+      { policyname:'verify_a2001_first_answer_links',roles:['xiaoshuyin_migrator'],permissive:'PERMISSIVE',cmd:'SELECT' },
+    ] : []),
   ]);
   const { rows: [grants] } = await client.query(`
     SELECT has_table_privilege('xiaoshuyin_app','public.a2001_first_answer_links','SELECT') AS can_read,
@@ -215,6 +226,7 @@ export async function expectDialogueRunMigrationInventory(
     { policyname: 'ai_runs_read_own', roles: ['xiaoshuyin_app'], permissive: 'PERMISSIVE', cmd: 'SELECT' },
     ...(state.scope_applied ? [
       { policyname: 'ai_runs_rights_stop', roles: ['public'], permissive: 'RESTRICTIVE', cmd: 'ALL' },
+      { policyname: 'verify_ai_runs', roles: ['xiaoshuyin_migrator'], permissive: 'PERMISSIVE', cmd: 'SELECT' },
     ] : []),
   ] : []);
   if (state.applied) {
@@ -260,6 +272,18 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const candidateInsertMigration = '063_intervention_definition_candidate_insert.sql';
   const publicationUseMigration = '072_professional_publication_use_guard.sql';
   const stopPolicies = [
+    ...['families', 'family_members', 'persons', 'person_compliance_profiles', 'cases',
+      'scene_node_states', 'dialogue_messages', 'a2001_first_answer_links', 'ai_runs', 'assertions',
+      'observations', 'idempotency_keys', 'business_audit_events', 'case_events']
+      .map(table => [`verify_${table}`, table, 'PERMISSIVE', 'SELECT', 'xiaoshuyin_migrator'] as const),
+    ...['families', 'family_members', 'persons', 'person_compliance_profiles', 'cases',
+      'scene_node_states', 'dialogue_messages']
+      .map(table => [`verify_${table}_lock`, table, 'PERMISSIVE', 'UPDATE', 'xiaoshuyin_migrator'] as const),
+    ['verify_audit_hidden', 'business_audit_events', 'RESTRICTIVE', 'ALL', 'xiaoshuyin_app'],
+    ['verify_slot_hidden', 'idempotency_keys', 'RESTRICTIVE', 'ALL', 'xiaoshuyin_app'],
+    ['verify_audit_insert', 'business_audit_events', 'PERMISSIVE', 'INSERT', 'xiaoshuyin_migrator'],
+    ['verify_audit_read', 'business_audit_events', 'PERMISSIVE', 'SELECT', 'xiaoshuyin_migrator'],
+    ['verify_self_request', 'data_requests', 'PERMISSIVE', 'SELECT', 'xiaoshuyin_migrator'],
     ['messages_rights_stop', 'dialogue_messages', 'RESTRICTIVE', 'ALL', 'public'],
     ['messages_rights_use_lock', 'dialogue_messages', 'PERMISSIVE', 'UPDATE', 'xiaoshuyin_migrator'],
     ['assertions_rights_stop', 'assertions', 'RESTRICTIVE', 'ALL', 'public'],
