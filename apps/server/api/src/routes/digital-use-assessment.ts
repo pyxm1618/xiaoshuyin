@@ -14,6 +14,7 @@ import { errorCodes, type FastifyInstance, type FastifyReply } from 'fastify';
 import type pg from 'pg';
 import { z } from 'zod';
 import {
+  A4011FeedbackView,
   AssessmentStartConflictError,
   AssessmentStartValidationError,
   CompleteDigitalUseNodeRequest,
@@ -23,6 +24,8 @@ import {
   ErrorSchema,
   StartDigitalUseAssessmentRequest,
 } from '@xiaoshuyin/contracts';
+import { parseTokenPayload, type TokenPayload } from '../auth/session-token.js';
+import { readOwnFeedback } from '../services/digital-use-phone-contract.js';
 import { withIdentityTransaction } from '../db/tx.js';
 import { requireCurrentFamily } from '../family-context.js';
 import { readIdempotencyKey } from '../idempotency.js';
@@ -205,10 +208,23 @@ export function registerDigitalUseAssessmentRoutes(
     }
   );
 
+  // Capture claims only from the exact Bearer that the authentication hook just verified.
+  // Recheck both the epoch and the deadline under the final database locks.
+  const feedbackSessions = new WeakMap<object, TokenPayload>();
+  const authenticateNode: typeof app.authenticate = async req => {
+    await app.authenticate(req);
+    if ((req.params as { nodeCode: string }).nodeCode !== 'A4011') return;
+    const header = req.headers.authorization;
+    if (!header?.startsWith('Bearer ')) throw httpError('UNAUTHENTICATED');
+    const payload = parseTokenPayload(JSON.parse(Buffer.from(header.slice(7).split('.')[0]!, 'base64url').toString()));
+    if (!payload || payload.accountId !== req.actor?.accountId) throw httpError('UNAUTHENTICATED');
+    feedbackSessions.set(req, payload);
+  };
+
   app.get(
     '/api/v1/cases/:id/scene/nodes/:nodeCode',
     {
-      onRequest: app.authenticate,
+      onRequest: authenticateNode,
       exposeHeadRoute: false,
       schema: {
         operationId: 'getDigitalUseSceneNode',
@@ -217,7 +233,7 @@ export function registerDigitalUseAssessmentRoutes(
         security: BEARER_SECURITY,
         params: SceneNodeParams,
         response: {
-          200: DigitalUseNodeResponse,
+          200: z.union([DigitalUseNodeResponse, A4011FeedbackView]),
           ...ReadErrors,
         },
       },
@@ -227,6 +243,14 @@ export function registerDigitalUseAssessmentRoutes(
       const params = req.params as { id: string; nodeCode: string };
       const caseId = caseIdOf(params.id);
       const familyId = await resolveFamily(pool, actor.accountId, actor.personId);
+      const query = req.query as Record<string, unknown>;
+      const hasFeedbackQuery = ['view', 'contractVersionId', 'contractVersion'].some(key => Object.hasOwn(query, key));
+      if (hasFeedbackQuery || (params.nodeCode === 'A4011' && Object.keys(query).length > 0)) {
+        reply.header('Cache-Control', 'private, no-store');
+        if (params.nodeCode !== 'A4011') throw httpError('SCENE_RESPONSE_INVALID');
+        const result = await readOwnFeedback(pool, { actor, familyId, caseId }, query, feedbackSessions.get(req));
+        return reply.status(200).send(result);
+      }
       const result = await getDigitalUseNode(pool, {
         actor,
         familyId,
@@ -246,7 +270,7 @@ export function registerDigitalUseAssessmentRoutes(
   app.post(
     '/api/v1/cases/:id/scene/nodes/:nodeCode/responses',
     {
-      onRequest: app.authenticate,
+      onRequest: authenticateNode,
       bodyLimit: A3112_BODY_LIMIT,
       preParsing(req, reply, payload, done) {
         const params = req.params as { nodeCode: string };
@@ -313,6 +337,7 @@ export function registerDigitalUseAssessmentRoutes(
           pepper: options.evidencePepper,
         },
       }, {
+        ...(feedbackSessions.has(req) ? { feedbackSession: feedbackSessions.get(req)! } : {}),
         ...(options.firstAnswerAuthority ? { intakeReferenceAuthority: options.firstAnswerAuthority } : {}),
         ...(options.intakePublication ? { intakePublication: options.intakePublication } : {}),
         ...(options.professionalReviewContent === undefined

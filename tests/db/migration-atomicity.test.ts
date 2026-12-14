@@ -228,6 +228,7 @@ const REVIEW_WAIT_DEFINERS: typeof REVIEW_COMPLETION_DEFINERS = {
 };
 const reviewReservationMigration = '091_phase4_caregiver_confirmed_return_pending_review.sql';
 const reviewReservationReader = 'app.read_caregiver_case_review_reservation';
+const feedbackMigration = '098_a4011_own_execution_feedback.sql';
 const exportMigration = '096_data_rights_own_confirmed_return_export.sql';
 const exportDefiners: Record<string, Pick<SecurityDefinerRow, 'signature' | 'result_type' | 'volatility'>> = {
   'app.locate_own_return_export': { signature: 'uuid', result_type: 'uuid', volatility: 'v' },
@@ -607,6 +608,10 @@ async function assertFinding15SecurityDefinerPosture(
     }
   }
 
+  if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [feedbackMigration])).rowCount === 1) {
+    expectedDefiners['app.a4011_access_own_feedback'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+    expectedDefiners['app.a4011_feedback_settlement'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
+  }
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -1610,6 +1615,48 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       await client.query('DROP TRIGGER test_abort_096_registration ON schema_migrations; DROP FUNCTION public.test_abort_096_registration()');
       expect(migrate()).toContain(`Migration complete: 1 new, ${predecessor.length} previously applied.`);
       expect(await exportInstalled()).toBe(true);
+      await expectPublicRlsPolicyInventory(client);
+      const after = await ledger();
+      expect(after.slice(0, -1)).toEqual(before);
+      expect(migrate()).toContain(`Migration complete: 0 new, ${predecessor.length + 1} previously applied.`);
+      expect(await ledger()).toEqual(after);
+    } finally {
+      await client.end();
+    }
+  });
+
+  it('rolls back 098 on ledger failure and applies it exactly once to the actual predecessor chain', async () => {
+    const { dbUrl } = await createTempDatabase('xsy_atom_feedback_098');
+    const directory = createTempMigrationDir();
+    const predecessor = repoMigrationFiles.filter(filename => filename < feedbackMigration);
+    expect(predecessor).toContain('097_ai_task_worker_expiry.sql');
+    for (const filename of predecessor) copyFileSync(join(MIGRATIONS_DIR, filename), join(directory, filename));
+    const migrate = () => execFileSync('node', ['scripts/db-migrate.mjs'], {
+      cwd: ROOT, encoding: 'utf8', env: { ...process.env, MIGRATION_DATABASE_URL: dbUrl, MIGRATIONS_DIR: directory },
+    });
+    expect(migrate()).toContain(`Migration complete: ${predecessor.length} new, 0 previously applied.`);
+    const client = new Client({ connectionString: dbUrl });
+    await client.connect();
+    try {
+      const ledger = async () => (await client.query('SELECT * FROM schema_migrations ORDER BY filename')).rows;
+      const before = await ledger();
+      const feedbackInstalled = async () => (await client.query(
+        "SELECT to_regclass('app.a4011_own_execution_feedback') IS NOT NULL AS installed",
+      )).rows[0].installed;
+      expect(await feedbackInstalled()).toBe(false);
+      await client.query(`CREATE FUNCTION public.test_abort_098_registration() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'TEST_FEEDBACK_098_LEDGER_FAILURE'; END; $$;
+        CREATE TRIGGER test_abort_098_registration BEFORE INSERT ON schema_migrations
+          FOR EACH ROW WHEN (NEW.filename = '${feedbackMigration}')
+          EXECUTE FUNCTION public.test_abort_098_registration()`);
+      copyFileSync(join(MIGRATIONS_DIR, feedbackMigration), join(directory, feedbackMigration));
+      expect(migrate).toThrow('TEST_FEEDBACK_098_LEDGER_FAILURE');
+      expect(await ledger()).toEqual(before);
+      expect(await feedbackInstalled()).toBe(false);
+      await expectPublicRlsPolicyInventory(client);
+      await client.query('DROP TRIGGER test_abort_098_registration ON schema_migrations; DROP FUNCTION public.test_abort_098_registration()');
+      expect(migrate()).toContain(`Migration complete: 1 new, ${predecessor.length} previously applied.`);
+      expect(await feedbackInstalled()).toBe(true);
       await expectPublicRlsPolicyInventory(client);
       const after = await ledger();
       expect(after.slice(0, -1)).toEqual(before);

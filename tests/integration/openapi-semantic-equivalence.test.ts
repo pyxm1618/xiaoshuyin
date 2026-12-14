@@ -461,3 +461,21 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
     );
   });
 });
+
+it('keeps the private A4011 GET and POST additive with no new generic response fields', () => {
+  const doc = JSON.parse(readFileSync(join(ROOT, 'packages/generated/openapi.json'), 'utf8'));
+  const path = '/api/v1/cases/{id}/scene/nodes/{nodeCode}';
+  const read = doc.paths[path].get;
+  const post = doc.paths[path + '/responses'].post;
+  const schema = (message: any) => message.content['application/json'].schema;
+  const [ordinary, personal] = schema(read.responses['200']).anyOf;
+  expect(ordinary.properties).toHaveProperty('node');
+  expect(personal).toEqual({ $ref: '#/components/schemas/A4011FeedbackView' });
+  const [base, feedback] = schema(post.requestBody).anyOf;
+  expect(feedback.properties.response).toEqual(doc.components.schemas.A4011FeedbackRequest);
+  expect(feedback.required).toEqual(base.required);
+  expect(feedback.additionalProperties).toBe(false);
+  expect(feedback.properties.response.additionalProperties).toBe(false);
+  expect(JSON.stringify([ordinary, post.responses])).not.toContain('A4011Feedback');
+  expect(doc.components.schemas.A4011FeedbackView.properties.items.items.required).toEqual(['id','note','recordedAt']);
+});

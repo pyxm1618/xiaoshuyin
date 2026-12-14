@@ -6,6 +6,8 @@
  * event/audit and (from T1216) the authoritative Problem Formulation handoff.
  */
 import type pg from 'pg';
+import type { TokenPayload } from '../auth/session-token.js';
+import { settleOwnFeedback } from './digital-use-phone-contract.js';
 import {
   assertOrdinaryProgressionAllowedRaw,
   casCompleteSceneNodeState,
@@ -1050,6 +1052,7 @@ export async function completeDigitalUseNodeResponse(
   pool: pg.Pool,
   input: CompleteDigitalUseNodeInput,
   options: {
+    readonly feedbackSession?: TokenPayload;
     readonly professionalReviewContent?: ProfessionalReviewContentProvider;
     readonly intakePublication?: IntakeQuestionConsumer;
     readonly intakeReferenceAuthority?: A2001FirstAnswerAuthority;
@@ -1213,7 +1216,10 @@ export async function completeDigitalUseNodeResponse(
         return reviewOutcome.body as DigitalUseSceneResponseType;
       }
 
+      const isFeedback = node.nodeCode === 'A4011' && input.response['action'] === 'EXECUTION_FEEDBACK';
       const requestHash = hashPayload({
+        ...(isFeedback ? { targetPersonId, actorPersonId: input.actor.personId,
+          expectedIntakePublicationRef: input.expectedIntakePublicationRef ?? null } : {}),
         familyId: input.familyId,
         caseId: input.caseId,
         nodeCode: node.nodeCode,
@@ -1397,6 +1403,9 @@ export async function completeDigitalUseNodeResponse(
             ) {
               throw nodeError('SCENE_NODE_UNREACHABLE');
             }
+
+            // The original receipt and private entry commit atomically. No shared projection is written.
+            if (isFeedback) return { status: 200, body: await currentSceneEnvelope(tx, input.caseId) };
 
             const semantic = await applySemanticForCurrentNode(
               tx,
@@ -1776,6 +1785,9 @@ export async function completeDigitalUseNodeResponse(
 
       if (outcome.action === 'MISMATCH') {
         throw nodeError('IDEMPOTENCY_PAYLOAD_MISMATCH');
+      }
+      if (isFeedback) {
+        await settleOwnFeedback(tx, input, options.feedbackSession, outcome.action === 'REPLAY');
       }
       return outcome.body as DigitalUseSceneResponseType;
     }

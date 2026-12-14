@@ -1559,6 +1559,10 @@
     ["A4003 certified usage storage","retains usage and a pending reminder through a fresh identity transaction"],
     ["A4003 certified usage storage","rolls back the observation and pending reminder together"]
   ] },
+  "tests/db/a4011-own-execution-feedback.test.ts": { "sourceSha256": "d55d030dbde0a371232c594d3197f63e0034f72421150fcfbd1538ae79ba422f", "cases": [
+    ["098 confines private rows to the single transaction-bound access function"],
+    ["098 rejects missing signed authority even with family management scope"]
+  ] },
   "tests/db/ai-task-runtime-migration.test.ts": { "sourceSha256": "a533654263d038a6fa3f12fbba1d7770e5ee8fbc9b6fafa2b2a51fbae87a0e8e", "cases": [
     ["071 AI task lifecycle database boundary","keeps FORCE RLS and deny-by-default privileges for runtime"],
     ["071 AI task lifecycle database boundary","retains the exact 070 source FK and has one 071 migration record"]
@@ -2169,7 +2173,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "b951801a76719f4948be1cc3c7ce01d38d9e306013e42c0a47db2433b9435b9b", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "0dba5d944b98723770eced5b4c0a0ebe84c24a12482f52de378d9d819786916f", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2182,6 +2186,7 @@
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 092 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 095 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 096 on ledger failure and applies it exactly once to the actual predecessor chain"],
+    ["Migration Execution Atomicity (E1 Finding #16)","rolls back 098 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back the exact Referral migration on registration failure, then applies it once on retry"],
     ["Migration Execution Atomicity (E1 Finding #16)","upgrades the exact pre-073 migration history without changing earlier ledger rows"]
   ] },
@@ -4814,7 +4819,7 @@
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 package v2 reassessment appends a new A5001 artifact and never rewrites package v1 history"],
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 re-entry appends/supersedes A5001 history without destructive overwrite"]
   ] },
-  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "a6dde621baf308b5f08eda15fdbdbb2b8f43940823a391b7a09b1fd2330e1de9", "cases": [
+  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "971eb84b2f5dec27c1c98611e43bc7eac46cdaabf16c28916d14f52017f31a98", "cases": [
     ["T1218 Digital Use runtime hardening","A2 ACTIVE NEEDS_REVIEW blocks every execution branch and recovers unchanged same-version authority"],
     ["T1218 Digital Use runtime hardening","A4003 approved test content plus unavailable production adapter remains recoverable HOLD"],
     ["T1218 Digital Use runtime hardening","A4003 fails closed as recoverable HOLD when Professional Content authority is unassigned"],
@@ -5676,7 +5681,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "9c46dc66cb5d4772993452ffea8ea51e725eb2d6e458b8d2a304c3f046b8b0f9", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "e20c9a91796b2bc8085963474dcbcf6418ee69d7a121e19c6e8cbc5c4b65521a", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -5699,7 +5704,8 @@
     ["OpenAPI semantic normalizer (T097)","generated contract exposes /pairing-decision and no attemptId selector route"],
     ["OpenAPI semantic normalizer (T097)","generated pairing request is a strict two-branch decision union"],
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
-    ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"]
+    ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"],
+    ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
   "tests/integration/openapi.test.ts": { "sourceSha256": "e8d3f019b1d9d415b0d3d1f798b0c971a8aea1db2fa28d12fbe89aa1df7d650b", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],

@@ -353,6 +353,26 @@ export const StartDigitalUseAssessmentResponse = DigitalUseSceneResponse;
 export type StartDigitalUseAssessmentResponseType =
   z.infer<typeof StartDigitalUseAssessmentResponse>;
 
+const A4011Version = z.strictObject({
+  contractVersionId: z.string().uuid(),
+  contractVersion: z.number().int().positive().max(PG_INTEGER_MAX),
+});
+export const A4011FeedbackRequest = A4011Version.extend({
+  action: z.literal('EXECUTION_FEEDBACK'),
+  note: z.string().trim().min(1).max(4000).refine(value => value.isWellFormed() && !value.includes('\0')),
+});
+export const A4011FeedbackQuery = A4011Version.extend({
+  view: z.literal('OWN_EXECUTION_FEEDBACK'),
+  contractVersion: z.string().regex(/^[1-9][0-9]{0,9}$/).transform(Number).pipe(A4011Version.shape.contractVersion),
+});
+export const A4011FeedbackView = A4011Version.extend({
+  items: z.array(z.strictObject({
+    id: z.string().uuid(),
+    note: z.string().min(1).max(4000),
+    recordedAt: z.iso.datetime(),
+  })),
+});
+
 export const CompleteDigitalUseNodeRequest = z.strictObject({
   targetPersonId: z.string().uuid(),
   expectedCaseVersion: z.number().int().min(1).max(PG_INTEGER_MAX),

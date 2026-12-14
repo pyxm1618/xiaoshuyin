@@ -5488,10 +5488,56 @@ describe('T1218 Digital Use runtime hardening', () => {
         openRevision,
       });
     };
+
+    const endpoint=origin+'/api/v1/cases/'+f.caseId+'/scene/nodes/A4011';
+    type Ref={id:string;version:number};
+    const view=(v:Ref,token=f.manager.token)=>fetch(endpoint+'?view=OWN_EXECUTION_FEEDBACK&contractVersionId='+v.id+'&contractVersion='+v.version,{headers:auth(token)});
+    const items=async (v:Ref)=>{
+      const result=await view(v);
+      expect(result.status).toBe(200);
+      expect(result.headers.get('cache-control')).toBe('private, no-store');
+      const body=await result.json();
+      expect(body).toMatchObject({contractVersionId:v.id,contractVersion:v.version});
+      return body.items;
+    };
+    const submit=async(v:Ref,note:string,key=crypto.randomUUID(),token=f.manager.token,extra={})=>{
+      const detail=await fetch(endpoint,{headers:auth(f.manager.token)});
+      expect(detail.status).toBe(200);
+      const node=await detail.json();
+      expect(JSON.stringify(node)).not.toContain('synthetic-a4011-');
+      return fetch(endpoint+'/responses',{method:'POST',headers:{...auth(token),'idempotency-key':key,'content-type':'application/json'},
+       body:JSON.stringify({expectedCaseVersion:f.caseVersion,expectedNodeRevision:node.node.revision,targetPersonId:f.targetPersonId,
+        response:{action:'EXECUTION_FEEDBACK',contractVersionId:v.id,contractVersion:v.version,note,...extra}})});
+    };
+    const initialRef={id:active1.rows[0].id,version:1};
+    const firstKeyFeedback=crypto.randomUUID();
+    const firstText='synthetic-a4011-before-login';
+    expect(await items(initialRef)).toEqual([]);
+    const records=await Promise.all([submit(initialRef,firstText,firstKeyFeedback),submit(initialRef,firstText,firstKeyFeedback)]);
+    for(const response of records){
+      const raw=await response.text();
+      expect(response.status,raw.slice(0,125)).toBe(200);
+      expect(raw).not.toContain(firstText);
+    }
+    expect((await submit(initialRef,'different',firstKeyFeedback)).status).toBe(409);
+    expect((await submit(initialRef,'   ')).status).toBe(422);
+    expect((await submit(initialRef,'forged',crypto.randomUUID(),f.manager.token,{authorId:child.personId})).status).toBe(422);
+    expect((await submit(legacyAfterDraft.json(),'draft')).status).toBe(409);
+    expect((await view(legacyAfterDraft.json())).status).toBe(409);
+    expect((await view(initialRef,child.token)).status).toBe(404);
+    expect((await submit(initialRef,'child',crypto.randomUUID(),child.token)).status).toBe(404);
+    const priorLogin=await items(initialRef);
+    expect(priorLogin).toEqual([{id:expect.any(String),note:firstText,recordedAt:expect.any(String)}]);
+
     const reentered = await login(app, managerLoginCode);
     expect(reentered).toMatchObject({ accountId: f.manager.accountId, personId: f.manager.personId });
     expect(reentered.token).not.toBe(f.manager.token);
     f.manager = reentered;
+
+    expect(await items(initialRef)).toEqual(priorLogin);
+    expect((await submit(initialRef,firstText,firstKeyFeedback)).status).toBe(200);
+    expect(await items(initialRef)).toEqual(priorLogin);
+
     const activeDraftView = await readVersions(reentered.token);
     expect(activeDraftView.statusCode, activeDraftView.body).toBe(200);
     const v1 = activeDraftView.json().activeVersion.contract;
@@ -5519,6 +5565,9 @@ describe('T1218 Digital Use runtime hardening', () => {
     expect(pending.rows[1]).toMatchObject({
       version:2,status:'DRAFT',supersedes_id:active1.rows[0].id,parent_confirmation:null,child_confirmation:null,
     });
+
+
+    expect((await view(initialRef,outside.manager.token)).status).toBe(404);
 
     const previousCaseChoice = await readChildChoice();
     expect(previousCaseChoice).toMatchObject({ expectedCaseVersion: f.caseVersion, openRevision: { version: 2, draftRevision: 1 } });
@@ -5601,6 +5650,21 @@ describe('T1218 Digital Use runtime hardening', () => {
 
 
 
+
+    expect((await submit(confirmAdult.json(),'single')).status).toBe(409);
+    const singleKey=crypto.randomUUID();
+    const cleanupFeedback=await installFaultTrigger({
+      table:'idempotency_keys',timing:'BEFORE',event:'INSERT',
+      condition:`NEW.actor_account_id='${f.manager.accountId}'::uuid AND NEW.command_type='DIGITAL_USE_NODE_RESPONSE' AND NEW.response_status=200`,
+      label:'feedback_settlement',
+    });
+    try {
+      expect((await submit(v1,'synthetic-a4011-single',singleKey)).status).toBe(500);
+      expect(await items(v1)).toEqual(priorLogin);
+    } finally { await cleanupFeedback(); }
+    expect((await submit(v1,'synthetic-a4011-single',singleKey)).status).toBe(200);
+    expect((await items(v1)).map((item:any)=>item.note)).toEqual([firstText,'synthetic-a4011-single']);
+
     const currentChildChoice = await readChildChoice();
     expect(currentChildChoice).toMatchObject({
       expectedCaseVersion: f.caseVersion, activeVersion: { contract: v1 }, openRevision: confirmAdult.json(),
@@ -5662,6 +5726,19 @@ describe('T1218 Digital Use runtime hardening', () => {
       projection_node_code:'A4012',contract_version_id:activatedChild.id,
     });
 
+
+    expect((await view(v1)).status).toBe(409);
+    expect((await submit(v1,'old')).status).toBe(409);
+    expect((await submit(v1,'synthetic-a4011-single',singleKey)).status).toBe(409);
+    expect(await items(activatedChild)).toEqual([]);
+    const latestKey=crypto.randomUUID();
+    expect((await submit(activatedChild,'synthetic-a4011-new',latestKey)).status).toBe(200);
+    expect((await items(activatedChild)).map((item:any)=>item.note)).toEqual(['synthetic-a4011-new']);
+    expect(JSON.stringify((await readVersions(child.token)).json())).not.toContain('synthetic-a4011-');
+    const envelope=await fetch(origin+'/api/v1/cases/'+f.caseId+'/scene',{headers:auth(f.manager.token)});
+    expect(envelope.status).toBe(200);
+    expect(await envelope.text()).not.toContain('synthetic-a4011-');
+
     const staleSupersede=await app.inject({
       method:'POST',
       url:`/api/v1/cases/${f.caseId}/digital-use/contract/1/revise`,
@@ -5717,6 +5794,19 @@ describe('T1218 Digital Use runtime hardening', () => {
     const withdrawn = await withdrawParticipation(app, child.token, p.rows[0]!.id);
     expect(withdrawn.statusCode, withdrawn.body).toBe(200);
     expect(withdrawn.json().state).toBe('WITHDRAWN');
+
+    expect((await view(activatedChild)).status).toBe(409);
+    expect((await submit(activatedChild,'withdrawn')).status).toBe(409);
+    expect((await submit(activatedChild,'synthetic-a4011-new',latestKey)).status).toBe(409);
+    const counts=(await admin.query(`SELECT
+     (SELECT count(*)::int FROM app.a4011_own_execution_feedback WHERE case_id=$1 AND contract_id=$2 AND version=1) v1,
+     (SELECT count(*)::int FROM app.a4011_own_execution_feedback WHERE case_id=$1 AND contract_id=$3 AND version=2) v2,
+     (SELECT count(*)::int FROM scene_artifacts WHERE case_id=$1 AND (artifact_type='PHONE_USE_CONTRACT_SUPPORT_LOG'
+       OR data::text LIKE '%synthetic-a4011-%')) artifacts,
+     (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$4 AND response_body::text LIKE '%synthetic-a4011-%') receipts`,
+     [f.caseId,v1.id,activatedChild.id,f.manager.accountId])).rows[0];
+    expect(counts).toEqual({v1:2,v2:1,artifacts:0,receipts:0});
+
     const childOptInAfterWithdrawal = await fetch(origin + url + optIn, { headers: auth(child.token) });
     expect(childOptInAfterWithdrawal.status).toBe(404);
     const childAfterWithdrawal = await readVersions(child.token);
