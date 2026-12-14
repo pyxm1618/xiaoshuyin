@@ -111,15 +111,17 @@ async function firstAnswerFixture() {
   const saveA2001Answer = async () => {
     const node = await http('GET', `${casePath}/scene/nodes/A2001`, auth(parent.token));
     expect(node.statusCode).toBe(200);
-    const answer = await http('POST', `${casePath}/messages`, commandHeaders(parent.token, 's38-first-answer'), {
+    const headers = commandHeaders(parent.token, 's38-first-answer');
+    const body = {
       mode: 'DIALOGUE', content: 'I need time to consider.', firstAnswerChallenge: node.json().content.firstAnswerChallenge,
-    });
+    };
+    const replay = () => http('POST', `${casePath}/messages`, headers, body);
+    const answer = await replay();
     expect(answer.statusCode).toBe(201);
     expect(answer.json()).toMatchObject({ message_id: expect.any(String), persisted: true, state: 'FAILED' });
-    return answer.json().message_id as string;
+    return { messageId: answer.json().message_id as string, runId: answer.json().run_id as string, replay };
   };
-  const messageId = await saveA2001Answer();
-  return { parent, caseId, familyId: family.json().id, messageId };
+  return { parent, caseId, familyId: family.json().id, ...await saveA2001Answer() };
 }
 
 async function claimFirstAnswer() {
@@ -249,5 +251,30 @@ it('serializes a normal reader against stop and propagates to exact evidence and
     await reader.end();
     await writer.query('ROLLBACK');
     writer.release();
+  }
+});
+
+it('denies stopped receipt replay, run recovery and current metadata without reopening the answer slot', async () => {
+  const { parent, familyId, caseId, messageId, runId, replay } = await firstAnswerFixture();
+  const pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
+  try {
+    const read = () => readCurrentA2001FirstAnswerMetadata({
+      pool, actor: parent, caseId, authorizationHeader: auth(parent.token).authorization,
+      sessionSecret: process.env['SESSION_SECRET']!,
+    });
+    const recover = () => http('GET', `/api/v1/ai-runs/${runId}`, auth(parent.token));
+    expect((await replay()).statusCode).toBe(201);
+    expect((await recover()).statusCode).toBe(200);
+    expect(await read()).toMatchObject({ messageId });
+    // Synthetic physical stop only. This does not exercise Staff scope verification.
+    const stopped = await admin.query(`UPDATE dialogue_messages SET rights_stopped=true
+      WHERE family_id=$1 AND case_id=$2 AND id=$3 AND NOT rights_stopped`, [familyId, caseId, messageId]);
+    expect(stopped.rowCount).toBe(1);
+    expect((await replay()).statusCode).toBe(404);
+    expect((await recover()).statusCode).toBe(404);
+    expect(await read()).toBeNull();
+    expect((await admin.query('SELECT 1 FROM a2001_first_answer_links WHERE message_id=$1', [messageId])).rowCount).toBe(1);
+  } finally {
+    await pool.end();
   }
 });

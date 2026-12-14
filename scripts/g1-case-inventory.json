@@ -4471,7 +4471,8 @@
     ["gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes"],
     ["serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REVIEW preservation, old-F binding separation, no HEAD, and zero business writes"]
   ] },
-  "tests/integration/data-request-own-message-scope.test.ts": { "sourceSha256": "5d05099d0c00dd0ba27c228b252d2fb649bf3242295ec672a73345fd6c0fda83", "cases": [
+  "tests/integration/data-request-own-message-scope.test.ts": { "sourceSha256": "2b0ed8600a8907afe143bad8d388247261a846c60a04beeb1695778a4bb0d8b3", "cases": [
+    ["denies stopped receipt replay, run recovery and current metadata without reopening the answer slot"],
     ["requires explicit verification after a real claim and preserves both historical receipts"],
     ["serializes a normal reader against stop and propagates to exact evidence and run rows"]
   ] },
