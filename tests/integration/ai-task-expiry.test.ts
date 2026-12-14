@@ -118,3 +118,99 @@ it('rolls back the entire batch and gives the deadline precedence over an expire
     status: 'FAILED', error_code: 'TIMEOUT', attempt_state: 'UNKNOWN', attempt_count: 1,
   });
 });
+
+it('denies unrelated and privileged logins, including inherited access, with FORCE RLS active', async () => {
+  const { rows } = await h.admin.query(`SELECT relrowsecurity, relforcerowsecurity,
+    has_table_privilege('xiaoshuyin_task_expiry',oid,'SELECT,UPDATE,INSERT,DELETE') AS direct
+    FROM pg_class WHERE oid='public.ai_runs'::regclass`);
+  expect(rows).toEqual([{ relrowsecurity: true, relforcerowsecurity: true, direct: false }]);
+  const role = 'peer_' + randomUUID().replaceAll('-', '');
+  const url = new URL(workerUrl);
+  url.username = role;
+  url.password = randomUUID();
+  await h.admin.query(`CREATE ROLE "${role}" LOGIN NOINHERIT PASSWORD '${url.password}'`);
+  const peer = new pg.Pool({ connectionString: url.toString() });
+  try {
+    await expect(sweepExpiredTasks(peer)).rejects.toMatchObject({ code: '42501' });
+    await h.admin.query(`GRANT "${role}" TO xiaoshuyin_task_expiry`);
+    await expect(sweepExpiredTasks(service)).rejects.toThrow('EXPIRY_ROLE_REQUIRED');
+    await h.admin.query(`REVOKE "${role}" FROM xiaoshuyin_task_expiry`);
+    await h.admin.query('ALTER ROLE xiaoshuyin_task_expiry INHERIT');
+    await expect(sweepExpiredTasks(service)).rejects.toThrow('EXPIRY_ROLE_REQUIRED');
+  } finally {
+    await peer.end();
+    await h.admin.query(`ALTER ROLE xiaoshuyin_task_expiry NOINHERIT; DROP ROLE "${role}"`);
+  }
+});
+
+it('recovers a dead execution process on the next tick without a second attempt', async () => {
+  const { run } = await h.seedRun();
+  const worker = spawn(process.execPath, ['apps/server/api/src/worker/ai-task-expiry.ts'], {
+    env: { DATABASE_URL: workerUrl }, stdio: ['ignore', 'pipe', 'inherit'], timeout: 18000,
+  });
+  const exit = once(worker, 'exit');
+  try {
+    expect(String((await Promise.race([once(worker.stdout, 'data'), exit]))[0])).toContain('abandoned: 0');
+    const executor = spawn('bun', ['-e', `
+      import pg from 'pg';
+      import { transitionTaskRun } from './apps/server/api/src/ai/task-runtime/run-store.ts';
+      const pool = new pg.Pool({connectionString: process.env.DATABASE_URL});
+      const run = JSON.parse(process.env.SYNTHETIC_RUN);
+      const fence = await transitionTaskRun(pool, run, {kind:'CLAIM', claimMs:2000});
+      const reserved = await transitionTaskRun(pool, run, {
+        kind:'RESERVE', fence, attempt:1, inputTokens:20, outputTokens:10,
+        estimate:{amount:0.25,currency:'CNY',unit:'MICRO'}
+      });
+      if (reserved?.attempts !== 1) process.exit(2);
+      console.log('RESERVED');
+      await Bun.sleep(15000);
+    `], { env: { PATH: process.env.PATH, DATABASE_URL: process.env.DATABASE_URL,
+      SYNTHETIC_RUN: JSON.stringify(run) }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 16000 });
+    const stopped = once(executor, 'exit');
+    try {
+      expect(String((await Promise.race([once(executor.stdout, 'data'), stopped]))[0])).toContain('RESERVED');
+      expect((await h.inspectRun(run.runId)).rows[0].attempt_state).toBe('RESERVED');
+    } finally {
+      executor.kill('SIGKILL');
+      await stopped;
+    }
+    await expect.poll(async () => (await h.inspectRun(run.runId)).rows[0], { timeout: 12000 })
+      .toMatchObject({ status: 'INTERRUPTED', outcome_reason: 'ABANDONED', send_state: 'UNKNOWN',
+        started_at: null, attempt_count: 1, attempt_state: 'UNKNOWN' });
+    expect(await transitionTaskRun(h.runtime, run, { kind: 'CLAIM', claimMs: 1000 })).toBeNull();
+  } finally {
+    worker.kill('SIGTERM');
+    expect((await exit)[0]).toBe(0);
+  }
+}, 25000);
+
+it('waits for an in-flight sweep on shutdown and exits nonzero on database failure', async () => {
+  const lock = await h.admin.connect();
+  await lock.query('BEGIN');
+  const blocker = (await lock.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+  await lock.query('LOCK TABLE public.ai_runs IN ACCESS EXCLUSIVE MODE');
+  const child = spawn(process.execPath, ['apps/server/api/src/worker/ai-task-expiry.ts'], {
+    env: { DATABASE_URL: workerUrl }, stdio: ['ignore', 'pipe', 'inherit'], timeout: 12000,
+  });
+  const exited = once(child, 'exit');
+  const output: string[] = [];
+  child.stdout.on('data', chunk => output.push(String(chunk)));
+  try {
+    await expect.poll(async () => (await h.admin.query(`SELECT count(*)::int AS n FROM pg_stat_activity
+      WHERE usename='xiaoshuyin_task_expiry' AND wait_event_type='Lock'
+        AND $1=ANY(pg_blocking_pids(pid))`, [blocker])).rows[0].n, { timeout: 3000 }).toBe(1);
+    child.kill('SIGTERM');
+  } finally {
+    await lock.query('ROLLBACK');
+    lock.release();
+  }
+  expect((await exited)[0]).toBe(0);
+  expect(output.join('').match(/timed_out/g)).toHaveLength(1);
+  const failed = spawn(process.execPath, ['apps/server/api/src/worker/ai-task-expiry.ts'], {
+    env: { DATABASE_URL: process.env.DATABASE_URL }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 10000,
+  });
+  let error = '';
+  failed.stderr.on('data', chunk => { error += String(chunk); });
+  expect((await once(failed, 'close'))[0]).toBe(1);
+  expect(error.trim()).toBe('TASK_EXPIRY_SWEEP_FAILED');
+}, 20000);
