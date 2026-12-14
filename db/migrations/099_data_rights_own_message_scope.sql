@@ -114,3 +114,47 @@ END;
 $$;
 REVOKE ALL ON FUNCTION app.lock_own_message_for_use(uuid, uuid, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.lock_own_message_for_use(uuid, uuid, uuid) TO xiaoshuyin_app;
+
+-- A stop must not turn an ambiguous second into an identifiable answer.
+-- Snapshot only the original link identity and whole UTC second at the edge.
+-- No family-visible SELECT on the stopped message is required afterwards.
+CREATE TABLE app.stopped_answer_seconds (
+  message_id uuid PRIMARY KEY,
+  actor_account_id uuid NOT NULL,
+  source_person_id uuid NOT NULL,
+  case_id uuid NOT NULL,
+  recorded_second timestamptz NOT NULL
+);
+ALTER TABLE app.stopped_answer_seconds ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app.stopped_answer_seconds FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON app.stopped_answer_seconds FROM PUBLIC, xiaoshuyin_app;
+CREATE POLICY stopped_answer_capture ON app.stopped_answer_seconds FOR INSERT TO xiaoshuyin_migrator
+  WITH CHECK (public.app_current_purpose() = 'DATA_RIGHTS_STAFF_REVIEW');
+CREATE POLICY stopped_answer_tie ON app.stopped_answer_seconds FOR SELECT TO xiaoshuyin_app
+  USING (actor_account_id = public.app_account_id() AND source_person_id = public.app_person_id()
+    AND public.app_current_purpose() = 'FAMILY_MANAGEMENT'
+    AND EXISTS (SELECT FROM public.a2001_first_answer_links l
+      WHERE l.message_id = stopped_answer_seconds.message_id
+        AND l.case_id = stopped_answer_seconds.case_id
+        AND l.family_id = public.app_family_id() AND l.caregiver_person_id = public.app_person_id())
+    AND EXISTS (SELECT FROM public.a2001_first_answer_links sibling
+      JOIN public.dialogue_messages m ON m.id = sibling.message_id
+        AND m.case_id = sibling.case_id AND m.family_id = sibling.family_id
+      WHERE sibling.case_id = stopped_answer_seconds.case_id
+        AND sibling.family_id = public.app_family_id() AND sibling.caregiver_person_id = public.app_person_id()
+        AND m.actor_account_id = public.app_account_id() AND m.source_person_id = public.app_person_id()
+        AND date_trunc('second',m.recorded_at,'UTC') = stopped_answer_seconds.recorded_second));
+GRANT SELECT (case_id, recorded_second) ON app.stopped_answer_seconds TO xiaoshuyin_app;
+
+CREATE FUNCTION app.capture_stopped_answer_second()
+RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  INSERT INTO app.stopped_answer_seconds (message_id, actor_account_id, source_person_id, case_id, recorded_second)
+  VALUES (OLD.id, OLD.actor_account_id, OLD.source_person_id, OLD.case_id, date_trunc('second',OLD.recorded_at,'UTC'));
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION app.capture_stopped_answer_second() FROM PUBLIC;
+CREATE TRIGGER capture_stopped_answer_second AFTER UPDATE OF rights_stopped ON public.dialogue_messages
+  FOR EACH ROW WHEN (NOT OLD.rights_stopped AND NEW.rights_stopped)
+  EXECUTE FUNCTION app.capture_stopped_answer_second();

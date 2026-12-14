@@ -1765,8 +1765,9 @@
     ["rejects retracted protected assertions, conflicted protected assertions, and recovers 42501 via SAVEPOINT without rolling back COMMIT"],
     ["verifies exact proof envelope, cleans up transient guards on pass/fail/NOWAIT conflict, and rejects forged/replayed/cross-scope inputs"]
   ] },
-  "tests/db/data-request-own-message-scope.test.ts": { "sourceSha256": "329cf7ba5e1c7dae5ff961b134d5a8aada743f07a7a0ae048110310412bc43f6", "cases": [
-    ["grants only the use lock, never message updates, stopped reads or propagation table access"]
+  "tests/db/data-request-own-message-scope.test.ts": { "sourceSha256": "adf2357d4e709fa793b443991d40da964df82d89c4640cd3511e216563fabd6d", "cases": [
+    ["grants only the use lock, never message updates, stopped reads or propagation table access"],
+    ["keeps a tied UTC second unidentifiable after stop, without hiding another second or showing a stopped-only second"]
   ] },
   "tests/db/data-request-scope-review-claim.test.ts": { "sourceSha256": "1e71fc873fe13ce0a4653852800ea2db8dd61e9a4822e6800f1c6c035a470296", "cases": [
     ["retains 089 receipt columns while denying the runtime role all private claim columns and table mutations"]

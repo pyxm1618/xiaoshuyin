@@ -102,7 +102,10 @@ export async function listOwnA2001SourceChoices(
         AND m.actor_account_id = $4 AND m.source_person_id = $3
     ), page AS (
       SELECT recorded_second,
-        CASE WHEN count(*) = 1 AND bool_and(proven_type) THEN min(message_id::text) END AS selectable_id
+        CASE WHEN count(*) = 1 AND bool_and(proven_type)
+          AND NOT EXISTS (SELECT 1 FROM app.stopped_answer_seconds stopped
+            WHERE stopped.case_id = $2 AND stopped.recorded_second = owned.recorded_second)
+          THEN min(message_id::text) END AS selectable_id
       FROM owned WHERE recorded_second IS NOT NULL
       GROUP BY recorded_second HAVING bool_or(proven_type)
         AND ($5::timestamptz IS NULL OR recorded_second < $5::timestamptz)

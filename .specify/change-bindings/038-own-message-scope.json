@@ -8,7 +8,8 @@
       "specPath": "specs/038-data-rights-request-intake",
       "implementationPaths": [
         "db/migrations/099_data_rights_own_message_scope.sql",
-        "packages/domain/src/data-request-schema.ts"
+        "packages/domain/src/data-request-schema.ts",
+        "packages/domain/src/data-requests.ts"
       ]
     },
     {
