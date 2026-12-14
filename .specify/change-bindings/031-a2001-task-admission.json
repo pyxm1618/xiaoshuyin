@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 2,
+  "changeId": "031-a2001-task-admission",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "031-ai-task-runtime-foundation",
+      "specPath": "specs/031-ai-task-runtime-foundation",
+      "implementationPaths": ["db/migrations/102_a2001_task_admission.sql"]
+    }
+  ]
+}
