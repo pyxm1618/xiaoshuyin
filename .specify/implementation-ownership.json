@@ -3280,6 +3280,19 @@
       }
     },
     {
+      "id": "a2001-adult-age-authority-001",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/115_a2001_adult_age_authority.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "001-family-identity-core"
+        ]
+      }
+    },
+    {
       "id": "a2001-model-purpose-service-001",
       "match": {
         "kind": "EXACT",
