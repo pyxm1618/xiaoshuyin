@@ -60,7 +60,9 @@ BEGIN
     WHERE conrelid='business_audit_events'::regclass AND conname='business_audit_events_event_type_check';
   ALTER TABLE business_audit_events DROP CONSTRAINT business_audit_events_event_type_check;
   EXECUTE format('ALTER TABLE business_audit_events ADD CONSTRAINT business_audit_events_event_type_check
-    CHECK ((%s) OR (event_type=''A2001_MODEL_DECIDED'' AND resource_type=''CONSENT''))',original);
+    CHECK ((%s) OR event_type=''A2001_MODEL_DECIDED'')',original);
+  ALTER TABLE business_audit_events ADD CONSTRAINT model_consent_audit_resource
+    CHECK (event_type<>'A2001_MODEL_DECIDED' OR resource_type='CONSENT');
 END $$;
 CREATE UNIQUE INDEX a2001_model_version ON consent_records(family_id,case_id,decision_actor_person_id,
   decision_actor_account_id,purpose,model_node_id,model_visit_id,model_question_version,model_package_version,version)
