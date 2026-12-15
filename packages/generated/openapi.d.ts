@@ -395,9 +395,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description 无参数读取监护记录。本人模型用途须同时指定 purpose、caseId，可按 decisionId 查看原决定。禁止重复或额外参数。 */
         get: operations["listConsents"];
         put?: never;
-        post?: never;
+        post: operations["chooseA2001ModelProcessing"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12354,7 +12355,11 @@ export interface operations {
     };
     listConsents: {
         parameters: {
-            query?: never;
+            query?: {
+                purpose?: "A2001_MODEL_PROCESSING";
+                caseId?: string;
+                decisionId?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -12370,7 +12375,80 @@ export interface operations {
                     "application/json": {
                         items: components["schemas"]["ConsentRecord"][];
                         consentAdministrationRecovery: components["schemas"]["ConsentAdministrationRecovery"];
+                    } | {
+                        scope: {
+                            /** @constant */
+                            purpose: "A2001_MODEL_PROCESSING";
+                            /** Format: uuid */
+                            caseId: string;
+                            caseVersion: number;
+                            /** Format: uuid */
+                            nodeId: string;
+                            /** Format: uuid */
+                            visitId: string;
+                            questionVersion: string;
+                            scenePackageVersion: string;
+                        };
+                        /** Format: uuid */
+                        familyId: string;
+                        /** Format: uuid */
+                        accountId: string;
+                        /** Format: uuid */
+                        personId: string;
+                        notice: {
+                            noticeVersion: string;
+                            noticeHash: string;
+                            policyVersion: string;
+                            noticeText: string;
+                            purposeText: string;
+                            /** @constant */
+                            category: "OWN_SINGLE_FIRST_ANSWER";
+                            processor: string;
+                            destination: string;
+                            withdrawalPath: string;
+                            withdrawalEffect: string;
+                            /** Format: date-time */
+                            validFrom: string;
+                            /** Format: date-time */
+                            validUntil: string;
+                        } | null;
+                        record: {
+                            /** @constant */
+                            purpose: "A2001_MODEL_PROCESSING";
+                            /** Format: uuid */
+                            caseId: string;
+                            caseVersion: number;
+                            /** Format: uuid */
+                            nodeId: string;
+                            /** Format: uuid */
+                            visitId: string;
+                            questionVersion: string;
+                            scenePackageVersion: string;
+                            noticeVersion: string;
+                            noticeHash: string;
+                            policyVersion: string;
+                            /** Format: uuid */
+                            decisionId: string;
+                            version: number;
+                            /** @enum {string} */
+                            decision: "GRANTED" | "DECLINED" | "REVOKED";
+                            /** Format: date-time */
+                            decidedAt: string;
+                        } | null;
+                        canChoose: boolean;
+                        canRevoke: boolean;
+                        revoked: boolean;
+                        effective: boolean;
                     };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description `UNAUTHENTICATED` */
@@ -12391,7 +12469,16 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `CURRENT_FAMILY_AMBIGUOUS` */
+            /** @description CONSENT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `CURRENT_FAMILY_AMBIGUOUS / MODEL_CONSENT_STALE` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12401,6 +12488,148 @@ export interface operations {
                 };
             };
             /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    chooseA2001ModelProcessing: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 关键命令幂等键（§8.5）。同 key 不同 payload → 409。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @constant */
+                    purpose: "A2001_MODEL_PROCESSING";
+                    /** Format: uuid */
+                    caseId: string;
+                    caseVersion: number;
+                    /** Format: uuid */
+                    nodeId: string;
+                    /** Format: uuid */
+                    visitId: string;
+                    questionVersion: string;
+                    scenePackageVersion: string;
+                    noticeVersion: string;
+                    noticeHash: string;
+                    policyVersion: string;
+                    /** @enum {string} */
+                    decision: "GRANTED" | "DECLINED";
+                    expectedDecisionId: null;
+                    expectedVersion: null;
+                } | {
+                    /** @constant */
+                    purpose: "A2001_MODEL_PROCESSING";
+                    /** Format: uuid */
+                    caseId: string;
+                    caseVersion: number;
+                    /** Format: uuid */
+                    nodeId: string;
+                    /** Format: uuid */
+                    visitId: string;
+                    questionVersion: string;
+                    scenePackageVersion: string;
+                    noticeVersion: string;
+                    noticeHash: string;
+                    policyVersion: string;
+                    /** @enum {string} */
+                    decision: "GRANTED" | "DECLINED";
+                    /** Format: uuid */
+                    expectedDecisionId: string;
+                    expectedVersion: number;
+                };
+            };
+        };
+        responses: {
+            /** @description 本人授权或拒绝事实，不表示当前有效性 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        purpose: "A2001_MODEL_PROCESSING";
+                        /** Format: uuid */
+                        caseId: string;
+                        caseVersion: number;
+                        /** Format: uuid */
+                        nodeId: string;
+                        /** Format: uuid */
+                        visitId: string;
+                        questionVersion: string;
+                        scenePackageVersion: string;
+                        noticeVersion: string;
+                        noticeHash: string;
+                        policyVersion: string;
+                        /** Format: uuid */
+                        decisionId: string;
+                        version: number;
+                        /** @enum {string} */
+                        decision: "GRANTED" | "DECLINED" | "REVOKED";
+                        /** Format: date-time */
+                        decidedAt: string;
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description CONSENT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description MODEL_CONSENT_STALE / IDEMPOTENCY_PAYLOAD_MISMATCH */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description INTERNAL_ERROR */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -12427,6 +12656,12 @@ export interface operations {
             content: {
                 "application/json": {
                     reason?: string;
+                } | {
+                    /** @constant */
+                    purpose: "A2001_MODEL_PROCESSING";
+                    /** Format: uuid */
+                    caseId: string;
+                    expectedVersion: number;
                 };
             };
         };
@@ -12437,7 +12672,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConsentRecord"];
+                    "application/json": components["schemas"]["ConsentRecord"] | {
+                        /** @constant */
+                        purpose: "A2001_MODEL_PROCESSING";
+                        /** Format: uuid */
+                        caseId: string;
+                        caseVersion: number;
+                        /** Format: uuid */
+                        nodeId: string;
+                        /** Format: uuid */
+                        visitId: string;
+                        questionVersion: string;
+                        scenePackageVersion: string;
+                        noticeVersion: string;
+                        noticeHash: string;
+                        policyVersion: string;
+                        /** Format: uuid */
+                        decisionId: string;
+                        version: number;
+                        /** @enum {string} */
+                        decision: "GRANTED" | "DECLINED" | "REVOKED";
+                        /** Format: date-time */
+                        decidedAt: string;
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description `UNAUTHENTICATED` */
@@ -12458,7 +12724,16 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `CURRENT_FAMILY_AMBIGUOUS` */
+            /** @description CONSENT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `CURRENT_FAMILY_AMBIGUOUS / MODEL_CONSENT_STALE / IDEMPOTENCY_PAYLOAD_MISMATCH` */
             409: {
                 headers: {
                     [name: string]: unknown;

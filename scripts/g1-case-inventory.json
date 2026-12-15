@@ -1562,6 +1562,9 @@
     ["T2806 task-model registry architecture boundary","rejects registry runtime loading, internal types and unadmitted type bindings"],
     ["T2806 task-model registry architecture boundary","restricts dependency edges to registry metadata and SHA-256 and forbids runtime loading or I/O"]
   ] },
+  "tests/db/a2001-model-purpose.test.ts": { "sourceSha256": "ea27ae2fa456913b25aa8d917dadf1d35a5d0d3f94ea30d947e2a15251a30568", "cases": [
+    ["MP-T1 purpose isolation","keeps the ledger and basis forced, and ordinary callers outside the writer"]
+  ] },
   "tests/db/a4003-usage-episode-delivery.test.ts": { "sourceSha256": "b1c3cfe5b429b54466ea53ecb08c57c4d655a00f79e265855e8ce8a86d06305e", "cases": [
     ["A4003 server-owned training episode persistence","gives concurrent entry one open ID and keeps explicit END replay from closing its replacement"],
     ["A4003 server-owned training episode persistence","keeps server-assigned identity, verified time and pending reminders across relogin and interruption"],
@@ -3836,6 +3839,20 @@
     ["rejects invalid marker null before reading broken companion files"],
     ["rejects missing files and committed symlinks without exposing content"],
     ["rejects symbolic, short, missing and wrong-type objects and unsafe versions"]
+  ] },
+  "tests/integration/a2001-model-purpose.test.ts": { "sourceSha256": "9433c4269fcff282b5a5758f39580a57089771ff010a906f308f1e124c162283", "cases": [
+    ["MP-T2 TCP and single ledger","MP5 pins the actual command, connection and transaction, and withdrawal blocks later use"],
+    ["MP-T2 TCP and single ledger","denies a different adult, a stale visit, minor authority, and purpose mismatches"],
+    ["MP-T2 TCP and single ledger","does not retain a reference after a policy change or a broken transaction"],
+    ["MP-T2 TCP and single ledger","enforces append-only storage, RLS and transaction rollback on audit and receipt failures"],
+    ["MP-T2 TCP and single ledger","preserves the failed dialogue receipt and creates no task for DECLINED"],
+    ["MP-T2 TCP and single ledger","preserves the failed dialogue receipt and creates no task for GRANTED"],
+    ["MP-T2 TCP and single ledger","preserves the failed dialogue receipt and creates no task for REVOKED"],
+    ["MP-T2 TCP and single ledger","preserves the failed dialogue receipt and creates no task for UNSELECTED"],
+    ["MP-T2 TCP and single ledger","proves only the dedicated identity can invoke the writer after installation"],
+    ["MP-T2 TCP and single ledger","rejects ambiguous consent queries and never falls back to the ordinary pool"],
+    ["MP-T2 TCP and single ledger","rejects superseded evidence, expired authority and stale heads but preserves withdrawal and a new choice"],
+    ["MP-T2 TCP and single ledger","supports a separate choice, replay, fresh login and historical withdrawal"]
   ] },
   "tests/integration/age-band-source.test.ts": { "sourceSha256": "f654c0acdebac95b5bffe79c61d31ee59850cf9cf279d6785669686fbf4e080d", "cases": [
     ["Provenance Provider Validation (T051)","UNDER_14 create + GUARDIAN_OBSERVATION + guardian provider → 201"],
@@ -7147,6 +7164,9 @@
     ["Slice 11 sparse/non-linear topology fidelity","keeps A5001 and A5002 separate review nodes"],
     ["Slice 11 sparse/non-linear topology fidelity","preserves A3033 exactly and never fills A3023/A3030/A3031/A3032"],
     ["Slice 11 sparse/non-linear topology fidelity","preserves the exact target-family identities without number+1 adjacency"]
+  ] },
+  "tests/unit/a2001-model-purpose-openapi.test.ts": { "sourceSha256": "31e54d04da3bd19b071634da3020a198ed7a075c710ffe33f9beab5eb99e7e9d", "cases": [
+    ["MP-T5 validates the independent extension, both choice heads and the unmodified guardian branches"]
   ] },
   "tests/unit/goal-responsibility-key-provisioning.test.ts": { "sourceSha256": "d0d4be4d54e22c804d68aa84d428bd8d299e0efa70fd2c5e49cc260401942d03", "cases": [
     ["Goal responsibility offline key provisioning","accepts valid 'install' configuration and redacts a connection failure"],

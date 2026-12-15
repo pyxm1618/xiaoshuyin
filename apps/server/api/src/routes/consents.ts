@@ -8,7 +8,8 @@
  */
 
 import type { FastifyInstance } from 'fastify';
-import { RevokeConsentRequest, type ConsentAdministrationRecoveryType } from '@xiaoshuyin/contracts';
+import { modelConsent } from '../services/a2001-model-purpose.js';
+import { ModelConsentChoice, ModelConsentQuery, ModelConsentWithdrawal, RevokeConsentRequest, type ConsentAdministrationRecoveryType } from '@xiaoshuyin/contracts';
 import { withIdentityTransaction, setFamilyContext } from '../db/tx.js';
 import { readIdempotencyKey, runIdempotentCommand, sendCommandOutcome } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
@@ -137,9 +138,25 @@ async function readConsentRecovery(
 export function registerConsentRoutes(
   app: FastifyInstance,
   pool: pg.Pool,
-  dependencies: ConsentRuntimeDependencies
+  dependencies: ConsentRuntimeDependencies,
+  modelPool?: pg.Pool,
 ) {
   const runtime = requireConsentRuntimeDependencies(dependencies);
+
+  function invalid() {
+    return Object.assign(new Error('Invalid consent request'), {statusCode:400,code:'VALIDATION_ERROR'});
+  }
+
+  app.post('/api/v1/consents', async (req,reply) => {
+    reply.header('Cache-Control','no-store');
+    const { accountId, personId } = req.actor ?? {};
+    if (!accountId || !personId) throw toHttpError('UNAUTHENTICATED');
+    const body=ModelConsentChoice.safeParse(req.body);
+    if (!body.success || Object.keys(req.query as object).length) throw invalid();
+    const result=await modelConsent(modelPool,{accountId,personId},req.headers.authorization,
+      {kind:'choose',body:body.data,key:readIdempotencyKey(req)});
+    return reply.status(201).send(result);
+  });
 
   // POST /api/v1/consents/:id/revoke
   app.post('/api/v1/consents/:id/revoke', async (req, reply) => {
@@ -152,6 +169,15 @@ export function registerConsentRoutes(
     }
 
     const consentId = (req.params as any).id;
+    if (Object.keys(req.query as object).length) throw invalid();
+    if (req.body && typeof req.body==='object' && 'purpose' in req.body) {
+      reply.header('Cache-Control','no-store');
+      const body=ModelConsentWithdrawal.safeParse(req.body);
+      if (!body.success || !ModelConsentQuery.shape.caseId.safeParse(consentId).success) throw invalid();
+      const result=await modelConsent(modelPool,{accountId,personId},req.headers.authorization,
+        {kind:'withdraw',id:consentId,body:body.data,key:readIdempotencyKey(req)});
+      return reply.status(200).send(result);
+    }
     const parsed = RevokeConsentRequest.safeParse(req.body ?? {});
     if (!parsed.success) {
       const err = toHttpError('VALIDATION_ERROR', 'Invalid request body');
@@ -358,6 +384,15 @@ export function registerConsentRoutes(
     if (!accountId || !personId) {
       const err = toHttpError('UNAUTHENTICATED');
       return reply.status(err.statusCode).send(err);
+    }
+
+    if (Object.keys(req.query as object).length) {
+      reply.header('Cache-Control','no-store');
+      const query=ModelConsentQuery.safeParse(req.query);
+      if (!query.success) throw invalid();
+      const result=await modelConsent(modelPool,{accountId,personId},req.headers.authorization,
+        {kind:'read',body:query.data});
+      return reply.status(200).send(result);
     }
 
     // §4.4: identity → resolve → authorize → set_family_context → read, all in
