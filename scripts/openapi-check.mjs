@@ -377,6 +377,14 @@ function compareDataRequestContract(frozen, generated, label) {
   const operations = [];
   for (const [key, expected] of collectOperations(frozen)) {
     let actual = generatedOps.get(key);
+    if (label === '038-staff-scope-review-claim' &&
+        key === 'GET /api/v1/staff/cases/{caseId}/data-requests' && actual) {
+      // FR-01 adds exactly one optional selector to the historical queue.
+      const view = { name: 'view', in: 'query', required: false,
+        schema: { type: 'string', const: 'MY_CLAIMED_PENDING_SCOPE' } };
+      if (!equal(actual.parameters?.at(-1), view)) fail(`[${label}] ${key}: pending scope view differs`);
+      actual = { ...actual, parameters: actual.parameters.slice(0, -1) };
+    }
     if (key === 'POST /api/v1/data-requests' && actual) {
       const branch = label === '038-own-confirmed-return-export' ? 1 : 0;
       const project = (message, members) => {

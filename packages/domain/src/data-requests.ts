@@ -138,10 +138,14 @@ export async function readStaffDataRightsScope(tx: pg.PoolClient, session: Staff
 
 export async function listStaffDataRightsRequests(
   tx: pg.PoolClient, session: StaffDataRightsSession, cursor: DataRequestCursor | null,
+  view?: 'MY_CLAIMED_PENDING_SCOPE',
 ) {
+  const query = view === 'MY_CLAIMED_PENDING_SCOPE'
+    ? 'SELECT * FROM app.list_staff_own_pending_scope($1,$2,$3,$4,$5,$6,$7)'
+    : 'SELECT * FROM app.list_staff_data_rights_requests($1,$2,$3,$4,$5,$6,$7)';
   const { rows } = await tx.query<{
     requestId: string; submittedAt: string; type: string; scopeKind: string;
-  }>('SELECT * FROM app.list_staff_data_rights_requests($1,$2,$3,$4,$5,$6,$7)',
+  }>(query,
     [session.caseId, session.epoch, session.expiresAt, session.assignmentId, session.parentGrantId,
       cursor?.submittedAt ?? null, cursor?.id ?? null]);
   return rows;

@@ -16,7 +16,7 @@ import type { z } from 'zod';
 import {
   CreateOwnReturnExport, OwnReturnAttachment, OwnReturnReceipt, CreateDataRequestBody, DataRequestDetails, DataRequestDetailsWithClaim, DataRequestReceipt, DataRequestReceiptItem,
   DataRequestProgress, DataRequestProgressWithClaim, StaffDataRequestVerification,
-  StaffDataRequestClaimReceipt, StaffDataRequestList,
+  StaffDataRequestClaimReceipt, StaffDataRequestList, type StaffDataRequestListQuery,
 } from '../../../../../packages/contracts/src/data-request-schemas.js';
 import { withCurrentConfirmedCaregiverReturn } from './caregiver-action-plan.js';
 import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
@@ -326,10 +326,12 @@ async function executeStaffDataRights<T>(
   }
 }
 
-export function listDataRightsWorkItems(pool: pg.Pool, input: SessionInput, caseId: string, cursorQuery?: string) {
+export function listDataRightsWorkItems(
+  pool: pg.Pool, input: SessionInput, caseId: string, { cursor: cursorQuery, view }: z.infer<typeof StaffDataRequestListQuery>,
+) {
   const cursor = cursorQuery === undefined ? null : decodeCursor(cursorQuery);
   return executeStaffDataRights(pool, input, caseId, 'DATA_REQUEST_STAFF_LIST', async (tx, session) => {
-    const rows = await listStaffDataRightsRequests(tx, session, cursor);
+    const rows = await listStaffDataRightsRequests(tx, session, cursor, view);
     const last = rows[pageSize - 1];
     return StaffDataRequestList.parse({
       items: rows.slice(0, pageSize),

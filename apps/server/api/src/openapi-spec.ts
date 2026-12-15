@@ -20,7 +20,7 @@ import {
   DataRequestKey, DataRequestReceipt, DataRequestReceiptItem, DataRequestSourceChoiceView, DataRequestView,
   MeWithDataRequestReceiptsResponse, MeWithDataRequestSourceChoicesResponse,
   DataRequestProgress, DataRequestProgressWithClaim, StaffDataRequestVerification,
-  StaffDataRequestClaimBody, StaffDataRequestClaimReceipt, StaffDataRequestList,
+  StaffDataRequestClaimBody, StaffDataRequestClaimReceipt, StaffDataRequestList, StaffDataRequestListQuery,
 } from '../../../../packages/contracts/src/data-request-schemas.js';
 
 import {
@@ -624,6 +624,7 @@ export function buildOpenApiDocument() {
         parameters: [
           { name: 'caseId', in: 'path', required: true, schema: toJsonSchema(DataRequestId) },
           { name: 'cursor', in: 'query', required: false, schema: toJsonSchema(DataRequestCursorQuery) },
+          { name: 'view', in: 'query', required: false, schema: toJsonSchema(StaffDataRequestListQuery.shape.view.unwrap()) },
         ],
         responses: {
           '200': dataRightsResponse(jsonResponse('Pending scope review requests', toJsonSchema(StaffDataRequestList))),

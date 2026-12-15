@@ -650,6 +650,10 @@ async function assertFinding15SecurityDefinerPosture(
     expectedDefiners['app.check_definition_publication'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
     expectedDefiners['app.read_definition_creation'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
   }
+  const staffPendingScope = '111_data_rights_staff_own_pending_scope.sql';
+  if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [staffPendingScope])).rowCount === 1) {
+    expectedDefiners['app.list_staff_own_pending_scope'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+  }
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();

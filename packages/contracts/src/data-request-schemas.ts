@@ -54,7 +54,10 @@ export const MeWithDataRequestSourceChoicesResponse = MeResponse.extend({
   }),
 });
 
-export const StaffDataRequestListQuery = z.strictObject({ cursor: DataRequestCursorQuery.optional() });
+export const StaffDataRequestListQuery = z.strictObject({
+  cursor: DataRequestCursorQuery.optional(),
+  view: z.literal('MY_CLAIMED_PENDING_SCOPE').optional(),
+});
 export const StaffDataRequestClaimBody = z.strictObject({});
 export const StaffDataRequestCaseParams = z.strictObject({ caseId: DataRequestId });
 export const StaffDataRequestClaimParams = StaffDataRequestCaseParams.extend({ requestId: DataRequestId });
