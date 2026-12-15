@@ -116,6 +116,7 @@ describe('C3 production Staff routes', () => {
       'GET /api/v1/staff/cases/:id/referrals',
       'GET /api/v1/staff/cases/:caseId/data-requests',
       'POST /api/v1/staff/cases/:caseId/data-requests/:requestId/claim',
+      'POST /api/v1/staff/cases/:caseId/data-requests/:requestId/verify-scope',
       `GET ${mePath}`, `POST ${grantsPath}`, `POST ${revokePath(':grantId')}`,
       'POST /api/v1/staff/cases/:id/referrals/:referralId/contacted',
       'POST /api/v1/staff/cases/:id/referrals/:referralId/connected',

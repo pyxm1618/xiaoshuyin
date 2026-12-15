@@ -1,0 +1,7 @@
+# T3109–T3111 / T3206–T3210 有限差额
+
+- [ ] SR-01 [REQ:FR-001,FR-002,AS-1,AS-4,§§15,37.1] 核准实际授权路径、前驱与逐写者撤权锁序。先证旧 CLAIM 和提前 FINISH 在同 Run 的真实失败，保留旧终态拒绝。 [VERIFY:tests/evidence/decision-response-release-integration.json 与 tests/integration/decision-response-release.test.ts，独立连接逐阶段比对，普通及 A2001 分列，缺任一真实接点标记阻断]
+- [ ] SR-02 [REQ:FR-001,FR-002,AS-1,AS-4,§§15,32] 031 在 SR-01 对应接点及 Mode B 生效后落同一行的受限证据、旧入口隔离和同 fence 变更。 [VERIFY:bun run db:migrate、bun run db:evidence、tests/db/ai-task-runtime-migration.test.ts、tests/db/migration-repro.test.ts、tests/db/rls.test.ts，PG18 冷建、102 升级、故障回滚和重跑，受限角色、重复结算、陈旧代次、超时与停用双锁序]
+- [ ] SR-03 [REQ:FR-001,FR-002,FR-003,AS-1,AS-2,AS-4,§§14A–17,37.1] 031/032 以真实权限组合当前 Decision、适用审核和独立 Response。 [VERIFY:tests/ai/task-runtime-budget-candidate.test.ts、tests/integration/ai-task-runtime-lifecycle.test.ts、tests/integration/ai-task-runtime-sdk.test.ts、tests/integration/ai-task-runtime-a2001-seam.test.ts 及实际 SDK 调用记录，错来源、错访次、无效决策和额度不足时后续调用零次，进程死亡、迟到、并发及计量未知无重复副作用]
+- [ ] SR-04 [REQ:FR-003,FR-004,AS-1,AS-3,AS-4,AS-5,§§18,27B,29–30,V1-D02] 真实出口准入后逐单元受保护交接，031 同认领终结，恢复重新核权。 [VERIFY:tests/ai/decision-response-release.test.ts、tests/integration/decision-response-release.test.ts，逐项错配十三字段、完整缓冲、逐单元双序撤权、099 停用、合规过期及 Safety 变化。分别在预留、发后、许可后、交接后杀进程，对照 097/102 真队列、持久引用和接收端，未知不重发，旧 201 不提升]
+- [ ] SR-05 [REQ:FR-001–004,AS-1–5,SC-1,SC-2,V1-C20–25,V1-C27–28,V1-C31–33,V1-C41] 逐链复核上线边界与准确候选。 [VERIFY:bun run typecheck、bun run verify-all、独立 Audit 2、正式 CI、Owner 合并及 Main 后验收。仅在 T3110/T3210 另获准入时验证正式 HTTP、生成合同、受控流与真实设备。未运行不计通过]

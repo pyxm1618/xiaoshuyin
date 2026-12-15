@@ -9,6 +9,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
+import { hashPayload } from '../../packages/domain/src/idempotency.js';
+import { consumeCaregiverFollowup } from '../../apps/server/api/src/worker/caregiver-followup.js';
 import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
 import type { ReadProtectedCaregiverGoalFacts } from '../../apps/server/api/src/services/caregiver-action-plan.js';
 import { auth, commandHeaders, createFamily, createMember, login, type LoginResult } from '../setup/api.js';
@@ -21,7 +23,7 @@ import { createPublicationRegistryLedger, publishProtectedIntervention, readIsol
 // publication/qualification adapters. No EXECUTION/Plan/Task/Schedule/job seed.
 // These technical fixture assets are NOT professional Gold or production approval.
 type EligibilityOwner = typeof import('../../apps/server/api/src/services/intervention-eligibility.js');
-type FixtureAuthority = { familyId: string; personId: string; release: { definitionId: string; definitionVersion: number; contentHash: string };
+type FixtureAuthority = { feedbackPlan?: { id: string; contentHash: string }; familyId: string; personId: string; release: { definitionId: string; definitionVersion: number; contentHash: string };
   publication: ProtectedPublication | null; protectiveState: 'PASS' | 'BLOCK'; protectiveAvailable: boolean; protectiveExpiry: string | null };
 const publications = createPublicationRegistryLedger();
 const owners = vi.hoisted(() => ({
@@ -65,7 +67,28 @@ vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async origi
       revisionRef: `TEST_ONLY:T007:protection:${position}`, validUntil: fixture.protectiveExpiry }));
   };
   return { ...routes, registerCaregiverActionPlanRoutes: (app: FastifyInstance, pool: pg.Pool, secret: string) =>
-    routes.registerCaregiverActionPlanRoutes(app, pool, secret, { readProtected }, publications.ledger) };
+    routes.registerCaregiverActionPlanRoutes(app, pool, secret, { readProtected,
+      async confirmIsolatedExecutionFixture(tx, input) {
+        const fixture = owners.cases.get(input.caseId);
+        const { rows: [physical] } = await tx.query('SELECT pg_current_xact_id()::text AS id');
+        return !!fixture?.feedbackPlan && fixture.familyId === input.familyId && fixture.personId === input.personId &&
+          fixture.feedbackPlan.id === input.planVersionId && fixture.feedbackPlan.contentHash === input.planContentHash &&
+          physical.id === input.transactionId;
+      },
+    }, publications.ledger, {
+      async readProtected(tx, input) {
+        const fixture = owners.cases.get(input.caseId);
+        if (!fixture?.feedbackPlan || !fixture.publication || input.request.requestedNextAction !== 'CONTINUE') return null;
+        expect(input).toMatchObject({ familyId: fixture.familyId, personId: fixture.personId, plan: fixture.feedbackPlan,
+          release: { approvalProofRef: fixture.publication.proof.proofId } });
+        expect((await tx.query('SELECT pg_current_xact_id()::text AS id')).rows[0].id).toBe(input.transactionId);
+        return { state: 'PASS', bindingDigest: hashPayload(input),
+          policy: { key: 'TEST_ONLY_T007_REVIEW_RULE', version: '1', contentHash: hashPayload('TEST_ONLY_T007_REVIEW_RULE:1') },
+          criteriaDigest: hashPayload(input.criteria), release: input.release, action: 'CONTINUE', actionSupport: 'UNCHANGED_PLAN',
+          evidenceRefs: input.request.sourceRefs, outcomeCandidate: 'UNKNOWN', benefits: [], adverseObservations: [],
+          protectiveConditionObservations: [], uncertainty: ['TEST_ONLY:真实生活效果仍未知'], validUntil: null };
+      },
+    }) };
 });
 
 describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
@@ -98,7 +121,26 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     base = await app.listen({ host: '127.0.0.1', port: 0 });
     api = { inject: request } as unknown as FastifyInstance;
     await migrator.connect();
+    await migrator.query("SET lock_timeout = '210s'");
     for (const feature of ['DIGITAL_USE_ASSESSMENT_RUNTIME', 'DIGITAL_USE_FAMILY_ALLIANCE_RUNTIME']) {
+      // Match the policy leases used by the other Digital Use TCP fixtures.
+      await migrator.query('SELECT pg_advisory_lock(hashtextextended($1,0))', [`test:compliance-policy:${feature}:v1`]);
+      const { rows: [current] } = await migrator.query<{ policy_version: number; compatible: boolean }>(
+        `SELECT policy_version, (effective_from <= now()
+                AND anthropomorphic_applicability = 'NOT_APPLICABLE'
+                AND minor_access_rule = 'BASELINE' AND ai_disclosure_rule = 'BASELINE'
+                AND generated_content_label_rule = 'BASELINE' AND usage_reminder_rule = 'BASELINE') AS compatible
+           FROM compliance_feature_policies
+          WHERE feature_code = $1 AND feature_contract_revision = 'v1' AND effective_until IS NULL`,
+        [feature],
+      );
+      if (current) {
+        if (!current.compatible) {
+          throw new Error(`Primary switch fixture requires an effective baseline policy for ${feature} v1 (existing version ${current.policy_version})`);
+        }
+        continue;
+      }
+
       const { rows: [revision] } = await admin.query(`SELECT coalesce(max(policy_version),0)+1 AS revision
         FROM compliance_feature_policies WHERE feature_code=$1 AND feature_contract_revision='v1'`, [feature]);
       const { rows: [published] } = await migrator.query(`SELECT app.publish_compliance_feature_policy($1,'v1',NULL,$2,
@@ -111,7 +153,6 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     const { app, admin, pool, migrator, policyIds } = connection;
     try {
       if (removePolicies && admin && policyIds.length) {
-        await admin.query('UPDATE compliance_feature_policies SET superseded_by_policy_id=NULL WHERE superseded_by_policy_id=ANY($1::uuid[])', [policyIds]);
         await admin.query('DELETE FROM compliance_feature_policies WHERE id=ANY($1::uuid[])', [policyIds]);
       }
     } finally {
@@ -125,7 +166,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     } finally {
       sharedConnections = connections();
     }
-  });
+  }, 450_000);
   afterAll(async () => {
     if (sharedConnections) await disconnect(sharedConnections);
     owners.cases.clear();
@@ -149,11 +190,14 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     return { manager, familyId, childId, caseId: created.json().id, caseVersion: created.json().version };
   }
 
-  async function publishFixtureIntervention() {
+  async function publishFixtureIntervention(continued = false) {
     const reviewer = await login(api, `triage-reviewer-${randomUUID()}`);
     await admin.query(`INSERT INTO staff_assignments(account_id,person_id,capability,scope_type,granted_by_account_id)
       VALUES($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)`, [reviewer.accountId, reviewer.personId]);
-    const semantic = interventionSemantic({ formulation_dependencies: [], supporting_evidence_requirements: [], applicable_conditions: [], exclusion_or_contraindication_conditions: [],
+    const semantic = interventionSemantic({
+      ...(continued ? { review_window_and_criteria: {
+        min_days: 0, max_days: 14, criteria: ['TEST_ONLY_REVIEW_CRITERION'],
+      } } : {}), formulation_dependencies: [], supporting_evidence_requirements: [], applicable_conditions: [], exclusion_or_contraindication_conditions: [],
       age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] },
       participation_and_consent_requirements: { required_participation_refs: [], required_consent_purposes: [] } });
     const definition = await createInterventionDefinitionCandidate(pool, { actor: reviewer, sceneId: 'DIGITAL_USE',
@@ -164,7 +208,8 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
         'id',uuidv7(),'intervention_code',candidate.intervention_code||'_CURRENT','definition_state','CURRENT'))).*
       FROM intervention_definitions candidate WHERE candidate.id=$1 RETURNING id,intervention_code`, [definition.id])).rows[0];
     const release = { definitionId: currentDefinition.id, definitionVersion: definition.version, contentHash: definition.contentHash };
-    const publication = await publishProtectedIntervention({ admin, pool, login: label => login(api, label) }, { definition: release, semantic, scenePackageVersion: 'v1' });
+    const publication = await publishProtectedIntervention({ admin, pool, login: label => login(api, label) }, { definition: release, semantic, scenePackageVersion: 'v1',
+      ...(continued ? { stages: ['ASSESSMENT', 'GOALS', 'PLANNING', 'EXECUTION', 'REVIEW'] } : {}) });
     // PostgreSQL may stamp the real publication slightly ahead of the API clock.
     // Wait for that real boundary before assembling the selection command.
     const publishedAt = Date.parse(publication.snapshot.releasedAt ?? '');
@@ -180,7 +225,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
 
   let predecessorIntervention: ReturnType<typeof publishFixtureIntervention> | undefined;
 
-  async function activeFixture(activate = true, subject?: PrimarySubject) {
+  async function activeFixture(activate = true, subject?: PrimarySubject, continued = false) {
     const { manager, familyId, childId, caseId, caseVersion } = subject ?? await createPrimarySubject();
     const message = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/messages`, headers: commandHeaders(manager.token),
       payload: { content: '孩子拒绝签合约，我愿意改变本人的晚间回应方式。' } });
@@ -230,7 +275,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       payload: { operation: 'CONFIRM', goalId: goal.id, goalVersion: goal.version } });
     expect(goalConfirmed.statusCode, goalConfirmed.body).toBe(200);
 
-    const { code, release, publication } = predecessorSignal
+    const { code, release, publication } = continued ? await publishFixtureIntervention(true) : predecessorSignal
       ? await (predecessorIntervention ??= publishFixtureIntervention())
       : await publishFixtureIntervention();
     owners.cases.set(caseId, { familyId, personId: manager.personId, release, publication,
@@ -244,7 +289,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       caregiverExecution: { triggerOrCadence: '每晚本人回应前', burden: '一分钟', barrierPlan: '困难时先留记录' },
       reviewAt: new Date(Date.now() + 8 * 86400000).toISOString() } });
     expect(proposed.statusCode, proposed.body).toBe(201);
-    const draft = { manager, familyId, childId, caseId, plan: proposed.json(), caseVersion: goalConfirmed.json().caseVersion as number };
+    const draft = { manager, familyId, childId, caseId, messageId: message.json().id, plan: proposed.json(), caseVersion: goalConfirmed.json().caseVersion as number };
     if (!activate) return draft;
     const activated = await activatePlan(draft, draft.caseVersion);
     expect(activated.statusCode, activated.body).toBe(200);
@@ -520,12 +565,12 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
 
   type HttpResult = Awaited<ReturnType<typeof request>>;
 
-  async function waitForBlockedBackend(blockerPid: number) {
+  async function waitForBlockedBackend(blockerPid: number, loginName = 'xiaoshuyin_app') {
     const deadline = performance.now() + 8_000;
     do {
       const { rows } = await admin.query(`SELECT pid FROM pg_stat_activity
-        WHERE datname=current_database() AND usename='xiaoshuyin_app'
-          AND $1=ANY(pg_blocking_pids(pid))`, [blockerPid]);
+        WHERE datname=current_database() AND usename=$2
+          AND $1=ANY(pg_blocking_pids(pid))`, [blockerPid,loginName]);
       if (rows.length === 1) return rows[0].pid as number;
       expect(rows).toHaveLength(0);
       await nextPoll();
@@ -689,6 +734,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     expect(after.switch_audits).toHaveLength(1);
   });
 
+  const dispatchMigration = '100_caregiver_followup_dispatch.sql';
   const primarySwitchMigration = '081_phase4_primary_switch_followups.sql';
   const memoryPolicyMigration = '082_family_memory_reader_policy_currentness.sql';
   const familyAllianceEvidenceMigration = '094_family_alliance_assertion_bodies.sql';
@@ -714,14 +760,14 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
 
   async function withPredecessor(
     run: (runScript: (script: string, migrationsDir?: string) => Promise<{ stdout: string; stderr: string }>) => Promise<void>,
-    installedSuccessor?: typeof memoryPolicyMigration,
+    installedSuccessor?: typeof memoryPolicyMigration | typeof dispatchMigration,
   ) {
     const database = `p4sw_${randomUUID().replaceAll('-', '')}`;
     const predecessor = mkdtempSync(join(tmpdir(), 'p4sw-predecessor-'));
     const upgrade = join(predecessor, 'upgrade');
     mkdirSync(upgrade);
     const original = connections();
-    const deadline = AbortSignal.timeout(36_000);
+    const deadline = AbortSignal.timeout(installedSuccessor === dispatchMigration ? 85_000 : 36_000);
     const env = { ...process.env };
     for (const key of ['DATABASE_URL', 'MIGRATION_DATABASE_URL', 'TEST_ADMIN_DATABASE_URL']) {
       const url = new URL(env[key]!);
@@ -759,11 +805,14 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       // The current HTTP runtime needs the Evidence schema from 094 on both
       // sides of the independent 081 migration edge.
       for (const file of allMigrations.filter(file =>
-        file <= primarySwitchMigration || file === installedSuccessor || file === familyAllianceEvidenceMigration
+        installedSuccessor === dispatchMigration ? file <= dispatchMigration :
+          file <= primarySwitchMigration || file === installedSuccessor || file === familyAllianceEvidenceMigration
       )) {
         const source = join('db/migrations', file);
         cpSync(source, join(upgrade, file));
-        if (file !== primarySwitchMigration) cpSync(source, join(predecessor, file));
+        if (file !== (installedSuccessor === dispatchMigration ? dispatchMigration : primarySwitchMigration)) {
+          cpSync(source, join(predecessor, file));
+        }
       }
       await runScript('scripts/db-migrate.mjs', predecessor);
       for (const key of ['professional-knowledge-commit', 'caregiver-draft-commit']) {
@@ -792,6 +841,269 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       }
     }
   }
+
+  async function withFollowupWorker(run: (service: pg.Pool) => Promise<void>) {
+    const role = 'followup_' + randomUUID().replaceAll('-', '');
+    const url = new URL(process.env['TEST_ADMIN_DATABASE_URL']!);
+    const database = (await admin.query('SELECT current_database() AS name')).rows[0].name;
+    expect(database).toMatch(/^p4sw_[0-9a-f]{32}$/);
+    url.pathname = '/' + database;
+    url.username = role;
+    url.password = randomUUID();
+    await admin.query(`CREATE ROLE "${role}" LOGIN NOINHERIT NOBYPASSRLS PASSWORD '${url.password}'`);
+    const service = new pg.Pool({ connectionString: url.toString(), connectionTimeoutMillis: 4000 });
+    try {
+      await admin.query(`GRANT USAGE ON SCHEMA caregiver_dispatch TO "${role}";
+        GRANT EXECUTE ON FUNCTION caregiver_dispatch.claim(), caregiver_dispatch.settle() TO "${role}"`);
+      await expect(consumeCaregiverFollowup(service)).rejects.toMatchObject({ cause: { code: '42501' } });
+      await admin.query('INSERT INTO caregiver_dispatch.workers VALUES ($1::regrole)', [role]);
+      for (const sql of ['SELECT * FROM pgboss.job', 'SELECT * FROM caregiver_dispatch.intents',
+        'SELECT * FROM caregiver_dispatch.attempts', 'SELECT caregiver_dispatch.require_worker()']) {
+        await expect(service.query(sql)).rejects.toMatchObject({ code: '42501' });
+      }
+      await expect(consumeCaregiverFollowup(pool)).rejects.toMatchObject({ cause: { code: '42501' } });
+      await run(service);
+    } finally {
+      await service.end();
+      await admin.query(`DROP OWNED BY "${role}"; DROP ROLE "${role}"`);
+    }
+  }
+
+  async function dueFollowup() {
+    const f = await activeFixture();
+    const state = await snapshot(f);
+    expect(state.jobs).toHaveLength(1);
+    expect(state.schedules).toHaveLength(1);
+    const id = state.jobs[0].id;
+    const schedule = state.schedules[0];
+    // Age only this synthetic schedule and its matching job after HTTP activation.
+    // No replacement producer or clock override enters the claim or final gate.
+    const changed = await admin.query(`WITH due AS (
+      UPDATE public.case_followup_schedules SET due_at=clock_timestamp()-interval '1 second'
+      WHERE id=$1 AND status='SCHEDULED' AND schedule_revision=$2 RETURNING due_at)
+      UPDATE pgboss.job SET start_after=due.due_at FROM due
+      WHERE name='caregiver-followup' AND id=$3 AND state='created'`, [schedule.id,schedule.schedule_revision,id]);
+    expect(changed.rowCount).toBe(1);
+    return { f, id, schedule: (await snapshot(f)).schedules[0] };
+  }
+
+  async function dispatchSnapshot(id: string) {
+    return (await admin.query(`SELECT j.state AS job, a.id, a.state, a.reason,
+        (SELECT count(*)::int FROM test_followup.receipt r WHERE r.attempt_id=a.id) AS observations
+      FROM pgboss.job j JOIN caregiver_dispatch.intents i ON i.job_id=j.id
+      JOIN caregiver_dispatch.attempts a ON a.intent_id=i.id
+      WHERE j.name='caregiver-followup' AND j.id=$1`, [id])).rows;
+  }
+
+  async function raceFollowupAuthority(service: pg.Pool, workerFirst: boolean) {
+    const { f, id, schedule } = await dueFollowup();
+    expect((await service.query('SELECT caregiver_dispatch.claim() AS claimed')).rows[0].claimed).toBe(true);
+    const first = await (workerFirst ? service : admin).connect();
+    const second = await (workerFirst ? admin : service).connect();
+    const disable = "UPDATE accounts SET status='DISABLED',session_epoch=session_epoch+1 WHERE id=$1";
+    const settle = 'SELECT caregiver_dispatch.settle() AS state';
+    try {
+      await first.query('BEGIN');
+      const { rows: [{ pid }] } = await first.query('SELECT pg_backend_pid() AS pid');
+      const { rows: [{ login }] } = await second.query('SELECT session_user AS login');
+      if (workerFirst) expect((await first.query(settle)).rows[0].state).toBe('BLOCKED');
+      else expect((await first.query(disable,[f.manager.accountId])).rowCount).toBe(1);
+      const pending = workerFirst ? second.query(disable,[f.manager.accountId]) : second.query(settle);
+      try {
+        await waitForBlockedBackend(pid,login);
+        expect((await dispatchSnapshot(id))[0].state).toBe('CREATED');
+      } finally {
+        await first.query('COMMIT');
+        expect((await pending).rowCount).toBe(1);
+      }
+      expect(await dispatchSnapshot(id)).toMatchObject([{ state:'BLOCKED', job:'cancelled',
+        reason:workerFirst?'NO_CHANNEL':'RECIPIENT_UNAVAILABLE',observations:0 }]);
+      expect((await snapshot(f)).schedules[0]).toEqual(schedule);
+    } finally {
+      first.release(true);
+      second.release(true);
+    }
+  }
+
+  it.each([false, true])('binds CONTINUE feedback to its exact review checkpoint (new feedback %s)', async newFeedback => {
+    await withPredecessor(async runScript => {
+      await runScript('scripts/db-migrate.mjs');
+      await withFollowupWorker(async service => {
+        const f = await activeFixture(true, undefined, true);
+        owners.cases.get(f.caseId)!.feedbackPlan = { id: f.plan.id, contentHash: f.plan.contentHash };
+        const report = async (version: number) => {
+          const response = await request({ method: 'POST', url: `/api/v1/cases/${f.caseId}/checkins`,
+            headers: versionHeaders(f, version), payload: { clientSubmissionId: randomUUID(), planVersionId: f.plan.id,
+              executionState: 'UNKNOWN', barriers: [], observedChanges: [], newConcerns: [], sourceRefs: [] } });
+          expect(response.statusCode, response.body).toBe(201);
+          return response.json().id;
+        };
+        const previous = await report(f.caseVersion);
+        const reviews = `/api/v1/cases/${f.caseId}/reviews`;
+        const opened = await request({ method: 'POST', url: reviews, headers: versionHeaders(f, f.caseVersion),
+          payload: { operation: 'OPEN', planVersionId: f.plan.id } });
+        expect(opened.statusCode, opened.body).toBe(200);
+        const review = opened.json();
+        expect(review.checkinRefs).toEqual([{ type: 'CHECKIN', id: previous }]);
+        const dueAt = new Date(Date.now() + 2500).toISOString();
+        const completed = await request({ method: 'POST', url: reviews, headers: versionHeaders(f, review.caseVersion),
+          payload: { operation: 'COMPLETE', planVersionId: f.plan.id, review: { id: review.id, version: 1 },
+            requestedNextAction: 'CONTINUE', rationale: '本人按原计划继续，效果未知。',
+            sourceRefs: [{ type: 'DIALOGUE_MESSAGE', id: f.messageId }], nextReview: { dueAt, timezone: 'Asia/Shanghai' } } });
+        expect(completed.statusCode, completed.body).toBe(200);
+        const receipt = completed.json();
+        expect(receipt.checkinRefs).toEqual(review.checkinRefs);
+        if (newFeedback) expect(await report(receipt.caseVersion)).not.toBe(previous);
+        const before = await snapshot(f);
+        const schedule = before.schedules.find((s: {schedule_revision: number}) => s.schedule_revision === 2);
+        expect(schedule).toMatchObject({ review_id: review.id, review_version: 2, status: 'SCHEDULED' });
+        const job = before.jobs.find((j: {data: {scheduleId: string}}) => j.data.scheduleId === schedule.id);
+        await admin.query('SELECT pg_sleep_until($1::timestamptz)', [dueAt]);
+        expect(await consumeCaregiverFollowup(service)).toBe(newFeedback ? 'CANCELLED' : 'BLOCKED');
+        const { rows } = await admin.query(`SELECT a.reason, j.state FROM caregiver_dispatch.attempts a
+          JOIN caregiver_dispatch.intents i ON i.id=a.intent_id
+          JOIN pgboss.job j ON j.id=i.job_id AND j.name='caregiver-followup'
+          WHERE i.job_id=$1 AND i.schedule_id=$2 AND i.revision=2`, [job.id, schedule.id]);
+        expect(rows).toEqual([{ reason: newFeedback ? 'FEEDBACK_RECORDED' : 'NO_CHANNEL', state: 'cancelled' }]);
+        expect((await snapshot(f)).schedules).toEqual(before.schedules);
+        expect(await consumeCaregiverFollowup(service)).toBe('IDLE');
+      });
+    }, dispatchMigration);
+  }, 90_000);
+
+  it('upgrades 099 and settles exact due follow-ups under a restricted login without sending', async () => {
+    await withPredecessor(async runScript => {
+      const previous = await migrationLedger();
+      expect(previous.at(-1)?.row.filename).toBe('099_data_rights_own_message_scope.sql');
+      await admin.query(`CREATE FUNCTION public.fail_dispatch_ledger() RETURNS trigger LANGUAGE plpgsql AS $f$
+        BEGIN RAISE EXCEPTION 'TEST_ONLY_DISPATCH_LEDGER'; END $f$;
+        CREATE TRIGGER fail_dispatch_ledger BEFORE INSERT ON schema_migrations
+        FOR EACH ROW WHEN (NEW.filename='${dispatchMigration}') EXECUTE FUNCTION public.fail_dispatch_ledger()`);
+      await expect(runScript('scripts/db-migrate.mjs')).rejects.toThrow(/TEST_ONLY_DISPATCH_LEDGER/);
+      expect(await migrationLedger()).toEqual(previous);
+      expect((await admin.query("SELECT to_regnamespace('caregiver_dispatch') AS schema")).rows[0].schema).toBeNull();
+      await admin.query('DROP TRIGGER fail_dispatch_ledger ON schema_migrations; DROP FUNCTION public.fail_dispatch_ledger()');
+      await runScript('scripts/db-migrate.mjs');
+      const applied = await migrationLedger();
+      expect(applied.slice(0,-1)).toEqual(previous);
+      expect(applied.at(-1)?.row).toMatchObject({ filename: dispatchMigration,
+        content_checksum: createHash('sha256').update(readFileSync(join('db/migrations',dispatchMigration))).digest('hex') });
+      await runScript('scripts/db-migrate.mjs');
+      expect(await migrationLedger()).toEqual(applied);
+      // An isolated observer records a local receipt only. The real command
+      // always reports BLOCKED for a current schedule without a real channel.
+      await admin.query(`CREATE SCHEMA test_followup;
+        CREATE TABLE test_followup.permission (
+          job_id uuid PRIMARY KEY, revoked boolean NOT NULL DEFAULT false,
+          expires_at timestamptz NOT NULL DEFAULT clock_timestamp()+interval '1 minute',
+          quiet boolean NOT NULL DEFAULT false, limited boolean NOT NULL DEFAULT false);
+        CREATE TABLE test_followup.receipt (attempt_id uuid PRIMARY KEY);
+        CREATE FUNCTION test_followup.observe() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+        SET search_path=pg_catalog,pg_temp AS $f$
+        BEGIN
+          INSERT INTO test_followup.receipt
+          SELECT NEW.id FROM test_followup.permission p JOIN caregiver_dispatch.intents i ON i.job_id=p.job_id
+          WHERE i.id=NEW.intent_id AND NOT p.revoked AND NOT p.quiet AND NOT p.limited
+            AND p.expires_at>clock_timestamp();
+          RETURN NEW;
+        END $f$;
+        REVOKE ALL ON FUNCTION test_followup.observe() FROM PUBLIC;
+        CREATE TRIGGER observe AFTER UPDATE ON caregiver_dispatch.attempts FOR EACH ROW
+          WHEN (NEW.reason='NO_CHANNEL') EXECUTE FUNCTION test_followup.observe()`);
+      await withFollowupWorker(async service => {
+        const claim = async () => (await service.query('SELECT caregiver_dispatch.claim() AS claimed')).rows[0].claimed;
+        await raceFollowupAuthority(service,true);
+        await raceFollowupAuthority(service,false);
+        const future = await activeFixture();
+        expect(await claim()).toBe(false);
+        expect((await snapshot(future)).jobs[0].state).toBe('created');
+        for (const scenario of ['allowed','permission-revoked','account-disabled','primary-switched',
+          'expired','quiet','frequency','feedback','absent','ambiguous','stale','rollback'] as const) {
+          const { f, id, schedule } = await dueFollowup();
+          if (scenario === 'allowed') {
+            await admin.query("UPDATE pgboss.job SET start_after=start_after-interval '1 microsecond' WHERE name='caregiver-followup' AND id=$1",[id]);
+            expect(await claim()).toBe(false);
+            await admin.query("UPDATE pgboss.job SET start_after=start_after+interval '1 microsecond' WHERE name='caregiver-followup' AND id=$1",[id]);
+            await admin.query("UPDATE pgboss.queue SET paused_on=clock_timestamp() WHERE name='caregiver-followup'");
+            expect(await claim()).toBe(false);
+            await admin.query("UPDATE pgboss.queue SET paused_on=NULL WHERE name='caregiver-followup'");
+            for (const invalid of [{scheduleId:schedule.id,scheduleRevision:schedule.schedule_revision+1},
+              {scheduleId:randomUUID(),scheduleRevision:schedule.schedule_revision},
+              {scheduleId:schedule.id,scheduleRevision:schedule.schedule_revision,extra:true}]) {
+              await admin.query("UPDATE pgboss.job SET data=$2::jsonb WHERE name='caregiver-followup' AND id=$1", [id, invalid]);
+              expect(await claim()).toBe(false);
+            }
+            await admin.query("UPDATE pgboss.job SET data=$2::jsonb WHERE name='caregiver-followup' AND id=$1",
+              [id,{scheduleId:schedule.id,scheduleRevision:schedule.schedule_revision}]);
+          }
+          expect((await Promise.all([claim(),claim()])).sort()).toEqual([false,true]);
+          const [pending] = await dispatchSnapshot(id);
+          expect(pending).toMatchObject({state:'CREATED',job:'active',observations:0});
+          if (scenario !== 'absent') await admin.query('INSERT INTO test_followup.permission(job_id) VALUES ($1)', [id]);
+          if (scenario === 'primary-switched') await switchAway(f,await createCandidate(f));
+          if (scenario === 'account-disabled') {
+            expect((await admin.query("UPDATE accounts SET status='DISABLED',session_epoch=session_epoch+1 WHERE id=$1",
+              [f.manager.accountId])).rowCount).toBe(1);
+          }
+          if (scenario === 'feedback') {
+            owners.cases.get(f.caseId)!.feedbackPlan = { id: f.plan.id, contentHash: f.plan.contentHash };
+            const report = await request({method:'POST',url:`/api/v1/cases/${f.caseId}/checkins`,
+              headers:versionHeaders(f,f.caseVersion),payload:{clientSubmissionId:randomUUID(),planVersionId:f.plan.id,
+                executionState:'UNKNOWN',barriers:[],observedChanges:[],newConcerns:[],sourceRefs:[]}});
+            expect(report.statusCode,report.body).toBe(201);
+          }
+          if (['permission-revoked','expired','quiet','frequency'].includes(scenario)) {
+            const edited = await admin.query(`UPDATE test_followup.permission SET revoked=$2='permission-revoked',
+              quiet=$2='quiet', limited=$2='frequency',
+              expires_at=CASE WHEN $2='expired' THEN clock_timestamp() ELSE expires_at END WHERE job_id=$1`, [id,scenario]);
+            expect(edited.rowCount).toBe(1);
+          }
+          if (scenario === 'ambiguous') {
+            await admin.query("UPDATE caregiver_dispatch.attempts SET state='DISPATCHING', expires_at=clock_timestamp() WHERE id=$1",
+              [pending.id]);
+          }
+          if (scenario === 'stale') {
+            await admin.query("UPDATE pgboss.job SET retry_count=retry_count+1 WHERE name='caregiver-followup' AND id=$1", [id]);
+          }
+          if (scenario === 'rollback') {
+            await admin.query(`CREATE FUNCTION test_followup.suppress() RETURNS trigger LANGUAGE plpgsql AS $f$
+              BEGIN RETURN NULL; END $f$;
+              CREATE TRIGGER suppress BEFORE UPDATE ON caregiver_dispatch.attempts
+                FOR EACH ROW EXECUTE FUNCTION test_followup.suppress()`);
+            await expect(consumeCaregiverFollowup(service)).rejects.toMatchObject({ cause: { message: 'FOLLOWUP_ATTEMPT_FENCE_LOST' } });
+            expect(await dispatchSnapshot(id)).toEqual([pending]);
+            await admin.query('DROP TRIGGER suppress ON caregiver_dispatch.attempts');
+          }
+          if (scenario === 'absent') {
+            const blocker = await admin.connect();
+            try {
+              await blocker.query('BEGIN');
+              await blocker.query('SELECT id FROM cases WHERE id=$1 FOR UPDATE',[f.caseId]);
+              await expect(consumeCaregiverFollowup(service)).rejects.toMatchObject({ cause:{ code:'55P03' } });
+              expect(await dispatchSnapshot(id)).toEqual([pending]);
+            } finally {
+              await blocker.query('ROLLBACK');
+              blocker.release();
+            }
+          }
+          const expected = scenario === 'primary-switched' || scenario === 'feedback' ? 'CANCELLED' :
+            scenario === 'ambiguous' ? 'OUTCOME_UNKNOWN' : 'BLOCKED';
+          const results = await Promise.all([consumeCaregiverFollowup(service),consumeCaregiverFollowup(service)]);
+          expect(results.sort()).toEqual([expected,'IDLE'].sort());
+          expect(await consumeCaregiverFollowup(service)).toBe('IDLE');
+          expect(await claim()).toBe(false);
+          const observations = await dispatchSnapshot(id);
+          expect(observations).toHaveLength(1);
+          expect(observations[0]).toMatchObject({id:pending.id,state:expected,
+            job:scenario==='stale'?'active':'cancelled',observations:['allowed','rollback'].includes(scenario)?1:0});
+          const after = (await snapshot(f)).schedules[0];
+          if (scenario === 'primary-switched') expect(after.status).toBe('CANCELLED');
+          else expect(after).toEqual(schedule);
+          recordObservation('dispatch-' + scenario,observations[0]);
+        }
+      });
+    },dispatchMigration);
+  }, 90_000);
 
   it('classifies four owner-created historical states before mutation, rolls back corrupt and write-failed upgrades, and replays with zero changes', async () => {
     await withPredecessor(async runScript => {

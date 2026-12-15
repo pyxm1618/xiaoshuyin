@@ -102,7 +102,10 @@ export async function listOwnA2001SourceChoices(
         AND m.actor_account_id = $4 AND m.source_person_id = $3
     ), page AS (
       SELECT recorded_second,
-        CASE WHEN count(*) = 1 AND bool_and(proven_type) THEN min(message_id::text) END AS selectable_id
+        CASE WHEN count(*) = 1 AND bool_and(proven_type)
+          AND NOT EXISTS (SELECT 1 FROM app.stopped_answer_seconds stopped
+            WHERE stopped.case_id = $2 AND stopped.recorded_second = owned.recorded_second)
+          THEN min(message_id::text) END AS selectable_id
       FROM owned WHERE recorded_second IS NOT NULL
       GROUP BY recorded_second HAVING bool_or(proven_type)
         AND ($5::timestamptz IS NULL OR recorded_second < $5::timestamptz)
@@ -135,10 +138,14 @@ export async function readStaffDataRightsScope(tx: pg.PoolClient, session: Staff
 
 export async function listStaffDataRightsRequests(
   tx: pg.PoolClient, session: StaffDataRightsSession, cursor: DataRequestCursor | null,
+  view?: 'MY_CLAIMED_PENDING_SCOPE',
 ) {
+  const query = view === 'MY_CLAIMED_PENDING_SCOPE'
+    ? 'SELECT * FROM app.list_staff_own_pending_scope($1,$2,$3,$4,$5,$6,$7)'
+    : 'SELECT * FROM app.list_staff_data_rights_requests($1,$2,$3,$4,$5,$6,$7)';
   const { rows } = await tx.query<{
     requestId: string; submittedAt: string; type: string; scopeKind: string;
-  }>('SELECT * FROM app.list_staff_data_rights_requests($1,$2,$3,$4,$5,$6,$7)',
+  }>(query,
     [session.caseId, session.epoch, session.expiresAt, session.assignmentId, session.parentGrantId,
       cursor?.submittedAt ?? null, cursor?.id ?? null]);
   return rows;
@@ -152,6 +159,37 @@ export async function claimStaffDataRightsRequest(
     [session.caseId, requestId, session.epoch, session.expiresAt, session.assignmentId, session.parentGrantId,
       key, requestHash]);
   return rows[0]?.receipt;
+}
+
+export async function verifyStaffDataRequestScope(
+  tx: pg.PoolClient, session: StaffDataRightsSession, requestId: string, key: Buffer, requestHash: string,
+) {
+  const { rows: [grant] } = await tx.query<{ allowed: boolean }>(`
+    SELECT has_function_privilege(current_user,
+      'app.verify_staff_own_message_scope(uuid,uuid,integer,timestamptz,uuid,uuid,bytea,text)','EXECUTE') AS allowed`);
+  if (!grant?.allowed) return null;
+  const { rows } = await tx.query<{ receipt: unknown }>(
+    'SELECT app.verify_staff_own_message_scope($1,$2,$3,$4,$5,$6,$7,$8) AS receipt',
+    [session.caseId, requestId, session.epoch, session.expiresAt, session.assignmentId, session.parentGrantId,
+      key, requestHash]);
+  return rows[0]?.receipt;
+}
+
+export async function getVerifiedSubmission(tx: pg.PoolClient, scope: OwnDialogueScope, key: Buffer, hash: string) {
+  const { rows } = await tx.query<{ code: number; receipt: unknown }>(
+    'SELECT * FROM app.own_verified_submission($1,$2,$3,$4,$5)',
+    [scope.familyId, scope.caseId, scope.messageId, key, hash]);
+  return rows[0];
+}
+
+export async function getSelfVerificationClock(tx: pg.PoolClient, actor: Requester, id: string) {
+  const { rows } = await tx.query(`
+    SELECT to_char(verified_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "verifiedAt",
+      to_char(online_due_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "onlineDueAt",
+      app.own_scope_progress(id) AS "pendingCategories"
+    FROM public.data_requests WHERE id=$1 AND requester_account_id=$2 AND requester_person_id=$3
+      AND verified_at IS NOT NULL`, [id, actor.accountId, actor.personId]);
+  return rows[0];
 }
 
 export async function getSelfDataRequestClaimTime(tx: pg.PoolClient, actor: Requester, id: string) {

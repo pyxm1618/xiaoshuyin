@@ -8,6 +8,72 @@ afterAll(async () => { await Promise.all([admin.end(), app.end()]); });
 // T007/RC1, RC2, RC4 / TC-R06: a positive installation/ACL contract. It must
 // fail on the pre-076 baseline, not silently bless a missing Complete writer.
 describe('T007 Complete physical PostgreSQL boundary', () => {
+  it('RG02 requires the exact active Goal saved and confirmed by the same adult even when already marked', async () => {
+    // Exercise the installed identity predicate with impossible FK combinations
+    // using one synthetic row. No persisted Goal or constraint is changed.
+    const { rows: [writer] } = await admin.query(`SELECT prosrc FROM pg_proc
+      WHERE oid='app.complete_caregiver_case_review(text,text,bytea,text)'::regprocedure`);
+    const predicate = writer.prosrc.split('SELECT g.* INTO goal FROM public.goals g WHERE ')[1]?.split(' FOR UPDATE;')[0];
+    expect(predicate).toContain('g.saved_by_person_id');
+    const exact = { goal_id: 'goal', version: 2, case_id: 'case', family_id: 'family', problem_formulation_id: 'form',
+      problem_formulation_version: 3, lifecycle_status: 'ACTIVE', confirmation_state: 'CONFIRMED',
+      saved_by_person_id: 'adult', confirmed_by_person_id: 'adult', review_state: 'NEEDS_REVIEW' };
+    const accepts = async (rows: object[]) => (await admin.query(`SELECT EXISTS (
+      SELECT FROM jsonb_to_recordset($1) AS g(goal_id text, version int, case_id text, family_id text, problem_formulation_id text,
+        problem_formulation_version int, lifecycle_status text, confirmation_state text,
+        saved_by_person_id text, confirmed_by_person_id text, review_state text),
+        (VALUES ('goal',2)) AS plan(goal_id,goal_version), (VALUES ('case','family')) AS kase(id,family_id),
+        (VALUES ('form',3)) AS formulation(id,version)
+      WHERE ${predicate.replaceAll('public.app_person_id()', "'adult'")}) AS matched`, [JSON.stringify(rows)])).rows[0].matched;
+    expect(await accepts([exact])).toBe(true);
+    expect(await accepts([])).toBe(false);
+    for (const key of Object.keys(exact).filter(key => key !== 'review_state')) {
+      expect(await accepts([{ ...exact, [key]: key.endsWith('version') ? 1 : 'other' }]), key).toBe(false);
+    }
+  });
+
+  it('RG02 exercises the installed REASSESS guard against independently supplied identities and sets', async () => {
+    // Execute the actual branch in isolation: the normal writer recomputes the
+    // set, so contradictory membership cannot be supplied via the public API.
+    const { rows: [writer] } = await admin.query(`SELECT prosrc,proconfig,proowner::regrole::text AS owner
+      FROM pg_proc WHERE oid='app.complete_caregiver_case_review(text,text,bytea,text)'::regprocedure`);
+    expect(writer).toMatchObject({ owner: 'xiaoshuyin_migrator', proconfig: ['search_path=pg_catalog, pg_temp'] });
+    const guard = writer.prosrc.split("ELSIF body->>'requestedNextAction'='REASSESS' THEN")[1]?.split('snapshot:=')[0];
+    expect(guard).toContain('REVIEW_REASSESSMENT_TARGET_UNAVAILABLE');
+    const client = await admin.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`CREATE FUNCTION pg_temp.rg_guard(state text, affected jsonb) RETURNS boolean LANGUAGE plpgsql AS $$
+        DECLARE goal record; formulation record; plan record;
+        BEGIN
+          SELECT 'storage'::text AS id,'logical'::text AS goal_id,2 AS version,state AS review_state INTO goal;
+          SELECT 'form'::text AS id,3 AS version INTO formulation;
+          SELECT '00000000-0000-4000-8000-000000000105'::uuid AS id,4 AS version INTO plan;
+          IF true THEN ${guard}
+          RETURN true;
+        EXCEPTION WHEN SQLSTATE 'P4R09' THEN RETURN false;
+        END $$`);
+      const form = { type: 'FORMULATION', id: 'form', version: 3 };
+      const plan = { type: 'PLAN_VERSION', id: '00000000-0000-4000-8000-000000000105', version: 4 };
+      const goal = { type: 'GOAL', id: 'logical', version: 2, storageId: 'storage' };
+      const valid = async (state: string | null, targets: unknown[]) =>
+        (await client.query('SELECT pg_temp.rg_guard($1,$2) AS accepted', [state, JSON.stringify(targets)])).rows[0].accepted;
+      expect(await valid('CURRENT', [form, plan, goal])).toBe(true);
+      expect(await valid('CURRENT', [form, plan])).toBe(false);
+      for (const mismatch of [{ version: 1 }, { id: 'other' }, { storageId: 'other' }]) {
+        expect(await valid('CURRENT', [form, plan, { ...goal, ...mismatch }])).toBe(false);
+      }
+      for (const targets of [[form], [plan], [form, plan, goal], [form, plan, { type: 'GOAL', id: 'other' }]]) {
+        expect(await valid('NEEDS_REVIEW', targets)).toBe(false);
+      }
+      for (const state of [null, 'UNKNOWN']) expect(await valid(state, [form, plan, goal])).toBe(false);
+      expect(await valid('NEEDS_REVIEW', [form, plan])).toBe(true);
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
+
   it('installs only the signed Complete gateway with no public or direct-DML authority', async () => {
     const { rows } = await admin.query(`SELECT proname,prosecdef,
       has_function_privilege('xiaoshuyin_app',p.oid,'EXECUTE') AS app_execute,

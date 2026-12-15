@@ -1169,3 +1169,36 @@ export async function lockPersonForReadNowait(tx: Tx, personId: string): Promise
   );
   return rows[0] ?? null;
 }
+
+/** MD2. Caller holds the authenticated Consent transaction, family and case locks. */
+export async function readOwnA2001ModelDecisions(
+  tx: Tx,
+  scope: { familyId: string; caseId: string; personId: string; accountId: string },
+) {
+  const { rows } = await tx.query(
+    `SELECT r.case_id AS "caseId", r.model_case_version AS "caseVersion",
+            r.model_node_id AS "nodeId", r.model_visit_id AS "visitId",
+            r.model_question_version AS "questionVersion", r.model_package_version AS "scenePackageVersion",
+            r.id AS "decisionId", r.version, r.decision,
+            to_char(r.decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "decidedAt",
+            r.notice_version AS "noticeVersion", r.policy_version AS "policyVersion",
+            successor.id IS NULL AS "isChainHead",
+            coalesce(successor.decision = 'REVOKED', false) AS "revokedBySuccessor"
+       FROM consent_records r
+       LEFT JOIN consent_records successor
+         ON successor.supersedes_id = r.id
+        AND successor.family_id = r.family_id AND successor.case_id = r.case_id
+        AND successor.decision_actor_person_id = r.decision_actor_person_id
+        AND successor.decision_actor_account_id = r.decision_actor_account_id
+        AND successor.purpose = r.purpose
+        AND successor.model_node_id = r.model_node_id AND successor.model_visit_id = r.model_visit_id
+        AND successor.model_question_version = r.model_question_version
+        AND successor.model_package_version = r.model_package_version
+      WHERE r.family_id = $1 AND r.case_id = $2
+        AND r.decision_actor_person_id = $3 AND r.decision_actor_account_id = $4
+        AND r.purpose = 'A2001_MODEL_PROCESSING'
+      ORDER BY r.model_node_id, r.model_visit_id, r.model_question_version, r.model_package_version, r.version`,
+    [scope.familyId, scope.caseId, scope.personId, scope.accountId],
+  );
+  return rows;
+}

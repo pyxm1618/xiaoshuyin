@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
+import { a2001AdmissionMigration } from '../setup/migrations.js';
 
 const admin = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
 const app = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
@@ -140,6 +141,24 @@ describe('Phase 4 caregiver Checkin storage', () => {
       expect(['job', ...partitions]).not.toContain(familyMemory.table_name);
       partitions.push(familyMemory.table_name);
     }
+    const admission = await admin.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [a2001AdmissionMigration]);
+    const taskPartition = 'j' + createHash('sha224').update('a2001-task').digest('hex');
+    const { rows: taskQueue } = await admin.query(`
+      SELECT q.table_name, q.partition, q.policy, q.retry_limit, c.relrowsecurity,
+        c.relowner::regrole::text AS owner, pg_get_expr(c.relpartbound, c.oid) AS bound,
+        i.inhparent='pgboss.job'::regclass AS inherits_job,
+        EXISTS (SELECT 1 FROM aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) acl
+                WHERE acl.grantee <> c.relowner) AS external_grant,
+        has_any_column_privilege('xiaoshuyin_app', c.oid, 'SELECT,INSERT,UPDATE,REFERENCES') AS app_columns
+      FROM pgboss.queue q
+      LEFT JOIN pg_class c ON c.relnamespace='pgboss'::regnamespace AND c.relname=q.table_name
+      LEFT JOIN pg_inherits i ON i.inhrelid=c.oid WHERE q.name='a2001-task'`);
+    expect(taskQueue).toEqual(admission.rowCount === 1 ? [{
+      table_name: taskPartition, partition: true, policy: 'exclusive', retry_limit: 0, relrowsecurity: true,
+      owner: 'xiaoshuyin_migrator', bound: "FOR VALUES IN ('a2001-task')", inherits_job: true,
+      external_grant: false, app_columns: false,
+    }] : []);
+    if (admission.rowCount === 1) partitions.push(taskPartition);
     expect(rows).toEqual([
       { relname: 'job',cloned: false,tgenabled: 'O' },
       ...partitions.sort().map(relname => ({ relname,cloned: true,tgenabled: 'O' })),

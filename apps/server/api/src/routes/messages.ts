@@ -62,6 +62,7 @@ import {
   withRlsTransaction,
 } from '../db/tx.js';
 import { requireCurrentFamily } from '../family-context.js';
+import { lockA2001ModelPurpose } from '../services/a2001-model-purpose.js';
 import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
 import { parseTokenPayload, type TokenPayload } from '../auth/session-token.js';
 import {
@@ -321,6 +322,22 @@ async function recordInitialProblemStatement(
   });
 }
 
+async function requireUsableDialogueSource(
+  tx: pg.PoolClient, familyId: string, caseId: string, messageId: string
+): Promise<void> {
+  try {
+    const { rows } = await tx.query<{ allowed: boolean }>(
+      'SELECT app.lock_own_message_for_use($1,$2,$3) AS allowed', [familyId, caseId, messageId]
+    );
+    if (rows[0]?.allowed !== true) throw caseNotFound();
+  } catch (error) {
+    // A competing stop or stale snapshot must abort the complete read/replay transaction.
+    if (error && typeof error === 'object' && 'code' in error &&
+        (error.code === '55P03' || error.code === '40001')) throw caseNotFound();
+    throw error;
+  }
+}
+
 async function recordDialogueAdmission(
   pool: pg.Pool,
   ctx: CaseContext,
@@ -344,7 +361,7 @@ async function recordDialogueAdmission(
     }),
   };
 
-  return withRlsTransaction(pool, { ...ctx, purpose: PURPOSE }, async (tx) => {
+  const execute = () => withRlsTransaction(pool, { ...ctx, purpose: PURPOSE }, async (tx) => {
     await lockIdempotentCommandInTransaction(tx, config);
     await requireAuthorizedCase(tx, ctx);
     if (!(await lockFamilyForPrimaryDecision(tx, ctx.familyId))) throw caseNotFound();
@@ -354,7 +371,7 @@ async function recordDialogueAdmission(
     if (await requireCurrentFamily(tx, ctx.personId) !== ctx.familyId) throw caseNotFound();
     await requireAuthorizedCase(tx, ctx);
 
-    return runLockedIdempotentCommandInTransaction(tx, config, async (commandTx) => {
+    const outcome = await runLockedIdempotentCommandInTransaction(tx, config, async (commandTx) => {
       // Replay/mismatch retain the old fresh authorization above and never
       // parse a W session or revalidate a historical prompt/visit/slot.
       let prompt: CurrentA2001FirstAnswerPrompt | undefined;
@@ -375,6 +392,11 @@ async function recordDialogueAdmission(
           caseRow: currentCase,
           session: firstAnswerSession,
         }, firstAnswer.challenge);
+        // Free text cannot establish an exclusive data subject or approved processor.
+        await lockA2001ModelPurpose(commandTx, {
+          prompt, keyDigest: hashPayload(idempotencyKey), requestHash: config.requestHash,
+          source: 'UNKNOWN', sourceDigest: null, processor: null, destination: null,
+        });
       }
       const message = await recordDialogueMessage(commandTx, {
         ...ctx,
@@ -391,7 +413,22 @@ async function recordDialogueAdmission(
       });
       return { status: 201, body: receipt };
     });
+    if (outcome.action === 'REPLAY') {
+      const receipt = DialogueRunReceiptResponse.parse(outcome.body);
+      await requireUsableDialogueSource(tx, ctx.familyId, ctx.caseId, receipt.message_id);
+    }
+    return outcome;
   });
+  // Only the new directed operation may encounter a model-purpose NOWAIT conflict.
+  // Retry the whole command, including authentication, idempotency and the prompt.
+  if (firstAnswer === undefined) return execute();
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await execute();
+    } catch (error) {
+      if (attempt >= 2 || !['55P03', '40001', '40P01'].includes(String((error as {code?: unknown}).code))) throw error;
+    }
+  }
 }
 
 export function registerMessageRoutes(
@@ -581,6 +618,7 @@ export function registerMessageRoutes(
           const run = await readDialogueRun(tx, runId);
           if (!run) throw caseNotFound();
           await requireAuthorizedCase(tx, { ...context, caseId: run.caseId });
+          await requireUsableDialogueSource(tx, familyId, run.caseId, run.receipt.message_id);
           return run.receipt;
         }
       );
