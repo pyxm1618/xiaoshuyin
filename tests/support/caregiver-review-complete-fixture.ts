@@ -23,6 +23,7 @@ type FixtureAuthority = {
   protectiveAvailable: boolean; protectiveExpiry: string | null; isolatedExecutionAuthority: boolean;
   protectiveTransform?: (facts: any[]) => any[];
   beforeProtection?: (tx: pg.PoolClient) => Promise<void>;
+  readDefinitions?: (tx: pg.PoolClient, input: any) => Promise<readonly unknown[]>;
   beforeRule?: (tx: pg.PoolClient, input: any) => Promise<void>;
   transformRule?: (result: any, input: any) => any;
 };
@@ -82,6 +83,9 @@ vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async origi
   // It leaves the observed outcome UNKNOWN and attests only the requested test
   // action under the exact acquired publication/physical transaction.
   const rules = {
+    async readProtectionDefinitions(tx: pg.PoolClient, input: any) {
+      return owners.cases.get(input.caseId)?.readDefinitions?.(tx, input) ?? [];
+    },
     async readProtected(tx: pg.PoolClient, input: any) {
       const fixture = owners.cases.get(input.caseId);
       if (!fixture?.ruleAvailable) return null;
@@ -212,7 +216,7 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
   let ordinaryPublication: ReturnType<typeof publishFixtureRelease> | undefined;
 
   async function activeFixture(withGoalHistory = false, isolatedPublication = false,
-    initialDeadline?: 'APPROVAL' | 'PROTECTION', withGoalConsent = false, immediateReviewFixture = false): Promise<ActiveFixture> {
+    initialDeadline?: 'APPROVAL' | 'PROTECTION', withGoalConsent = false, immediateReviewFixture = false, protection?: { guardian: boolean; conditions: string[] }): Promise<ActiveFixture> {
     const signInCode = `t007-complete-${randomUUID()}`;
     const manager = await login(api, signInCode);
     const family = await createFamily(api, manager.token, signInCode);
@@ -221,6 +225,12 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
     const child = await createMember(api, manager.token, familyId, signInCode, { ageBand: 'MINOR_14_17', ageBandSource: 'OTHER_MEMBER_RELAY' });
     expect(child.statusCode, child.body).toBe(201);
     const childId = child.json().personId;
+    if (protection?.guardian) {
+      // Pre-existing isolated relation before a Case, Goal or Review exists.
+      const relation = await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2 AND guardian_person_id IS NULL',
+        [manager.personId, childId]);
+      expect(relation.rowCount).toBe(1);
+    }
     const created = await createCase(api, manager.token, signInCode);
     expect(created.statusCode, created.body).toBe(201);
     const caseId = created.json().id;
@@ -268,7 +278,7 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
     }
     const goalPayload = { operation: 'SAVE', problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
         baselineRefs: [{ type: 'DIALOGUE_MESSAGE', id: message.json().id }], targetDescription: '改变本人的晚间回应并保护必要联系。',
-        observationMethod: '记录睡眠、冲突和本人回应。', observationWindow: '14天', protectiveConditions: ['保护必要学习和家庭联系。'],
+        observationMethod: '记录睡眠、冲突和本人回应。', observationWindow: '14天', protectiveConditions: protection?.conditions ?? ['保护必要学习和家庭联系。'],
         parentActions: ['本人使用一次平静提示。'], reviewPoint: '约定日期复盘。', dependencyRefs: [...formulation.dependencyRefs, ...(consentId ? [{ type: 'CONSENT', id: consentId, version: 1 }] : [])],
         participantResponsibilities: [] };
     let saved = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/goals`, headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${scene.caseVersion}"` }, payload: goalPayload });
