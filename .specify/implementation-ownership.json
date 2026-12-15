@@ -2472,6 +2472,32 @@
       }
     },
     {
+      "id": "phase4-review-protection-observation-migration-106",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/106_phase4_review_protection_observation.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
+      "id": "phase4-review-protection-observation-service",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/review-protection-observation.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "professional-publication-use-guard-migration-072",
       "match": {
         "kind": "EXACT",
