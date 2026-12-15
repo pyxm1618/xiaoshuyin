@@ -63,8 +63,8 @@ describe('T007 PO1–5 protected observation capture over TCP', () => {
   const fixture = registerCaregiverReviewCompleteFixture();
   const read = (f: ActiveFixture, token = f.manager.token) => fixture.request({
     url: `/api/v1/cases/${f.caseId}/reviews?view=REVIEW_PROTECTION_OBSERVATIONS`, headers: auth(token) });
-  async function prepare(guardian = true, checkin = false, consent = false, lifetime?: number) {
-    const f = await fixture.activeFixture(false, false, undefined, consent, false, { guardian,
+  async function prepare(guardian = true, checkin = false, consent = false, lifetime?: number, assessment?: 'linked' | 'unrelated') {
+    const f = await fixture.activeFixture(false, false, undefined, consent, false, { guardian, assessment,
       conditions: ['合成孩子本人条件甲', '合成孩子本人条件乙'] });
     if (checkin) {
       const tasks = await fixture.request({ url: `/api/v1/cases/${f.caseId}/tasks?planVersionId=${f.plan.id}`, headers: auth(f.manager.token) });
@@ -122,8 +122,8 @@ describe('T007 PO1–5 protected observation capture over TCP', () => {
     expect((await write()).statusCode).toBe(404);
     expect((await read(f)).json()).toEqual({ state: 'UNAVAILABLE', view: 'REVIEW_PROTECTION_OBSERVATIONS' });
   });
-  async function collected(lifetime?: number) {
-    const { f, state, review } = await prepare(true, false, false, lifetime);
+  async function collected(lifetime?: number, assessment?: 'linked' | 'unrelated') {
+    const { f, state, review } = await prepare(true, false, false, lifetime, assessment);
     const initial = (await read(f)).json();
     const write = async (idx: number, value: number) => {
       const result = await fixture.mutate(f, command(initial, idx, value), fixture.headers(f, review.caseVersion));
@@ -144,6 +144,96 @@ describe('T007 PO1–5 protected observation capture over TCP', () => {
       review: initial.review, sourceRefs });
     return { f, state, review, first, second, latest, enter, initial };
   }
+  it.each(['unrelated','linked'] as const)('after entering, refresh after real A3000 correction (%s)', async link => {
+    const { f, review, first, second, enter } = await collected(undefined, link);
+    const h = fixture.headers(f,review.caseVersion);
+    const receipt = await fixture.mutate(f,enter([second, first]),h);
+    expect(receipt.statusCode,receipt.body).toBe(200);
+    const before = await fixture.effects(f);
+    expect(before.goals[0].review_state).toBe('CURRENT');
+    expect(before.kase.phase).toBe('MAINTENANCE');
+    const fetchReview = (view:string, token=f.manager.token) =>
+       fixture.request({url:'/api/v1/cases/'+f.caseId+'/reviews?view='+view,headers:auth(token)});
+    const valid = await fetchReview('MAINTENANCE&planVersionId='+f.plan.id);
+    expect(valid.statusCode).toBe(200);
+    expect(valid.json()).toEqual(receipt.json());
+    await f.correctAssessment();
+    const after = await fixture.effects(f);
+    expect(after.kase).toEqual(before.kase);
+    expect(after.reviews).toEqual(before.reviews);
+    expect(after.plans).toEqual(before.plans);
+    expect(after.goals[0].review_state).toBe(link==='linked'?'NEEDS_REVIEW':'CURRENT');
+    const signedOut = await fixture.request({method:'POST',url:'/api/v1/auth/logout',headers:auth(f.manager.token)});
+    expect(signedOut.statusCode).toBe(204);
+    const session = await login(fixture.api,f.signInCode);
+    const history = await fetchReview('FULL_HISTORY',session.token);
+    const beforeReads = await fixture.effects(f);
+    const current = await fetchReview('MAINTENANCE&planVersionId='+history.json().planVersionId,session.token);
+    const replay = await fixture.mutate(f,enter([second, first]),{...h,...auth(session.token)});
+    expect(history.statusCode).toBe(200);
+    expect(history.json().items[1]).toMatchObject({id:review.id,version:2,nextAction:'MAINTENANCE'});
+    expect(history.json().planVersionId).toBe(f.plan.id);
+    expect(await fixture.effects(f)).toEqual(beforeReads);
+    if (link==='unrelated') {
+      expect(current.json()).toEqual(receipt.json());
+      expect(replay.json()).toEqual(receipt.json());
+    } else {
+      expect.soft(current.statusCode).toBe(404);
+      expect.soft(replay.statusCode).toBe(404);
+      expect.soft(current.json().retainedPractices).toBeUndefined();
+      expect.soft(replay.json().retainedPractices).toBeUndefined();
+    }
+  });
+  it.each(['read', 'replay'])('waits for a linked A3000 correction before maintenance %s', async operation => {
+    const { f, review, first, second, enter } = await collected(undefined, 'linked');
+    const headers = fixture.headers(f, review.caseVersion);
+    const body = enter([second, first]);
+    expect((await fixture.mutate(f, body, headers)).statusCode).toBe(200);
+    const blocker = await fixture.admin.connect();
+    const waiter = async (pid: number) => {
+      const { rows } = await fixture.admin.query('SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))', [pid]);
+      return rows[0]?.pid;
+    };
+    let correction, pending;
+    try {
+      await blocker.query('BEGIN');
+      const { rows: [lock] } = await blocker.query('SELECT pg_backend_pid() AS pid FROM goals WHERE case_id=$1 FOR UPDATE', [f.caseId]);
+      correction = f.correctAssessment();
+      await expect.poll(() => waiter(lock.pid), { timeout: 3000 }).toBeDefined();
+      const writer = await waiter(lock.pid);
+      pending = operation === 'read' ? fixture.request({
+        url: `/api/v1/cases/${f.caseId}/reviews?view=MAINTENANCE&planVersionId=${f.plan.id}`, headers: auth(f.manager.token),
+      }) : fixture.mutate(f, body, headers);
+      await expect.poll(() => waiter(writer), { timeout: 3000 }).toBeDefined();
+    } finally {
+      await blocker.query('ROLLBACK');
+      blocker.release();
+    }
+    await correction;
+    expect((await pending).statusCode).toBe(404);
+    const after = await fixture.effects(f);
+    expect(after.goals[0].review_state).toBe('NEEDS_REVIEW');
+    expect(after.reviews).toHaveLength(2);
+  });
+
+  it('before entering, linked correction must block MAINTENANCE while REASSESS remains possible',async()=>{
+    const { f, review, first, second, enter } = await collected(undefined, 'linked');
+    await f.correctAssessment();
+    const before = await fixture.effects(f);
+    const choices = await read(f);
+    const maintenance = await fixture.mutate(f, enter([second,first]), fixture.headers(f,review.caseVersion));
+    delete f.authority.transformRule;
+    const reassess = await fixture.mutate(f, fixture.completeBody(f,review,'REASSESS'),fixture.headers(f,review.caseVersion));
+    const after = await fixture.effects(f);
+    expect(before.goals[0].review_state).toBe('NEEDS_REVIEW');
+    expect(choices.statusCode).toBe(409);
+    expect(choices.json().code).toBe('REVIEW_BASIS_MISMATCH');
+    expect(maintenance.json().code).toBe('REVIEW_BASIS_MISMATCH');
+    expect(maintenance.statusCode).toBe(409);
+    expect(reassess.statusCode).toBe(200);
+    expect(after.goals).toEqual(before.goals);
+    expect(after.kase.phase).toBe('ASSESSMENT');
+  });
   it('finds both conditions by Case after login and binds a non-latest choice in reverse request order', async () => {
     const { f, state, review, first, second, latest, enter } = await collected();
     const signedOut = await fixture.request({ method: 'POST', url: '/api/v1/auth/logout', headers: auth(f.manager.token) });

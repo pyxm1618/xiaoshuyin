@@ -218,9 +218,9 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
 
   async function activeFixture(withGoalHistory = false, isolatedPublication = false,
     initialDeadline?: 'APPROVAL' | 'PROTECTION', withGoalConsent = false, immediateReviewFixture = false,
-    scenario?: 'linked' | 'unrelated' | { guardian: boolean; conditions: string[] }): Promise<ActiveFixture> {
+    scenario?: 'linked' | 'unrelated' | { guardian: boolean; conditions: string[]; assessment?: 'linked' | 'unrelated' }): Promise<ActiveFixture> {
     const protection = typeof scenario === 'object' ? scenario : undefined;
-    const assessment = typeof scenario === 'string' ? scenario : undefined;
+    const assessment = typeof scenario === 'string' ? scenario : protection?.assessment;
     const signInCode = `t007-complete-${randomUUID()}`;
     const manager = await login(api, signInCode);
     const family = await createFamily(api, manager.token, signInCode);
