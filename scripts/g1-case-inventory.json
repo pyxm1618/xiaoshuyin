@@ -1642,7 +1642,7 @@
     ["case primary switch schema (T722)","rejects CASE_VIEWED and unknown event types"],
     ["case primary switch schema (T722)","rejects extra keys, non-boolean primary, bad version, blank/oversized reason"]
   ] },
-  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "54c34dd6c6c705212877387c108d71f87a8bbcaaf102071b029e5b3cbbf7a1e1", "cases": [
+  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "735f18a1890251116caabf3586a2e37a6ac198e231f879e468d0ad0f190f669b", "cases": [
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.event_type preserves the exact reviewed vocabulary of the applied migrations"],
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.resource_type preserves the exact reviewed vocabulary through Phase 5 C3"],
     ["shared CHECK vocabulary (S7-II-H01)","case_events.event_type is the exact reviewed vocabulary of the applied migrations"],
@@ -2200,7 +2200,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "e55ad68aa1aa6a5ddf6ec140317ebeb70de127352a9d066be0972be44e3e2b10", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "9bc2affa8ea902570b3bfc80f3f3bc62af764f3552223e3df04b97128636cfab", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2389,6 +2389,12 @@
     ["T007 Review Open/Read physical PostgreSQL perimeter","installs the admitted Review and consume-once proof with forced RLS"],
     ["T007 Review Open/Read physical PostgreSQL perimeter","keeps three controlled storage scopes and Case-only unresolved uniqueness"]
   ] },
+  "tests/db/phase4-caregiver-review-protection-observation.test.ts": { "sourceSha256": "ab5aeb3bc2972072e20ccca82ae1a9b747f198e8bbeb4d3dadc7a09c1011c6df", "cases": [
+    ["T007 review protection storage","rejects a re-touched historical row, mismatched subject, stale transaction and duplicate bind"],
+    ["T007 review protection storage","rejects substituted positions and mixed unbound coverage at the additional 101 settlement gate"],
+    ["T007 review protection storage","requires both settlement records, rolls back all effects and resolves only authorized exact bindings"],
+    ["T007 review protection storage","restricts direct access and private trigger functions, including unauthenticated calls"]
+  ] },
   "tests/db/phase4-caregiver-review-wait.test.ts": { "sourceSha256": "c88ba7e4cbca23ec0132a395c35c06009b89930def1cf4cea07e5e278ae20e52", "cases": [
     ["T007 Review wait PostgreSQL boundaries","W4 reserves signed operations and denies an unproved REVIEW status edge"]
   ] },
@@ -2406,7 +2412,7 @@
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous DISPUTED legacy row and keeps NEEDS_REVIEW"],
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous PRESENTED legacy row and keeps NEEDS_REVIEW"]
   ] },
-  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "06460c62eb8007fcbed0c731907b4802f8f67e1a41305c788abeffc0d6fd2a8b", "cases": [
+  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "5d0822ff2d83c34e50b4750b3cacf7161393b4b32514dd439bac4c01c40b60a3", "cases": [
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","008 alone is immediately legal on a Slice 9 database and yields the union"],
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","official migrator SKIPs 009, APPLYs 008 then 010, and preserves Safety rows"]
   ] },
@@ -5919,11 +5925,12 @@
     ["Slice 4 participation withdraw","ACTIVE target withdraws → WITHDRAWN while preserving acceptedAt"],
     ["Slice 4 participation withdraw","PENDING cannot use withdraw as a decline substitute"]
   ] },
-  "tests/integration/phase4-caregiver-command-authorization.test.ts": { "sourceSha256": "e6108a1607ef9629f00f428b1e983a3eca70dc5ba9caa83fe39d5de83d4a97bb", "cases": [
+  "tests/integration/phase4-caregiver-command-authorization.test.ts": { "sourceSha256": "53a280d3846049b3881ed004ca9fa343aa3eeac22e7382953d5ee6ae3c358039", "cases": [
     ["Phase 4 caregiver command authorization","CASE_CONFIRM_PLAN reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_ENTER_MAINTENANCE reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_PROPOSE_PLAN reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_RECORD_EXECUTION reads the authenticated manager’s current compliance profile"],
+    ["Phase 4 caregiver command authorization","CASE_RECORD_REVIEW_PROTECTION_OBSERVATION reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_SELECT_INTERVENTION reads the authenticated manager’s current compliance profile"]
   ] },
   "tests/integration/phase4-caregiver-current-confirmed-return.test.ts": { "sourceSha256": "fd164a525e854e04c4bef62185926525ba734658099bb068c493ef3830239213", "cases": [
@@ -6127,10 +6134,28 @@
     ["T007 Review strict contract equivalence","retains pattern rather than treating a weakened schema as equivalent"],
     ["T007 Review strict contract equivalence","retains uniqueItems rather than treating a weakened schema as equivalent"]
   ] },
-  "tests/integration/phase4-caregiver-review-protection-observation.test.ts": { "sourceSha256": "7a17a2b39f4a8fa0a401aff9a83c6ba83dd423fbf91f2fa3954961266e1e797b", "cases": [
+  "tests/integration/phase4-caregiver-review-protection-observation.test.ts": { "sourceSha256": "cf57a757b378055b6445d8fcfe9c63bf6f6659ab872a6b2138a765c49673ec43", "cases": [
+    ["T007 PO1–5 protected observation capture over TCP","blocks Safety Hold and conceals observation content"],
+    ["T007 PO1–5 protected observation capture over TCP","does not turn UNDER_14 administration consent into a processing grant"],
+    ["T007 PO1–5 protected observation capture over TCP","fails closed at the permission deadline during protected use"],
+    ["T007 PO1–5 protected observation capture over TCP","finds both conditions by Case after login and binds a non-latest choice in reverse request order"],
+    ["T007 PO1–5 protected observation capture over TCP","honors the settled WAIT chain without promoting the report or Checkin"],
+    ["T007 PO1–5 protected observation capture over TCP","isolates a subsequent review on the same plan, including prior IDs from the same person"],
+    ["T007 PO1–5 protected observation capture over TCP","keeps ordinary membership and age alone unavailable"],
+    ["T007 PO1–5 protected observation capture over TCP","preserves non-KNOWN values and excludes them from selection without changing the Case"],
+    ["T007 PO1–5 protected observation capture over TCP","records distinct observations and replays only with current permission"],
+    ["T007 PO1–5 protected observation capture over TCP","rejects substitutions, duplicate or missing positions and changed rule output"],
+    ["T007 PO1–5 protected observation capture over TCP","removes disputed and conflicted entries and refuses using either for 039"],
+    ["T007 PO1–5 protected observation capture over TCP","requires distinct subject, exact grants, provenance and definition version"],
+    ["T007 PO1–5 protected observation capture over TCP","returns completed-only history after natural expiry and conceals it on loss of permission"],
+    ["T007 PO1–5 protected observation capture over TCP","rolls back late owner failure, then recovers an actual committed response loss once"],
+    ["T007 PO1–5 protected observation capture over TCP","serializes an actual concurrent session revocation and conceals the receipt after logout"],
+    ["T007 PO1–5 protected observation capture over TCP","serializes conflicting keys and a concurrent completion across physical transactions"],
+    ["T007 PO1–5 protected observation capture over TCP","withdraws target and replay on original consent revocation"],
     ["T007 Review Protection Observation real HTTP perimeter","authenticates then conceals missing Case on GET"],
     ["T007 Review Protection Observation real HTTP perimeter","authenticates then conceals missing Case on POST"],
-    ["T007 Review Protection Observation real HTTP perimeter","rejects extra query and forged authority, time or value"]
+    ["T007 Review Protection Observation real HTTP perimeter","rejects extra query and forged authority, time or value"],
+    ["omits the whole indistinguishable group even when its IDs and input positions differ"]
   ] },
   "tests/integration/phase4-caregiver-review-wait.test.ts": { "sourceSha256": "bf79aa05d7f1245db093653eb9b2a92ae704cc577f1e77aaf8afea3e9ffb33e9", "cases": [
     ["T007 same Review waits for the caregiver’s own observation over TCP","W1/W2 records a real self observation, then confirms resuming the same Review v1"],

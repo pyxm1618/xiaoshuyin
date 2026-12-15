@@ -451,6 +451,9 @@ async function assertUnionConstraints(
   const { rows: [closureMigration] } = await client.query<{ applied: boolean }>(
     "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '083_case_caregiver_closure.sql') AS applied",
   );
+  const observationApplied = (await client.query(
+    "SELECT 1 FROM schema_migrations WHERE filename='106_phase4_review_protection_observation.sql'",
+  )).rowCount === 1;
   const maintenanceApplied = (await client.query(
     "SELECT 1 FROM schema_migrations WHERE filename='101_case_maintenance_entry.sql'",
   )).rowCount === 1;
@@ -558,6 +561,7 @@ async function assertUnionConstraints(
     ...(await phase4ReviewCompletionApplied(client) ? phase4ReviewCompletionAuditEvents : []),
     ...(await phase4VoluntaryPlanApplied(client) ? phase4VoluntaryPlanAuditEvents : []),
     ...(await phase4ReviewWaitApplied(client) ? phase4ReviewWaitAuditEvents : []),
+    ...(observationApplied ? ['CAREGIVER_REVIEW_PROTECTION_OBSERVATION_RECORDED'] : []),
     ...closureEvents,
     ...(maintenanceApplied ? ['CAREGIVER_MAINTENANCE_ENTERED'] : []),
     ...(referralApplied ? REFERRAL_EVENTS : []),
@@ -659,6 +663,7 @@ async function assertUnionConstraints(
     ...(await phase4ReviewCompletionApplied(client) ? phase4ReviewCompletionCommands : []),
     ...(await phase4VoluntaryPlanApplied(client) ? phase4VoluntaryPlanCommands : []),
     ...(await phase4ReviewWaitApplied(client) ? phase4ReviewWaitCommands : []),
+    ...(observationApplied ? ['CASE_RECORD_REVIEW_PROTECTION_OBSERVATION'] : []),
     ...(closureMigration!.applied ? ['CASE_CLOSE'] : []),
     ...(maintenanceApplied ? ['CASE_ENTER_MAINTENANCE'] : []),
     ...(recurrenceApplied ? ['CASE_CREATE_RECURRENCE'] : []),
