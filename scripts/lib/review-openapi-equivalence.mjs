@@ -138,6 +138,7 @@ function voluntaryPlanSchemas({ id, version, hash, time, nextReview, open, compl
     CaregiverReviewMutationResponse: union(originalVersion, discriminator(pauseReceipt, resumeReceipt)),
     CaregiverReviewReadResponse: union(originalHistory, voluntaryHistory),
     CaregiverReviewHistoryQuery: union(
+      strict({ view: literal('FULL_HISTORY') }),
       { ...strict({ planVersionId: id, view: literal('FULL_HISTORY') }), required: ['planVersionId'] },
       { ...strict({ planVersionId: id, view: readView }), required: ['view'] },
     ),
@@ -213,7 +214,11 @@ export function compareReviewCompleteOpenApi(opened,total,generated) {
   }};
   const versionView={oneOf:[openView,completed]};
   const collection=fromOpen('ReviewCollection');
-  const fullHistory={...collection,properties:{...collection.properties,items:{...collection.properties.items,items:versionView}}};
+  const exact = properties => ({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
+  const expiredHistory = exact({id:fromOpen('Id'),version:{enum:[2]},completedAt:fromOpen('Time'),
+    state:{enum:['COMPLETED_BASIS_EXPIRED']}});
+  const maintenanceHistory = {...completed,properties:{...completed.properties,nextAction:{enum:['MAINTENANCE']},completionBasis:{type:'null'}}};
+  const fullHistory={...collection,properties:{...collection.properties,items:{...collection.properties.items,items:{anyOf:[versionView,maintenanceHistory,expiredHistory]}}}};
   const conflict=fromOpen('ConflictError');
   const extendedConflict={...conflict,properties:{...conflict.properties,code:{...conflict.properties.code,enum:[
     ...conflict.properties.code.enum,'REVIEW_EVIDENCE_UNVERIFIED','REVIEW_EVIDENCE_BLOCKED','PLAN_NOT_CURRENT','REVIEW_ALREADY_COMPLETE',
@@ -236,11 +241,21 @@ export function compareReviewCompleteOpenApi(opened,total,generated) {
   expectedSchemas.CaregiverReviewMutationResponse.anyOf.push(wait.receipt);
   expectedSchemas.CaregiverReviewReadResponse.anyOf.push(wait.view);
   expectedSchemas.CaregiverReviewHistoryQuery.anyOf.push(wait.query);
+  const id=fromOpen('Id'), time=fromOpen('Time');
+  const list={type:'array',items:fromOpen('Text'),minItems:1};
+  const record=exact({id,version:{enum:[1]},review:exact({id,version:{enum:[2]}}),planVersionId:id,
+    caseVersion:fromOpen('VersionRef').properties.version,enteredAt:time,stableConditions:list,retainedPractices:list,
+    checkpoints:{type:'array',items:time,minItems:1},relapseSignals:list,reentryConditions:list});
+  expectedSchemas.CaregiverReviewMutationRequest.anyOf.push(exact({operation:{enum:['ENTER_MAINTENANCE']},
+    planVersionId:id,review:exact({id,version:{enum:[1]}}),sourceRefs:{...fromOpen('RefList'),minItems:1}}));
+  expectedSchemas.CaregiverReviewMutationResponse.anyOf.push(record);
+  expectedSchemas.CaregiverReviewReadResponse.anyOf.push(record);
+  expectedSchemas.CaregiverReviewHistoryQuery.anyOf.push(exact({view:{enum:['MAINTENANCE']},planVersionId:id}));
   const expected=structuredClone(opened);
   Object.assign(expected.components.schemas,expectedSchemas);
   const path='/api/v1/cases/{id}/reviews', operation=expected.paths[path];
   expected.components.parameters.PlanVersionId.required = false;
-  operation.get.parameters.push({name:'view',in:'query',required:false,schema:{enum:['FULL_HISTORY','VOLUNTARY_PAUSE','WAIT_FOR_OWN_OBSERVATION']}});
+  operation.get.parameters.push({name:'view',in:'query',required:false,schema:{enum:['FULL_HISTORY','VOLUNTARY_PAUSE','WAIT_FOR_OWN_OBSERVATION','MAINTENANCE']}});
   operation.get.responses['200'].content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewReadResponse'};
   operation.post.requestBody.content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewMutationRequest'};
   operation.post.responses['200'].content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewMutationResponse'};
