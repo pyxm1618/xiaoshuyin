@@ -451,6 +451,9 @@ async function assertUnionConstraints(
   const { rows: [closureMigration] } = await client.query<{ applied: boolean }>(
     "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '083_case_caregiver_closure.sql') AS applied",
   );
+  const maintenanceApplied = (await client.query(
+    "SELECT 1 FROM schema_migrations WHERE filename='101_case_maintenance_entry.sql'",
+  )).rowCount === 1;
   const closureEvents = closureMigration!.applied ? ['CASE_CLOSED'] : [];
   const { rows: [recurrenceMigration] } = await client.query<{ applied: boolean }>(
     "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '085_case_recurrence.sql') AS applied",
@@ -475,6 +478,7 @@ async function assertUnionConstraints(
     ...(includeGoalRuntime ? ['CASE_GOAL_CONFIRMED'] : []),
     ...(planActivation ? phase4PlanActivationCaseEvents : []),
     ...closureEvents,
+    ...(maintenanceApplied ? ['CASE_ENTERED_MAINTENANCE'] : []),
     ...(referralApplied ? REFERRAL_EVENTS : []),
   ]);
   const caseEventLiterals = literalsOf(definitions.get('case_events_event_type_check')!);
@@ -487,6 +491,7 @@ async function assertUnionConstraints(
     ...(includeGoalRuntime ? ['CASE_GOAL_CONFIRMED'] : []),
     ...(planActivation ? phase4PlanActivationCaseEvents : []),
     ...closureEvents,
+    ...(maintenanceApplied ? ['CASE_ENTERED_MAINTENANCE'] : []),
   ]);
   const metadataShape = definitions.get('case_events_metadata_shape_check')!;
   for (const marker of ['riskEventId', 'fromVersion', 'toVersion', 'fromStatus', 'toStatus']) {
@@ -554,6 +559,7 @@ async function assertUnionConstraints(
     ...(await phase4VoluntaryPlanApplied(client) ? phase4VoluntaryPlanAuditEvents : []),
     ...(await phase4ReviewWaitApplied(client) ? phase4ReviewWaitAuditEvents : []),
     ...closureEvents,
+    ...(maintenanceApplied ? ['CAREGIVER_MAINTENANCE_ENTERED'] : []),
     ...(referralApplied ? REFERRAL_EVENTS : []),
     ...(includeSlice17
       ? [
@@ -654,6 +660,7 @@ async function assertUnionConstraints(
     ...(await phase4VoluntaryPlanApplied(client) ? phase4VoluntaryPlanCommands : []),
     ...(await phase4ReviewWaitApplied(client) ? phase4ReviewWaitCommands : []),
     ...(closureMigration!.applied ? ['CASE_CLOSE'] : []),
+    ...(maintenanceApplied ? ['CASE_ENTER_MAINTENANCE'] : []),
     ...(recurrenceApplied ? ['CASE_CREATE_RECURRENCE'] : []),
     ...(referralApplied ? REFERRAL_COMMANDS : []),
     ...(dataRequestApplied ? [dataRequestIntakeVocabulary.command] : []),

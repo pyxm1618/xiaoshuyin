@@ -1609,6 +1609,12 @@
     ["idempotency key representation (003)","has no second idempotency table"],
     ["idempotency key representation (003)","keeps Slice 1 command semantics: text required, bytes NULL"]
   ] },
+  "tests/db/case-maintenance-entry.test.ts": { "sourceSha256": "933a6873a5f3edb68076955e84fbb6347a6bbb3d06431163c90831e18d777da6", "cases": [
+    ["does not give ordinary sessions access to private maintenance entries"],
+    ["rejects incomplete content, retroactive checkpoints and unbound reviews even for the storage owner"],
+    ["signed maintenance boundary","exposes only signed reads and writes to an ordinary session"],
+    ["signed maintenance boundary","requires the exact maintenance proof even for the owner of an open review"]
+  ] },
   "tests/db/case-primary-switch-concurrency.test.ts": { "sourceSha256": "90bd1fcdc83f84384400e15a4c8d3791d5f279f026f425305d5f330b53afd118", "cases": [
     ["case primary switch concurrency (T724)","locks current + target in one ascending-id statement, never a replay-able double lock"],
     ["case primary switch concurrency (T724)","same idempotency key concurrently produces exactly one business result"],
@@ -1636,7 +1642,7 @@
     ["case primary switch schema (T722)","rejects CASE_VIEWED and unknown event types"],
     ["case primary switch schema (T722)","rejects extra keys, non-boolean primary, bad version, blank/oversized reason"]
   ] },
-  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "1325e61cea1f870206a3e11175753114ab58466b430e7d13e475c64b6b1ad241", "cases": [
+  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "54c34dd6c6c705212877387c108d71f87a8bbcaaf102071b029e5b3cbbf7a1e1", "cases": [
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.event_type preserves the exact reviewed vocabulary of the applied migrations"],
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.resource_type preserves the exact reviewed vocabulary through Phase 5 C3"],
     ["shared CHECK vocabulary (S7-II-H01)","case_events.event_type is the exact reviewed vocabulary of the applied migrations"],
@@ -2194,7 +2200,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "45a9f7a5b7f34ab22092c57a4de637636dff29a31a5ef750e762c36b9c61a87c", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "e55ad68aa1aa6a5ddf6ec140317ebeb70de127352a9d066be0972be44e3e2b10", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2400,7 +2406,7 @@
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous DISPUTED legacy row and keeps NEEDS_REVIEW"],
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous PRESENTED legacy row and keeps NEEDS_REVIEW"]
   ] },
-  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "dfa8079b2c8c5e1fc687ce026a2779ebf8ed9591bba708edc213c3ee79535bb5", "cases": [
+  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "06460c62eb8007fcbed0c731907b4802f8f67e1a41305c788abeffc0d6fd2a8b", "cases": [
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","008 alone is immediately legal on a Slice 9 database and yields the union"],
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","official migrator SKIPs 009, APPLYs 008 then 010, and preserves Safety rows"]
   ] },
@@ -4027,6 +4033,26 @@
     ["settles with a still-accepted retiring key and replays the same receipt with the current key"],
     ["withholds the receipt and ETag if its session expires during HTTP serialization"],
     ["withholds withdrawal on Profile lock conflict or a real event query failure"]
+  ] },
+  "tests/integration/case-maintenance-entry.test.ts": { "sourceSha256": "2656255d53ea44be8cef8eb33a092d58b2a52a56f305276a4a37277a439bba5a", "cases": [
+    ["039 maintenance entry","allows only one transition against ordinary completion"],
+    ["039 maintenance entry","allows only one transition against separate key"],
+    ["039 maintenance entry","allows only one transition against wait"],
+    ["039 maintenance entry","denies both current read and replay after loss of guardian scope"],
+    ["039 maintenance entry","enters once from the signed review and reads the same private record after login"],
+    ["039 maintenance entry","keeps only the authorized original and completion marker after observation expiry"],
+    ["039 maintenance entry","rechecks Safety after the owner of the case lock commits"],
+    ["039 maintenance entry","rechecks demotion after the owner of the case lock commits"],
+    ["039 maintenance entry","rechecks withdrawal after the owner of the case lock commits"],
+    ["039 maintenance entry","recognizes the command but cannot infer stable conditions from a missing observation"],
+    ["039 maintenance entry","rejects expired decision without closing the review"],
+    ["039 maintenance entry","rejects inconsistent signed history before disclosing a maintenance completion"],
+    ["039 maintenance entry","rejects unbound condition without closing the review"],
+    ["039 maintenance entry","rejects worsening without closing the review"],
+    ["039 maintenance entry","rolls back the entire transition if the command receipt is missing"],
+    ["039 maintenance entry","serializes racing identical keys and rejects caller-supplied conclusions"],
+    ["039 maintenance entry","uses the observation clock only at expiry and two and five years later"],
+    ["039 maintenance entry","uses the resumed case version without replacing the open review"]
   ] },
   "tests/integration/case-primary-switch-atomicity.test.ts": { "sourceSha256": "c20bb56dcdee3116d11b0a6924c61a783d16bae4c44743ca492d34b49e57a30f", "cases": [
     ["case primary switch atomicity (T729 / S7-III-M04)","A — returns 500 and rolls back every write when the ASSIGNED event insert fails"],
@@ -5893,8 +5919,9 @@
     ["Slice 4 participation withdraw","ACTIVE target withdraws → WITHDRAWN while preserving acceptedAt"],
     ["Slice 4 participation withdraw","PENDING cannot use withdraw as a decline substitute"]
   ] },
-  "tests/integration/phase4-caregiver-command-authorization.test.ts": { "sourceSha256": "66d5bd82ab60fd752da996fa10d1ff49d0daf83e4022934a4365cfd27a617e78", "cases": [
+  "tests/integration/phase4-caregiver-command-authorization.test.ts": { "sourceSha256": "e6108a1607ef9629f00f428b1e983a3eca70dc5ba9caa83fe39d5de83d4a97bb", "cases": [
     ["Phase 4 caregiver command authorization","CASE_CONFIRM_PLAN reads the authenticated manager’s current compliance profile"],
+    ["Phase 4 caregiver command authorization","CASE_ENTER_MAINTENANCE reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_PROPOSE_PLAN reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_RECORD_EXECUTION reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_SELECT_INTERVENTION reads the authenticated manager’s current compliance profile"]
