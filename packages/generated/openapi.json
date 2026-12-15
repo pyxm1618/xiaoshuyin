@@ -32269,7 +32269,7 @@
             "schema": {
               "$ref": "#/components/schemas/CaregiverFeedbackId"
             },
-            "description": "Required unless view is VOLUNTARY_PAUSE or WAIT_FOR_OWN_OBSERVATION. Omit for WAIT_FOR_OWN_OBSERVATION."
+            "description": "Required for the default view and MAINTENANCE. Optional for VOLUNTARY_PAUSE. Omit for WAIT_FOR_OWN_OBSERVATION. FULL_HISTORY may omit it only to discover the current open primary case’s maintenance plan. An explicit ID always selects that exact plan."
           },
           {
             "name": "view",
@@ -44803,6 +44803,19 @@
           {
             "type": "object",
             "properties": {
+              "view": {
+                "type": "string",
+                "const": "FULL_HISTORY"
+              }
+            },
+            "required": [
+              "view"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
               "planVersionId": {
                 "type": "string",
                 "format": "uuid",
@@ -55235,6 +55248,36 @@
                     "completedAt"
                   ],
                   "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "version": {
+                      "type": "number",
+                      "const": 2
+                    },
+                    "completedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "state": {
+                      "type": "string",
+                      "const": "COMPLETED_BASIS_EXPIRED"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "version",
+                    "completedAt",
+                    "state"
+                  ],
+                  "additionalProperties": false
                 }
               ]
             }
@@ -65210,6 +65253,36 @@
                         "openedAt",
                         "trigger",
                         "completedAt"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "version": {
+                          "type": "number",
+                          "const": 2
+                        },
+                        "completedAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "state": {
+                          "type": "string",
+                          "const": "COMPLETED_BASIS_EXPIRED"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "version",
+                        "completedAt",
+                        "state"
                       ],
                       "additionalProperties": false
                     }

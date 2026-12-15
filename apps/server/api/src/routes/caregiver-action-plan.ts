@@ -262,7 +262,7 @@ export function registerCaregiverActionPlanRoutes(
       ? await listCaregiverReviewWait(pool, scope)
       : query.view === 'VOLUNTARY_PAUSE'
       ? await listCaregiverVoluntaryPause(pool, { ...scope, ...(query.planVersionId ? { planVersionId: query.planVersionId } : {}) }, protectiveFacts, protectedUseLedger)
-      : await listCaregiverPlanReviews(pool, { ...scope, planVersionId: query.planVersionId, ...(query.view ? { view: query.view } : {}) });
+      : await listCaregiverPlanReviews(pool, { ...scope, ...query });
     return reply.header('ETag', caseVersionEtag(result.caseVersion))
       .header('Cache-Control', query.view === 'VOLUNTARY_PAUSE' ? 'private, no-store' : 'no-store').send(result.collection);
   });

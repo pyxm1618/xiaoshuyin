@@ -138,6 +138,7 @@ function voluntaryPlanSchemas({ id, version, hash, time, nextReview, open, compl
     CaregiverReviewMutationResponse: union(originalVersion, discriminator(pauseReceipt, resumeReceipt)),
     CaregiverReviewReadResponse: union(originalHistory, voluntaryHistory),
     CaregiverReviewHistoryQuery: union(
+      strict({ view: literal('FULL_HISTORY') }),
       { ...strict({ planVersionId: id, view: literal('FULL_HISTORY') }), required: ['planVersionId'] },
       { ...strict({ planVersionId: id, view: readView }), required: ['view'] },
     ),
@@ -213,8 +214,11 @@ export function compareReviewCompleteOpenApi(opened,total,generated) {
   }};
   const versionView={oneOf:[openView,completed]};
   const collection=fromOpen('ReviewCollection');
+  const exact = properties => ({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
+  const expiredHistory = exact({id:fromOpen('Id'),version:{enum:[2]},completedAt:fromOpen('Time'),
+    state:{enum:['COMPLETED_BASIS_EXPIRED']}});
   const maintenanceHistory = {...completed,properties:{...completed.properties,nextAction:{enum:['MAINTENANCE']},completionBasis:{type:'null'}}};
-  const fullHistory={...collection,properties:{...collection.properties,items:{...collection.properties.items,items:{anyOf:[versionView,maintenanceHistory]}}}};
+  const fullHistory={...collection,properties:{...collection.properties,items:{...collection.properties.items,items:{anyOf:[versionView,maintenanceHistory,expiredHistory]}}}};
   const conflict=fromOpen('ConflictError');
   const extendedConflict={...conflict,properties:{...conflict.properties,code:{...conflict.properties.code,enum:[
     ...conflict.properties.code.enum,'REVIEW_EVIDENCE_UNVERIFIED','REVIEW_EVIDENCE_BLOCKED','PLAN_NOT_CURRENT','REVIEW_ALREADY_COMPLETE',
@@ -237,7 +241,6 @@ export function compareReviewCompleteOpenApi(opened,total,generated) {
   expectedSchemas.CaregiverReviewMutationResponse.anyOf.push(wait.receipt);
   expectedSchemas.CaregiverReviewReadResponse.anyOf.push(wait.view);
   expectedSchemas.CaregiverReviewHistoryQuery.anyOf.push(wait.query);
-  const exact = properties => ({type:'object',additionalProperties:false,properties,required:Object.keys(properties)});
   const id=fromOpen('Id'), time=fromOpen('Time');
   const list={type:'array',items:fromOpen('Text'),minItems:1};
   const record=exact({id,version:{enum:[1]},review:exact({id,version:{enum:[2]}}),planVersionId:id,

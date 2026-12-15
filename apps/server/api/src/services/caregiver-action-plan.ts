@@ -13,7 +13,7 @@ import {
   CaregiverOpenReviewRequest, CaregiverReviewOpenView, CaregiverReviewCollection, CaregiverReviewSourceIndexEntry,
   CaregiverReviewPlanSnapshot, type CaregiverReviewSnapshot,
   CaregiverMaintenanceRequest, CaregiverMaintenanceView, CaregiverCompleteReviewRequest, CaregiverReviewCompletedView,
-  CaregiverReviewFullHistoryCollection, type CaregiverReviewCompletionRequest, type CaregiverCompletedReview,
+  CaregiverStoredReviewCollection, CaregiverReviewFullHistoryCollection, type CaregiverReviewCompletionRequest, type CaregiverCompletedReview,
   CaregiverVoluntaryPlanHistory, CaregiverVoluntaryPlanView, CaregiverVoluntaryPlanMutation, CaregiverVoluntaryPlanReceipt,
   CaregiverReviewWaitView, CaregiverReviewWaitRequest, CaregiverReviewWaitReceipt, CaregiverReviewWaitHistoryEntry,
 } from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
@@ -1953,7 +1953,7 @@ async function reviewSnapshotSources(client: pg.PoolClient, scope: DraftScope,
 }
 
 async function authorizeStoredReview(client: pg.PoolClient, scope: DraftScope,
-  snapshot: z.infer<typeof CaregiverReviewFullHistoryCollection>['items'][number]) {
+  snapshot: z.infer<typeof CaregiverStoredReviewCollection>['items'][number]) {
   if (snapshot.caseId !== scope.caseId || snapshot.reviewerSource !== scope.personId) caseNotFound();
   const plan = await readExactCaregiverDraft(client, { id: snapshot.planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
   if (!plan || plan.case_id !== scope.caseId || plan.content_hash !== snapshot.planSnapshot.contentHash ||
@@ -1962,6 +1962,7 @@ async function authorizeStoredReview(client: pg.PoolClient, scope: DraftScope,
   const currentSources = await reviewSnapshotSources(client, scope, plan, snapshot.formulationSnapshot,
     snapshot.executionSnapshot, [...snapshot.sourceIndex.map(entry => entry.ref),
       ...snapshot.benefits, ...snapshot.adverseObservations, ...snapshot.protectiveConditionObservations]);
+  if (snapshot.nextAction === 'MAINTENANCE' && hashPayload(currentSources) !== hashPayload(snapshot.sourceIndex)) caseNotFound();
   const storedKeys = new Set(snapshot.sourceIndex.map(entry => `${entry.ref.type}:${entry.ref.id}`));
   // A later conflict peer must neither disappear nor silently enter old free text.
   if (currentSources.some(entry => !storedKeys.has(`${entry.ref.type}:${entry.ref.id}`))) caseNotFound();
@@ -1979,7 +1980,7 @@ function translateReviewError(error: unknown): never {
   throw error;
 }
 
-type ReviewReadInput = ExecutionReadInput & { view?: 'FULL_HISTORY'; review?: { id: string; version: number } };
+type ReviewReadInput = ExecutionReadInput & { view?: 'FULL_HISTORY' | undefined; review?: { id: string; version: number } };
 
 function reviewReadRequest(scope: DraftScope, input: ReviewReadInput) {
   return { familyId: scope.familyId, caseId: scope.caseId, operation: 'READ', planVersionId: input.planVersionId,
@@ -1991,22 +1992,37 @@ async function signedReviewRows(client: pg.PoolClient, scope: DraftScope, input:
 ) {
   const signed = await reviewEnvelope(client, scope, input, kase.version, sessionExpiresAt,
     'CASE_READ', reviewReadRequest(scope, input));
-  const collection = CaregiverReviewFullHistoryCollection.parse(await readCaregiverCaseReviews(client, signed.commit).catch(translateReviewError));
+  const collection = CaregiverStoredReviewCollection.parse(await readCaregiverCaseReviews(client, signed.commit).catch(translateReviewError));
   if (collection.planVersionId !== input.planVersionId) caseNotFound();
   if (!await draftDeadlineIsCurrent(client, signed.expiresAt)) draftConflict('REVIEW_BASIS_MISMATCH');
   return collection;
 }
 
 async function discloseReviewVersion(client: pg.PoolClient, scope: DraftScope,
-  snapshot: z.infer<typeof CaregiverReviewFullHistoryCollection>['items'][number]) {
+  snapshot: z.infer<typeof CaregiverStoredReviewCollection>['items'][number]) {
   await authorizeStoredReview(client, scope, snapshot);
   if (snapshot.nextAction === 'MAINTENANCE') {
     await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: snapshot.planVersionId },
       snapshot.protectiveConditionObservations, snapshot.executionSnapshot.checkins);
-    for (const ref of snapshot.protectiveConditionObservations) {
+    const { rows: [row] } = await client.query<{ observation_clock: Date }>('SELECT clock_timestamp() AS observation_clock');
+    const now = row?.observation_clock.getTime();
+    const completed = Date.parse(snapshot.completedAt);
+    const refs = snapshot.protectiveConditionObservations;
+    if (now === undefined || !Number.isFinite(now) || !Number.isFinite(completed) || completed > now ||
+        !refs.length || new Set(refs.map(ref => ref.id)).size !== refs.length) caseNotFound();
+    let expired = false;
+    for (const ref of refs) {
       const source = snapshot.sourceIndex.find(entry => entry.ref.type === ref.type && entry.ref.id === ref.id);
-      if (!source || (source.validUntil && !await draftDeadlineIsCurrent(client, new Date(source.validUntil)))) caseNotFound();
+      if (ref.type !== 'OBSERVATION' || !source || source.observationValueState !== 'KNOWN' ||
+          source.confirmationStatus === 'DISPUTED' || source.conflictGroupId !== null) caseNotFound();
+      if (source.validFrom !== null && !(Date.parse(source.validFrom) <= completed)) caseNotFound();
+      if (source.validUntil === null) continue;
+      const end = Date.parse(source.validUntil);
+      if (!(end > completed)) caseNotFound();
+      if (end <= now) expired = true;
     }
+    if (expired) return { id: snapshot.id, version: 2, completedAt: snapshot.completedAt,
+      state: 'COMPLETED_BASIS_EXPIRED' } as const;
   }
   if (snapshot.version === 1 || snapshot.completionBasis === null) return snapshot;
   // Only independently restricted completion text may be redacted. The base
@@ -2116,9 +2132,17 @@ export function readCurrentConfirmedCaregiverReturn(
 }
 
 async function signedReviewHistory(client: pg.PoolClient, scope: DraftScope, input: ReviewReadInput,
-  kase: CaseRow, sessionExpiresAt: Date,
+  kase: CaseRow, sessionExpiresAt: Date, discover: boolean,
 ) {
   const collection = await signedReviewRows(client, scope, input, kase, sessionExpiresAt);
+  const maintenance = collection.items.filter(item => item.nextAction === 'MAINTENANCE');
+  if (discover && (maintenance.length !== 1 || maintenance[0]?.caseVersion !== kase.version)) caseNotFound();
+  if (maintenance.length && kase.status === 'SAFETY_HOLD') caseNotFound();
+  for (const completion of maintenance) {
+    const originals = collection.items.filter(item => item.version === 1 && item.id === completion.id);
+    if (input.view !== 'FULL_HISTORY' || completion.planVersionId !== input.planVersionId ||
+        originals.length !== 1 || originals[0]?.planVersionId !== input.planVersionId) caseNotFound();
+  }
   const items = [];
   for (const snapshot of collection.items) items.push(await discloseReviewVersion(client, scope, snapshot));
   // Even an empty history needs current access to the exact original basis.
@@ -2134,10 +2158,17 @@ async function signedReviewHistory(client: pg.PoolClient, scope: DraftScope, inp
     : CaregiverReviewCollection.parse({ ...collection, items });
 }
 
-export function listCaregiverPlanReviews(pool: pg.Pool, input: ReviewReadInput) {
-  return withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase, sessionExpiresAt) => ({
-    caseVersion: kase.version, collection: await signedReviewHistory(client, scope, input, kase, sessionExpiresAt),
-  }));
+export function listCaregiverPlanReviews(pool: pg.Pool, input: ReviewReadInput |
+  (Omit<ExecutionReadInput, 'planVersionId'> & { view: 'FULL_HISTORY' })) {
+  return withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase, sessionExpiresAt) => {
+    const discover = !('planVersionId' in input);
+    if (discover && (input.view !== 'FULL_HISTORY' || kase.status !== 'OPEN' || !kase.is_primary ||
+        kase.phase !== 'MAINTENANCE')) caseNotFound();
+    const planVersionId = discover ? await readActiveCaregiverPlanId(client, scope) : input.planVersionId;
+    if (!planVersionId) caseNotFound();
+    const collection = await signedReviewHistory(client, scope, { ...input, planVersionId }, kase, sessionExpiresAt, discover);
+    return { caseVersion: kase.version, collection };
+  });
 }
 
 export function openCaregiverPlanReview(pool: pg.Pool, input: CaregiverCommandInput,

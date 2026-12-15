@@ -2140,7 +2140,7 @@ export function buildOpenApiDocument() {
       parameters: [{ name: 'id', in: 'path', required: true, schema: ref('CaregiverFeedbackId') }],
       get: { operationId: 'listCaregiverPlanReviews', tags: ['case'], security: [{ bearerAuth: [] }],
         parameters: [{ name: 'planVersionId', in: 'query', required: false, schema: ref('CaregiverFeedbackId'),
-          description: 'Required unless view is VOLUNTARY_PAUSE or WAIT_FOR_OWN_OBSERVATION. Omit for WAIT_FOR_OWN_OBSERVATION.' },
+          description: 'Required for the default view and MAINTENANCE. Optional for VOLUNTARY_PAUSE. Omit for WAIT_FOR_OWN_OBSERVATION. FULL_HISTORY may omit it only to discover the current open primary case’s maintenance plan. An explicit ID always selects that exact plan.' },
           { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['FULL_HISTORY', 'VOLUNTARY_PAUSE', 'WAIT_FOR_OWN_OBSERVATION', 'MAINTENANCE'] } }],
         responses: { '200': { ...refResponse('Default OPEN history, explicit revision history, authorized voluntary pause history, caregiver observation wait or maintenance record', 'CaregiverReviewReadResponse'), headers: feedbackSuccessHeaders },
           '401': refResponse('Unauthenticated','CaregiverReviewUnauthenticated'), '404': refResponse('Not found','CaregiverReviewNotFound'),

@@ -4059,6 +4059,9 @@ export interface components {
             }[];
         };
         CaregiverReviewHistoryQuery: {
+            /** @constant */
+            view: "FULL_HISTORY";
+        } | {
             /** Format: uuid */
             planVersionId: string;
             /** @constant */
@@ -6225,6 +6228,15 @@ export interface components {
                 trigger: "DUE" | "MANUAL";
                 /** Format: date-time */
                 completedAt: string;
+            } | {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 2;
+                /** Format: date-time */
+                completedAt: string;
+                /** @constant */
+                state: "COMPLETED_BASIS_EXPIRED";
             })[];
         };
         CaregiverPausePlanRequest: {
@@ -8375,6 +8387,15 @@ export interface components {
                 trigger: "DUE" | "MANUAL";
                 /** Format: date-time */
                 completedAt: string;
+            } | {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 2;
+                /** Format: date-time */
+                completedAt: string;
+                /** @constant */
+                state: "COMPLETED_BASIS_EXPIRED";
             })[];
         } | ({
             /** @constant */
@@ -20870,7 +20891,7 @@ export interface operations {
     listCaregiverPlanReviews: {
         parameters: {
             query?: {
-                /** @description Required unless view is VOLUNTARY_PAUSE or WAIT_FOR_OWN_OBSERVATION. Omit for WAIT_FOR_OWN_OBSERVATION. */
+                /** @description Required for the default view and MAINTENANCE. Optional for VOLUNTARY_PAUSE. Omit for WAIT_FOR_OWN_OBSERVATION. FULL_HISTORY may omit it only to discover the current open primary case’s maintenance plan. An explicit ID always selects that exact plan. */
                 planVersionId?: components["schemas"]["CaregiverFeedbackId"];
                 view?: "FULL_HISTORY" | "VOLUNTARY_PAUSE" | "WAIT_FOR_OWN_OBSERVATION" | "MAINTENANCE";
             };

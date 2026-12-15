@@ -6,7 +6,9 @@ import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-h
 import { recordObservation, runSafetyPrecheck, type ApprovedPolicyIdentity } from '@xiaoshuyin/domain';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { auth, commandHeaders, login } from '../setup/api.js';
-import { describe, expect, it } from 'vitest';
+import * as reviews from '../../packages/domain/src/caregiver-action-plan.js';
+import { CaregiverStoredReviewCollection } from '../../packages/contracts/src/caregiver-action-plan-schemas.js';
+import { describe, expect, it, vi } from 'vitest';
 
 describe('039 maintenance entry', () => {
   const fixture = registerCaregiverReviewCompleteFixture();
@@ -77,8 +79,13 @@ describe('039 maintenance entry', () => {
     return { f, review, body, maintenance, target, expires, headers: fixture.headers(f, review.caseVersion) };
   }
 
+  const coldHistory = (caseId: string, token: string) => fixture.request({
+    url: `/api/v1/cases/${caseId}/reviews?view=FULL_HISTORY`, headers: auth(token),
+  });
+
   it('enters once from the signed review and reads the same private record after login', async () => {
     const { f, review, body, maintenance, headers } = await eligible();
+    expect((await coldHistory(f.caseId, f.manager.token)).statusCode).toBe(404);
     const result = await fixture.mutate(f, body, headers);
     expect(result.statusCode, result.body).toBe(200);
     const receipt = result.json();
@@ -100,24 +107,120 @@ describe('039 maintenance entry', () => {
     expect(after.reviews).toHaveLength(2);
     expect(after.reviews[1].next_action).toBe('MAINTENANCE');
     const session = await login(fixture.api, f.signInCode);
-    const read = await fixture.request({ url: `/api/v1/cases/${f.caseId}/reviews?view=MAINTENANCE&planVersionId=${f.plan.id}`,
+    const discovered = await coldHistory(f.caseId, session.token);
+    expect(discovered.statusCode, discovered.body).toBe(200);
+    expect(discovered.json()).toEqual(history.json());
+    expect(discovered.headers['cache-control']).toBe('no-store');
+    const base = `/api/v1/cases/${f.caseId}/reviews`;
+    for (const suffix of ['', '?view=MAINTENANCE', '?view=FULL_HISTORY&planVersionId=']) {
+      expect((await fixture.request({ url: base + suffix, headers: auth(session.token) })).statusCode).toBe(422);
+    }
+    const wrong = await fixture.request({ url: base + '?view=FULL_HISTORY&planVersionId=' + randomUUID(), headers: auth(session.token) });
+    expect(wrong.statusCode).toBe(404);
+    const stranger = await login(fixture.api, randomUUID());
+    expect((await coldHistory(f.caseId, stranger.token)).statusCode).toBe(404);
+    const read = await fixture.request({ url: `${base}?view=MAINTENANCE&planVersionId=${discovered.json().planVersionId}`,
       headers: auth(session.token) });
     expect(read.statusCode, read.body).toBe(200);
     expect(read.json()).toEqual(receipt);
+    expect(discovered.headers.etag).toBe(read.headers.etag);
     expect(read.headers['cache-control']).toBe('no-store');
   });
 
-  it('expires the protected read, history and replay when the observation expires', async () => {
+  it('keeps only the authorized original and completion marker after observation expiry', async () => {
     const { f, body, headers, expires } = await eligible(false, 4000);
     const entry = await fixture.mutate(f, body, headers);
     expect(entry.statusCode, entry.body).toBe(200);
+    const before = await fixture.history(f, true);
+    expect(before.statusCode).toBe(200);
+    const [original, completed] = before.json().items;
+    expect(completed).toMatchObject({ id: original.id, version: 2, nextAction: 'MAINTENANCE',
+      protectiveConditionObservations: body.sourceRefs });
     expect(expires).toBeTruthy();
     await fixture.admin.query('SELECT pg_sleep(greatest(0,extract(epoch FROM $1::timestamptz-clock_timestamp())))', [expires]);
     const read = await fixture.request({ url: `/api/v1/cases/${f.caseId}/reviews?view=MAINTENANCE&planVersionId=${f.plan.id}`,
       headers: auth(f.manager.token) });
     expect(read.statusCode).toBe(404);
-    expect((await fixture.history(f, true)).statusCode).toBe(404);
+    const history = await fixture.history(f, true);
+    expect(history.statusCode).toBe(200);
+    expect(history.json()).toEqual({ planVersionId: f.plan.id, items: [original,
+      { id: original.id, version: 2, completedAt: completed.completedAt, state: 'COMPLETED_BASIS_EXPIRED' }] });
+    expect(history.headers['cache-control']).toBe('no-store');
     expect((await fixture.mutate(f, body, headers)).statusCode).toBe(404);
+    const session = await login(fixture.api, f.signInCode);
+    const discovered = await coldHistory(f.caseId, session.token);
+    expect(discovered.statusCode).toBe(200);
+    expect(discovered.json()).toEqual(history.json());
+    const revoked = await fixture.admin.query(
+      'UPDATE person_compliance_profiles SET guardian_person_id=NULL WHERE person_id=$1 AND guardian_person_id=$2',
+      [f.childId, f.manager.personId]);
+    expect(revoked.rowCount).toBe(1);
+    expect((await coldHistory(f.caseId, session.token)).statusCode).toBe(404);
+    expect((await fixture.request({ url: `/api/v1/cases/${f.caseId}/reviews?view=FULL_HISTORY&planVersionId=${f.plan.id}`,
+      headers: auth(session.token) })).statusCode).toBe(404);
+  });
+
+  it('uses the observation clock only at expiry and two and five years later', async () => {
+    const { f, body, headers, expires } = await eligible(false, 600_000);
+    expect((await fixture.mutate(f, body, headers)).statusCode).toBe(200);
+    const before = await fixture.history(f, true);
+    const [original, completed] = before.json().items;
+    const resolve = reviews.resolveCaregiverFeedbackSources;
+    for (const years of [0, 2, 5]) {
+      const session = await login(fixture.api, f.signInCode);
+      let hits = 0;
+      const authority = vi.spyOn(reviews, 'resolveCaregiverFeedbackSources').mockImplementation(async (tx, scope, refs, reports) => {
+        const result = await resolve(tx, scope, refs, reports);
+        if (refs.some(ref => ref.id === body.sourceRefs[0]!.id)) {
+          const query = tx.query.bind(tx);
+          // Substitute exactly the next observation-clock statement on this transaction.
+          const clock = vi.spyOn(tx, 'query').mockImplementationOnce(((statement: string) => {
+            clock.mockRestore();
+            expect(statement).toBe('SELECT clock_timestamp() AS observation_clock');
+            hits++;
+            return query('SELECT $1::timestamptz + make_interval(years => $2) AS observation_clock', [expires, years]);
+          }) as typeof tx.query);
+        }
+        return result;
+      });
+      try {
+        for (const suffix of ['', '&planVersionId=' + f.plan.id]) {
+          const history = await fixture.request({ url: `/api/v1/cases/${f.caseId}/reviews?view=FULL_HISTORY${suffix}`,
+            headers: auth(session.token) });
+          expect(history.statusCode, history.body).toBe(200);
+          expect(history.json().items).toEqual([original, { id: original.id, version: 2,
+            completedAt: completed.completedAt, state: 'COMPLETED_BASIS_EXPIRED' }]);
+        }
+        expect(hits).toBe(2);
+      } finally { authority.mockRestore(); }
+      expect((await coldHistory(f.caseId, session.token)).json()).toEqual(before.json());
+    }
+  });
+
+  it('rejects inconsistent signed history before disclosing a maintenance completion', async () => {
+    const { f, body, headers } = await eligible(false, 600_000);
+    expect((await fixture.mutate(f, body, headers)).statusCode).toBe(200);
+    const read = reviews.readCaregiverCaseReviews;
+    for (const fault of ['missing original', 'wrong version', 'changed source', 'future start', 'never valid', 'ambiguous']) {
+      const reader = vi.spyOn(reviews, 'readCaregiverCaseReviews').mockImplementationOnce(async (tx, commit) => {
+        const history = CaregiverStoredReviewCollection.parse(await read(tx, commit));
+        const completed = history.items[1]!;
+        const source = completed.sourceIndex.find(entry => entry.ref.id === body.sourceRefs[0]!.id)!;
+        if (fault === 'missing original') history.items.shift();
+        if (fault === 'wrong version') completed.caseVersion++;
+        if (fault === 'changed source') source.confirmationStatus = 'DISPUTED';
+        if (fault === 'future start') source.validFrom = new Date(Date.now() + 5000).toISOString();
+        if (fault === 'never valid') source.validUntil = completed.openedAt;
+        if (fault === 'ambiguous') history.items.push(completed);
+        return history;
+      });
+      try {
+        const result = await coldHistory(f.caseId, f.manager.token);
+        expect(result.statusCode, fault).toBe(404);
+        expect(reader).toHaveBeenCalledOnce();
+        expect(result.body).not.toContain(f.plan.id);
+      } finally { reader.mockRestore(); }
+    }
   });
 
   it('denies both current read and replay after loss of guardian scope', async () => {
@@ -266,10 +369,23 @@ describe('039 maintenance entry', () => {
     expect(entered.kase.phase).toBe('MAINTENANCE');
     expect(entered.schedules).toEqual(opened.schedules);
     expect(entered.jobs).toEqual(opened.jobs);
+    const discovery = await coldHistory(f.caseId, f.manager.token);
+    expect(discovery.statusCode).toBe(200);
     expect(await competing(entry.json().caseVersion)).toBe(200);
+    const current = await fixture.request({
+      url: `/api/v1/cases/${f.caseId}/reviews?view=MAINTENANCE&planVersionId=${discovery.json().planVersionId}`,
+      headers: auth(f.manager.token) });
+    expect(current.statusCode).toBe(404);
+    const exactHistory = await fixture.history(f, true);
+    if (kind === 'Safety') expect(exactHistory.statusCode).toBe(404);
+    else {
+      expect(exactHistory.statusCode).toBe(200);
+      expect(exactHistory.json()).toEqual(discovery.json());
+    }
     const after = await fixture.effects(f);
     expect(after.kase).toMatchObject(kind === 'Safety' ? { status: 'SAFETY_HOLD' } :
       kind === 'withdrawal' ? { status: 'CLOSED' } : { is_primary: false });
+    expect((await coldHistory(f.caseId, f.manager.token)).statusCode).toBe(404);
     expect(after.schedules.every((s: { status: string }) => s.status === 'CANCELLED')).toBe(true);
     expect(after.jobs.every((j: { state: string }) => j.state === 'cancelled')).toBe(true);
     const replay = await fixture.mutate(f, body, headers);
