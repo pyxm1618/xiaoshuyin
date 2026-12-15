@@ -6452,7 +6452,7 @@
     ["Server entry point shutdown","logs a close failure, clears the deadline, and exits nonzero"],
     ["Server entry point shutdown","skips listening and closes once when a signal arrives during construction"]
   ] },
-  "tests/integration/sleep-intervention.test.ts": { "sourceSha256": "1e869d9b4a03d256e78b639e6ae9e661b362da25a7a60413680aab32038d1244", "cases": [
+  "tests/integration/sleep-intervention.test.ts": { "sourceSha256": "d2bb3831615a9df3b1b9e3ea58d6ca40aa3f47d2ff6b9e9f5287af20d1ffaa8d", "cases": [
     ["checks real Staff authority under 072 even with a previously valid snapshot"],
     ["denies empty inclusion and withdrawn approval over TCP at each U07 step, resumes only with the isolated release"],
     ["keeps both leases until rollback, then refuses the revoked guarantees and retired publication"],

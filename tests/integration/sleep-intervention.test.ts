@@ -173,6 +173,9 @@ it('pins the single D6 mapping for the original catalog transaction and releases
   } });
   const use = vi.fn();
   await withCaregiverProtectedUseTransaction(fixture.pool, f.request.actor, async (_tx, client, scope) => {
+    await client.query('SELECT app.set_family_context($1,$2,$3)', [
+      f.request.familyId, f.request.actor.personId, 'FAMILY_MANAGEMENT',
+    ]);
     await scope.acquireSet([f.request], async set => {
       expect(set.items[0]?.status).toBe('ACQUIRED');
       expect(released).toBe(false);
