@@ -1,4 +1,6 @@
 import { owners, registerCaregiverReviewCompleteFixture } from '../support/caregiver-review-complete-fixture.js';
+import { runSafetyPrecheck } from '@xiaoshuyin/domain';
+import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { expect, it, vi } from 'vitest';
@@ -12,7 +14,83 @@ import { runProtectedInterventionUse, withCaregiverProtectedUseTransaction } fro
 import { retireKnowledgeVersion } from '../../apps/server/api/src/services/professional-knowledge.js';
 
 const probed: string[] = [];
+const stages = ['select','propose','feasibility','confirm'];
+let holdBefore: string | undefined;
+const stopped = new Error('Safety rejection verified');
+let operation = '';
+const acquisitions: { caseId:string; operation:string }[] = [];
+let mappingLeases = 0;
+const verifiedLedger = createVerifiedInterventionLedger({
+  async acquire(request) {
+    const source = owners.cases.get(request.caseId);
+    if (!source || source.familyId !== request.familyId || source.personId !== request.actor.personId) {
+      return { status:'UNAVAILABLE' };
+    }
+    const p = source.publication;
+    acquisitions.push({caseId:request.caseId,operation});
+    mappingLeases++;
+    return {
+      status:'ACQUIRED',
+      value:[{ version:p.snapshot, proof:p.proof, artifactIdentity:p.artifactIdentity, ...p.dependencies }],
+      async release() { mappingLeases--; },
+    };
+  },
+});
+
 const fixture = registerCaregiverReviewCompleteFixture(async (command, context, publication) => {
+  const stage = command.url.split('/').at(-1)!;
+  const {caseId,manager,messageId} = context;
+  const options = () => fixture.request({url:'/api/v1/cases/'+caseId+'/interventions', headers:auth(manager.token)});
+  operation = stage;
+  if (holdBefore) {
+    if (stage !== holdBefore) return;
+    const {kase} = await fixture.effects(context);
+    expect(kase).toMatchObject({status:'OPEN',phase:'PLANNING'});
+    const trustedPolicyIdentity = {policyRef:'TEST_ONLY:D6:policy',policyVersion:'1',
+      ruleRef:'TEST_ONLY:D6:rule',ruleVersion:'1'};
+    // Only the evaluation is synthetic. The internal Safety command commits its
+    // own transaction before the family retries through the production route.
+    const held = await enterSafetyHold(fixture.pool, {
+      accountId:manager.accountId,personId:manager.personId,caseId,expectedCaseVersion:kase.version,
+      idempotencyKey:randomUUID(),trustedPolicyIdentity,decision:runSafetyPrecheck({
+        case:{caseId,status:kase.status,version:kase.version},trustedPolicyIdentity,
+        approvedEvaluation:{...trustedPolicyIdentity,outcome:'HOLD_REQUIRED',riskCategoryRef:'TEST_ONLY:D6:risk',
+          evidenceRefs:[{kind:'EVIDENCE',ref:messageId}]},
+      }),
+    });
+    expect(held).toMatchObject({status:200,body:{status:'SAFETY_HOLD'}});
+    const before = await fixture.effects(context);
+    expect(before.kase).toMatchObject({status:'SAFETY_HOLD',version:kase.version+1});
+    expect(before.interventions).toHaveLength(stage === 'select' ? 0 : 1);
+    expect(before.plans).toHaveLength(['select','propose'].includes(stage) ? 0 : 1);
+    const catalog = await options();
+    expect(catalog.statusCode,catalog.body).toBe(200);
+    expect(catalog.json()).toMatchObject({availability:'UNAVAILABLE',reasonCode:'SAFETY_HOLD_BLOCKED',options:[]});
+    for (const version of [kase.version,before.kase.version]) {
+      const blocked = await fixture.request({...command,headers:{...command.headers,
+        'idempotency-key':randomUUID(),'if-match':'"case-v'+version+'"'}});
+      expect(blocked.statusCode,blocked.body).toBe(409);
+      expect(blocked.json().code).toBe('SAFETY_HOLD_BLOCKED');
+      expect(await fixture.effects(context)).toEqual(before);
+    }
+    expect(acquisitions.filter(item => item.caseId === caseId).map(item => item.operation))
+      .toEqual(stages.slice(0, stages.indexOf(stage)));
+    expect(before.tasks).toHaveLength(0);
+    expect(before.schedules).toHaveLength(0);
+    expect(before.jobs).toHaveLength(0);
+    expect(publication.activeLeases()).toBe(0);
+    expect(mappingLeases).toBe(0);
+    throw stopped;
+  }
+
+  if (stage === 'select') {
+    operation = 'catalog';
+    const catalog = await options();
+    expect(catalog.statusCode,catalog.body).toBe(200);
+    expect(catalog.json()).toMatchObject({availability:'AVAILABLE',options:[publication.snapshot.scope.interventionDefinitionRef]});
+    expect(acquisitions.at(-1)).toEqual({caseId,operation});
+    expect(mappingLeases).toBe(0);
+  }
   const deny = async () => {
     const before = await fixture.effects(context);
     const blocked = await fixture.request({ ...command, headers:{ ...command.headers, 'idempotency-key':randomUUID() } });
@@ -26,26 +104,45 @@ const fixture = registerCaregiverReviewCompleteFixture(async (command, context, 
   if (command.url.endsWith('/select') || command.url.endsWith('/propose')) {
     const saved = owners.releases.splice(0);
     try {
-      const options = await fixture.request({url:'/api/v1/cases/'+context.caseId+'/interventions',
-        headers:auth(context.manager.token)});
-      expect(options.statusCode, options.body).toBe(200);
-      expect(options.json()).toMatchObject({availability:'UNAVAILABLE',reasonCode:'NO_RELEASED_INTERVENTION',options:[]});
+      operation = 'unlisted-'+stage;
+      const catalog = await options();
+      expect(catalog.statusCode, catalog.body).toBe(200);
+      expect(catalog.json()).toMatchObject({availability:'UNAVAILABLE',reasonCode:'NO_RELEASED_INTERVENTION',options:[]});
       await deny();
     } finally {
       owners.releases.push(...saved);
     }
   }
+  operation = 'withdrawn-'+stage;
   await publication.revokeApproval();
   try {
     await deny();
   } finally {
     publication.restoreApproval();
   }
-  probed.push(command.url.split('/').at(-1)!);
+  operation = stage;
+  probed.push(stage);
+}, verifiedLedger);
+
+it.each(stages)('blocks %s after a committed Safety hold over TCP with both old and current Case versions', async stage => {
+  holdBefore = stage;
+  try {
+    await expect(fixture.activeFixture()).rejects.toBe(stopped);
+  } finally {
+    holdBefore = undefined;
+  }
 });
 
 it('denies empty inclusion and withdrawn approval over TCP at each U07 step, resumes only with the isolated release', async () => {
-  const active = await fixture.activeFixture(false,true);
+  const active = await fixture.activeFixture();
+  // The two unlisted writes also acquire the exact mapping before checking
+  // the independent scene inclusion. A valid publication alone is insufficient.
+  expect(acquisitions.filter(item => item.caseId === active.caseId).map(item => item.operation)).toEqual([
+    'catalog','unlisted-select','withdrawn-select','select','unlisted-propose','withdrawn-propose','propose',
+    'withdrawn-feasibility','feasibility','withdrawn-confirm','confirm',
+  ]);
+  expect(mappingLeases).toBe(0);
+  expect(active.authority.publication.activeLeases()).toBe(0);
   expect(probed).toEqual(['select','propose','feasibility','confirm']);
   const effects = await fixture.effects(active);
   expect(effects.kase.phase).toBe('EXECUTION');

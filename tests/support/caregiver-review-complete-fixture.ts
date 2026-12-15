@@ -5,7 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { canonicalJson, hashPayload } from '../../packages/domain/src/idempotency.js';
 import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
-import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
+import type { ProtectedInterventionUseLedger } from '../../apps/server/api/src/services/intervention-professional-authority.js';
 import { createAdminPool } from '../setup/db.js';
 import { auth, commandHeaders, createConsentRequest, createFamily, createMember, grantConsent, login, type LoginResult } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
@@ -30,6 +30,7 @@ export const publications = createPublicationRegistryLedger();
 const owners = vi.hoisted(() => ({
   releases: [] as { scenePackageVersion: string; definitionId: string; definitionVersion: number; contentHash: string }[],
   cases: new Map<string, FixtureAuthority>(),
+  planLedger: undefined as ProtectedInterventionUseLedger | undefined,
   omitRuleComposition: false,
 }));
 
@@ -103,7 +104,7 @@ vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async origi
     },
   };
   return { ...routes, registerCaregiverActionPlanRoutes: (app: FastifyInstance, pool: pg.Pool, secret: string) =>
-    routes.registerCaregiverActionPlanRoutes(app, pool, secret, facts, publications.ledger, owners.omitRuleComposition ? undefined : rules) };
+    routes.registerCaregiverActionPlanRoutes(app, pool, secret, facts, owners.planLedger ?? publications.ledger, owners.omitRuleComposition ? undefined : rules) };
 });
 
 type HttpRequest = { method?: string; url: string; headers?: Record<string, string>; payload?: unknown; raw?: string };
@@ -114,9 +115,9 @@ export type ActiveFixture = { manager: LoginResult; signInCode: string; familyId
 // T007/RC1–RC4; TC-AS01–TC-AS06. All family-user requests cross TCP; admin
 // writes create isolated professional/Compliance test assets, never Case phases.
 export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
-  command: HttpRequest, context: Pick<ActiveFixture, 'manager' | 'caseId' | 'familyId'>,
+  command: HttpRequest, context: Pick<ActiveFixture, 'manager' | 'caseId' | 'familyId' | 'messageId'>,
   publication: ProtectedPublication,
-) => Promise<void>) {
+) => Promise<void>, planLedger?: ProtectedInterventionUseLedger) {
   let app: FastifyInstance;
   let api: FastifyInstance;
   let base: string;
@@ -135,6 +136,7 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
   }
 
   beforeAll(async () => {
+    owners.planLedger = planLedger;
     app = await buildIntakeFixtureApp();
     base = await app.listen({ host: '127.0.0.1', port: 0 });
     api = { inject: request } as unknown as FastifyInstance;
@@ -173,6 +175,7 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
         await admin.query('DELETE FROM compliance_feature_policies WHERE id=ANY($1::uuid[])', [policyIds]);
       }
     } finally {
+      owners.planLedger = undefined;
       owners.cases.clear(); owners.releases.length = 0; publications.clear();
       await Promise.all([app?.close(), pool?.end(), admin?.end(), migrator?.end()]);
     }
@@ -203,7 +206,7 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
       definition: release, semantic, stages: ['ASSESSMENT', 'GOALS', 'PLANNING', 'EXECUTION', 'REVIEW'],
       ...(approvalExpiry === null ? {} : { approval: { effectiveTo: approvalExpiry } }) });
     owners.releases.push({ ...release, scenePackageVersion: 'v1' });
-    publications.add(publication);
+    if (!planLedger) publications.add(publication);
     return { release, publication, interventionCode: current.intervention_code };
   }
   let ordinaryPublication: ReturnType<typeof publishFixtureRelease> | undefined;
@@ -290,7 +293,7 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
     owners.cases.set(caseId, authority);
     const h = () => ({ ...commandHeaders(manager.token), 'if-match': `"case-v${goalConfirmed.json().caseVersion}"` });
     const sendPlanCommand = async (command: HttpRequest) => {
-      await beforePlanCommand?.(command, { manager, caseId, familyId }, publication);
+      await beforePlanCommand?.(command, { manager, caseId, familyId, messageId:message.json().id }, publication);
       return request(command);
     };
     const selected = await sendPlanCommand({ method: 'POST', url: `/api/v1/cases/${caseId}/interventions/${interventionCode}/select`, headers: h(), payload: { release, goal } });
