@@ -2203,7 +2203,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "e55ad68aa1aa6a5ddf6ec140317ebeb70de127352a9d066be0972be44e3e2b10", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "043430795fcc4086b3ccb6b6da537ff61300221b6f953abad938f66e709e223b", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2245,7 +2245,7 @@
     ["Finding #19 N-2 — migration runner CLI entry detection","executes when the artifact is named dist/migrate.js"],
     ["Finding #19 N-2 — migration runner CLI entry detection","stays side-effect free when imported as a module"]
   ] },
-  "tests/db/migration-consent-supplemental-upgrade.test.ts": { "sourceSha256": "aa22f1dad2a0e436ea05f3e7eabac74a3fd04018d932069e05c6b806b2119624", "cases": [
+  "tests/db/migration-consent-supplemental-upgrade.test.ts": { "sourceSha256": "7815aea59ace93b1aba1a7faf4ceb2cc8764b28c86a53b95ff1a04e547ee0dca", "cases": [
     ["Consent 01004 cross-purpose supersession preflight","fails closed and rolls back when a historical cross-purpose chain exists"],
     ["Consent 01004 supplemental migration upgrade","accepts supplemental rows without guardian / onboarding facts after the upgrade"],
     ["Consent 01004 supplemental migration upgrade","applies the Consent migrations plus the approved Slice 12 forward migration"],
@@ -2409,7 +2409,7 @@
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous DISPUTED legacy row and keeps NEEDS_REVIEW"],
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous PRESENTED legacy row and keeps NEEDS_REVIEW"]
   ] },
-  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "06460c62eb8007fcbed0c731907b4802f8f67e1a41305c788abeffc0d6fd2a8b", "cases": [
+  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "31b3c39a41e8ef73e1ff63d0fbf5f605747c5cde397dca561c389d5fefff1008", "cases": [
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","008 alone is immediately legal on a Slice 9 database and yields the union"],
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","official migrator SKIPs 009, APPLYs 008 then 010, and preserves Safety rows"]
   ] },
@@ -5767,7 +5767,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "71e8d3a2bf434e8b8663daba0adf17272e9c85b9871344e86dc918af84c63071", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "f6136f7a8fbe0ca38b5be6a170edd9339485983f3f068a92c0042ee20cf73b1d", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -5777,6 +5777,7 @@
     ["007 timestamp pattern integrity (S7-II-M02)","rejects invalid timestamps in both schemas"],
     ["096 confirmed return export timestamp integrity","binds the selection and downloaded dueAt to the exact 088 UTC microsecond contract"],
     ["099 verification and progress require UTC microseconds for both scope timestamps"],
+    ["A2001 keeps offset-aware detail times separate from exact UTC microsecond discovery"],
     ["A2001 source choice UTC second timestamps","checks the frozen exact recordedAt branches and non-null nextCursor individually"],
     ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","keeps OPEN and completed history timestamps UTC-only"],
     ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","preserves the frozen offset-aware calendar pattern in both CONTINUE request projections"],
