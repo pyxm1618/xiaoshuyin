@@ -2401,6 +2401,19 @@
       }
     },
     {
+      "id": "phase4-caregiver-reassess-reviewed-goal-migration-105",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/105_phase4_reassess_reviewed_goal.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "phase4-caregiver-current-confirmed-return-migration-088",
       "match": {
         "kind": "EXACT",
