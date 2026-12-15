@@ -472,58 +472,259 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     expect(after.kase.phase).toBe('ASSESSMENT');
   });
 
-  it('RG-AS03 fences the claimed revision at OPEN and never reclaims cancelled work at REASSESS', async () => {
-    const f = await assessmentFixture();
-    const initial = await effects(f);
-    expect(initial.schedules).toHaveLength(1); expect(initial.jobs).toHaveLength(1);
-    const [schedule] = initial.schedules; const [job] = initial.jobs;
-    const role = 'rg_' + randomUUID().replaceAll('-', '');
-    const worker = await fixture.admin.connect();
+  // OPEN normally cancels both rows. Retain them only to exercise the COMPLETE
+  // guard under faults, and scope all trigger suppression to this fixture.
+  async function retainAtOpen(f: ActiveFixture, scheduleId: string, jobId: string, suppress = '') {
+    const name = 'rg_' + randomUUID().replaceAll('-', '');
+    const admin = fixture.admin;
+    await admin.query(`CREATE FUNCTION public.${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+      CREATE TRIGGER ${name} BEFORE UPDATE ON public.case_followup_schedules FOR EACH ROW
+        WHEN (OLD.id='${scheduleId}') EXECUTE FUNCTION public.${name}();
+      CREATE TRIGGER ${name} BEFORE UPDATE ON pgboss.job FOR EACH ROW
+        WHEN (OLD.id='${jobId}') EXECUTE FUNCTION public.${name}()`);
+    const cleanup = () => admin.query(`DROP FUNCTION public.${name}() CASCADE`);
     try {
-      await worker.query(`CREATE ROLE "${role}" LOGIN NOINHERIT NOBYPASSRLS;
-        GRANT USAGE ON SCHEMA caregiver_dispatch TO "${role}";
-        GRANT EXECUTE ON FUNCTION caregiver_dispatch.claim(), caregiver_dispatch.settle() TO "${role}";
-        INSERT INTO caregiver_dispatch.workers VALUES ('${role}'::regrole);
-        SET SESSION AUTHORIZATION "${role}"`);
-      const due = await fixture.admin.query(`WITH due AS (
-        UPDATE case_followup_schedules SET due_at=clock_timestamp()-interval '1 day'
-        WHERE id=$1 AND schedule_revision=$2 AND status='SCHEDULED' RETURNING due_at)
-        UPDATE pgboss.job SET start_after=due.due_at FROM due WHERE name='caregiver-followup' AND id=$3 AND state='created'`,
-        [schedule.id, schedule.schedule_revision, job.id]);
-      expect(due.rowCount).toBe(1);
-      await worker.query('BEGIN');
-      const claim = await worker.query('SELECT caregiver_dispatch.claim() AS claimed,pg_backend_pid() AS pid');
-      expect(claim.rows[0].claimed).toBe(true);
-      // claim/settle take no ID. Never commit another suite's work.
-      await worker.query('RESET SESSION AUTHORIZATION');
-      expect((await worker.query('SELECT FROM caregiver_dispatch.intents WHERE job_id=$1 AND schedule_id=$2 AND revision=$3',
-        [job.id, schedule.id, schedule.schedule_revision])).rowCount).toBe(1);
-      const pending = open(f);
-      try { await waitForDatabaseWaiter(claim.rows[0].pid); } finally { await worker.query('COMMIT'); }
-      const { review } = await pending;
-      const attempt = async () => (await fixture.admin.query(`SELECT a.state,a.reason,i.schedule_id,i.revision
-        FROM caregiver_dispatch.intents i JOIN caregiver_dispatch.attempts a ON a.intent_id=i.id WHERE i.job_id=$1`, [job.id])).rows;
-      expect(await attempt()).toEqual([{ state: 'CREATED', reason: null, schedule_id: schedule.id, revision: schedule.schedule_revision }]);
+      const { review } = await open(f);
       await f.correctAssessment();
+      if (suppress !== 'schedule') await admin.query(`DROP TRIGGER ${name} ON public.case_followup_schedules`);
+      if (suppress !== 'job') await admin.query(`DROP TRIGGER ${name} ON pgboss.job`);
+      return { review, cleanup };
+    } catch (error) {
+      await cleanup();
+      throw error;
+    }
+  }
+
+  it('RG-AS03 compares both directions of the signed set against real plans and schedules', async () => {
+    const other = await activeFixture();
+    const untouched = await effects(other);
+    const f = await assessmentFixture();
+    const { schedules: [schedule], jobs: [job] } = await effects(f);
+    const { review, cleanup } = await retainAtOpen(f, schedule.id, job.id);
+    const client = await fixture.admin.connect();
+    try {
+      // The writer normally derives its own targets. Inject impossible sets
+      // into the installed branch in a rolled-back session, as in RG02.
+      await client.query('BEGIN');
+      const { rows: [writer] } = await client.query(`SELECT prosrc FROM pg_proc
+        WHERE oid='app.complete_caregiver_case_review(text,text,bytea,text)'::regprocedure`);
+      const guard = writer.prosrc.split("ELSIF body->>'requestedNextAction'='REASSESS' THEN")[1]?.split('snapshot:=')[0];
+      expect(guard).toContain('REVIEW_REASSESSMENT_TARGET_UNAVAILABLE');
+      await client.query(`CREATE FUNCTION pg_temp.rg_queue(root uuid,affected jsonb) RETURNS boolean LANGUAGE plpgsql AS $$
+        DECLARE plan public.plan_versions; goal public.goals; formulation public.problem_formulations;
+        BEGIN
+          SELECT * INTO STRICT plan FROM public.plan_versions WHERE id=root;
+          SELECT * INTO STRICT goal FROM public.goals WHERE goal_id=plan.goal_id AND version=plan.goal_version
+            AND family_id=plan.family_id AND case_id=plan.case_id;
+          SELECT * INTO STRICT formulation FROM public.problem_formulations WHERE id=plan.problem_formulation_id
+            AND version=plan.problem_formulation_version AND family_id=plan.family_id AND case_id=plan.case_id;
+          IF true THEN ${guard}
+          RETURN true;
+        EXCEPTION WHEN SQLSTATE 'P4R09' THEN RETURN false;
+        END $$`);
       const before = await effects(f);
-      expect(before.jobs).toMatchObject([{ id: job.id, state: 'cancelled' }]);
-      expect(before.schedules).toMatchObject([{ id: schedule.id, status: 'CANCELLED' }]);
+      expect(before.goals[0].review_state).toBe('NEEDS_REVIEW');
+      const targets = [
+        { type: 'FORMULATION', id: before.formulations[0].id, version: before.formulations[0].version },
+        { type: 'PLAN_VERSION', id: f.plan.id, version: before.plans[0].version },
+        { type: 'INTERVENTION_INSTANCE', id: before.interventions[0].id, definitionVersion: before.interventions[0].intervention_definition_version },
+        ...before.tasks.map((t: any) => ({ type: 'TASK', id: t.id, planVersionId: f.plan.id, position: t.position })),
+        { type: 'FOLLOWUP', id: schedule.id, revision: schedule.schedule_revision, planVersionId: f.plan.id },
+        { type: 'JOB', id: job.id, revision: schedule.schedule_revision, scheduleId: schedule.id },
+      ];
+      const valid = async (items: unknown[]) => (await client.query('SELECT pg_temp.rg_queue($1,$2) AS valid',
+        [f.plan.id, JSON.stringify(items)])).rows[0].valid;
+      expect(await valid(targets)).toBe(true);
+      for (const type of ['JOB', 'FOLLOWUP']) {
+        const item = targets.find((t: any) => t.type === type);
+        const rest = targets.filter((t: any) => t.type !== type);
+        expect(await valid(rest)).toBe(false);
+        expect(await valid([...targets, item])).toBe(false);
+        expect(await valid([...rest, { ...item, revision: item.revision + 1 }])).toBe(false);
+        expect(await valid([...rest, { ...item, id: randomUUID() }])).toBe(false);
+      }
+      await client.query('ROLLBACK');
       const result = await mutate(f, completeBody(f, review, 'REASSESS'), headers(f, review.caseVersion));
       expect(result.statusCode, result.body).toBe(200);
-      await worker.query(`BEGIN; SET LOCAL SESSION AUTHORIZATION "${role}"`);
-      expect((await worker.query('SELECT caregiver_dispatch.settle() AS state')).rows[0].state).toBe('CANCELLED');
-      await worker.query('RESET SESSION AUTHORIZATION');
-      expect((await worker.query(`SELECT FROM caregiver_dispatch.attempts a JOIN caregiver_dispatch.intents i ON i.id=a.intent_id
-        WHERE i.job_id=$1 AND a.state='CANCELLED' AND a.reason='OWNER_CANCELLED'`, [job.id])).rowCount).toBe(1);
-      await worker.query('COMMIT');
-      expect(await attempt()).toMatchObject([{ state: 'CANCELLED', reason: 'OWNER_CANCELLED' }]);
-      expect((await effects(f)).jobs).toEqual(before.jobs);
+      const proof = (await effects(f)).proofs.find((p: any) => p.operation === 'CASE_COMPLETE_REVIEW');
+      expect(proof.decision.targets).toHaveLength(targets.length);
+      expect(proof.decision.targets).toEqual(expect.arrayContaining(targets));
+      expect(await effects(other)).toEqual(untouched);
     } finally {
-      try { await worker.query('ROLLBACK; RESET SESSION AUTHORIZATION'); } finally { worker.release(true); }
-      await fixture.admin.query('DELETE FROM caregiver_dispatch.workers WHERE login_oid=$1::regrole', [role]);
-      await fixture.admin.query(`DROP OWNED BY "${role}"; DROP ROLE "${role}"`);
+      client.release(true);
+      await cleanup();
     }
   });
+
+  it.each(['created', 'retry', 'schedule', 'job', 'missing', 'wrong revision', 'wrong due', 'wrong policy',
+    'extra field', 'completed', 'cancelled', 'failed', 'history with live', 'history with mismatch', 'other revision'] as const)(
+    'RG-AS03 checks retained schedule and queue correspondence for %s', async variant => {
+      const f = await assessmentFixture();
+      const { schedules: [schedule], jobs: [job] } = await effects(f);
+      const { review, cleanup } = await retainAtOpen(f, schedule.id, job.id, variant);
+      try {
+        const admin = fixture.admin;
+        const terminal = ['completed', 'cancelled', 'failed'].includes(variant);
+        if (variant.startsWith('history')) {
+          const sibling = await activeFixture();
+          await open(sibling);
+          const [past] = (await effects(sibling)).jobs;
+          expect((await admin.query(`UPDATE pgboss.job history SET singleton_key=j.singleton_key,data=j.data,start_after=j.start_after
+            FROM pgboss.job j WHERE history.name='caregiver-followup' AND history.id=$1 AND history.state='cancelled'
+              AND j.name=history.name AND j.id=$2`, [past.id, job.id])).rowCount).toBe(1);
+        }
+        const fault = {
+          'wrong revision': "data=jsonb_set(data,'{scheduleRevision}','99999')",
+          'history with mismatch': "data=jsonb_set(data,'{scheduleRevision}','99999')",
+          'wrong due': "start_after=start_after+interval '1 second'",
+          'wrong policy': 'policy=NULL',
+          'extra field': "data=data||'{\"extra\":1}'::jsonb",
+          'other revision': "singleton_key=(data->>'scheduleId')||':99999',data=jsonb_set(data,'{scheduleRevision}','99999')",
+          retry: "state='retry'",
+        } as Record<string, string>;
+        const change = terminal ? `state='${variant}',completed_on=clock_timestamp()` : fault[variant];
+        if (change || variant === 'missing') {
+          const command = change ? `UPDATE pgboss.job SET ${change}` : 'DELETE FROM pgboss.job';
+          expect((await admin.query(`${command} WHERE name='caregiver-followup' AND id=$1 AND state='created'`, [job.id])).rowCount).toBe(1);
+        }
+        const before = await effects(f);
+        expect(before.schedules).toMatchObject([{ id: schedule.id, status: 'SCHEDULED' }]);
+        const body = completeBody(f, review, 'REASSESS');
+        const h = headers(f, review.caseVersion);
+        if (!terminal && !['created', 'retry', 'history with live'].includes(variant)) {
+          const original = async () => (await admin.query("SELECT * FROM pgboss.job WHERE name='caregiver-followup' AND id=$1", [job.id])).rows;
+          const rows = await original();
+          const independent = await independentEffects(f);
+          await expectRejected(f, body, 'REVIEW_EVIDENCE_UNVERIFIED', 409, h);
+          expect(await original()).toEqual(rows);
+          expect(await independentEffects(f)).toEqual(independent);
+          return;
+        }
+        const result = await mutate(f, body, h);
+        expect(result.statusCode, result.body).toBe(200);
+        const after = await effects(f);
+        expect(after.schedules).toMatchObject([{ id: schedule.id, status: 'CANCELLED' }]);
+        expect(after.goals).toEqual(before.goals);
+        const proof = after.proofs.find((p: any) => p.operation === 'CASE_COMPLETE_REVIEW');
+        expect(proof.effects.filter((e: any) => e.type === 'JOB')).toEqual(terminal ? [] : [
+          { type: 'JOB', id: job.id, scheduleId: schedule.id, revision: schedule.schedule_revision, effect: 'CANCELLED' },
+        ]);
+        if (terminal) expect(after.jobs).toEqual(before.jobs);
+        else {
+          expect(after.jobs.find((j: any) => j.id === job.id).state).toBe('cancelled');
+          const history = (rows: any[]) => rows.filter(j => j.id !== job.id);
+          expect(history(after.jobs)).toEqual(history(before.jobs));
+        }
+        expect((await mutate(f, body, h)).statusCode).toBe(200);
+        expect(await effects(f)).toEqual(after);
+      } finally { await cleanup(); }
+    });
+
+  it.each(['normal OPEN', 'claimed', 'rollback', 'settled', 'pruned', 'unsettled', 'lost fence'] as const)(
+    'RG-AS03 fences the claimed revision through REASSESS with %s', async order => {
+      const f = await assessmentFixture();
+      const initial = await effects(f);
+      expect(initial.schedules).toHaveLength(1); expect(initial.jobs).toHaveLength(1);
+      const [schedule] = initial.schedules; const [job] = initial.jobs;
+      const role = 'rg_' + randomUUID().replaceAll('-', '');
+      const worker = await fixture.admin.connect();
+      try {
+        await worker.query(`CREATE ROLE "${role}" LOGIN NOINHERIT NOBYPASSRLS;
+          GRANT USAGE ON SCHEMA caregiver_dispatch TO "${role}";
+          GRANT EXECUTE ON FUNCTION caregiver_dispatch.claim(), caregiver_dispatch.settle() TO "${role}";
+          INSERT INTO caregiver_dispatch.workers VALUES ('${role}'::regrole);
+          SET SESSION AUTHORIZATION "${role}"`);
+        const due = await fixture.admin.query(`WITH due AS (
+          UPDATE case_followup_schedules SET due_at=clock_timestamp()-interval '1 day'
+          WHERE id=$1 AND schedule_revision=$2 AND status='SCHEDULED' RETURNING due_at)
+          UPDATE pgboss.job SET start_after=due.due_at FROM due WHERE name='caregiver-followup' AND id=$3 AND state='created'`,
+          [schedule.id, schedule.schedule_revision, job.id]);
+        expect(due.rowCount).toBe(1);
+        await worker.query('BEGIN');
+        const claim = await worker.query('SELECT caregiver_dispatch.claim() AS claimed,pg_backend_pid() AS pid');
+        expect(claim.rows[0].claimed).toBe(true);
+        // claim/settle take no ID. Never commit another suite's work.
+        await worker.query('RESET SESSION AUTHORIZATION');
+        expect((await worker.query('SELECT FROM caregiver_dispatch.intents WHERE job_id=$1 AND schedule_id=$2 AND revision=$3',
+          [job.id, schedule.id, schedule.schedule_revision])).rowCount).toBe(1);
+        const attempt = async () => (await fixture.admin.query(`SELECT to_jsonb(a) AS attempt,to_jsonb(i) AS intent
+          FROM caregiver_dispatch.intents i JOIN caregiver_dispatch.attempts a ON a.intent_id=i.id WHERE i.job_id=$1`, [job.id])).rows;
+        const settle = async (state: 'BLOCKED' | 'CANCELLED') => {
+          await worker.query(`BEGIN; SET LOCAL SESSION AUTHORIZATION "${role}"`);
+          expect((await worker.query('SELECT caregiver_dispatch.settle() AS state')).rows[0].state).toBe(state);
+          await worker.query('RESET SESSION AUTHORIZATION');
+          expect((await worker.query(`SELECT FROM caregiver_dispatch.attempts a JOIN caregiver_dispatch.intents i ON i.id=a.intent_id
+            WHERE i.job_id=$1 AND a.state=$2 AND a.settled_at IS NOT NULL`, [job.id, state])).rowCount).toBe(1);
+          await worker.query('COMMIT');
+        };
+        if (order === 'normal OPEN') {
+          const pending = open(f);
+          try { await waitForDatabaseWaiter(claim.rows[0].pid); } finally { await worker.query('COMMIT'); }
+          const { review } = await pending;
+          expect(await attempt()).toMatchObject([{ attempt: { state: 'CREATED', reason: null },
+            intent: { schedule_id: schedule.id, revision: schedule.schedule_revision } }]);
+          await f.correctAssessment();
+          const before = await effects(f);
+          expect(before.jobs).toMatchObject([{ id: job.id, state: 'cancelled' }]);
+          expect(before.schedules).toMatchObject([{ id: schedule.id, status: 'CANCELLED' }]);
+          const result = await mutate(f, completeBody(f, review, 'REASSESS'), headers(f, review.caseVersion));
+          expect(result.statusCode, result.body).toBe(200);
+          await settle('CANCELLED');
+          expect(await attempt()).toMatchObject([{ attempt: { state: 'CANCELLED', reason: 'OWNER_CANCELLED' } }]);
+          expect((await effects(f)).jobs).toEqual(before.jobs);
+          return;
+        }
+        await worker.query(order === 'rollback' ? 'ROLLBACK' : 'COMMIT');
+        if (order === 'rollback') expect(await attempt()).toEqual([]);
+        if (order === 'settled' || order === 'pruned') {
+          await settle('BLOCKED');
+          expect((await effects(f)).jobs).toMatchObject([{ id: job.id, state: 'cancelled' }]);
+        }
+        const { review, cleanup } = await retainAtOpen(f, schedule.id, job.id);
+        try {
+          if (['pruned', 'unsettled', 'lost fence'].includes(order)) {
+            expect((await fixture.admin.query("DELETE FROM pgboss.job WHERE name='caregiver-followup' AND id=$1", [job.id])).rowCount).toBe(1);
+          }
+          if (order === 'lost fence') {
+            await settle('BLOCKED');
+            expect(await attempt()).toMatchObject([{ attempt: { reason: 'JOB_FENCE_LOST' } }]);
+          }
+          const original = await attempt();
+          const before = await effects(f);
+          expect(before.schedules).toMatchObject([{ status: 'SCHEDULED' }]);
+          const body = completeBody(f, review, 'REASSESS');
+          const h = headers(f, review.caseVersion);
+          if (order === 'unsettled' || order === 'lost fence') {
+            await expectRejected(f, body, 'REVIEW_EVIDENCE_UNVERIFIED', 409, h);
+            expect(await attempt()).toEqual(original);
+            if (order === 'unsettled') await settle('BLOCKED');
+            return;
+          }
+          const live = order === 'claimed' || order === 'rollback';
+          if (live) expect(before.jobs).toMatchObject([{ state: order === 'claimed' ? 'active' : 'created' }]);
+          const response = await mutate(f, body, h);
+          expect(response.statusCode, response.body).toBe(200);
+          const after = await effects(f);
+          expect(after.schedules).toMatchObject([{ id: schedule.id, status: 'CANCELLED' }]);
+          const proof = after.proofs.find((p: any) => p.operation === 'CASE_COMPLETE_REVIEW');
+          expect(proof.effects.filter((e: any) => e.type === 'JOB')).toHaveLength(live ? 1 : 0);
+          if (live) expect(after.jobs).toMatchObject([{ id: job.id, state: 'cancelled' }]);
+          else expect(after.jobs).toEqual(before.jobs);
+          expect((await mutate(f, body, h)).statusCode).toBe(200);
+          expect(await effects(f)).toEqual(after);
+          expect(await attempt()).toEqual(original);
+          if (order === 'claimed') {
+            await settle('CANCELLED');
+            expect(await attempt()).toMatchObject([{ attempt: { reason: 'OWNER_CANCELLED' } }]);
+            expect((await effects(f)).jobs).toEqual(after.jobs);
+          }
+        } finally { await cleanup(); }
+      } finally {
+        try { await worker.query('ROLLBACK; RESET SESSION AUTHORIZATION'); } finally { worker.release(true); }
+        await fixture.admin.query('DELETE FROM caregiver_dispatch.workers WHERE login_oid=$1::regrole', [role]);
+        await fixture.admin.query(`DROP OWNED BY "${role}"; DROP ROLE "${role}"`);
+      }
+    });
 
   it.each([false, true])('TC-AS04 resumes normal Assessment and confirms a new Formulation to GOALS without replacing the old confirmed Goal, corrected %s', async corrected => {
     const f = corrected ? await assessmentFixture() : await activeFixture(); const original = await open(f);

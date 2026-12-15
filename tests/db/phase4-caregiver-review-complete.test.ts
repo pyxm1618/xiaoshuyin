@@ -48,13 +48,13 @@ describe('T007 Complete physical PostgreSQL boundary', () => {
         BEGIN
           SELECT 'storage'::text AS id,'logical'::text AS goal_id,2 AS version,state AS review_state INTO goal;
           SELECT 'form'::text AS id,3 AS version INTO formulation;
-          SELECT 'plan'::text AS id,4 AS version INTO plan;
+          SELECT '00000000-0000-4000-8000-000000000105'::uuid AS id,4 AS version INTO plan;
           IF true THEN ${guard}
           RETURN true;
         EXCEPTION WHEN SQLSTATE 'P4R09' THEN RETURN false;
         END $$`);
       const form = { type: 'FORMULATION', id: 'form', version: 3 };
-      const plan = { type: 'PLAN_VERSION', id: 'plan', version: 4 };
+      const plan = { type: 'PLAN_VERSION', id: '00000000-0000-4000-8000-000000000105', version: 4 };
       const goal = { type: 'GOAL', id: 'logical', version: 2, storageId: 'storage' };
       const valid = async (state: string | null, targets: unknown[]) =>
         (await client.query('SELECT pg_temp.rg_guard($1,$2) AS accepted', [state, JSON.stringify(targets)])).rows[0].accepted;

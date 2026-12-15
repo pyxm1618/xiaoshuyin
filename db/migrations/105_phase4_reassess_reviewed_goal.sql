@@ -1,4 +1,4 @@
--- T007 RG02: preserve the 076 writer and its ACL, changing only REASSESS membership.
+-- T007 RG02–03: preserve the 076 writer and its ACL, changing only REASSESS membership and queue verification.
 CREATE OR REPLACE FUNCTION app.complete_caregiver_case_review(p_key_id text,p_payload text,p_mac bytea,p_input text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp
 AS $function$
@@ -99,6 +99,55 @@ BEGIN
         ELSE false
       END) IS NOT TRUE
       OR NOT affected @> jsonb_build_array(jsonb_build_object('type','PLAN_VERSION','id',plan.id,'version',plan.version)) THEN
+      RAISE EXCEPTION 'REVIEW_REASSESSMENT_TARGET_UNAVAILABLE' USING ERRCODE='P4R09';
+    END IF;
+
+    -- 076 selects JOBs by exact payload. Start independently at the protected
+    -- plan so a missing or malformed queue row cannot disappear from both sets.
+    IF EXISTS (
+      WITH schedules AS (
+        SELECT s.* FROM public.plan_versions r
+        JOIN public.plan_versions p ON p.case_id=r.case_id AND p.family_id=r.family_id
+          AND p.owner_person_id=r.owner_person_id AND p.goal_id=r.goal_id AND p.goal_version=r.goal_version
+          AND p.problem_formulation_id=r.problem_formulation_id AND p.problem_formulation_version=r.problem_formulation_version
+        JOIN public.case_followup_schedules s ON s.plan_version_id=p.id AND s.case_id=p.case_id
+          AND s.family_id=p.family_id AND s.owner_person_id=p.owner_person_id
+        WHERE r.id=plan.id AND p.status IN ('ACTIVE','PAUSED','PENDING_CONFIRMATION') AND p.review_state='CURRENT'
+          AND p.plan_format='ACTION_PLAN' AND p.intervention_instance_id IS NOT NULL AND s.status='SCHEDULED'
+      ), jobs AS (
+        SELECT s.id AS schedule_id,s.schedule_revision,j.id,j.state IN ('created','retry','active') AS live,
+          j.policy='exclusive' AND j.start_after=s.due_at
+          AND j.data=jsonb_build_object('scheduleId',s.id,'scheduleRevision',s.schedule_revision) AS exact,
+          j.state IN ('completed','cancelled','failed') AS terminal
+        FROM schedules s JOIN pgboss.job j ON j.name='caregiver-followup'
+          AND j.singleton_key=s.id::text||':'||s.schedule_revision::text
+      ), expected AS (
+        SELECT jsonb_build_object('type','FOLLOWUP','id',s.id,'revision',s.schedule_revision,'planVersionId',s.plan_version_id) AS item
+          FROM schedules s
+        UNION ALL SELECT jsonb_build_object('type','JOB','id',j.id,'scheduleId',j.schedule_id,'revision',j.schedule_revision)
+          FROM jobs j WHERE j.live AND j.exact
+      ), signed_items AS (
+        SELECT value AS item FROM jsonb_array_elements(affected) WHERE value->>'type' IN ('FOLLOWUP','JOB')
+      )
+      SELECT FROM jobs WHERE live AND exact IS NOT TRUE
+      UNION ALL SELECT FROM jobs WHERE live GROUP BY schedule_id HAVING count(*)>1
+      UNION ALL SELECT FROM schedules s
+        WHERE NOT EXISTS (SELECT FROM jobs j WHERE j.schedule_id=s.id AND j.exact AND (j.live OR j.terminal))
+          -- After queue retention, only a fenced settlement proves cancellation.
+          AND NOT EXISTS (
+            SELECT FROM caregiver_dispatch.intents i JOIN caregiver_dispatch.attempts a ON a.intent_id=i.id
+            WHERE i.schedule_id=s.id AND i.revision=s.schedule_revision AND i.due_at=s.due_at
+              AND i.family_id=s.family_id AND i.case_id=s.case_id AND i.plan_id=s.plan_version_id
+              AND i.person_id=s.owner_person_id AND i.purpose=s.node_type
+              AND ((a.state='CANCELLED' AND a.reason IN ('LIFECYCLE_CANCELLED','FEEDBACK_RECORDED','OWNER_CANCELLED'))
+                OR (a.state='BLOCKED' AND a.reason IN ('CASE_UNAVAILABLE','SCHEDULE_CHANGED','CASE_OR_PLAN_UNAVAILABLE',
+                  'RECIPIENT_UNAVAILABLE','REVIEW_CHECKPOINT_UNAVAILABLE','TIMEZONE_UNAVAILABLE','NO_CHANNEL',
+                  'OUTBOUND_POLICY_UNAVAILABLE','CLAIM_EXPIRED','NOT_DUE')))
+              AND a.settled_at IS NOT NULL AND NOT EXISTS (
+                SELECT FROM pgboss.job j WHERE j.name='caregiver-followup' AND j.id=i.job_id))
+      UNION ALL SELECT FROM (SELECT item FROM expected EXCEPT ALL SELECT item FROM signed_items) missing
+      UNION ALL SELECT FROM (SELECT item FROM signed_items EXCEPT ALL SELECT item FROM expected) extra
+    ) THEN
       RAISE EXCEPTION 'REVIEW_REASSESSMENT_TARGET_UNAVAILABLE' USING ERRCODE='P4R09';
     END IF;
   END IF;
