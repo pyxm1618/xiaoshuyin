@@ -3,7 +3,7 @@ import { createHash, createHmac } from 'node:crypto';
 import type pg from 'pg';
 import { z } from 'zod';
 import { sql } from 'drizzle-orm';
-import { getComplianceProfileForUpdate, getConsentRecordForGate } from '@xiaoshuyin/compliance';
+import { getComplianceProfileForCaseAuthorization, getComplianceProfileForUpdate, getConsentRecordForGate, hasKnownAgeAuthority } from '@xiaoshuyin/compliance';
 import {
   type CaregiverDraftVersion, CaregiverDraftVersionResponse, type CaregiverInterventionOptions,
   type CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, type CaregiverPlanProposalRequest,
@@ -2000,12 +2000,32 @@ async function signedReviewRows(client: pg.PoolClient, scope: DraftScope, input:
   return collection;
 }
 
+async function requireMaintenanceProfiles(client: pg.PoolClient, scope: DraftScope,
+  sources: Awaited<ReturnType<typeof resolveCaregiverFeedbackSources>>) {
+  // The execution scope locks the adult profile and feedback resolution locks
+  // guardian subjects. Legacy 003 observations need the same DB-clock check
+  // even when they have no protection binding.
+  const people = new Set([scope.personId]);
+  for (const source of sources) {
+    if (source.ref.type !== 'OBSERVATION') continue;
+    people.add(source.sourcePersonId);
+    if (source.subjectPersonId) people.add(source.subjectPersonId);
+  }
+  for (const personId of people) {
+    const profile = await getComplianceProfileForCaseAuthorization(client, personId);
+    if (!profile?.is_effective ||
+        !hasKnownAgeAuthority({ ageBand: profile.age_band, verifiedSource: profile.verified_source }) ||
+        (personId === scope.personId && (profile.age_band !== 'ADULT' || profile.minor_mode))) caseNotFound();
+  }
+}
+
 async function discloseReviewVersion(client: pg.PoolClient, scope: DraftScope,
   snapshot: z.infer<typeof CaregiverStoredReviewCollection>['items'][number]) {
   await authorizeStoredReview(client, scope, snapshot);
   if (snapshot.nextAction === 'MAINTENANCE') {
-    await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: snapshot.planVersionId },
+    const sources = await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: snapshot.planVersionId },
       snapshot.protectiveConditionObservations, snapshot.executionSnapshot.checkins);
+    await requireMaintenanceProfiles(client, scope, sources);
     const { rows: [row] } = await client.query<{ observation_clock: Date }>('SELECT clock_timestamp() AS observation_clock');
     const now = row?.observation_clock.getTime();
     const completed = Date.parse(snapshot.completedAt);
@@ -2276,7 +2296,8 @@ async function currentMaintenance(client: pg.PoolClient, scope: DraftScope, inpu
     receipt: CaregiverMaintenanceView, sourceRefs: CaregiverMaintenanceRequest.shape.sourceRefs,
   }).parse(row.entry);
   const execution = await readFeedbackCollection(client, scope, input.planVersionId);
-  await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: input.planVersionId }, sourceRefs, execution.checkins);
+  const sources = await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: input.planVersionId }, sourceRefs, execution.checkins);
+  await requireMaintenanceProfiles(client, scope, sources);
   if (receipt.planVersionId !== input.planVersionId || receipt.caseVersion !== kase.version) caseNotFound();
   const history = await signedReviewRows(client, scope, read, kase, sessionExpiresAt);
   const original = history.items.find(item => item.id === receipt.review.id && item.version === 1);
@@ -2482,6 +2503,7 @@ export function completeCaregiverPlanReview(pool: pg.Pool, input: CaregiverComma
     const currentSources = await reviewSnapshotSources(client, scope, plan, original.formulationSnapshot,
       original.executionSnapshot, requestBody.sourceRefs);
     const sourceAuthority = await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: plan.id }, requestBody.sourceRefs, execution.checkins);
+    if (requestBody.operation === 'ENTER_MAINTENANCE') await requireMaintenanceProfiles(client, scope, sourceAuthority);
     const selected = await selectedProtections(client, scope, readInput, kase, sessionExpiresAt,
       original, requestBody.sourceRefs, reviewRules, requestBody.operation === 'ENTER_MAINTENANCE');
     return withProtectedUse(client, protectedScope, {

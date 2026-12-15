@@ -1,4 +1,4 @@
-import { registerCaregiverReviewCompleteFixture, type ActiveFixture } from '../support/caregiver-review-complete-fixture.js';
+import { checkMaintenanceAge, maintenanceAgeCases, registerCaregiverReviewCompleteFixture, type ActiveFixture } from '../support/caregiver-review-complete-fixture.js';
 import { distinguishableChoices } from '../../apps/server/api/src/services/review-protection-observation.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
@@ -144,6 +144,13 @@ describe('T007 PO1–5 protected observation capture over TCP', () => {
       review: initial.review, sourceRefs });
     return { f, state, review, first, second, latest, enter, initial };
   }
+  it.each(maintenanceAgeCases)('D4 bound observation maintenance %s', async scenario => {
+    const { f, review, first, second, enter } = await collected();
+    await checkMaintenanceAge(fixture, scenario, {
+      f, body: enter([second, first]), headers: fixture.headers(f, review.caseVersion),
+    });
+  });
+
   it.each(['unrelated', 'linked'] as const)('after entering, refresh after real A3000 correction (%s)', async link => {
     const { f, review, first, second, enter } = await collected(undefined, link);
     const headers = fixture.headers(f, review.caseVersion);

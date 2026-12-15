@@ -400,3 +400,53 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
 }
 
 export { owners };
+
+export const maintenanceAgeCases = ['ACTOR_SOURCE', 'SUBJECT_SOURCE', 'ACTOR_FUTURE', 'SUBJECT_FUTURE',
+  'UNRELATED_FUTURE', 'SUBJECT_FUTURE_BEFORE_ENTRY'] as const;
+
+export async function checkMaintenanceAge(
+  fixture: ReturnType<typeof registerCaregiverReviewCompleteFixture>,
+  scenario: typeof maintenanceAgeCases[number],
+  { f, body, headers }: { f: ActiveFixture; body: unknown; headers: Record<string, string> },
+) {
+  const enter = () => fixture.mutate(f, body, headers);
+  const read = (view: string) => fixture.request({
+    url: `/api/v1/cases/${f.caseId}/reviews?view=${view}`, headers: auth(f.manager.token),
+  });
+  const inspect = async () => [
+    await read('FULL_HISTORY'), await fixture.history(f, true),
+    await read('MAINTENANCE&planVersionId=' + f.plan.id), await enter(),
+  ];
+  const postpone = "UPDATE person_compliance_profiles SET effective_at=clock_timestamp()+interval '1 day' WHERE person_id=$1";
+  if (scenario === 'SUBJECT_FUTURE_BEFORE_ENTRY') {
+    expect((await fixture.admin.query(postpone, [f.childId])).rowCount).toBe(1);
+    const before = await fixture.effects(f);
+    expect((await enter()).statusCode).toBe(404);
+    expect(await fixture.effects(f)).toEqual(before);
+    return;
+  }
+  const receipt = await enter();
+  expect(receipt.statusCode, receipt.body).toBe(200);
+  const baseline = await inspect();
+  expect(baseline.map(r => r.statusCode)).toEqual([200, 200, 200, 200]);
+  let personId = scenario.startsWith('ACTOR') ? f.manager.personId : f.childId;
+  if (scenario === 'UNRELATED_FUTURE') {
+    const member = await createMember(fixture.api, f.manager.token, f.familyId, randomUUID(),
+      { ageBand: 'MINOR_14_17', ageBandSource: 'OTHER_MEMBER_RELAY' });
+    expect(member.statusCode, member.body).toBe(201);
+    personId = member.json().personId;
+  }
+  const change = scenario.endsWith('_SOURCE')
+    ? "UPDATE person_compliance_profiles SET verified_source='STAFF_RECORD' WHERE person_id=$1"
+    : postpone;
+  expect((await fixture.admin.query(change, [personId])).rowCount).toBe(1);
+  const before = await fixture.effects(f);
+  const observed = await inspect();
+  expect(await fixture.effects(f)).toEqual(before);
+  if (scenario === 'UNRELATED_FUTURE') {
+    expect(observed.map(r => r.json())).toEqual(baseline.map(r => r.json()));
+  } else {
+    expect(observed.map(r => r.statusCode)).toEqual([404, 404, 404, 404]);
+    for (const reply of observed) expect(reply.json().retainedPractices).toBeUndefined();
+  }
+}

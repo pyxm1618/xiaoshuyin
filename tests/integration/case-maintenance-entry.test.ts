@@ -1,4 +1,4 @@
-import { registerCaregiverReviewCompleteFixture, type ActiveFixture } from '../support/caregiver-review-complete-fixture.js';
+import { checkMaintenanceAge, maintenanceAgeCases, registerCaregiverReviewCompleteFixture, type ActiveFixture } from '../support/caregiver-review-complete-fixture.js';
 import { randomUUID } from 'node:crypto';
 import { createCase } from '../setup/participation.js';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -81,6 +81,10 @@ describe('039 maintenance entry', () => {
 
   const coldHistory = (caseId: string, token: string) => fixture.request({
     url: `/api/v1/cases/${caseId}/reviews?view=FULL_HISTORY`, headers: auth(token),
+  });
+
+  it.each(maintenanceAgeCases)('D4 legacy observation maintenance %s', async scenario => {
+    await checkMaintenanceAge(fixture, scenario, await eligible());
   });
 
   it('enters once from the signed review and reads the same private record after login', async () => {

@@ -4086,7 +4086,13 @@
     ["withholds the receipt and ETag if its session expires during HTTP serialization"],
     ["withholds withdrawal on Profile lock conflict or a real event query failure"]
   ] },
-  "tests/integration/case-maintenance-entry.test.ts": { "sourceSha256": "2656255d53ea44be8cef8eb33a092d58b2a52a56f305276a4a37277a439bba5a", "cases": [
+  "tests/integration/case-maintenance-entry.test.ts": { "sourceSha256": "bd1044da9d48193d908e5302b2a4a1650d527afa29efbdcf080617c2201fd87a", "cases": [
+    ["039 maintenance entry","D4 legacy observation maintenance ACTOR_FUTURE"],
+    ["039 maintenance entry","D4 legacy observation maintenance ACTOR_SOURCE"],
+    ["039 maintenance entry","D4 legacy observation maintenance SUBJECT_FUTURE"],
+    ["039 maintenance entry","D4 legacy observation maintenance SUBJECT_FUTURE_BEFORE_ENTRY"],
+    ["039 maintenance entry","D4 legacy observation maintenance SUBJECT_SOURCE"],
+    ["039 maintenance entry","D4 legacy observation maintenance UNRELATED_FUTURE"],
     ["039 maintenance entry","allows only one transition against ordinary completion"],
     ["039 maintenance entry","allows only one transition against separate key"],
     ["039 maintenance entry","allows only one transition against wait"],
@@ -6217,7 +6223,13 @@
     ["T007 Review strict contract equivalence","retains pattern rather than treating a weakened schema as equivalent"],
     ["T007 Review strict contract equivalence","retains uniqueItems rather than treating a weakened schema as equivalent"]
   ] },
-  "tests/integration/phase4-caregiver-review-protection-observation.test.ts": { "sourceSha256": "d2efe1380dfd00b26a831e5034cf8b4ab3c944343f49bd88522cf55e4a89b689", "cases": [
+  "tests/integration/phase4-caregiver-review-protection-observation.test.ts": { "sourceSha256": "97a98a1fffaa5f93c6310e03b3ad7c0e0d159019b70f9d49eaea37aa1ca2f122", "cases": [
+    ["T007 PO1–5 protected observation capture over TCP","D4 bound observation maintenance ACTOR_FUTURE"],
+    ["T007 PO1–5 protected observation capture over TCP","D4 bound observation maintenance ACTOR_SOURCE"],
+    ["T007 PO1–5 protected observation capture over TCP","D4 bound observation maintenance SUBJECT_FUTURE"],
+    ["T007 PO1–5 protected observation capture over TCP","D4 bound observation maintenance SUBJECT_FUTURE_BEFORE_ENTRY"],
+    ["T007 PO1–5 protected observation capture over TCP","D4 bound observation maintenance SUBJECT_SOURCE"],
+    ["T007 PO1–5 protected observation capture over TCP","D4 bound observation maintenance UNRELATED_FUTURE"],
     ["T007 PO1–5 protected observation capture over TCP","after entering, refresh after real A3000 correction (linked)"],
     ["T007 PO1–5 protected observation capture over TCP","after entering, refresh after real A3000 correction (unrelated)"],
     ["T007 PO1–5 protected observation capture over TCP","before entering, linked correction must block MAINTENANCE while REASSESS remains possible"],
