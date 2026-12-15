@@ -1562,6 +1562,9 @@
     ["T2806 task-model registry architecture boundary","rejects registry runtime loading, internal types and unadmitted type bindings"],
     ["T2806 task-model registry architecture boundary","restricts dependency edges to registry metadata and SHA-256 and forbids runtime loading or I/O"]
   ] },
+  "tests/db/a2001-model-purpose.test.ts": { "sourceSha256": "ea27ae2fa456913b25aa8d917dadf1d35a5d0d3f94ea30d947e2a15251a30568", "cases": [
+    ["MP-T1 purpose isolation","keeps the ledger and basis forced, and ordinary callers outside the writer"]
+  ] },
   "tests/db/a4003-usage-episode-delivery.test.ts": { "sourceSha256": "b1c3cfe5b429b54466ea53ecb08c57c4d655a00f79e265855e8ce8a86d06305e", "cases": [
     ["A4003 server-owned training episode persistence","gives concurrent entry one open ID and keeps explicit END replay from closing its replacement"],
     ["A4003 server-owned training episode persistence","keeps server-assigned identity, verified time and pending reminders across relogin and interruption"],
@@ -1642,7 +1645,7 @@
     ["case primary switch schema (T722)","rejects CASE_VIEWED and unknown event types"],
     ["case primary switch schema (T722)","rejects extra keys, non-boolean primary, bad version, blank/oversized reason"]
   ] },
-  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "735f18a1890251116caabf3586a2e37a6ac198e231f879e468d0ad0f190f669b", "cases": [
+  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "313c33cac1e5015f0583312603ed2d15e1d32d2e4fa0fe3bca53cded3f675c01", "cases": [
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.event_type preserves the exact reviewed vocabulary of the applied migrations"],
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.resource_type preserves the exact reviewed vocabulary through Phase 5 C3"],
     ["shared CHECK vocabulary (S7-II-H01)","case_events.event_type is the exact reviewed vocabulary of the applied migrations"],
@@ -2200,7 +2203,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "9bc2affa8ea902570b3bfc80f3f3bc62af764f3552223e3df04b97128636cfab", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "852044144b1df2bab0d391f0d5ba534a174bf1ed3f3337f4f244ca729829e92e", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2242,7 +2245,7 @@
     ["Finding #19 N-2 — migration runner CLI entry detection","executes when the artifact is named dist/migrate.js"],
     ["Finding #19 N-2 — migration runner CLI entry detection","stays side-effect free when imported as a module"]
   ] },
-  "tests/db/migration-consent-supplemental-upgrade.test.ts": { "sourceSha256": "aa22f1dad2a0e436ea05f3e7eabac74a3fd04018d932069e05c6b806b2119624", "cases": [
+  "tests/db/migration-consent-supplemental-upgrade.test.ts": { "sourceSha256": "7815aea59ace93b1aba1a7faf4ceb2cc8764b28c86a53b95ff1a04e547ee0dca", "cases": [
     ["Consent 01004 cross-purpose supersession preflight","fails closed and rolls back when a historical cross-purpose chain exists"],
     ["Consent 01004 supplemental migration upgrade","accepts supplemental rows without guardian / onboarding facts after the upgrade"],
     ["Consent 01004 supplemental migration upgrade","applies the Consent migrations plus the approved Slice 12 forward migration"],
@@ -2251,7 +2254,7 @@
     ["Consent 01004 supplemental migration upgrade","preserves every existing guardian row and guardian invariant"],
     ["Consent 01004 supplemental migration upgrade","records both new migrations and a second apply is a zero-new no-op"]
   ] },
-  "tests/db/migration-repro.test.ts": { "sourceSha256": "482506dfaf7f2088803b898325d3aa2a8256ed0591ea9ba8da9db07a86a4e098", "cases": [
+  "tests/db/migration-repro.test.ts": { "sourceSha256": "d25c9f1bdbd7bc13b6283fbac82dca919ba7e530aa990065f82f7c181a4aaae8", "cases": [
     ["Migration Reproducibility (T011 RED)","W-09 installs the additive A2001 first-answer structure through migration 080"],
     ["Migration Reproducibility (T011 RED)","preserves all 33 tables in the baseline owner subset across later registered additions"],
     ["Migration Reproducibility (T011 RED)","preserves the exact predecessor table inventory and registered additions"],
@@ -2418,7 +2421,7 @@
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous DISPUTED legacy row and keeps NEEDS_REVIEW"],
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous PRESENTED legacy row and keeps NEEDS_REVIEW"]
   ] },
-  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "5d0822ff2d83c34e50b4750b3cacf7161393b4b32514dd439bac4c01c40b60a3", "cases": [
+  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "e889a3ae04485b68ff87c13b4f7507161a9aadd86aea5b2114e5182e7f9805cb", "cases": [
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","008 alone is immediately legal on a Slice 9 database and yields the union"],
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","official migrator SKIPs 009, APPLYs 008 then 010, and preserves Safety rows"]
   ] },
@@ -2447,7 +2450,7 @@
     ["Slice 35 migration 079 physical authority","rolls back a Referral version when its event or audit is missing"],
     ["Slice 35 migration 079 physical authority","verifies only the currently effective exact resource in a live household scope"]
   ] },
-  "tests/db/rls.test.ts": { "sourceSha256": "a5a5eb0b87b868d059702cde10d0a4dea473c08ad4b69d22894fc9a93d54b030", "cases": [
+  "tests/db/rls.test.ts": { "sourceSha256": "f0ee1ebdc4496182a1614ce2a04130156f154966b8913fb3b5180de7ffd5a2e1", "cases": [
     ["RLS","Family A context → cannot see Family B"],
     ["RLS","Slice 2: case policies are Family-scope only"],
     ["RLS","all business tables have ENABLE + FORCE RLS, including accounts"],
@@ -3851,6 +3854,24 @@
     ["rejects invalid marker null before reading broken companion files"],
     ["rejects missing files and committed symlinks without exposing content"],
     ["rejects symbolic, short, missing and wrong-type objects and unsafe versions"]
+  ] },
+  "tests/integration/a2001-model-purpose.test.ts": { "sourceSha256": "5d9c4a48af8a5ac3017a147fbe0ba259b16284aa98d5bc9c347287ba06d9a566", "cases": [
+    ["MP-T2 TCP and single ledger","MD1 strictly separates discovery and returns no-store even on denial or unavailable storage"],
+    ["MP-T2 TCP and single ledger","MD2 discovers complete original visit chains after an occupied slot with only a new session and case id"],
+    ["MP-T2 TCP and single ledger","MD3 rejects stale withdrawal after replacement and rechecks shared-family authority on every read"],
+    ["MP-T2 TCP and single ledger","MD4 recovers and revokes an earlier grant after formal closure and fresh login"],
+    ["MP-T2 TCP and single ledger","MP5 pins the actual command, connection and transaction, and withdrawal blocks later use"],
+    ["MP-T2 TCP and single ledger","denies a different adult, a stale visit, minor authority, and purpose mismatches"],
+    ["MP-T2 TCP and single ledger","does not retain a reference after a policy change or a broken transaction"],
+    ["MP-T2 TCP and single ledger","enforces append-only storage, RLS and transaction rollback on audit and receipt failures"],
+    ["MP-T2 TCP and single ledger","preserves the failed dialogue receipt and creates no task for DECLINED"],
+    ["MP-T2 TCP and single ledger","preserves the failed dialogue receipt and creates no task for GRANTED"],
+    ["MP-T2 TCP and single ledger","preserves the failed dialogue receipt and creates no task for REVOKED"],
+    ["MP-T2 TCP and single ledger","preserves the failed dialogue receipt and creates no task for UNSELECTED"],
+    ["MP-T2 TCP and single ledger","proves only the dedicated identity can invoke the writer after installation"],
+    ["MP-T2 TCP and single ledger","rejects ambiguous consent queries and never falls back to the ordinary pool"],
+    ["MP-T2 TCP and single ledger","rejects superseded evidence, expired authority and stale heads but preserves withdrawal and a new choice"],
+    ["MP-T2 TCP and single ledger","supports a separate choice, replay, fresh login and historical withdrawal"]
   ] },
   "tests/integration/age-band-source.test.ts": { "sourceSha256": "f654c0acdebac95b5bffe79c61d31ee59850cf9cf279d6785669686fbf4e080d", "cases": [
     ["Provenance Provider Validation (T051)","UNDER_14 create + GUARDIAN_OBSERVATION + guardian provider → 201"],
@@ -5758,7 +5779,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "71e8d3a2bf434e8b8663daba0adf17272e9c85b9871344e86dc918af84c63071", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "f6136f7a8fbe0ca38b5be6a170edd9339485983f3f068a92c0042ee20cf73b1d", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -5768,6 +5789,7 @@
     ["007 timestamp pattern integrity (S7-II-M02)","rejects invalid timestamps in both schemas"],
     ["096 confirmed return export timestamp integrity","binds the selection and downloaded dueAt to the exact 088 UTC microsecond contract"],
     ["099 verification and progress require UTC microseconds for both scope timestamps"],
+    ["A2001 keeps offset-aware detail times separate from exact UTC microsecond discovery"],
     ["A2001 source choice UTC second timestamps","checks the frozen exact recordedAt branches and non-null nextCursor individually"],
     ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","keeps OPEN and completed history timestamps UTC-only"],
     ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","preserves the frozen offset-aware calendar pattern in both CONTINUE request projections"],
@@ -5785,7 +5807,7 @@
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "1b0cefc3eb0e796775ad56ee25700d4805032f556a6a415079f5e64049cc077a", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "ed1d2fb96f9ffc610425186299e054d5359bc0bf4c891584a6ce95ac25c81d4b", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -7261,6 +7283,9 @@
     ["Slice 11 sparse/non-linear topology fidelity","keeps A5001 and A5002 separate review nodes"],
     ["Slice 11 sparse/non-linear topology fidelity","preserves A3033 exactly and never fills A3023/A3030/A3031/A3032"],
     ["Slice 11 sparse/non-linear topology fidelity","preserves the exact target-family identities without number+1 adjacency"]
+  ] },
+  "tests/unit/a2001-model-purpose-openapi.test.ts": { "sourceSha256": "516a32a3e83788018c871b53e085888b9c335a2b14dce82ea436d0738bd1d27c", "cases": [
+    ["MP-T5 validates the independent extension, both choice heads and the unmodified guardian branches"]
   ] },
   "tests/unit/goal-responsibility-key-provisioning.test.ts": { "sourceSha256": "d0d4be4d54e22c804d68aa84d428bd8d299e0efa70fd2c5e49cc260401942d03", "cases": [
     ["Goal responsibility offline key provisioning","accepts valid 'install' configuration and redacts a connection failure"],

@@ -1094,6 +1094,8 @@ export function createSafetyProductionService(
 }
 
 export interface BuildAppOptions {
+  /** Isolated caller-owned pool. Never inferred from DATABASE_URL. */
+  modelConsentPool?: pg.Pool;
   /** Isolated verification only. No deployment lifetime is enabled by default. */
   ownReturnExportTtlMs?: number;
   env?: NodeJS.ProcessEnv;
@@ -1291,7 +1293,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   registerFamilyRoutes(app, pool);
   registerMemberRoutes(app, pool);
   registerComplianceRoutes(app, pool, consentRuntime);
-  registerConsentRoutes(app, pool, consentRuntime);
+  registerConsentRoutes(app, pool, consentRuntime, options.modelConsentPool);
   registerCaseRoutes(app, pool, runtime.sessionSecret);
   registerCaseClosureRoute(app, pool, runtime.sessionSecret);
   registerCaseRecurrenceRoute(app, pool, runtime.sessionSecret);

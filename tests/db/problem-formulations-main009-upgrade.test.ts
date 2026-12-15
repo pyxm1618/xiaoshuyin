@@ -17,7 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { expectOwnReturnExportInventory, ownReturnExportVocabulary, verifyScopeApplied, verifyScopeVocabulary, dataRequestScopeReviewApplied, dataRequestScopeReviewVocabulary, dataRequestIntakeVocabulary, expectDataRequestMigrationInventory, repoMigrationFiles } from '../setup/migrations.js';
+import { modelBasisApplied, expectOwnReturnExportInventory, ownReturnExportVocabulary, verifyScopeApplied, verifyScopeVocabulary, dataRequestScopeReviewApplied, dataRequestScopeReviewVocabulary, dataRequestIntakeVocabulary, expectDataRequestMigrationInventory, repoMigrationFiles } from '../setup/migrations.js';
 import {
   phase4DraftGatewayApplied, phase4PlanActivationApplied, phase4PlanActivationAuditEvents,
   phase4PlanActivationCaseEvents, phase4PlanActivationCommands,
@@ -564,6 +564,7 @@ async function assertUnionConstraints(
     ...(observationApplied ? ['CAREGIVER_REVIEW_PROTECTION_OBSERVATION_RECORDED'] : []),
     ...closureEvents,
     ...(maintenanceApplied ? ['CAREGIVER_MAINTENANCE_ENTERED'] : []),
+    ...(await modelBasisApplied(client) ? ['A2001_MODEL_DECIDED'] : []),
     ...(referralApplied ? REFERRAL_EVENTS : []),
     ...(includeSlice17
       ? [
@@ -666,6 +667,7 @@ async function assertUnionConstraints(
     ...(observationApplied ? ['CASE_RECORD_REVIEW_PROTECTION_OBSERVATION'] : []),
     ...(closureMigration!.applied ? ['CASE_CLOSE'] : []),
     ...(maintenanceApplied ? ['CASE_ENTER_MAINTENANCE'] : []),
+    ...(await modelBasisApplied(client) ? ['A2001_MODEL_DECIDE', 'A2001_MODEL_REVOKE'] : []),
     ...(recurrenceApplied ? ['CASE_CREATE_RECURRENCE'] : []),
     ...(referralApplied ? REFERRAL_COMMANDS : []),
     ...(dataRequestApplied ? [dataRequestIntakeVocabulary.command] : []),

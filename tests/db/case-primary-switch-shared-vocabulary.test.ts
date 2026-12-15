@@ -8,7 +8,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
 import { createAdminPool } from '../setup/db.js';
 import {
-  expectOwnReturnExportInventory, ownReturnExportVocabulary,
+  expectOwnReturnExportInventory, ownReturnExportVocabulary, modelBasisApplied,
   verifyScopeApplied, verifyScopeVocabulary, dataRequestScopeReviewApplied, dataRequestScopeReviewVocabulary, dataRequestIntakeVocabulary, expectDataRequestMigrationInventory, goalResponsibilityMigration, referralMigration,
 } from '../setup/migrations.js';
 import {
@@ -173,7 +173,7 @@ const REFERRAL_COMMANDS = [
 ];
 
 function literalsOf(definition: string): string[] {
-  return [...definition.matchAll(/'([A-Z_]+)'/g)]
+  return [...definition.matchAll(/'([A-Z_][A-Z_0-9]*)'/g)]
     .map((match) => match[1])
     .filter((literal): literal is string => literal !== undefined);
 }
@@ -239,6 +239,7 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(await observationApplied() ? ['CAREGIVER_REVIEW_PROTECTION_OBSERVATION_RECORDED'] : []),
       ...(await caregiverClosureApplied() ? ['CASE_CLOSED'] : []),
       ...(await maintenanceApplied() ? ['CAREGIVER_MAINTENANCE_ENTERED'] : []),
+      ...(await modelBasisApplied(admin) ? ['A2001_MODEL_DECIDED'] : []),
       ...(await referralApplied() ? REFERRAL_EVENTS : []),
       ...(await expectDataRequestMigrationInventory(admin) ? [dataRequestIntakeVocabulary.auditEvent] : []),
       ...(await expectOwnReturnExportInventory(admin) ? [ownReturnExportVocabulary.auditEvent] : []),
@@ -282,6 +283,7 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(await observationApplied() ? ['CASE_RECORD_REVIEW_PROTECTION_OBSERVATION'] : []),
       ...(await caregiverClosureApplied() ? ['CASE_CLOSE'] : []),
       ...(await maintenanceApplied() ? ['CASE_ENTER_MAINTENANCE'] : []),
+      ...(await modelBasisApplied(admin) ? ['A2001_MODEL_DECIDE','A2001_MODEL_REVOKE'] : []),
       ...(await referralApplied() ? REFERRAL_COMMANDS : []),
       ...(await expectDataRequestMigrationInventory(admin) ? [dataRequestIntakeVocabulary.command] : []),
       ...(await expectOwnReturnExportInventory(admin) ? [ownReturnExportVocabulary.command] : []),
