@@ -43,6 +43,13 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 export const ENTER_SAFETY_HOLD_COMMAND = 'CASE_ENTER_SAFETY_HOLD' as const;
 
+export const SAVED_MESSAGE_PREFIX = 'saved-message-safety:v1:';
+interface SavedMessageGuard {
+  beforeTransition(client: pg.PoolClient): Promise<void>;
+  verifyReplay(client: pg.PoolClient): Promise<void>;
+  beforeReturn(client: pg.PoolClient): Promise<void>;
+}
+
 export interface EnterSafetyHoldInput {
   accountId: string;
   personId: string;
@@ -123,8 +130,12 @@ function buildRequestHash(input: {
 
 export async function enterSafetyHold(
   pool: pg.Pool,
-  input: EnterSafetyHoldInput
+  input: EnterSafetyHoldInput,
+  guard?: SavedMessageGuard
 ): Promise<{ status: number; body: unknown }> {
+  if (input.idempotencyKey.startsWith(SAVED_MESSAGE_PREFIX) !== Boolean(guard)) {
+    throw httpError('SAFETY_PRECHECK_INVALID');
+  }
   const caseId = input.caseId.toLowerCase();
   if (!UUID_PATTERN.test(caseId)) {
     throw httpError('CASE_NOT_FOUND', 'Case not found');
@@ -181,7 +192,10 @@ export async function enterSafetyHold(
           keyBytes,
           requestHash,
         });
-        if (slot.kind === 'REPLAY') return { status: slot.status, body: slot.body };
+        if (slot.kind === 'REPLAY') {
+          await guard?.verifyReplay(client);
+          return { status: slot.status, body: slot.body };
+        }
         if (slot.kind === 'MISMATCH') {
           throw httpError('IDEMPOTENCY_PAYLOAD_MISMATCH', 'Idempotency payload mismatch');
         }
@@ -209,6 +223,8 @@ export async function enterSafetyHold(
         if (!sameIdentity(fresh.identity, input.trustedPolicyIdentity)) {
           throw httpError('SAFETY_PRECHECK_STALE');
         }
+
+        await guard?.beforeTransition(client);
 
         // Step 9 — one optimistic status/version transition (phase preserved).
         const transitioned = await transitionCaseStatus(asSafetyWriteTx(tx), {
@@ -270,6 +286,7 @@ export async function enterSafetyHold(
           body,
         });
 
+        await guard?.beforeReturn(client);
         return { status: 200, body };
       }
     );
