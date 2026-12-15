@@ -97,7 +97,7 @@ async function readFacts(
   const voluntaryPlan = req.action === 'CASE_PAUSE_PLAN' || req.action === 'CASE_RESUME_PLAN';
   const reviewWait = req.action === 'CASE_WAIT_FOR_INFORMATION' || req.action === 'CASE_REPORT_WAIT_OBSERVATION' ||
     req.action === 'CASE_RESUME_AFTER_INFORMATION';
-  const needsEffectiveCaseProfile = recurrence || voluntaryPlan || reviewWait || req.action === 'CASE_CLOSE';
+  const needsEffectiveCaseProfile = recurrence || voluntaryPlan || reviewWait || req.action === 'CASE_ENTER_MAINTENANCE' || req.action === 'CASE_CLOSE';
   const needsAgeBand =
     req.action === 'GUARDIAN_CONSENT_REQUEST' ||
     req.action === 'GUARDIAN_CONSENT_GRANT' ||
@@ -105,7 +105,7 @@ async function readFacts(
     req.action === 'CASE_PROPOSE_PLAN' ||
     req.action === 'CASE_CONFIRM_PLAN' ||
     req.action === 'CASE_RECORD_EXECUTION' || req.action === 'CASE_OPEN_REVIEW' ||
-    req.action === 'CASE_COMPLETE_REVIEW';
+    req.action === 'CASE_COMPLETE_REVIEW' || req.action === 'CASE_ENTER_MAINTENANCE';
 
   const family = await getFamilyById(tx, req.familyId);
   const membership = await isFamilyMember(tx, req.familyId, req.personId);

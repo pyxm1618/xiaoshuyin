@@ -207,6 +207,12 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
     return migration!.applied;
   }
 
+  async function maintenanceApplied(): Promise<boolean> {
+    return (await admin.query(
+      "SELECT 1 FROM schema_migrations WHERE filename='101_case_maintenance_entry.sql'",
+    )).rowCount === 1;
+  }
+
   async function referralApplied(): Promise<boolean> {
     const { rows } = await admin.query<{ applied: boolean }>(
       'SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1) AS applied',
@@ -226,6 +232,7 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(await phase4VoluntaryPlanApplied(admin) ? phase4VoluntaryPlanAuditEvents : []),
       ...(await phase4ReviewWaitApplied(admin) ? phase4ReviewWaitAuditEvents : []),
       ...(await caregiverClosureApplied() ? ['CASE_CLOSED'] : []),
+      ...(await maintenanceApplied() ? ['CAREGIVER_MAINTENANCE_ENTERED'] : []),
       ...(await referralApplied() ? REFERRAL_EVENTS : []),
       ...(await expectDataRequestMigrationInventory(admin) ? [dataRequestIntakeVocabulary.auditEvent] : []),
       ...(await expectOwnReturnExportInventory(admin) ? [ownReturnExportVocabulary.auditEvent] : []),
@@ -267,6 +274,7 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(await phase4VoluntaryPlanApplied(admin) ? phase4VoluntaryPlanCommands : []),
       ...(await phase4ReviewWaitApplied(admin) ? phase4ReviewWaitCommands : []),
       ...(await caregiverClosureApplied() ? ['CASE_CLOSE'] : []),
+      ...(await maintenanceApplied() ? ['CASE_ENTER_MAINTENANCE'] : []),
       ...(await referralApplied() ? REFERRAL_COMMANDS : []),
       ...(await expectDataRequestMigrationInventory(admin) ? [dataRequestIntakeVocabulary.command] : []),
       ...(await expectOwnReturnExportInventory(admin) ? [ownReturnExportVocabulary.command] : []),
@@ -295,6 +303,7 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
         'CASE_GOAL_CONFIRMED',
         ...(planActivation ? phase4PlanActivationCaseEvents : []),
         ...(await caregiverClosureApplied() ? ['CASE_CLOSED'] : []),
+        ...(await maintenanceApplied() ? ['CASE_ENTERED_MAINTENANCE'] : []),
         ...(await referralApplied() ? REFERRAL_EVENTS : []),
       ])
     );
