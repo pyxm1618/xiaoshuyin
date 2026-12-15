@@ -2389,8 +2389,14 @@
     ["T007 Review Open/Read physical PostgreSQL perimeter","installs the admitted Review and consume-once proof with forced RLS"],
     ["T007 Review Open/Read physical PostgreSQL perimeter","keeps three controlled storage scopes and Case-only unresolved uniqueness"]
   ] },
-  "tests/db/phase4-caregiver-review-protection-observation.test.ts": { "sourceSha256": "ab5aeb3bc2972072e20ccca82ae1a9b747f198e8bbeb4d3dadc7a09c1011c6df", "cases": [
+  "tests/db/phase4-caregiver-review-protection-observation.test.ts": { "sourceSha256": "c217b154e63e30b776ac353d563aeca746093853a5064f2cec1a2c9aabce43bf", "cases": [
+    ["T007 review protection storage","LIST waits for the 003 successor FK and rechecks after commit"],
+    ["T007 review protection storage","RESOLVE waits for the 003 successor FK and rechecks after commit"],
+    ["T007 review protection storage","never revives a superseded selection when its successor becomes invisible under RLS"],
+    ["T007 review protection storage","preserves false, zero, nonblank text and explicit unknowns without fabricating a time"],
     ["T007 review protection storage","rejects a re-touched historical row, mismatched subject, stale transaction and duplicate bind"],
+    ["T007 review protection storage","rejects blank content even when the signed body matches the 003 row"],
+    ["T007 review protection storage","rejects future content even when the signed body matches the 003 row"],
     ["T007 review protection storage","rejects substituted positions and mixed unbound coverage at the additional 101 settlement gate"],
     ["T007 review protection storage","requires both settlement records, rolls back all effects and resolves only authorized exact bindings"],
     ["T007 review protection storage","restricts direct access and private trigger functions, including unauthenticated calls"]
@@ -6134,8 +6140,10 @@
     ["T007 Review strict contract equivalence","retains pattern rather than treating a weakened schema as equivalent"],
     ["T007 Review strict contract equivalence","retains uniqueItems rather than treating a weakened schema as equivalent"]
   ] },
-  "tests/integration/phase4-caregiver-review-protection-observation.test.ts": { "sourceSha256": "cf57a757b378055b6445d8fcfe9c63bf6f6659ab872a6b2138a765c49673ec43", "cases": [
+  "tests/integration/phase4-caregiver-review-protection-observation.test.ts": { "sourceSha256": "4d76af2488ee785df57068eab06a8d9f810714739a8c76753a102d23c7640edc", "cases": [
     ["T007 PO1–5 protected observation capture over TCP","blocks Safety Hold and conceals observation content"],
+    ["T007 PO1–5 protected observation capture over TCP","denies FULL_HISTORY when the HISTORY grant expires during disclosure"],
+    ["T007 PO1–5 protected observation capture over TCP","denies current MAINTENANCE and replay across the final disclosure cutoff"],
     ["T007 PO1–5 protected observation capture over TCP","does not turn UNDER_14 administration consent into a processing grant"],
     ["T007 PO1–5 protected observation capture over TCP","fails closed at the permission deadline during protected use"],
     ["T007 PO1–5 protected observation capture over TCP","finds both conditions by Case after login and binds a non-latest choice in reverse request order"],
@@ -6144,6 +6152,8 @@
     ["T007 PO1–5 protected observation capture over TCP","keeps ordinary membership and age alone unavailable"],
     ["T007 PO1–5 protected observation capture over TCP","preserves non-KNOWN values and excludes them from selection without changing the Case"],
     ["T007 PO1–5 protected observation capture over TCP","records distinct observations and replays only with current permission"],
+    ["T007 PO1–5 protected observation capture over TCP","rejects blank KNOWN content before appending evidence or binding"],
+    ["T007 PO1–5 protected observation capture over TCP","rejects future KNOWN content before appending evidence or binding"],
     ["T007 PO1–5 protected observation capture over TCP","rejects substitutions, duplicate or missing positions and changed rule output"],
     ["T007 PO1–5 protected observation capture over TCP","removes disputed and conflicted entries and refuses using either for 039"],
     ["T007 PO1–5 protected observation capture over TCP","requires distinct subject, exact grants, provenance and definition version"],
@@ -6151,6 +6161,7 @@
     ["T007 PO1–5 protected observation capture over TCP","rolls back late owner failure, then recovers an actual committed response loss once"],
     ["T007 PO1–5 protected observation capture over TCP","serializes an actual concurrent session revocation and conceals the receipt after logout"],
     ["T007 PO1–5 protected observation capture over TCP","serializes conflicting keys and a concurrent completion across physical transactions"],
+    ["T007 PO1–5 protected observation capture over TCP","withdraws history, current maintenance and replay when an independent 003 successor replaces the selection"],
     ["T007 PO1–5 protected observation capture over TCP","withdraws target and replay on original consent revocation"],
     ["T007 Review Protection Observation real HTTP perimeter","authenticates then conceals missing Case on GET"],
     ["T007 Review Protection Observation real HTTP perimeter","authenticates then conceals missing Case on POST"],
