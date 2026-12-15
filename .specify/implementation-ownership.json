@@ -3124,6 +3124,19 @@
       }
     },
     {
+      "id": "staff-own-pending-scope-111",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/111_data_rights_staff_own_pending_scope.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "038-data-rights-request-intake"
+        ]
+      }
+    },
+    {
       "id": "caregiver-followup-dispatch-100",
       "match": {
         "kind": "EXACT",
