@@ -160,7 +160,8 @@ async function firstAnswerFixture(recurrent = false) {
 async function claimFirstAnswer(recurrent: boolean) {
   const { code, parent, caseId, familyId, messageId } = await firstAnswerFixture(recurrent);
   const operator = await login(client, randomUUID());
-  const staff = await login(client, randomUUID());
+  const staffCode = randomUUID();
+  const staff = await login(client, staffCode);
   const submission = { type: 'DELETE', scope: { kind: 'OWN_DIALOGUE_MESSAGE', caseId, messageId } };
   const createHeaders = commandHeaders(parent.token, 'scope-intake');
   const accepted = await http('POST', '/api/v1/data-requests', createHeaders, submission);
@@ -177,13 +178,72 @@ async function claimFirstAnswer(recurrent: boolean) {
   expect(global.statusCode).toBe(200);
   const child = await grant({ ...authority, scope: 'CASE', caseId, familyId, parentGrantId: global.json().id });
   expect(child.statusCode).toBe(200);
-  const requestPath = `/api/v1/staff/cases/${caseId}/data-requests/${requestId}`;
+  const listPath = `/api/v1/staff/cases/${caseId}/data-requests`;
+  const pending = await http('GET', listPath, auth(staff.token));
+  expect(pending.json().items).toEqual([expect.objectContaining({ requestId })]);
+  const requestPath = `${listPath}/${pending.json().items[0].requestId}`;
   const claimHeaders = commandHeaders(staff.token, 'scope-claim');
   const claimed = await http('POST', `${requestPath}/claim`, claimHeaders, {});
   expect(claimed.statusCode).toBe(200);
-  return { code, operator, grantId: global.json().id, parent, caseId, familyId, messageId, staff, requestPath, requestId, createHeaders,
+  return { code, operator, staffCode, grantId: global.json().id, parent, caseId, familyId, messageId, staff, requestPath, requestId, createHeaders,
     accepted, submission, claimHeaders, claimed };
 }
+
+it.each([false, true])('recovers the claimed request after Staff logout before verification (revoke %s)', async revoke => {
+  const { code, operator, staffCode, grantId, parent, staff, claimed, accepted } = await claimFirstAnswer(false);
+  expect((await http('POST', '/api/v1/auth/logout', auth(staff.token))).statusCode).toBe(204);
+  const fresh = await login(client, staffCode);
+  const me = await http('GET', '/api/v1/staff/me', auth(fresh.token));
+  expect(me.statusCode).toBe(200);
+  const assignments = me.json().assignments.filter((a: { scope: string; capability: string }) =>
+    a.scope === 'CASE' && a.capability === 'DATA_RIGHTS');
+  expect(assignments).toHaveLength(1);
+  const list = `/api/v1/staff/cases/${assignments[0].caseId}/data-requests`;
+  const path = list + '?view=MY_CLAIMED_PENDING_SCOPE';
+  const read = () => http('GET', path, auth(fresh.token));
+  expect((await http('GET', path, auth(staff.token))).statusCode).toBe(401);
+  const snapshot = async () => (await admin.query(`SELECT to_jsonb(r) AS request,
+    (SELECT count(*) FROM public.business_audit_events WHERE resource_id=r.id) AS audits,
+    (SELECT count(*) FROM public.idempotency_keys WHERE actor_account_id IN ($2,$3)) AS receipts,
+    (SELECT count(*) FROM app.own_message_propagation WHERE request_id=r.id) AS propagation
+    FROM public.data_requests r WHERE id=$1`, [accepted.json().id, fresh.accountId, parent.accountId])).rows;
+  const before = await snapshot();
+  expect(before).toMatchObject([{ request: { status: 'PENDING', verified_at: null, online_due_at: null }, propagation: '0' }]);
+  expect((await http('GET', list, auth(fresh.token))).json()).toEqual({ items: [], nextCursor: null });
+  const page = await read();
+  expect(page.statusCode).toBe(200);
+  expect(page.headers.get('cache-control')).toBe('private, no-store');
+  expect(page.json()).toEqual({ items: [{ requestId: accepted.json().id, type: 'DELETE',
+    scopeKind: 'OWN_DIALOGUE_MESSAGE', submittedAt: accepted.json().submittedAt }], nextCursor: null });
+  expect(await snapshot()).toEqual(before);
+  const { requestId } = page.json().items[0];
+  const signature = 'app.verify_staff_own_message_scope(uuid,uuid,integer,timestamptz,uuid,uuid,bytea,text)';
+  await admin.query(`GRANT EXECUTE ON FUNCTION ${signature} TO xiaoshuyin_app`);
+  try {
+    if (revoke) {
+      expect((await http('POST', `/api/v1/staff/capability-grants/${grantId}/revoke`,
+        commandHeaders(operator.token, 'resume-revoke'))).statusCode).toBe(200);
+    }
+    const verified = await http('POST', `${list}/${requestId}/verify-scope`, commandHeaders(fresh.token, 'resume-verify'), {});
+    if (revoke) {
+      expect(verified.statusCode).toBe(404);
+      expect((await read()).statusCode).toBe(404);
+      expect(await snapshot()).toEqual(before);
+      return;
+    }
+    expect(verified.statusCode).toBe(200);
+    const { verifiedAt, onlineDueAt } = verified.json();
+    expect(Date.parse(onlineDueAt) - Date.parse(verifiedAt)).toBe(168 * 3600_000);
+    expect((await read()).json()).toEqual({ items: [], nextCursor: null });
+    expect((await http('POST', '/api/v1/auth/logout', auth(parent.token))).statusCode).toBe(204);
+    const renewed = await login(client, code);
+    const detail = await http('GET', `/api/v1/data-requests/${requestId}?view=SCOPE_REVIEW_CLAIM`, auth(renewed.token));
+    expect(detail.json()).toMatchObject({ id: requestId, status: 'IN_PROGRESS', verifiedAt, onlineDueAt,
+      scopeReviewClaim: { claimedAt: claimed.json().claimedAt } });
+  } finally {
+    await admin.query(`REVOKE EXECUTE ON FUNCTION ${signature} FROM xiaoshuyin_app`);
+  }
+});
 
 async function exerciseStopCheck(pool: pg.Pool, staff: Awaited<ReturnType<typeof login>>,
   caseId: string, requestId: string, outsider: string) {

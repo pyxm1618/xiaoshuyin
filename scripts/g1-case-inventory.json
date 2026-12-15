@@ -1792,7 +1792,8 @@
     ["grants only the use lock, never message updates, stopped reads or propagation table access"],
     ["keeps a tied UTC second unidentifiable after stop, without hiding another second or showing a stopped-only second"]
   ] },
-  "tests/db/data-request-scope-review-claim.test.ts": { "sourceSha256": "1e71fc873fe13ce0a4653852800ea2db8dd61e9a4822e6800f1c6c035a470296", "cases": [
+  "tests/db/data-request-scope-review-claim.test.ts": { "sourceSha256": "3411921b306c5e0aec39724d6ec880b7d04d4479bc24fab87e1a622c152064f4", "cases": [
+    ["allows only the staff list function path with no private claim grants"],
     ["retains 089 receipt columns while denying the runtime role all private claim columns and table mutations"]
   ] },
   "tests/db/data-requests.test.ts": { "sourceSha256": "cf9bf6ea4b2cc656c120b1f5c7a657b7947409bdd8b37952b7db22d57f6f8e4c", "cases": [
@@ -2200,7 +2201,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "e55ad68aa1aa6a5ddf6ec140317ebeb70de127352a9d066be0972be44e3e2b10", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "542509ce16ad3c064f91d3501b152c7d639fd40e321c4bfe4c64ebbb63b66ec1", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -4523,13 +4524,15 @@
     ["gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes"],
     ["serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REVIEW preservation, old-F binding separation, no HEAD, and zero business writes"]
   ] },
-  "tests/integration/data-request-own-message-scope.test.ts": { "sourceSha256": "8687c19cefa362e17ebf42210f0700e0f19917d3eb410cbb1685a923e0e6eab8", "cases": [
+  "tests/integration/data-request-own-message-scope.test.ts": { "sourceSha256": "0122229f4738e69568ff89ab0e894f99afce7c35616bb3345bbfdad764563d68", "cases": [
     ["denies stopped receipt replay, run recovery and current metadata without reopening the answer slot"],
+    ["recovers the claimed request after Staff logout before verification (revoke false)"],
+    ["recovers the claimed request after Staff logout before verification (revoke true)"],
     ["requires explicit verification and preserves receipts (recurrence false)"],
     ["requires explicit verification and preserves receipts (recurrence true)"],
     ["serializes a normal reader against stop and propagates to exact evidence and run rows"]
   ] },
-  "tests/integration/data-request-scope-review-claim.test.ts": { "sourceSha256": "d505f28ad602334d6bc224891a484b18cba1f9505717730f54c18aa1c945c961", "cases": [
+  "tests/integration/data-request-scope-review-claim.test.ts": { "sourceSha256": "8b2f0ae603cf68b2b4c0842ddd131c45c2c21bffbcf30640790a314fd7d069d2", "cases": [
     ["lists and claims a live 089 receipt from the Staff member’s exact C3 Case assignment"]
   ] },
   "tests/integration/data-requests.test.ts": { "sourceSha256": "9071b3e81b37f1785af209bf6ece326ffcf743d0e16656a746adcdac0092a95c", "cases": [

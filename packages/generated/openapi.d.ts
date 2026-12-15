@@ -11546,6 +11546,7 @@ export interface operations {
         parameters: {
             query?: {
                 cursor?: string;
+                view?: "MY_CLAIMED_PENDING_SCOPE";
             };
             header?: never;
             path: {

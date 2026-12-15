@@ -630,6 +630,10 @@ async function assertFinding15SecurityDefinerPosture(
     expectedDefiners['app.verify_maintenance_envelope'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
     expectedDefiners['app.require_maintenance_settlement'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
   }
+  const staffPendingScope = '111_data_rights_staff_own_pending_scope.sql';
+  if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [staffPendingScope])).rowCount === 1) {
+    expectedDefiners['app.list_staff_own_pending_scope'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+  }
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();

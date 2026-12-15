@@ -3447,6 +3447,15 @@
               "minLength": 1,
               "maxLength": 128
             }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "const": "MY_CLAIMED_PENDING_SCOPE"
+            }
           }
         ],
         "responses": {
