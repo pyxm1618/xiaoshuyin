@@ -6423,7 +6423,7 @@
     ["AUTH-007/AUTH-008 production Safety resolver staff authority","serializes a concurrent reviewer Account disable after final authority validation"],
     ["AUTH-007/AUTH-008 production Safety resolver staff authority","uses wall-clock authority validity at the actual ResolveRisk transition"]
   ] },
-  "tests/integration/safety-saved-message.test.ts": { "sourceSha256": "ee5b1d5f1b1a959f386a5b692b9a7b28b1509e247b2cfe940e06f3587222eee1", "cases": [
+  "tests/integration/safety-saved-message.test.ts": { "sourceSha256": "2f5c1dfb00e151e392ce716466d932a1c63555b81b2c0ad18795128ba100adcc", "cases": [
     ["HOLD_REQUIRED holds account writer through U"],
     ["HOLD_REQUIRED holds consent writer through U"],
     ["HOLD_REQUIRED holds member writer through U"],
@@ -6457,7 +6457,15 @@
     ["enters once under contention, verifies the original source on replay after Resolve and denies revoked access"],
     ["excludes initial statements, task runs, stopped messages and missing profiles before purpose"],
     ["keeps HTTP admission independent and fails closed on a mismatched completed receipt"],
+    ["preserves the complete ordinary C2 key domain and never treats an ordinary slot as saved"],
     ["reads only each selected message once in reverse order and keeps unresolved outcomes distinct"],
+    ["rejects replay when fromStatus is substituted with CLOSED"],
+    ["rejects replay when fromStatus is substituted with NOT_A_STATUS"],
+    ["rejects replay when fromStatus is substituted with SAFETY_HOLD"],
+    ["rejects replay when fromStatus is substituted with WAITING"],
+    ["rejects replay when phase is substituted with ASSESSMENT"],
+    ["rejects replay when phase is substituted with CLOSED"],
+    ["rejects replay when phase is substituted with NOT_A_PHASE"],
     ["requires transaction-protected scoped purpose and approved release before querying content"],
     ["rolls back transition, events, audit and slot when completion fails"]
   ] },

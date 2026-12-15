@@ -229,8 +229,11 @@ it('enters once under contention, verifies the original source on replay after R
   expect(traces.rows).toHaveLength(1);
   expect(JSON.stringify([traces.rows, one])).not.toContain(f.content);
   expect(traces.rows[0].risk.evidence_refs).toEqual([{ kind: 'DIALOGUE_MESSAGE', ref: f.input.messageId }]);
+  // No ordinary UTF-16 key can address the odd-length internal slot.
+  expect(traces.rows[0].key.length % 2).toBe(1);
+  const logicalKey = traces.rows[0].key.subarray(1).toString('utf16le');
   await expect(createSafetyProductionService(pool).enter({ actor: { accountId: f.actor.accountId, personId: f.actor.personId },
-    caseId: f.input.caseId, operationKey: traces.rows[0].key.toString('utf16le') })).rejects.toThrow();
+    caseId: f.input.caseId, operationKey: logicalKey })).resolves.toMatchObject({ kind: 'ALREADY_HELD' });
   const count = reads;
   expect(count).toBe(evaluate.mock.calls.length);
   expect(count).toBeGreaterThan(0);
@@ -238,6 +241,7 @@ it('enters once under contention, verifies the original source on replay after R
   expect(await second.check()).toMatchObject({ kind: 'ALREADY_HELD' });
   expect(await check()).toEqual(one);
   await resolve(f, before.version + 1);
+  await db.query("UPDATE cases SET phase='ASSESSMENT',version=version+1 WHERE id=$1", [f.input.caseId]);
   const resolved = await f.snapshot();
   expect(resolved.status).toBe('WAITING');
   expect(await check()).toEqual(one);
@@ -437,4 +441,40 @@ it('keeps HTTP admission independent and fails closed on a mismatched completed 
   await expect(check()).rejects.toMatchObject({ code: 'SAFETY_PRECHECK_INVALID' });
   expect(reads).toBe(1);
   expect(await parent.snapshot()).toEqual(held);
+});
+
+it('preserves the complete ordinary C2 key domain and never treats an ordinary slot as saved', async () => {
+  const f = await fixture();
+  const { check, purpose, evaluation } = await grant(f, 'HOLD_REQUIRED');
+  const { hashPayload } = await import('@xiaoshuyin/domain');
+  const operationKey = 'saved-message-safety:v1:' + hashPayload(purpose.scope);
+  const input = { actor: { accountId: f.actor.accountId, personId: f.actor.personId }, operationKey, caseId: f.input.caseId };
+  const initial = await createSafetyProductionService(pool, {
+    async currentPolicyIdentity() { return identity; },
+    async evaluate() { return { ...evaluation, outcome: 'HOLD_REQUIRED' as const }; },
+  }).enter(input);
+  expect(initial.kind).toBe('ENTER_HOLD');
+  const before = await f.snapshot();
+  expect(await createSafetyProductionService(pool).enter(input)).toEqual(initial);
+  expect((await check()).kind).toBe('ALREADY_HELD');
+  expect(reads).toBe(0);
+  expect(await f.snapshot()).toEqual(before);
+});
+
+it.each([
+  ['phase', 'NOT_A_PHASE'], ['phase', 'ASSESSMENT'], ['phase', 'CLOSED'],
+  ['fromStatus', 'NOT_A_STATUS'], ['fromStatus', 'SAFETY_HOLD'], ['fromStatus', 'CLOSED'],
+  ['fromStatus', 'WAITING'],
+])('rejects replay when %s is substituted with %s', async (field, value) => {
+  const f = await fixture();
+  const { check } = await grant(f, 'HOLD_REQUIRED');
+  expect((await check()).kind).toBe('ENTER_HOLD');
+  const held = await f.snapshot();
+  const change = await db.query(`UPDATE idempotency_keys SET response_body=jsonb_set(response_body,
+    ARRAY[$2::text],to_jsonb($3::text)) WHERE actor_account_id=$1 AND command_type='CASE_ENTER_SAFETY_HOLD'`,
+    [f.actor.accountId, field, value]);
+  expect(change.rowCount).toBe(1);
+  await expect(check()).rejects.toMatchObject({ code: 'SAFETY_PRECHECK_INVALID' });
+  expect(reads).toBe(1);
+  expect(await f.snapshot()).toEqual(held);
 });

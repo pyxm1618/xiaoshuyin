@@ -48,3 +48,25 @@ export async function lockSavedMessageProfile(
   if (gate.decision !== 'ALLOW' || gate.minorMode !== profile.minor_mode) invalidProfile();
   return hashPayload({ profile, membership: binding.rows[0].membership });
 }
+
+/** Only the original Enter and its corresponding transition can back replay. */
+export async function readSavedHoldTrace(
+  tx: PoolClient,
+  scope: { familyId: string; accountId: string; caseId: string; caseVersion: number; messageId: string },
+  riskEventId: string,
+  fromStatus: string,
+) {
+  const result = await tx.query(`SELECT r.policy_ref, r.policy_version, r.rule_ref, r.rule_version,
+      r.risk_category_ref, r.evidence_refs
+    FROM risk_events r JOIN case_events e ON e.case_id=r.case_id AND e.family_id=r.family_id
+      AND e.actor_account_id=r.actor_account_id AND e.event_type='CASE_SAFETY_HOLD_ENTERED'
+    WHERE r.id=$1 AND r.case_id=$2 AND r.family_id=$3 AND r.actor_account_id=$4
+      AND r.decision_case_version=$5 AND r.event_kind='HOLD_ENTERED'
+      AND r.evidence_refs=$6::jsonb AND e.metadata=$7::jsonb`, [
+    riskEventId, scope.caseId, scope.familyId, scope.accountId, scope.caseVersion,
+    JSON.stringify([{ kind: 'DIALOGUE_MESSAGE', ref: scope.messageId }]),
+    JSON.stringify({ riskEventId, fromStatus, toStatus: 'SAFETY_HOLD',
+      fromVersion: scope.caseVersion, toVersion: scope.caseVersion + 1 }),
+  ]);
+  return result.rowCount === 1 ? result.rows[0] : null;
+}

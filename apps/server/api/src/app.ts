@@ -56,7 +56,8 @@ import {
   type ReferralEvidenceSource,
   type SafetyCaseSnapshot,
 } from '@xiaoshuyin/domain';
-import { lockSavedMessageProfile } from '../../../../packages/domain/src/safety/saved-message.js';
+import { CasePhase, CaseStatus } from '@xiaoshuyin/contracts';
+import { lockSavedMessageProfile, readSavedHoldTrace } from '../../../../packages/domain/src/safety/saved-message.js';
 import { verifyToken, type TokenPayload } from './auth/session-token.js';
 import { hasAuthenticatedSessionAuthority } from './auth/account-authority.js';
 import { assertIdentityContextMatches, setFamilyContext, withIdentityTransaction, withRlsTransaction } from './db/tx.js';
@@ -64,7 +65,7 @@ import { withDrizzleIdentityTransaction } from './db/drizzle-tx.js';
 import { requireCurrentFamily } from './family-context.js';
 import { requireFamilyAction } from './authz.js';
 import {
-  ENTER_SAFETY_HOLD_COMMAND, SAVED_MESSAGE_PREFIX,
+  ENTER_SAFETY_HOLD_COMMAND, buildEnterRequestHash, savedMessageKeyBytes,
   enterSafetyHold,
 } from './safety/enter-safety-hold.js';
 import {
@@ -648,7 +649,6 @@ async function runSafetyProductionEntryWithAuthority(
   const parsed = requireSafetyInputRecord(input, SAFETY_ENTRY_INPUT_KEYS);
   const actor = requireSafetyActor(parsed['actor']);
   const operationKey = safetyOperationKey(parsed['operationKey']);
-  if (operationKey.startsWith(SAVED_MESSAGE_PREFIX)) invalidSaved();
   const caseId = requireSafetyCaseId(parsed['caseId']);
 
   // A retry of a completed command is decided before current-state evaluation,
@@ -965,30 +965,44 @@ function evaluateSaved(source: SavedSource, rule: Awaited<ReturnType<typeof lock
     trustedPolicyIdentity: rule.identity, approvedEvaluation: result,
   });
   if (decision.kind === 'ALREADY_HELD') invalidSaved();
-  return { kind: 'EVALUATED', decision, fingerprint: rule.fingerprint, scope } as const;
+  return { kind: 'EVALUATED', decision, fingerprint: rule.fingerprint, scope, phase: current.phase } as const;
 }
 
 function savedKey(scope: SavedScope) {
-  return SAVED_MESSAGE_PREFIX + hashPayload(scope);
+  return 'saved-message-safety:v1:' + hashPayload(scope);
 }
 
 async function savedReplay(tx: pg.PoolClient, scope: SavedScope, session: TokenPayload) {
   const row = await getReservedIdempotency(tx, {
     actorAccountId: scope.accountId, commandType: ENTER_SAFETY_HOLD_COMMAND,
-    keyBytes: caseIdempotencyKeyBytes(savedKey(scope)), legacyKeyText: null,
+    keyBytes: savedMessageKeyBytes(savedKey(scope)), legacyKeyText: null,
   });
   if (!row) return null;
   const body = requireSafetyInputRecord(row.response_body, new Set([
     'caseId', 'status', 'phase', 'fromStatus', 'fromVersion', 'version', 'riskEventId',
   ]));
+  const phase = CasePhase.safeParse(body['phase']);
+  const before = CaseStatus.safeParse(body['fromStatus']);
+  if (!phase.success || phase.data === 'CLOSED' || !before.success ||
+      before.data === 'SAFETY_HOLD' || before.data === 'CLOSED') invalidSaved();
   if (row.response_status !== 200 || body['caseId'] !== scope.caseId || body['status'] !== 'SAFETY_HOLD' ||
       body['fromVersion'] !== scope.caseVersion || body['version'] !== scope.caseVersion + 1 ||
       !nonempty(body['riskEventId']) || !SAFETY_CASE_ID_PATTERN.test(body['riskEventId'])) invalidSaved();
-  const event = await tx.query(`SELECT id FROM risk_events WHERE id=$1 AND case_id=$2 AND family_id=$3
-    AND actor_account_id=$4 AND decision_case_version=$5 AND event_kind='HOLD_ENTERED' AND evidence_refs=$6::jsonb`,
-    [body['riskEventId'], scope.caseId, scope.familyId, scope.accountId, scope.caseVersion,
-      JSON.stringify([{ kind: 'DIALOGUE_MESSAGE', ref: scope.messageId }])]);
-  if (event.rowCount !== 1) invalidSaved();
+  const event = await readSavedHoldTrace(tx, scope, body['riskEventId'], before.data);
+  if (!event) invalidSaved();
+  // Validate the original phase against the command reservation. A later
+  // resolution or phase transition must not invalidate a genuine receipt.
+  const hash = buildEnterRequestHash({
+    familyId: scope.familyId, caseId: scope.caseId, expectedCaseVersion: scope.caseVersion,
+    savedPhase: phase.data,
+    decision: {
+      kind: 'ENTER_HOLD', caseId: scope.caseId, caseVersion: scope.caseVersion,
+      identity: { policyRef: event.policy_ref, policyVersion: event.policy_version,
+        ruleRef: event.rule_ref, ruleVersion: event.rule_version },
+      riskCategoryRef: event.risk_category_ref, evidenceRefs: event.evidence_refs,
+    },
+  });
+  if (hash !== row.request_hash) invalidSaved();
   await assertBeforeExpiry(tx, session.exp);
   return { kind: 'ENTER_HOLD', status: row.response_status, body } as const;
 }
@@ -1041,6 +1055,7 @@ export function createSavedMessageSafetyService(pool: pg.Pool, token: string, se
         expectedCaseVersion: scope.caseVersion, decision, trustedPolicyIdentity: decision.identity,
         idempotencyKey: savedKey(scope),
       }, {
+        phase: result.phase,
         beforeTransition: revalidate,
         async verifyReplay(tx) {
           const current = await lockSavedSource(tx, ctx, session, authority);
