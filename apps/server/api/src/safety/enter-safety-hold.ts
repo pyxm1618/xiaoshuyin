@@ -43,6 +43,18 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 export const ENTER_SAFETY_HOLD_COMMAND = 'CASE_ENTER_SAFETY_HOLD' as const;
 
+// Ordinary command keys are UTF-16LE and always even in byte length.
+export function savedMessageKeyBytes(key: string): Buffer {
+  return Buffer.concat([Buffer.from([1]), caseIdempotencyKeyBytes(key)]);
+}
+
+interface SavedMessageGuard {
+  readonly phase: string;
+  beforeTransition(client: pg.PoolClient): Promise<void>;
+  verifyReplay(client: pg.PoolClient): Promise<void>;
+  beforeReturn(client: pg.PoolClient): Promise<void>;
+}
+
 export interface EnterSafetyHoldInput {
   accountId: string;
   personId: string;
@@ -89,7 +101,8 @@ function sameIdentity(a: ApprovedPolicyIdentity, b: ApprovedPolicyIdentity): boo
   );
 }
 
-function buildRequestHash(input: {
+export function buildEnterRequestHash(input: {
+  savedPhase?: string;
   familyId: string;
   caseId: string;
   expectedCaseVersion: number;
@@ -107,6 +120,7 @@ function buildRequestHash(input: {
     caseId: input.caseId,
     expectedCaseVersion: input.expectedCaseVersion,
     decisionKind: decision.kind,
+    ...(input.savedPhase === undefined ? {} : { savedPhase: input.savedPhase }),
     identity:
       decision.kind === 'ENTER_HOLD'
         ? {
@@ -123,7 +137,8 @@ function buildRequestHash(input: {
 
 export async function enterSafetyHold(
   pool: pg.Pool,
-  input: EnterSafetyHoldInput
+  input: EnterSafetyHoldInput,
+  guard?: SavedMessageGuard
 ): Promise<{ status: number; body: unknown }> {
   const caseId = input.caseId.toLowerCase();
   if (!UUID_PATTERN.test(caseId)) {
@@ -150,13 +165,16 @@ export async function enterSafetyHold(
     (tx) => requireCurrentFamily(tx, input.personId)
   );
 
-  const requestHash = buildRequestHash({
+  const requestHash = buildEnterRequestHash({
+    ...(guard ? { savedPhase: guard.phase } : {}),
     familyId,
     caseId,
     expectedCaseVersion: input.expectedCaseVersion,
     decision: input.decision,
   });
-  const keyBytes = caseIdempotencyKeyBytes(input.idempotencyKey);
+  const keyBytes = guard
+    ? savedMessageKeyBytes(input.idempotencyKey)
+    : caseIdempotencyKeyBytes(input.idempotencyKey);
 
   try {
     return await withDrizzleRlsTransaction(
@@ -181,7 +199,10 @@ export async function enterSafetyHold(
           keyBytes,
           requestHash,
         });
-        if (slot.kind === 'REPLAY') return { status: slot.status, body: slot.body };
+        if (slot.kind === 'REPLAY') {
+          await guard?.verifyReplay(client);
+          return { status: slot.status, body: slot.body };
+        }
         if (slot.kind === 'MISMATCH') {
           throw httpError('IDEMPOTENCY_PAYLOAD_MISMATCH', 'Idempotency payload mismatch');
         }
@@ -209,6 +230,9 @@ export async function enterSafetyHold(
         if (!sameIdentity(fresh.identity, input.trustedPolicyIdentity)) {
           throw httpError('SAFETY_PRECHECK_STALE');
         }
+
+        if (guard && guard.phase !== locked.phase) throw httpError('SAFETY_PRECHECK_STALE');
+        await guard?.beforeTransition(client);
 
         // Step 9 — one optimistic status/version transition (phase preserved).
         const transitioned = await transitionCaseStatus(asSafetyWriteTx(tx), {
@@ -270,6 +294,7 @@ export async function enterSafetyHold(
           body,
         });
 
+        await guard?.beforeReturn(client);
         return { status: 200, body };
       }
     );
