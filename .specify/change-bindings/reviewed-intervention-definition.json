@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "changeId": "reviewed-intervention-definition",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "016-psychological-behavioral-intervention-contract-authority-reconciliation",
+      "specPath": "specs/016-psychological-behavioral-intervention-contract-authority-reconciliation",
+      "implementationPaths": [
+        "apps/server/api/src/services/intervention-definitions.ts"
+      ]
+    },
+    {
+      "feature": "017-professional-knowledge-foundation",
+      "specPath": "specs/017-professional-knowledge-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/services/professional-knowledge.ts",
+        "packages/domain/src/professional-knowledge-repository.ts",
+        "db/migrations/108_reviewed_intervention_definition.sql"
+      ]
+    }
+  ]
+}
