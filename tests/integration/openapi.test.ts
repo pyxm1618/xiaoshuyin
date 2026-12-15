@@ -85,6 +85,10 @@ const FROZEN_SCHEMAS = [
   'CaregiverResumePlanRequest',
   'CaregiverReviewMutationResponse',
   'CaregiverReviewReadResponse',
+  // T007 PO1–4, exact protection observation components on the existing Review routes.
+  'CaregiverProtectionObservationRequest',
+  'CaregiverProtectionObservationReceipt',
+  'CaregiverProtectionObservationView',
   'CaregiverVoluntaryPlanView',
   'CaregiverCheckinRequest',
   'CaregiverCheckinReceipt',

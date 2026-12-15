@@ -100,7 +100,9 @@ export function compareReviewOpenApi(frozen,generated) {
 // general normalizer, arbitrary patterns, status sets or unowned operations.
 const REVIEW_COMPLETION_ACTIONS = ['CONTINUE','ADJUST_PLAN','REASSESS'];
 const RFC3339_INSTANT_PATTERN = UTC_PATTERN.replace('(?:Z))$', '(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$');
-const REVIEW_COMPLETION_SCHEMAS = ['CaregiverCompleteReviewRequest','CaregiverReviewMutationRequest',
+const REVIEW_COMPLETION_SCHEMAS = [
+  'CaregiverProtectionObservationRequest','CaregiverProtectionObservationReceipt','CaregiverProtectionObservationView',
+  'CaregiverCompleteReviewRequest','CaregiverReviewMutationRequest',
   'CaregiverReviewHistoryQuery','CaregiverReviewCompletionBasis','CaregiverReviewCompletedView',
   'CaregiverReviewVersionView','CaregiverReviewFullHistoryCollection',
   'CaregiverPausePlanRequest','CaregiverResumePlanRequest','CaregiverPausePlanReceipt','CaregiverResumePlanReceipt',
@@ -186,6 +188,47 @@ function reviewWaitSchemas({ id, version, time, text }) {
   };
 }
 
+// PO1/3/4: independent projection of plan-review-protection-observation.md.
+function protectionObservationSchemas({id, version, text, time}) {
+  const strict = (properties, required = Object.keys(properties)) =>
+    ({ type: 'object', additionalProperties: false, properties, required });
+  const literal = value => ({ enum: [value] });
+  const nonempty = items => ({ type: 'array', minItems: 1, items });
+  const view = literal('REVIEW_PROTECTION_OBSERVATIONS');
+  const target = { planVersionId: id, review: strict({id, version: literal(1)}), goal: strict({id, version}) };
+  const condition = { conditionIndex: {type:'integer', minimum:0, maximum:Number.MAX_SAFE_INTEGER},
+    definitionRef: {type:'string', pattern:'^[a-f0-9]{64}$'} };
+  const command = { operation: literal('RECORD_REVIEW_PROTECTION_OBSERVATION'), ...target, ...condition };
+  const context = { caseId: id, caseVersion: version };
+  const identity = { sourceRef: strict({type:literal('OBSERVATION'), id}), recordedAt: time };
+  const known = literal('KNOWN'), unit = {type:'string'};
+  const knownValue = {oneOf:[
+    strict({state:known, type:literal('TEXT'), valueText:{type:'string'}}),
+    strict({state:known, type:literal('NUMBER'), valueNumber:{type:'number'}, unit}, ['state','type','valueNumber']),
+    strict({state:known, type:literal('BOOLEAN'), valueBoolean:{type:'boolean'}}),
+  ]};
+  const otherStates = ['UNKNOWN','NOT_COLLECTED','DECLINED','NOT_APPLICABLE'];
+  const timed = fields => ({oneOf:[
+    strict({...fields, occurredTimeState:known, occurredAt:time}),
+    strict({...fields, occurredTimeState:literal('UNKNOWN'), occurredAt:{type:'null'}}),
+  ]});
+  const states = { valueStates: nonempty({enum:['KNOWN',...otherStates]}),
+    occurredTimeStates: nonempty({enum:['KNOWN','UNKNOWN']}) };
+  const input = {anyOf:[
+    strict({...states, valueType:literal('NUMBER'), unit}, [...Object.keys(states),'valueType']),
+    strict({...states, valueType:{enum:['TEXT','BOOLEAN']}}),
+  ]};
+  const conditions = nonempty(strict({...condition, condition:text, observationMethod:text, input,
+    choices:{type:'array', items:timed({...identity, value:knownValue})}}));
+  return {
+    query:strict({view}),
+    request:timed({...command, value:{anyOf:[knownValue, strict({state:{enum:otherStates}})]}}),
+    receipt:strict({...command, ...context, ...identity}),
+    view:{oneOf:[strict({view,state:literal('UNAVAILABLE')}),
+      strict({view,state:literal('AVAILABLE'), ...context, ...target, conditions})]},
+  };
+}
+
 export function compareReviewCompleteOpenApi(opened,total,generated) {
   const original=opened.components?.schemas, shared=total.components?.schemas;
   if(!original || !shared?.CompleteReviewRequest || !shared.ReviewCompletionBasis) throw new Error('Missing original Review contracts');
@@ -251,11 +294,19 @@ export function compareReviewCompleteOpenApi(opened,total,generated) {
   expectedSchemas.CaregiverReviewMutationResponse.anyOf.push(record);
   expectedSchemas.CaregiverReviewReadResponse.anyOf.push(record);
   expectedSchemas.CaregiverReviewHistoryQuery.anyOf.push(exact({view:{enum:['MAINTENANCE']},planVersionId:id}));
+  const protection = protectionObservationSchemas({id, time, version:fromOpen('VersionRef').properties.version, text:fromOpen('Text')});
+  expectedSchemas.CaregiverProtectionObservationRequest = protection.request;
+  expectedSchemas.CaregiverProtectionObservationReceipt = protection.receipt;
+  expectedSchemas.CaregiverProtectionObservationView = protection.view;
+  expectedSchemas.CaregiverReviewMutationRequest.anyOf.push(protection.request);
+  expectedSchemas.CaregiverReviewMutationResponse.anyOf.push(protection.receipt);
+  expectedSchemas.CaregiverReviewReadResponse.anyOf.push(protection.view);
+  expectedSchemas.CaregiverReviewHistoryQuery.anyOf.push(protection.query);
   const expected=structuredClone(opened);
   Object.assign(expected.components.schemas,expectedSchemas);
   const path='/api/v1/cases/{id}/reviews', operation=expected.paths[path];
   expected.components.parameters.PlanVersionId.required = false;
-  operation.get.parameters.push({name:'view',in:'query',required:false,schema:{enum:['FULL_HISTORY','VOLUNTARY_PAUSE','WAIT_FOR_OWN_OBSERVATION','MAINTENANCE']}});
+  operation.get.parameters.push({name:'view',in:'query',required:false,schema:{enum:['FULL_HISTORY','VOLUNTARY_PAUSE','WAIT_FOR_OWN_OBSERVATION','MAINTENANCE','REVIEW_PROTECTION_OBSERVATIONS']}});
   operation.get.responses['200'].content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewReadResponse'};
   operation.post.requestBody.content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewMutationRequest'};
   operation.post.responses['200'].content['application/json'].schema={$ref:'#/components/schemas/CaregiverReviewMutationResponse'};

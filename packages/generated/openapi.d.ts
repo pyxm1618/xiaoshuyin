@@ -3133,6 +3133,237 @@ export interface components {
             code: "INTERNAL_ERROR";
             message: string;
         };
+        CaregiverProtectionObservationRequest: {
+            /** @constant */
+            operation: "RECORD_REVIEW_PROTECTION_OBSERVATION";
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            goal: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            };
+            conditionIndex: number;
+            definitionRef: string;
+            /** @constant */
+            occurredTimeState: "KNOWN";
+            /** Format: date-time */
+            occurredAt: string;
+            value: ({
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "TEXT";
+                valueText: string;
+            } | {
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "NUMBER";
+                valueNumber: number;
+                unit?: string;
+            } | {
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "BOOLEAN";
+                valueBoolean: boolean;
+            }) | {
+                /** @enum {string} */
+                state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+            };
+        } | {
+            /** @constant */
+            operation: "RECORD_REVIEW_PROTECTION_OBSERVATION";
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            goal: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            };
+            conditionIndex: number;
+            definitionRef: string;
+            /** @constant */
+            occurredTimeState: "UNKNOWN";
+            occurredAt: null;
+            value: ({
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "TEXT";
+                valueText: string;
+            } | {
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "NUMBER";
+                valueNumber: number;
+                unit?: string;
+            } | {
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "BOOLEAN";
+                valueBoolean: boolean;
+            }) | {
+                /** @enum {string} */
+                state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+            };
+        };
+        CaregiverProtectionObservationReceipt: {
+            /** @constant */
+            operation: "RECORD_REVIEW_PROTECTION_OBSERVATION";
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            goal: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            };
+            conditionIndex: number;
+            definitionRef: string;
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            sourceRef: {
+                /** @constant */
+                type: "OBSERVATION";
+                /** Format: uuid */
+                id: string;
+            };
+            /** Format: date-time */
+            recordedAt: string;
+        };
+        CaregiverProtectionObservationView: {
+            /** @constant */
+            view: "REVIEW_PROTECTION_OBSERVATIONS";
+            /** @constant */
+            state: "UNAVAILABLE";
+        } | {
+            /** @constant */
+            view: "REVIEW_PROTECTION_OBSERVATIONS";
+            /** @constant */
+            state: "AVAILABLE";
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            goal: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            };
+            conditions: {
+                conditionIndex: number;
+                condition: string;
+                observationMethod: string;
+                definitionRef: string;
+                input: {
+                    /** @constant */
+                    valueType: "NUMBER";
+                    unit?: string;
+                    valueStates: ("KNOWN" | "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE")[];
+                    occurredTimeStates: ("KNOWN" | "UNKNOWN")[];
+                } | {
+                    /** @enum {string} */
+                    valueType: "TEXT" | "BOOLEAN";
+                    valueStates: ("KNOWN" | "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE")[];
+                    occurredTimeStates: ("KNOWN" | "UNKNOWN")[];
+                };
+                choices: ({
+                    sourceRef: {
+                        /** @constant */
+                        type: "OBSERVATION";
+                        /** Format: uuid */
+                        id: string;
+                    };
+                    /** Format: date-time */
+                    recordedAt: string;
+                    /** @constant */
+                    occurredTimeState: "KNOWN";
+                    /** Format: date-time */
+                    occurredAt: string;
+                    value: {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "TEXT";
+                        valueText: string;
+                    } | {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "NUMBER";
+                        valueNumber: number;
+                        unit?: string;
+                    } | {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "BOOLEAN";
+                        valueBoolean: boolean;
+                    };
+                } | {
+                    sourceRef: {
+                        /** @constant */
+                        type: "OBSERVATION";
+                        /** Format: uuid */
+                        id: string;
+                    };
+                    /** Format: date-time */
+                    recordedAt: string;
+                    /** @constant */
+                    occurredTimeState: "UNKNOWN";
+                    occurredAt: null;
+                    value: {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "TEXT";
+                        valueText: string;
+                    } | {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "NUMBER";
+                        valueNumber: number;
+                        unit?: string;
+                    } | {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "BOOLEAN";
+                        valueBoolean: boolean;
+                    };
+                })[];
+            }[];
+        };
         CaregiverOpenReviewRequest: {
             /** @constant */
             operation: "OPEN";
@@ -4058,7 +4289,96 @@ export interface components {
                 /** Format: uuid */
                 id: string;
             }[];
-        };
+        } | ({
+            /** @constant */
+            operation: "RECORD_REVIEW_PROTECTION_OBSERVATION";
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            goal: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            };
+            conditionIndex: number;
+            definitionRef: string;
+            /** @constant */
+            occurredTimeState: "KNOWN";
+            /** Format: date-time */
+            occurredAt: string;
+            value: ({
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "TEXT";
+                valueText: string;
+            } | {
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "NUMBER";
+                valueNumber: number;
+                unit?: string;
+            } | {
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "BOOLEAN";
+                valueBoolean: boolean;
+            }) | {
+                /** @enum {string} */
+                state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+            };
+        } | {
+            /** @constant */
+            operation: "RECORD_REVIEW_PROTECTION_OBSERVATION";
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            goal: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            };
+            conditionIndex: number;
+            definitionRef: string;
+            /** @constant */
+            occurredTimeState: "UNKNOWN";
+            occurredAt: null;
+            value: ({
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "TEXT";
+                valueText: string;
+            } | {
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "NUMBER";
+                valueNumber: number;
+                unit?: string;
+            } | {
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "BOOLEAN";
+                valueBoolean: boolean;
+            }) | {
+                /** @enum {string} */
+                state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+            };
+        });
         CaregiverReviewHistoryQuery: {
             /** @constant */
             view: "FULL_HISTORY";
@@ -4075,6 +4395,9 @@ export interface components {
         } | {
             /** @constant */
             view: "WAIT_FOR_OWN_OBSERVATION";
+        } | {
+            /** @constant */
+            view: "REVIEW_PROTECTION_OBSERVATIONS";
         } | {
             /** @constant */
             view: "MAINTENANCE";
@@ -7321,6 +7644,35 @@ export interface components {
             checkpoints: string[];
             relapseSignals: string[];
             reentryConditions: string[];
+        } | {
+            /** @constant */
+            operation: "RECORD_REVIEW_PROTECTION_OBSERVATION";
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            goal: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            };
+            conditionIndex: number;
+            definitionRef: string;
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            sourceRef: {
+                /** @constant */
+                type: "OBSERVATION";
+                /** Format: uuid */
+                id: string;
+            };
+            /** Format: date-time */
+            recordedAt: string;
         };
         CaregiverReviewReadResponse: {
             /** Format: uuid */
@@ -8682,7 +9034,117 @@ export interface components {
             checkpoints: string[];
             relapseSignals: string[];
             reentryConditions: string[];
-        };
+        } | ({
+            /** @constant */
+            view: "REVIEW_PROTECTION_OBSERVATIONS";
+            /** @constant */
+            state: "UNAVAILABLE";
+        } | {
+            /** @constant */
+            view: "REVIEW_PROTECTION_OBSERVATIONS";
+            /** @constant */
+            state: "AVAILABLE";
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            goal: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            };
+            conditions: {
+                conditionIndex: number;
+                condition: string;
+                observationMethod: string;
+                definitionRef: string;
+                input: {
+                    /** @constant */
+                    valueType: "NUMBER";
+                    unit?: string;
+                    valueStates: ("KNOWN" | "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE")[];
+                    occurredTimeStates: ("KNOWN" | "UNKNOWN")[];
+                } | {
+                    /** @enum {string} */
+                    valueType: "TEXT" | "BOOLEAN";
+                    valueStates: ("KNOWN" | "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE")[];
+                    occurredTimeStates: ("KNOWN" | "UNKNOWN")[];
+                };
+                choices: ({
+                    sourceRef: {
+                        /** @constant */
+                        type: "OBSERVATION";
+                        /** Format: uuid */
+                        id: string;
+                    };
+                    /** Format: date-time */
+                    recordedAt: string;
+                    /** @constant */
+                    occurredTimeState: "KNOWN";
+                    /** Format: date-time */
+                    occurredAt: string;
+                    value: {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "TEXT";
+                        valueText: string;
+                    } | {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "NUMBER";
+                        valueNumber: number;
+                        unit?: string;
+                    } | {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "BOOLEAN";
+                        valueBoolean: boolean;
+                    };
+                } | {
+                    sourceRef: {
+                        /** @constant */
+                        type: "OBSERVATION";
+                        /** Format: uuid */
+                        id: string;
+                    };
+                    /** Format: date-time */
+                    recordedAt: string;
+                    /** @constant */
+                    occurredTimeState: "UNKNOWN";
+                    occurredAt: null;
+                    value: {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "TEXT";
+                        valueText: string;
+                    } | {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "NUMBER";
+                        valueNumber: number;
+                        unit?: string;
+                    } | {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "BOOLEAN";
+                        valueBoolean: boolean;
+                    };
+                })[];
+            }[];
+        });
         CaregiverReviewPlanSnapshot: {
             /** Format: uuid */
             id: string;
@@ -21190,9 +21652,9 @@ export interface operations {
     listCaregiverPlanReviews: {
         parameters: {
             query?: {
-                /** @description Required for the default view and MAINTENANCE. Optional for VOLUNTARY_PAUSE. Omit for WAIT_FOR_OWN_OBSERVATION. FULL_HISTORY may omit it only to discover the current open primary case’s maintenance plan. An explicit ID always selects that exact plan. */
+                /** @description Required for the default view and MAINTENANCE. Optional for VOLUNTARY_PAUSE. Omit for WAIT_FOR_OWN_OBSERVATION and REVIEW_PROTECTION_OBSERVATIONS. FULL_HISTORY may omit it only to discover the current open primary case’s maintenance plan. An explicit ID always selects that exact plan. */
                 planVersionId?: components["schemas"]["CaregiverFeedbackId"];
-                view?: "FULL_HISTORY" | "VOLUNTARY_PAUSE" | "WAIT_FOR_OWN_OBSERVATION" | "MAINTENANCE";
+                view?: "FULL_HISTORY" | "VOLUNTARY_PAUSE" | "WAIT_FOR_OWN_OBSERVATION" | "MAINTENANCE" | "REVIEW_PROTECTION_OBSERVATIONS";
             };
             header?: never;
             path: {
@@ -21202,7 +21664,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Default OPEN history, explicit revision history, authorized voluntary pause history, caregiver observation wait or maintenance record */
+            /** @description Default OPEN history, explicit revision history, authorized voluntary pause history, caregiver observation wait, protection observations or maintenance record */
             200: {
                 headers: {
                     ETag?: string;
@@ -21279,7 +21741,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Mechanical OPEN, completed Review, voluntary decision, observation wait decision, maintenance record or exact authorized replay */
+            /** @description Mechanical OPEN, completed Review, voluntary decision, observation wait decision, protection observation receipt, maintenance record or exact authorized replay */
             200: {
                 headers: {
                     ETag?: string;

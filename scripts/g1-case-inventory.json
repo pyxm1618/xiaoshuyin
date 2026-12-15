@@ -1645,7 +1645,7 @@
     ["case primary switch schema (T722)","rejects CASE_VIEWED and unknown event types"],
     ["case primary switch schema (T722)","rejects extra keys, non-boolean primary, bad version, blank/oversized reason"]
   ] },
-  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "65af6dee3ce244bce3a5f2dc698cd771ce5143388074953b746831302174ef9f", "cases": [
+  "tests/db/case-primary-switch-shared-vocabulary.test.ts": { "sourceSha256": "313c33cac1e5015f0583312603ed2d15e1d32d2e4fa0fe3bca53cded3f675c01", "cases": [
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.event_type preserves the exact reviewed vocabulary of the applied migrations"],
     ["shared CHECK vocabulary (S7-II-H01)","business_audit_events.resource_type preserves the exact reviewed vocabulary through Phase 5 C3"],
     ["shared CHECK vocabulary (S7-II-H01)","case_events.event_type is the exact reviewed vocabulary of the applied migrations"],
@@ -2203,7 +2203,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "043430795fcc4086b3ccb6b6da537ff61300221b6f953abad938f66e709e223b", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "852044144b1df2bab0d391f0d5ba534a174bf1ed3f3337f4f244ca729829e92e", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2392,6 +2392,18 @@
     ["T007 Review Open/Read physical PostgreSQL perimeter","installs the admitted Review and consume-once proof with forced RLS"],
     ["T007 Review Open/Read physical PostgreSQL perimeter","keeps three controlled storage scopes and Case-only unresolved uniqueness"]
   ] },
+  "tests/db/phase4-caregiver-review-protection-observation.test.ts": { "sourceSha256": "c217b154e63e30b776ac353d563aeca746093853a5064f2cec1a2c9aabce43bf", "cases": [
+    ["T007 review protection storage","LIST waits for the 003 successor FK and rechecks after commit"],
+    ["T007 review protection storage","RESOLVE waits for the 003 successor FK and rechecks after commit"],
+    ["T007 review protection storage","never revives a superseded selection when its successor becomes invisible under RLS"],
+    ["T007 review protection storage","preserves false, zero, nonblank text and explicit unknowns without fabricating a time"],
+    ["T007 review protection storage","rejects a re-touched historical row, mismatched subject, stale transaction and duplicate bind"],
+    ["T007 review protection storage","rejects blank content even when the signed body matches the 003 row"],
+    ["T007 review protection storage","rejects future content even when the signed body matches the 003 row"],
+    ["T007 review protection storage","rejects substituted positions and mixed unbound coverage at the additional 101 settlement gate"],
+    ["T007 review protection storage","requires both settlement records, rolls back all effects and resolves only authorized exact bindings"],
+    ["T007 review protection storage","restricts direct access and private trigger functions, including unauthenticated calls"]
+  ] },
   "tests/db/phase4-caregiver-review-wait.test.ts": { "sourceSha256": "c88ba7e4cbca23ec0132a395c35c06009b89930def1cf4cea07e5e278ae20e52", "cases": [
     ["T007 Review wait PostgreSQL boundaries","W4 reserves signed operations and denies an unproved REVIEW status edge"]
   ] },
@@ -2409,7 +2421,7 @@
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous DISPUTED legacy row and keeps NEEDS_REVIEW"],
     ["AUTH-006 Problem Formulation review-state migration","recovers an unambiguous PRESENTED legacy row and keeps NEEDS_REVIEW"]
   ] },
-  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "31b3c39a41e8ef73e1ff63d0fbf5f605747c5cde397dca561c389d5fefff1008", "cases": [
+  "tests/db/problem-formulations-main009-upgrade.test.ts": { "sourceSha256": "e889a3ae04485b68ff87c13b4f7507161a9aadd86aea5b2114e5182e7f9805cb", "cases": [
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","008 alone is immediately legal on a Slice 9 database and yields the union"],
     ["S8-FINAL-01 current-main(009) → 008 → 010 upgrade","official migrator SKIPs 009, APPLYs 008 then 010, and preserves Safety rows"]
   ] },
@@ -5795,7 +5807,7 @@
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "b7bdd0956dc2e26d2d17c1050899adb62a38f4e0bda92d99fff95dfbbb9099b6", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "ed1d2fb96f9ffc610425186299e054d5359bc0bf4c891584a6ce95ac25c81d4b", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -5944,11 +5956,12 @@
     ["Slice 4 participation withdraw","ACTIVE target withdraws → WITHDRAWN while preserving acceptedAt"],
     ["Slice 4 participation withdraw","PENDING cannot use withdraw as a decline substitute"]
   ] },
-  "tests/integration/phase4-caregiver-command-authorization.test.ts": { "sourceSha256": "e6108a1607ef9629f00f428b1e983a3eca70dc5ba9caa83fe39d5de83d4a97bb", "cases": [
+  "tests/integration/phase4-caregiver-command-authorization.test.ts": { "sourceSha256": "53a280d3846049b3881ed004ca9fa343aa3eeac22e7382953d5ee6ae3c358039", "cases": [
     ["Phase 4 caregiver command authorization","CASE_CONFIRM_PLAN reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_ENTER_MAINTENANCE reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_PROPOSE_PLAN reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_RECORD_EXECUTION reads the authenticated manager’s current compliance profile"],
+    ["Phase 4 caregiver command authorization","CASE_RECORD_REVIEW_PROTECTION_OBSERVATION reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_SELECT_INTERVENTION reads the authenticated manager’s current compliance profile"]
   ] },
   "tests/integration/phase4-caregiver-current-confirmed-return.test.ts": { "sourceSha256": "fd164a525e854e04c4bef62185926525ba734658099bb068c493ef3830239213", "cases": [
@@ -6039,7 +6052,7 @@
     ["T007 caregiver relogin execution and review over TCP","RE2 rejects ambiguous selectors on both reads with the original error contract"],
     ["T007 caregiver relogin execution and review over TCP","RE4 reads reservation states only with the current signed Case and Plan scope"]
   ] },
-  "tests/integration/phase4-caregiver-review-complete-openapi.test.ts": { "sourceSha256": "748c56ae2381f15e9ca58df0ebc0415762e19d78e0c8dd3ae7a3d59a6c7b0a09", "cases": [
+  "tests/integration/phase4-caregiver-review-complete-openapi.test.ts": { "sourceSha256": "52fe110ffd545804dab2b9dfea1329fc9864d6b14ccaf6680e779e3d93bcdeff", "cases": [
     ["T007 Complete exact additive OpenAPI contract","compares actual registered Fastify Zod bodies/responses/query with the generated contract"],
     ["T007 Complete exact additive OpenAPI contract","preserves the entire original OPEN contract and accepts only the frozen completion/history delta"],
     ["T007 Complete exact additive OpenAPI contract","rejects arbitrary time pattern"],
@@ -6052,6 +6065,19 @@
     ["T007 Complete exact additive OpenAPI contract","rejects next node on ADJUST"],
     ["T007 Complete exact additive OpenAPI contract","rejects non-strict reason"],
     ["T007 Complete exact additive OpenAPI contract","rejects optional resume date"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift assertion choice"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift checkin receipt"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift client supplied subject"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift client supplied validity"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift missing observation command"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift missing observation read"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift plan selector on case-only query"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift receipt replaced by view"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift unavailable target disclosure"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift unknown time with fabricated instant"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift unknown value offered for selection"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift unrestricted condition"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift wrong review revision"],
     ["T007 Complete exact additive OpenAPI contract","rejects route-level union, error, header, query and method drift"],
     ["T007 Complete exact additive OpenAPI contract","rejects unbounded version"],
     ["T007 Complete exact additive OpenAPI contract","rejects weakened original OPEN"],
@@ -6138,6 +6164,34 @@
     ["T007 Review strict contract equivalence","retains minimum rather than treating a weakened schema as equivalent"],
     ["T007 Review strict contract equivalence","retains pattern rather than treating a weakened schema as equivalent"],
     ["T007 Review strict contract equivalence","retains uniqueItems rather than treating a weakened schema as equivalent"]
+  ] },
+  "tests/integration/phase4-caregiver-review-protection-observation.test.ts": { "sourceSha256": "4d76af2488ee785df57068eab06a8d9f810714739a8c76753a102d23c7640edc", "cases": [
+    ["T007 PO1–5 protected observation capture over TCP","blocks Safety Hold and conceals observation content"],
+    ["T007 PO1–5 protected observation capture over TCP","denies FULL_HISTORY when the HISTORY grant expires during disclosure"],
+    ["T007 PO1–5 protected observation capture over TCP","denies current MAINTENANCE and replay across the final disclosure cutoff"],
+    ["T007 PO1–5 protected observation capture over TCP","does not turn UNDER_14 administration consent into a processing grant"],
+    ["T007 PO1–5 protected observation capture over TCP","fails closed at the permission deadline during protected use"],
+    ["T007 PO1–5 protected observation capture over TCP","finds both conditions by Case after login and binds a non-latest choice in reverse request order"],
+    ["T007 PO1–5 protected observation capture over TCP","honors the settled WAIT chain without promoting the report or Checkin"],
+    ["T007 PO1–5 protected observation capture over TCP","isolates a subsequent review on the same plan, including prior IDs from the same person"],
+    ["T007 PO1–5 protected observation capture over TCP","keeps ordinary membership and age alone unavailable"],
+    ["T007 PO1–5 protected observation capture over TCP","preserves non-KNOWN values and excludes them from selection without changing the Case"],
+    ["T007 PO1–5 protected observation capture over TCP","records distinct observations and replays only with current permission"],
+    ["T007 PO1–5 protected observation capture over TCP","rejects blank KNOWN content before appending evidence or binding"],
+    ["T007 PO1–5 protected observation capture over TCP","rejects future KNOWN content before appending evidence or binding"],
+    ["T007 PO1–5 protected observation capture over TCP","rejects substitutions, duplicate or missing positions and changed rule output"],
+    ["T007 PO1–5 protected observation capture over TCP","removes disputed and conflicted entries and refuses using either for 039"],
+    ["T007 PO1–5 protected observation capture over TCP","requires distinct subject, exact grants, provenance and definition version"],
+    ["T007 PO1–5 protected observation capture over TCP","returns completed-only history after natural expiry and conceals it on loss of permission"],
+    ["T007 PO1–5 protected observation capture over TCP","rolls back late owner failure, then recovers an actual committed response loss once"],
+    ["T007 PO1–5 protected observation capture over TCP","serializes an actual concurrent session revocation and conceals the receipt after logout"],
+    ["T007 PO1–5 protected observation capture over TCP","serializes conflicting keys and a concurrent completion across physical transactions"],
+    ["T007 PO1–5 protected observation capture over TCP","withdraws history, current maintenance and replay when an independent 003 successor replaces the selection"],
+    ["T007 PO1–5 protected observation capture over TCP","withdraws target and replay on original consent revocation"],
+    ["T007 Review Protection Observation real HTTP perimeter","authenticates then conceals missing Case on GET"],
+    ["T007 Review Protection Observation real HTTP perimeter","authenticates then conceals missing Case on POST"],
+    ["T007 Review Protection Observation real HTTP perimeter","rejects extra query and forged authority, time or value"],
+    ["omits the whole indistinguishable group even when its IDs and input positions differ"]
   ] },
   "tests/integration/phase4-caregiver-review-wait.test.ts": { "sourceSha256": "bf79aa05d7f1245db093653eb9b2a92ae704cc577f1e77aaf8afea3e9ffb33e9", "cases": [
     ["T007 same Review waits for the caregiver’s own observation over TCP","W1/W2 records a real self observation, then confirms resuming the same Review v1"],
@@ -6447,6 +6501,52 @@
     ["AUTH-007/AUTH-008 production Safety resolver staff authority","serializes a concurrent exact CASE assignment revoke after final authority validation"],
     ["AUTH-007/AUTH-008 production Safety resolver staff authority","serializes a concurrent reviewer Account disable after final authority validation"],
     ["AUTH-007/AUTH-008 production Safety resolver staff authority","uses wall-clock authority validity at the actual ResolveRisk transition"]
+  ] },
+  "tests/integration/safety-saved-message.test.ts": { "sourceSha256": "2f5c1dfb00e151e392ce716466d932a1c63555b81b2c0ad18795128ba100adcc", "cases": [
+    ["HOLD_REQUIRED holds account writer through U"],
+    ["HOLD_REQUIRED holds consent writer through U"],
+    ["HOLD_REQUIRED holds member writer through U"],
+    ["HOLD_REQUIRED holds profile writer through U"],
+    ["HOLD_REQUIRED holds replacement writer through U"],
+    ["HOLD_REQUIRED holds revision writer through U"],
+    ["HOLD_REQUIRED holds stop writer through U"],
+    ["HOLD_REQUIRED rejects intervening account committed after R"],
+    ["HOLD_REQUIRED rejects intervening consent committed after R"],
+    ["HOLD_REQUIRED rejects intervening member committed after R"],
+    ["HOLD_REQUIRED rejects intervening profile committed after R"],
+    ["HOLD_REQUIRED rejects intervening replacement committed after R"],
+    ["HOLD_REQUIRED rejects intervening revision committed after R"],
+    ["HOLD_REQUIRED rejects intervening stop committed after R"],
+    ["NO_HOLD holds account writer through U"],
+    ["NO_HOLD holds consent writer through U"],
+    ["NO_HOLD holds member writer through U"],
+    ["NO_HOLD holds profile writer through U"],
+    ["NO_HOLD holds replacement writer through U"],
+    ["NO_HOLD holds revision writer through U"],
+    ["NO_HOLD holds stop writer through U"],
+    ["NO_HOLD rejects intervening account committed after R"],
+    ["NO_HOLD rejects intervening consent committed after R"],
+    ["NO_HOLD rejects intervening member committed after R"],
+    ["NO_HOLD rejects intervening profile committed after R"],
+    ["NO_HOLD rejects intervening replacement committed after R"],
+    ["NO_HOLD rejects intervening revision committed after R"],
+    ["NO_HOLD rejects intervening stop committed after R"],
+    ["binds signed current identity and exact committed source before purpose or text"],
+    ["checks session deadline after U locks and refuses unprotected finite leases"],
+    ["enters once under contention, verifies the original source on replay after Resolve and denies revoked access"],
+    ["excludes initial statements, task runs, stopped messages and missing profiles before purpose"],
+    ["keeps HTTP admission independent and fails closed on a mismatched completed receipt"],
+    ["preserves the complete ordinary C2 key domain and never treats an ordinary slot as saved"],
+    ["reads only each selected message once in reverse order and keeps unresolved outcomes distinct"],
+    ["rejects replay when fromStatus is substituted with CLOSED"],
+    ["rejects replay when fromStatus is substituted with NOT_A_STATUS"],
+    ["rejects replay when fromStatus is substituted with SAFETY_HOLD"],
+    ["rejects replay when fromStatus is substituted with WAITING"],
+    ["rejects replay when phase is substituted with ASSESSMENT"],
+    ["rejects replay when phase is substituted with CLOSED"],
+    ["rejects replay when phase is substituted with NOT_A_PHASE"],
+    ["requires transaction-protected scoped purpose and approved release before querying content"],
+    ["rolls back transition, events, audit and slot when completion fails"]
   ] },
   "tests/integration/safety-scope-negative.test.ts": { "sourceSha256": "1a99a4a7243673be1755116b6f25dba8411262ecd7d82252f71228927304be7b", "cases": [
     ["T918 executable scope negatives","adds no forbidden database object"],
