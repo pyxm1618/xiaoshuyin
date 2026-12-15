@@ -5776,7 +5776,7 @@
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "38fe0b968160805b45451d5fbb4f1c5c345eed4520df1f05bb524da4a13495ab", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "1b0cefc3eb0e796775ad56ee25700d4805032f556a6a415079f5e64049cc077a", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
