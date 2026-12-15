@@ -679,6 +679,11 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expectUnavailable(await submit(f, supersededAnswer));
       expect(await writes(f)).toEqual(before);
       expect((await submit(f, await firstAnswer(f))).statusCode).toBe(201);
+      const modelDecisions = await admin.query(
+        "SELECT id FROM consent_records WHERE family_id = $1 AND purpose = 'A2001_MODEL_PROCESSING'",
+        [f.familyId]
+      );
+      expect(modelDecisions.rows).toEqual([]);
       expectOneWrite(before, await writes(f));
     });
 

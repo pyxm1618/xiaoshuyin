@@ -111,10 +111,11 @@ describe('Consent-First Integration (T056)', () => {
     expect(body.personId).toBeDefined();
 
     const { rows: consentRows } = await queryDb(
-      'SELECT bound_person_id, bound_at FROM consent_records WHERE id = $1',
+      'SELECT purpose, bound_person_id, bound_at FROM consent_records WHERE id = $1',
       [consent.id]
     );
     expect(consentRows[0].bound_person_id).toBe(body.personId);
+    expect(consentRows[0].purpose).toBe('UNDER_14_GUARDIAN_CONSENT');
     expect(consentRows[0].bound_at).not.toBeNull();
 
     const { rows: profileRows } = await queryDb(

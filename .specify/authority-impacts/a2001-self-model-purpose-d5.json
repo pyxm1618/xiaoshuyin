@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 2,
+  "changeId": "a2001-self-model-purpose-d5",
+  "status": "CONVERGED",
+  "authorityChanges": [
+    {
+      "path": "Docs/V1产品需求.md",
+      "previousBlobSha": "139cbe39153fcc5303b46a9d0f2b77e37a547030",
+      "newBlobSha": "41a04a12db3d3a6ce59141e136de968f8a4944ee"
+    },
+    {
+      "path": "Docs/V1技术设计.md",
+      "previousBlobSha": "6e4f449bffb4aa776479b9ffbd82b9bf493113a2",
+      "newBlobSha": "27a5960fc9b2a8adeb4ce9b44082d0af627ce05e"
+    }
+  ],
+  "unitImpacts": [
+    {
+      "authorityUnitId": "AUTH-V1P-123",
+      "classification": "AFFECTS_EXISTING_FEATURES",
+      "downstream": [
+        {
+          "feature": "010-compliance-feature-policy-foundation",
+          "specPath": "specs/010-compliance-feature-policy-foundation",
+          "requirementId": "23. Functional Requirements",
+          "requiredArtifacts": [
+            "tests/domain/compliance-feature-policy-evaluator.test.ts"
+          ]
+        },
+        {
+          "feature": "001-family-identity-core",
+          "specPath": "specs/001-family-identity-core",
+          "requirementId": "Requirements",
+          "requiredArtifacts": [
+            "tests/integration/consent-grant-authz.test.ts",
+            "tests/integration/consent-revoke.test.ts",
+            "tests/integration/consent-first.test.ts"
+          ]
+        },
+        {
+          "feature": "006-identity-binding-runtime",
+          "specPath": "specs/006-identity-binding-runtime",
+          "requirementId": "Requirements",
+          "requiredArtifacts": [
+            "tests/integration/identity-binding-candidate-eligibility.test.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "authorityUnitId": "AUTH-V1T-045",
+      "classification": "AFFECTS_EXISTING_FEATURES",
+      "downstream": [
+        {
+          "feature": "004-case-participant-core",
+          "specPath": "specs/004-case-participant-core",
+          "requirementId": "Requirements",
+          "requiredArtifacts": [
+            "tests/integration/participations-authorization.test.ts",
+            "tests/integration/participations-responses.test.ts"
+          ]
+        },
+        {
+          "feature": "001-family-identity-core",
+          "specPath": "specs/001-family-identity-core",
+          "requirementId": "Requirements",
+          "requiredArtifacts": [
+            "tests/integration/consent-grant-authz.test.ts",
+            "tests/integration/consent-revoke.test.ts"
+          ]
+        },
+        {
+          "feature": "003-evidence-core",
+          "specPath": "specs/003-evidence-core",
+          "requirementId": "Requirements",
+          "requiredArtifacts": [
+            "tests/integration/evidence-person-processing-gate.test.ts",
+            "tests/integration/evidence-writer-authorization.test.ts"
+          ]
+        },
+        {
+          "feature": "008-problem-formulation-core",
+          "specPath": "specs/008-problem-formulation-core",
+          "requirementId": "11. Evidence Dependency（保真规则）",
+          "requiredArtifacts": [
+            "tests/integration/problem-formulation-review-state-authority.test.ts"
+          ]
+        },
+        {
+          "feature": "common-core-goal-confirmgoal-runtime",
+          "specPath": "specs/common-core-goal-confirmgoal-runtime",
+          "requirementId": "Requirements",
+          "requiredArtifacts": [
+            "tests/integration/digital-use-canonical-no-model.test.ts"
+          ]
+        },
+        {
+          "feature": "006-identity-binding-runtime",
+          "specPath": "specs/006-identity-binding-runtime",
+          "requirementId": "Requirements",
+          "requiredArtifacts": [
+            "tests/integration/identity-binding-candidate-eligibility.test.ts",
+            "tests/integration/identity-binding-authorization-surfaces.test.ts"
+          ]
+        }
+      ]
+    }
+  ]
+}
