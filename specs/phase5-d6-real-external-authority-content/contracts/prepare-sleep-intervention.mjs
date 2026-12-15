@@ -64,8 +64,16 @@ fields.allowed_combinations = entry('',null,'并用及顺序');
 fields.conflicting_interventions = entry('',null,'冲突及互斥');
 fields.professional_source_refs = entry([...cited].join(' '),'原稿位置已核，B 仅例示','正式来源集绑定');
 const maintenance = entry('B97 B100 B527 B529','合约个例不可推广，回答未给期限','稳定、保留措施、检查点、复发、重入、有效期、改善判据',['ENTER_MAINTENANCE']);
-console.log(JSON.stringify({status:'INCOMPLETE',sources,fields,maintenance,
+const report = {
+  scope:'仅限本版两份原稿的 30 段摘录。不是定义、个案事实或授权。',
+  excerptBlob:blob(frozen), sources, fields, maintenance,
   identity:entry('',null,'资产代码及 016 版本'),
   review:entry('',null,'017 评审状态、角色、时间、批准与收录',['RELEASE','USE']),
   caseFacts:entry(problem,'V1 Case A','同案理解、争议、目标及睡眠、必要学习联系、冲突保护',['APPLICABILITY'])
-},null,2));
+};
+const candidateGaps = Object.entries({ ...fields, identity:report.identity })
+  .filter(([,value]) => value.missing && value.blocks.includes('CANDIDATE'))
+  .map(([field]) => field);
+// Even a fully transcribed excerpt requires separate definition evidence.
+const status = candidateGaps.length ? 'INCOMPLETE' : 'TRANSCRIBED';
+console.log(JSON.stringify({ status, candidateGaps, ...report },null,2));

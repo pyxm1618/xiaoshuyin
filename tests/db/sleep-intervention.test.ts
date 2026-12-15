@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { expect, it } from 'vitest';
@@ -20,7 +21,12 @@ it('refuses incomplete, misbound or example-only material before writing, then c
       version:1,sources:[{ref:'TEST_SOURCE:v1',kind:'DEFINITION' as const,fields:semantic}]};
     const submit = submitCompiledIntervention;
     const provider = TEST_ONLY_QUALIFICATION_PROVIDER;
-    await expect(submit(pool,input,{status:'INCOMPLETE'},provider)).rejects.toThrow(/INCOMPLETE/);
+    const contracts = 'specs/phase5-d6-real-external-authority-content/contracts';
+    const actual = JSON.parse(execFileSync(process.execPath, [contracts+'/prepare-sleep-intervention.mjs',
+      contracts+'/sleep-source-excerpts.json', 'Docs/reference/沉迷手机_需求文档.docx',
+      'Docs/reference/手机使用合约模版.docx'], {encoding:'utf8'}));
+    expect(actual.candidateGaps).toContain('age_and_development_scope');
+    await expect(submit(pool,input,actual,provider)).rejects.toThrow(/INCOMPLETE/);
     const source = material.sources[0]!;
     for (const changed of [
       {...material, version:2}, {...material,sceneId:'OTHER'},

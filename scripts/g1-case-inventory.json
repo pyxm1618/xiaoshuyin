@@ -2561,6 +2561,9 @@
     ["Schema Structure","persons has no family_id or source_kind columns"],
     ["Schema Structure","persons.account_id is UNIQUE"]
   ] },
+  "tests/db/sleep-intervention.test.ts": { "sourceSha256": "1b2152e871859e8d3ea5b920899732403ded19e3ba5b251406c750eb3e3f591b", "cases": [
+    ["refuses incomplete, misbound or example-only material before writing, then creates and revises a qualified synthetic candidate"]
+  ] },
   "tests/db/sparsevec-readiness.test.ts": { "sourceSha256": "f731b4c0fb020fc5b9a28627778db0a620364b834f3a26e6202fe4209c7a175d", "cases": [
     ["Slice 21 T005/T006 — Real PostgreSQL 18 + pgvector 0.8.7 sparsevec readiness","S21-A2-01 reproduces the exact DB readback hash for float32 midpoint rounding"],
     ["Slice 21 T005/T006 — Real PostgreSQL 18 + pgvector 0.8.7 sparsevec readiness","T006 boundary: 16,000 nnz PASS and 16,001 nnz FAIL"],
@@ -6449,6 +6452,13 @@
     ["Server entry point shutdown","logs a close failure, clears the deadline, and exits nonzero"],
     ["Server entry point shutdown","skips listening and closes once when a signal arrives during construction"]
   ] },
+  "tests/integration/sleep-intervention.test.ts": { "sourceSha256": "1e869d9b4a03d256e78b639e6ae9e661b362da25a7a60413680aab32038d1244", "cases": [
+    ["checks real Staff authority under 072 even with a previously valid snapshot"],
+    ["denies empty inclusion and withdrawn approval over TCP at each U07 step, resumes only with the isolated release"],
+    ["keeps both leases until rollback, then refuses the revoked guarantees and retired publication"],
+    ["pins the single D6 mapping for the original catalog transaction and releases after settlement"],
+    ["rejects the compiled candidate at 017 and uses an isolated CURRENT copy through 072, refuses non-unique and inconsistent evidence before local work"]
+  ] },
   "tests/integration/staff-authority-control-plane.test.ts": { "sourceSha256": "2e4289561844e72207c05f6c7ec0a77fb5ceb684fa8858a5ec4f8a95d331fa3c", "cases": [
     ["C3 Staff Assignment Control Plane","exposes exact GLOBAL professional authority to both consumers and keeps qualification separate"],
     ["C3 Staff Assignment Control Plane","lets production ResolveRisk observe a C3 grant and denies it after GLOBAL revoke"],
@@ -7193,5 +7203,9 @@
     ["Finding #21: Professional Knowledge Effective Window","fails closed for invalid effective bounds {\"effectiveFrom\":\"2026\"}"],
     ["Finding #21: Professional Knowledge Effective Window","fails closed for invalid effective bounds {\"effectiveFrom\":null}"],
     ["Finding #21: Professional Knowledge Effective Window","fails closed for invalid effective bounds {\"effectiveTo\":\"invalid\"}"]
+  ] },
+  "tests/unit/sleep-intervention.test.ts": { "sourceSha256": "4543fc46d1197661967eda19c65f681b4a561beaa042e3c340dab1912e065ed6", "cases": [
+    ["checks the original 24 + 6 paragraphs and accounts for every semantic field without issuing a definition"],
+    ["rejects changed bytes, wrong paragraph attribution and omissions"]
   ] }
 }

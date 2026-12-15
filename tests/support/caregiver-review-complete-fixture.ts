@@ -113,7 +113,10 @@ export type ActiveFixture = { manager: LoginResult; signInCode: string; familyId
 
 // T007/RC1–RC4; TC-AS01–TC-AS06. All family-user requests cross TCP; admin
 // writes create isolated professional/Compliance test assets, never Case phases.
-export function registerCaregiverReviewCompleteFixture() {
+export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
+  command: HttpRequest, context: Pick<ActiveFixture, 'manager' | 'caseId' | 'familyId'>,
+  publication: ProtectedPublication,
+) => Promise<void>) {
   let app: FastifyInstance;
   let api: FastifyInstance;
   let base: string;
@@ -286,16 +289,20 @@ export function registerCaregiverReviewCompleteFixture() {
       protectiveAvailable: true, protectiveExpiry, isolatedExecutionAuthority: true };
     owners.cases.set(caseId, authority);
     const h = () => ({ ...commandHeaders(manager.token), 'if-match': `"case-v${goalConfirmed.json().caseVersion}"` });
-    const selected = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/interventions/${interventionCode}/select`, headers: h(), payload: { release, goal } });
+    const sendPlanCommand = async (command: HttpRequest) => {
+      await beforePlanCommand?.(command, { manager, caseId, familyId }, publication);
+      return request(command);
+    };
+    const selected = await sendPlanCommand({ method: 'POST', url: `/api/v1/cases/${caseId}/interventions/${interventionCode}/select`, headers: h(), payload: { release, goal } });
     expect(selected.statusCode, selected.body).toBe(201);
-    const proposed = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/plans/propose`, headers: h(), payload: {
+    const proposed = await sendPlanCommand({ method: 'POST', url: `/api/v1/cases/${caseId}/plans/propose`, headers: h(), payload: {
       interventionInstanceId: selected.json().interventionInstanceId, goal, caregiverExecution: { triggerOrCadence: '每晚本人回应前', burden: '一分钟', barrierPlan: '困难时先留记录' },
       reviewAt: new Date(Date.now() + 8 * 86400000).toISOString() } });
     expect(proposed.statusCode, proposed.body).toBe(201);
     const exact = { version: proposed.json().version, contentHash: proposed.json().contentHash };
-    const feasible = await request({ method: 'POST', url: `/api/v1/plans/${proposed.json().id}/feasibility`, headers: h(), payload: { ...exact, answer: 'CAN_EXECUTE' } });
+    const feasible = await sendPlanCommand({ method: 'POST', url: `/api/v1/plans/${proposed.json().id}/feasibility`, headers: h(), payload: { ...exact, answer: 'CAN_EXECUTE' } });
     expect(feasible.statusCode, feasible.body).toBe(200); expect(feasible.json().outcome).toBe('READY_TO_CONFIRM');
-    const activated = await request({ method: 'POST', url: `/api/v1/plans/${proposed.json().id}/confirm`, headers: h(), payload: { ...exact, decision: 'CONFIRM' } });
+    const activated = await sendPlanCommand({ method: 'POST', url: `/api/v1/plans/${proposed.json().id}/confirm`, headers: h(), payload: { ...exact, decision: 'CONFIRM' } });
     expect(activated.statusCode, activated.body).toBe(200); expect(activated.json().status).toBe('ACTIVE');
     authority.plan = { id: activated.json().id, contentHash: activated.json().contentHash };
     return { manager, signInCode, familyId, caseId, childId, messageId: message.json().id,
@@ -318,7 +325,7 @@ export function registerCaregiverReviewCompleteFixture() {
       sourceRefs: [{ type: 'DIALOGUE_MESSAGE', id: f.messageId }],
       ...(action === 'CONTINUE' ? { nextReview: { dueAt: new Date(Date.now() + 8 * 86400000).toISOString(), timezone: 'Asia/Shanghai' } } : {}) };
   }
-  async function effects(f: ActiveFixture) {
+  async function effects(f: Pick<ActiveFixture, 'manager' | 'caseId' | 'familyId'>) {
     return (await admin.query(`SELECT
       (SELECT to_jsonb(c) FROM cases c WHERE c.id=$1) AS kase,
       (SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.review_id,r.version),'[]') FROM reviews r WHERE r.case_id=$1) AS reviews,
