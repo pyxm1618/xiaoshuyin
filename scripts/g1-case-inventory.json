@@ -6014,7 +6014,7 @@
     ["T007 caregiver relogin execution and review over TCP","RE2 rejects ambiguous selectors on both reads with the original error contract"],
     ["T007 caregiver relogin execution and review over TCP","RE4 reads reservation states only with the current signed Case and Plan scope"]
   ] },
-  "tests/integration/phase4-caregiver-review-complete-openapi.test.ts": { "sourceSha256": "748c56ae2381f15e9ca58df0ebc0415762e19d78e0c8dd3ae7a3d59a6c7b0a09", "cases": [
+  "tests/integration/phase4-caregiver-review-complete-openapi.test.ts": { "sourceSha256": "52fe110ffd545804dab2b9dfea1329fc9864d6b14ccaf6680e779e3d93bcdeff", "cases": [
     ["T007 Complete exact additive OpenAPI contract","compares actual registered Fastify Zod bodies/responses/query with the generated contract"],
     ["T007 Complete exact additive OpenAPI contract","preserves the entire original OPEN contract and accepts only the frozen completion/history delta"],
     ["T007 Complete exact additive OpenAPI contract","rejects arbitrary time pattern"],
@@ -6027,6 +6027,19 @@
     ["T007 Complete exact additive OpenAPI contract","rejects next node on ADJUST"],
     ["T007 Complete exact additive OpenAPI contract","rejects non-strict reason"],
     ["T007 Complete exact additive OpenAPI contract","rejects optional resume date"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift assertion choice"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift checkin receipt"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift client supplied subject"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift client supplied validity"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift missing observation command"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift missing observation read"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift plan selector on case-only query"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift receipt replaced by view"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift unavailable target disclosure"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift unknown time with fabricated instant"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift unknown value offered for selection"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift unrestricted condition"],
+    ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift wrong review revision"],
     ["T007 Complete exact additive OpenAPI contract","rejects route-level union, error, header, query and method drift"],
     ["T007 Complete exact additive OpenAPI contract","rejects unbounded version"],
     ["T007 Complete exact additive OpenAPI contract","rejects weakened original OPEN"],
@@ -6113,6 +6126,11 @@
     ["T007 Review strict contract equivalence","retains minimum rather than treating a weakened schema as equivalent"],
     ["T007 Review strict contract equivalence","retains pattern rather than treating a weakened schema as equivalent"],
     ["T007 Review strict contract equivalence","retains uniqueItems rather than treating a weakened schema as equivalent"]
+  ] },
+  "tests/integration/phase4-caregiver-review-protection-observation.test.ts": { "sourceSha256": "7a17a2b39f4a8fa0a401aff9a83c6ba83dd423fbf91f2fa3954961266e1e797b", "cases": [
+    ["T007 Review Protection Observation real HTTP perimeter","authenticates then conceals missing Case on GET"],
+    ["T007 Review Protection Observation real HTTP perimeter","authenticates then conceals missing Case on POST"],
+    ["T007 Review Protection Observation real HTTP perimeter","rejects extra query and forged authority, time or value"]
   ] },
   "tests/integration/phase4-caregiver-review-wait.test.ts": { "sourceSha256": "bf79aa05d7f1245db093653eb9b2a92ae704cc577f1e77aaf8afea3e9ffb33e9", "cases": [
     ["T007 same Review waits for the caregiver’s own observation over TCP","W1/W2 records a real self observation, then confirms resuming the same Review v1"],
