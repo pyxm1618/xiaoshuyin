@@ -2187,7 +2187,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "e55ad68aa1aa6a5ddf6ec140317ebeb70de127352a9d066be0972be44e3e2b10", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "eca4b3a8eb4319e5ab091e0b8c094a4408134104232a8b4c78f1b8211f6d3581", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2197,6 +2197,7 @@
     ["Migration Execution Atomicity (E1 Finding #16)","future migration transaction guard enforces fail-closed on transaction control statements"],
     ["Migration Execution Atomicity (E1 Finding #16)","migration SQL failure through real production runner rolls back DDL and records no metadata"],
     ["Migration Execution Atomicity (E1 Finding #16)","real legacy migration stripping path rolls back schema effects when metadata insert fails deterministically"],
+    ["Migration Execution Atomicity (E1 Finding #16)","replaces only the installed Complete writer at 105 and restores it on ledger failure"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 092 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 095 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 096 on ledger failure and applies it exactly once to the actual predecessor chain"],
