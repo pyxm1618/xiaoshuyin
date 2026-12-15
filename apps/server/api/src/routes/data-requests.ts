@@ -7,9 +7,10 @@ import {
   OwnReturnDisposition, OwnReturnAttachment, DataRequestSubmission, DataRequestCacheControl, DataRequestClaimDetailQuery, DataRequestDetails,
   DataRequestDetailsWithClaim, DataRequestId, DataRequestKey, DataRequestSubmissionReceipt,
   StaffDataRequestCaseParams, StaffDataRequestClaimBody, StaffDataRequestClaimParams,
+  DataRequestProgress, DataRequestProgressWithClaim, StaffDataRequestVerification,
   StaffDataRequestClaimReceipt, StaffDataRequestList, StaffDataRequestListQuery,
 } from '../../../../../packages/contracts/src/data-request-schemas.js';
-import { accessSelfReturnFile, checkOwnReturnRelease, claimDataRightsWorkItem, createSelfDataRequest, getSelfDataRequestDetails, listDataRightsWorkItems } from '../services/data-requests.js';
+import { verifyDataRightsWorkItem, accessSelfReturnFile, checkOwnReturnRelease, claimDataRightsWorkItem, createSelfDataRequest, getSelfDataRequestDetails, listDataRightsWorkItems } from '../services/data-requests.js';
 
 export function setPrivateDataRequestCache(reply: FastifyReply): void {
   reply.header('Cache-Control', DataRequestCacheControl.value);
@@ -68,7 +69,7 @@ export function registerDataRequestRoutes(app: FastifyInstance, pool: pg.Pool, s
   app.get<{ Params: { id: string } }>('/api/v1/data-requests/:id', {
     ...prepare,
     schema: { params: z.strictObject({ id: DataRequestId }),
-      response: { 200: z.union([DataRequestDetails, DataRequestDetailsWithClaim]) } },
+      response: { 200: z.union([DataRequestDetails, DataRequestDetailsWithClaim, DataRequestProgress, DataRequestProgressWithClaim]) } },
   }, async (req, reply) => {
     const query = req.query;
     const includeClaim = typeof query === 'object' && query !== null && Object.hasOwn(query, 'view');
@@ -88,7 +89,7 @@ export function registerDataRequestRoutes(app: FastifyInstance, pool: pg.Pool, s
         querystring: StaffDataRequestListQuery, response: { ...staffErrors, 200: StaffDataRequestList } },
     }, async (req) => listDataRightsWorkItems(pool, {
       actor: req.actor, authorization: req.headers.authorization, sessionSecret,
-    }, req.params.caseId.toLowerCase(), req.query.cursor));
+    }, req.params.caseId.toLowerCase(), req.query));
   app.post<{ Params: z.infer<typeof StaffDataRequestClaimParams> }>(
     '/api/v1/staff/cases/:caseId/data-requests/:requestId/claim', {
       ...prepare,
@@ -96,6 +97,15 @@ export function registerDataRequestRoutes(app: FastifyInstance, pool: pg.Pool, s
         body: StaffDataRequestClaimBody, headers: z.object({ 'idempotency-key': DataRequestKey }),
         response: { ...staffErrors, 409: ErrorSchema, 200: StaffDataRequestClaimReceipt } },
     }, async (req) => claimDataRightsWorkItem(pool, {
+      actor: req.actor, authorization: req.headers.authorization, sessionSecret,
+    }, req.params.caseId.toLowerCase(), req.params.requestId.toLowerCase(), DataRequestKey.parse(req.headers['idempotency-key'])));
+  app.post<{ Params: z.infer<typeof StaffDataRequestClaimParams> }>(
+    '/api/v1/staff/cases/:caseId/data-requests/:requestId/verify-scope', {
+      ...prepare,
+      schema: { operationId: 'verifyStaffDataRequestScope', security, params: StaffDataRequestClaimParams,
+        body: StaffDataRequestClaimBody, headers: z.object({ 'idempotency-key': DataRequestKey }),
+        response: { ...staffErrors, 409: ErrorSchema, 200: StaffDataRequestVerification } },
+    }, async (req) => verifyDataRightsWorkItem(pool, {
       actor: req.actor, authorization: req.headers.authorization, sessionSecret,
     }, req.params.caseId.toLowerCase(), req.params.requestId.toLowerCase(), DataRequestKey.parse(req.headers['idempotency-key'])));
 }

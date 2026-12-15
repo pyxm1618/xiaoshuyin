@@ -6,6 +6,8 @@
  * event/audit and (from T1216) the authoritative Problem Formulation handoff.
  */
 import type pg from 'pg';
+import type { TokenPayload } from '../auth/session-token.js';
+import { rethrowFeedbackFailure, settleOwnFeedback } from './digital-use-phone-contract.js';
 import {
   assertOrdinaryProgressionAllowedRaw,
   casCompleteSceneNodeState,
@@ -16,6 +18,7 @@ import {
   casReopenSceneNodeForRouteConvergence,
   ensureSceneNodeAvailable,
   getCaseById,
+  getCurrentActivePhoneUseContract,
   getLatestDigitalUseNodeCompletionRoute,
   getLatestSceneArtifact,
   getSceneNodeState,
@@ -1050,6 +1053,7 @@ export async function completeDigitalUseNodeResponse(
   pool: pg.Pool,
   input: CompleteDigitalUseNodeInput,
   options: {
+    readonly feedbackSession?: TokenPayload;
     readonly professionalReviewContent?: ProfessionalReviewContentProvider;
     readonly intakePublication?: IntakeQuestionConsumer;
     readonly intakeReferenceAuthority?: A2001FirstAnswerAuthority;
@@ -1213,7 +1217,10 @@ export async function completeDigitalUseNodeResponse(
         return reviewOutcome.body as DigitalUseSceneResponseType;
       }
 
+      const isFeedback = node.nodeCode === 'A4011' && input.response['action'] === 'EXECUTION_FEEDBACK';
       const requestHash = hashPayload({
+        ...(isFeedback ? { targetPersonId, actorPersonId: input.actor.personId,
+          expectedIntakePublicationRef: input.expectedIntakePublicationRef ?? null } : {}),
         familyId: input.familyId,
         caseId: input.caseId,
         nodeCode: node.nodeCode,
@@ -1308,6 +1315,17 @@ export async function completeDigitalUseNodeResponse(
             const caseRow = await lockSceneCase(tx, input.caseId);
             if (!caseRow) throw nodeError('CASE_NOT_FOUND', 'Case not found');
 
+            // A rebound Account can manage this Family without being its signing
+            // Account. Deny before returning any Case-specific progression errors.
+            // This preview cannot grant access. Settlement still locks and verifies
+            // the exact ACTIVE version and both signing identities, even on replay.
+            if (isFeedback) {
+              const active = await getCurrentActivePhoneUseContract(tx, input.caseId);
+              if (active && (active.parent_confirmation?.accountId !== input.actor.accountId ||
+                  active.parent_confirmation.personId !== input.actor.personId)) {
+                throw nodeError('CASE_NOT_FOUND');
+              }
+            }
             assertNodeCasePreconditions(caseRow, node, input.expectedCaseVersion);
             await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
             await assertBoundAssessmentCompliance(tx, input);
@@ -1397,6 +1415,9 @@ export async function completeDigitalUseNodeResponse(
             ) {
               throw nodeError('SCENE_NODE_UNREACHABLE');
             }
+
+            // The original receipt and private entry commit atomically. No shared projection is written.
+            if (isFeedback) return { status: 200, body: await currentSceneEnvelope(tx, input.caseId) };
 
             const semantic = await applySemanticForCurrentNode(
               tx,
@@ -1777,7 +1798,13 @@ export async function completeDigitalUseNodeResponse(
       if (outcome.action === 'MISMATCH') {
         throw nodeError('IDEMPOTENCY_PAYLOAD_MISMATCH');
       }
+      if (isFeedback) {
+        await settleOwnFeedback(tx, input, options.feedbackSession, outcome.action === 'REPLAY');
+      }
       return outcome.body as DigitalUseSceneResponseType;
     }
-  );
+  ).catch(error => {
+    if (input.nodeCode === 'A4011' && input.response['action'] === 'EXECUTION_FEEDBACK') rethrowFeedbackFailure(error);
+    throw error;
+  });
 }

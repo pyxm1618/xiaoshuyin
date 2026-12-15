@@ -13,6 +13,8 @@ export const dataRequests = pgTable('data_requests', {
   status: text('status').notNull().default('PENDING'),
   submittedAt: timestamp('submitted_at', { withTimezone: true, mode: 'string' }).notNull()
     .default(sql`clock_timestamp()`),
+  verifiedAt: timestamp('verified_at', { withTimezone: true, mode: 'string' }),
+  onlineDueAt: timestamp('online_due_at', { withTimezone: true, mode: 'string' }),
   scopeReviewClaimedAt: timestamp('scope_review_claimed_at', { withTimezone: true, mode: 'string' }),
   scopeReviewClaimAccountId: uuid('scope_review_claim_account_id'),
   scopeReviewClaimPersonId: uuid('scope_review_claim_person_id'),
@@ -26,7 +28,14 @@ export const dataRequests = pgTable('data_requests', {
     .where(sql`${table.status} = 'PENDING' AND ${table.scopeReviewClaimedAt} IS NULL`),
   check('data_requests_request_type_check', sql`${table.requestType} = 'DELETE'`),
   check('data_requests_scope_kind_check', sql`${table.scopeKind} = 'OWN_DIALOGUE_MESSAGE'`),
-  check('data_requests_status_check', sql`${table.status} = 'PENDING'`),
+  check('data_requests_status_check', sql`
+    (${table.status} = 'PENDING' AND ${table.verifiedAt} IS NULL AND ${table.onlineDueAt} IS NULL)
+    OR (${table.status} IN ('IN_PROGRESS','FAILED','PARTIAL')
+      AND ${table.scopeReviewClaimedAt} IS NOT NULL AND ${table.verifiedAt} IS NOT NULL
+      AND isfinite(${table.verifiedAt}) AND ${table.verifiedAt} >= ${table.scopeReviewClaimedAt}
+      AND ${table.onlineDueAt} IS NOT NULL AND ${table.onlineDueAt} = ${table.verifiedAt} + interval '168 hours')`),
+  uniqueIndex('data_requests_permanent_scope').on(table.requesterAccountId, table.requesterPersonId,
+    table.requestType, table.scopeKind, table.familyId, table.caseId, table.messageId),
   uniqueIndex('data_requests_pending_scope').on(table.requesterAccountId, table.requesterPersonId,
     table.requestType, table.scopeKind, table.familyId, table.caseId, table.messageId)
     .where(sql`${table.status} = 'PENDING'`),

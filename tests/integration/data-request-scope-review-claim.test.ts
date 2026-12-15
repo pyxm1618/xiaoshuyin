@@ -66,6 +66,9 @@ it('lists and claims a live 089 receipt from the Staff member’s exact C3 Case 
     const denied = await http('GET', pathFromCase(caseId), auth(staff.token));
     expect(denied.statusCode).toBe(404);
     expect(denied.json()).toMatchObject({ code: 'DATA_RIGHTS_CASE_UNAVAILABLE' });
+    const view = '?view=MY_CLAIMED_PENDING_SCOPE';
+    const ownPath = pathFromCase(caseId) + view;
+    expect((await http('GET', ownPath, auth(staff.token))).statusCode).toBe(404);
     const child = await grant({ ...authority, scope: 'CASE', caseId, familyId, parentGrantId: global.json().id });
     expect(child.statusCode).toBe(200);
     const me = await http('GET', '/api/v1/staff/me', auth(staff.token));
@@ -82,6 +85,15 @@ it('lists and claims a live 089 receipt from the Staff member’s exact C3 Case 
     expect(listed.json()).toEqual({ items: [{
       requestId, type: 'DELETE', scopeKind: 'OWN_DIALOGUE_MESSAGE', submittedAt: accepted.json().submittedAt,
     }], nextCursor: null });
+    const readOwn = () => http('GET', ownPath, auth(staff.token));
+    const emptyPage = { items: [], nextCursor: null };
+    expect((await readOwn()).json()).toEqual(emptyPage);
+    expect((await http('GET', ownPath)).statusCode).toBe(401);
+    expect((await http('GET', pathFromCase(randomUUID()) + view, auth(staff.token))).statusCode).toBe(404);
+    for (const query of ['?view=', '?view=UNKNOWN', view + '&view=MY_CLAIMED_PENDING_SCOPE',
+      view + '&cursor=invalid', view + '&accountId=other']) {
+      expect((await http('GET', listPath + query, auth(staff.token))).statusCode).toBe(422);
+    }
     const claimPath = `${listPath}/${requestId}/claim`;
     const claimHeaders = commandHeaders(staff.token, 'claim-staff');
     expect((await http('POST', claimPath, claimHeaders, { text: 'extra' })).statusCode).toBe(422);
@@ -126,6 +138,74 @@ it('lists and claims a live 089 receipt from the Staff member’s exact C3 Case 
     expect(rows).toEqual([{ status: 'PENDING', actor_account_id: staff.accountId, resource_id: requestId, metadata: {},
       scope_review_claim_assignment_id: child.json().id, scope_review_claim_parent_grant_id: global.json().id,
       exact_time: true }]);
+    const found = await readOwn();
+    expect(found.statusCode).toBe(200);
+    expect(found.headers.get('cache-control')).toBe('private, no-store');
+    expect(found.json()).toEqual(listed.json());
+    // Simulate a dependency failure only at the independent response check.
+    let reads = 0;
+    releaseBoundary.beforeRead = async () => {
+      if (++reads === 2) throw Object.assign(new Error('release lock timeout'), { code: '55P03' });
+    };
+    try {
+      const failed = await readOwn();
+      expect(failed.statusCode).toBe(503);
+      expect(failed.json()).not.toHaveProperty('items');
+    } finally {
+      releaseBoundary.beforeRead = undefined;
+    }
+    async function checkTiedPages() {
+      // Keep real intake, audit, idempotency and claim settlement. Only freeze the
+      // submission clock for this synthetic Case to force a tie across the boundary.
+      const sources = await admin.query(`INSERT INTO dialogue_messages
+        (family_id, case_id, actor_account_id, source_person_id, content)
+        SELECT $1,$2,$3,$4,'Pagination fixture ' || n FROM generate_series(1,51) n RETURNING id`,
+        [familyId, caseId, parent.accountId, parent.personId]);
+      await admin.query(`CREATE FUNCTION public.s38_tied_submission() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN NEW.submitted_at := '2024-01-01 00:00:00.123456+00'; RETURN NEW; END; $$;
+        CREATE TRIGGER s38_tied_submission BEFORE INSERT ON public.data_requests
+        FOR EACH ROW WHEN (NEW.case_id = '${caseId}'::uuid) EXECUTE FUNCTION public.s38_tied_submission()`);
+      const ids: string[] = [];
+      try {
+        for (const message of sources.rows) {
+          const receipt = await http('POST', '/api/v1/data-requests', commandHeaders(parent.token, 'page-intake'), {
+            type: 'DELETE', scope: { kind: 'OWN_DIALOGUE_MESSAGE', caseId, messageId: message.id },
+          });
+          expect(receipt.statusCode).toBe(201);
+          expect(receipt.json().submittedAt).toBe('2024-01-01T00:00:00.123456Z');
+          ids.push(receipt.json().id);
+        }
+      } finally {
+        await admin.query('DROP TRIGGER s38_tied_submission ON public.data_requests; DROP FUNCTION public.s38_tied_submission()');
+      }
+      const unclaimed = await http('GET', listPath, auth(staff.token));
+      expect(unclaimed.json().items).toHaveLength(50);
+      const afterUnclaimed = ownPath + '&cursor=' + unclaimed.json().nextCursor;
+      expect((await http('GET', afterUnclaimed, auth(staff.token))).json()).toEqual(emptyPage);
+      for (const id of ids) {
+        const result = await http('POST', `${listPath}/${id}/claim`, commandHeaders(staff.token, 'page-claim'), {});
+        expect(result.statusCode).toBe(200);
+      }
+      const first = (await readOwn()).json();
+      expect(first.items).toHaveLength(50);
+      const next = ownPath + '&cursor=' + first.nextCursor;
+      const last = (await http('GET', next, auth(staff.token))).json();
+      expect(last.items).toHaveLength(2);
+      expect(last.nextCursor).toBeNull();
+      expect([...first.items, ...last.items].map(item => item.requestId)).toEqual([requestId, ...ids.sort().reverse()]);
+      expect((await http('GET', listPath + '?cursor=' + first.nextCursor, auth(staff.token))).json()).toEqual(emptyPage);
+      return next;
+    }
+    const next = await checkTiedPages();
+    const other = await login(client, randomUUID());
+    const otherAuthority = { ...authority, accountId: other.accountId, personId: other.personId };
+    const otherGlobal = await grant({ ...otherAuthority, scope: 'GLOBAL',
+      validUntil: new Date(Date.now() + 2500).toISOString() });
+    expect(otherGlobal.statusCode).toBe(200);
+    const otherCase = await grant({ ...otherAuthority, scope: 'CASE', caseId, familyId, parentGrantId: otherGlobal.json().id });
+    expect(otherCase.statusCode).toBe(200);
+    expect((await http('GET', ownPath, auth(other.token))).json()).toEqual(emptyPage);
+    expect((await http('GET', next, auth(other.token))).json()).toEqual(emptyPage);
     const secondSource = await admin.query(`INSERT INTO dialogue_messages
       (family_id, case_id, actor_account_id, source_person_id, content)
       VALUES ($1,$2,$3,$4,'Synthetic release timing source') RETURNING id`,
@@ -154,6 +234,8 @@ it('lists and claims a live 089 receipt from the Staff member’s exact C3 Case 
     }
     expect((await http('POST', claimPath, claimHeaders, {})).json()).toEqual(denied.json());
 
+    expect((await readOwn()).statusCode).toBe(404);
+    expect((await http('GET', next, auth(staff.token))).statusCode).toBe(404);
     const renewedParent = await grant({ ...authority, scope: 'GLOBAL', validFrom: new Date().toISOString() });
     expect(renewedParent.statusCode).toBe(200);
     const renewedChild = await grant({ ...authority, scope: 'CASE', caseId, familyId, parentGrantId: renewedParent.json().id,
@@ -161,6 +243,7 @@ it('lists and claims a live 089 receipt from the Staff member’s exact C3 Case 
     expect(renewedChild.statusCode).toBe(200);
     expect((await http('POST', claimPath, claimHeaders, {})).json()).toEqual(denied.json());
 
+    expect((await readOwn()).json()).toEqual(emptyPage);
     const thirdSource = await admin.query(`INSERT INTO dialogue_messages
       (family_id, case_id, actor_account_id, source_person_id, content)
       VALUES ($1,$2,$3,$4,'Synthetic lock timing source') RETURNING id`,
@@ -193,6 +276,8 @@ it('lists and claims a live 089 receipt from the Staff member’s exact C3 Case 
     }
     const expired = await pending;
     expect(expired?.statusCode).toBe(404);
+    expect((await readOwn()).statusCode).toBe(404);
+    expect((await http('GET', ownPath, auth(other.token))).statusCode).toBe(404);
     const absentClaim = await admin.query(`SELECT scope_review_claimed_at, (SELECT count(*)::int
       FROM public.business_audit_events WHERE resource_id=r.id AND event_type='DATA_REQUEST_SCOPE_REVIEW_CLAIMED') AS audits
       FROM public.data_requests r WHERE id=$1`, [thirdId]);

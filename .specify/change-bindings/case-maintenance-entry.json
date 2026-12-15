@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 2,
+  "changeId": "case-maintenance-entry",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "002-case-core",
+      "specPath": "specs/002-case-core",
+      "implementationPaths": [
+        "db/migrations/101_case_maintenance_entry.sql"
+      ]
+    },
+    {
+      "feature": "phase4-caregiver-action-plan",
+      "specPath": "specs/phase4-caregiver-action-plan",
+      "implementationPaths": [
+        "apps/server/api/src/authz.ts",
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/caregiver-action-plan.ts",
+        "apps/server/api/src/services/caregiver-action-plan.ts",
+        "packages/authorization/src/authorize.ts",
+        "packages/contracts/src/caregiver-action-plan-schemas.ts",
+        "packages/domain/src/idempotency.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

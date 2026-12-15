@@ -365,6 +365,58 @@ describe('096 confirmed return export timestamp integrity', () => {
   });
 });
 
+const verificationResponse = timestampSpec.paths[
+  '/api/v1/staff/cases/{caseId}/data-requests/{requestId}/verify-scope'
+].post.responses['200'].content['application/json'].schema;
+const scopeVerificationSchemas = [
+  timestampSpec.components.schemas.StaffDataRequestVerification,
+  timestampSpec.components.schemas.DataRequestProgress,
+  timestampSpec.components.schemas.DataRequestProgressWithClaim,
+  verificationResponse,
+];
+const scopeVerificationTimes = scopeVerificationSchemas.flatMap(schema => [
+  schema.properties.verifiedAt, schema.properties.onlineDueAt,
+]);
+
+it('099 verification and progress require UTC microseconds for both scope timestamps', () => {
+  expect(verificationResponse).toEqual(timestampSpec.components.schemas.StaffDataRequestVerification);
+  for (const schema of scopeVerificationSchemas) {
+    expect(schema.required).toEqual(expect.arrayContaining(['verifiedAt', 'onlineDueAt']));
+  }
+  for (const field of scopeVerificationTimes) {
+    expect(field).toEqual(confirmedReturnDueAt);
+    const valid = new RegExp(field.pattern);
+    expect(valid.test('2028-02-29T08:45:02.123456Z')).toBe(true);
+    for (const invalid of ['2028-02-29T08:45:02.123Z', '2028-02-29T08:45:02.123456+00:00',
+      '2028-02-29T08:45:02.1234567Z', '2027-02-29T08:45:02.123456Z']) {
+      expect(valid.test(invalid), invalid).toBe(false);
+    }
+  }
+});
+
+const consentPath = timestampSpec.paths['/api/v1/consents'];
+const consentViews = consentPath.get.responses[200].content['application/json'].schema.oneOf;
+const modelView = consentViews[1].properties;
+const modelNotice = modelView.notice.anyOf[0].properties;
+const modelOffsetTimes = [
+  consentPath.post.responses[201].content['application/json'].schema.properties.decidedAt,
+  modelNotice.validFrom, modelNotice.validUntil, modelView.record.anyOf[0].properties.decidedAt,
+  timestampSpec.paths['/api/v1/consents/{id}/revoke'].post.responses[200]
+    .content['application/json'].schema.oneOf[1].properties.decidedAt,
+];
+const modelHistoryTime = consentViews[2].properties.items.items.properties.decidedAt;
+
+it('A2001 keeps offset-aware detail times separate from exact UTC microsecond discovery', () => {
+  for (const field of modelOffsetTimes) {
+    expect(field).toMatchObject({ type: 'string', format: 'date-time', pattern: proposalReviewAt.pattern });
+    expect(new RegExp(field.pattern).test('2028-02-29T08:45:02.123Z')).toBe(true);
+  }
+  expect(modelHistoryTime).toEqual(confirmedReturnDueAt);
+  const history = new RegExp(modelHistoryTime.pattern);
+  expect(history.test('2028-02-29T08:45:02.123456Z')).toBe(true);
+  expect(history.test('2028-02-29T08:45:02.123Z')).toBe(false);
+});
+
 describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const yaml = readFileSync(
     join(
@@ -379,7 +431,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const generated = timestampSpec as { paths: Record<string, unknown> };
   const individuallyCheckedTimes = new Set<unknown>([
     proposalReviewAt, ...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt, withdrawalClosedAt,
-    ...exportDueTimes, ...Object.values(generatedSourceChoiceTimes),
+    ...exportDueTimes, ...scopeVerificationTimes, ...Object.values(generatedSourceChoiceTimes), ...modelOffsetTimes, modelHistoryTime,
   ]);
 
   function collectPatterns(node: unknown, acc = new Set<string>()): Set<string> {
@@ -412,7 +464,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
 
   it('never exempts an unregistered offset-aware lookalike from the old timestamp check', () => {
     for (const field of [...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt, withdrawalClosedAt,
-      ...exportDueTimes, ...Object.values(generatedSourceChoiceTimes)]) {
+      ...exportDueTimes, ...scopeVerificationTimes, ...Object.values(generatedSourceChoiceTimes), ...modelOffsetTimes, modelHistoryTime]) {
       expect(collectPatterns(field)).toEqual(new Set());
       const lookalike = { properties: { updatedAt: { ...field } } };
       const patterns = collectPatterns(lookalike);
@@ -460,4 +512,22 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
       stable(normalize(drifted, {}, { keepPatterns: true }))
     );
   });
+});
+
+it('keeps the private A4011 GET and POST additive with no new generic response fields', () => {
+  const doc = JSON.parse(readFileSync(join(ROOT, 'packages/generated/openapi.json'), 'utf8'));
+  const path = '/api/v1/cases/{id}/scene/nodes/{nodeCode}';
+  const read = doc.paths[path].get;
+  const post = doc.paths[path + '/responses'].post;
+  const schema = (message: any) => message.content['application/json'].schema;
+  const [ordinary, personal] = schema(read.responses['200']).anyOf;
+  expect(ordinary.properties).toHaveProperty('node');
+  expect(personal).toEqual({ $ref: '#/components/schemas/A4011FeedbackView' });
+  const [base, feedback] = schema(post.requestBody).anyOf;
+  expect(feedback.properties.response).toEqual(doc.components.schemas.A4011FeedbackRequest);
+  expect(feedback.required).toEqual(base.required);
+  expect(feedback.additionalProperties).toBe(false);
+  expect(feedback.properties.response.additionalProperties).toBe(false);
+  expect(JSON.stringify([ordinary, post.responses])).not.toContain('A4011Feedback');
+  expect(doc.components.schemas.A4011FeedbackView.properties.items.items.required).toEqual(['id','note','recordedAt']);
 });

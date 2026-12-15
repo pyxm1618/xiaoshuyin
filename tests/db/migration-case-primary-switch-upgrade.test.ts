@@ -1258,10 +1258,15 @@ describe('current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)',
     });
     expect(beforeReplayRows).toEqual({
       ...beforeCurrentUpgrade,
+      observations: {
+        ...beforeCurrentUpgrade.observations!,
+        rows: beforeCurrentUpgrade.observations!.rows.map(row => ({ ...row, rights_stopped: false })),
+      },
       assertions: {
         ...historicalAssertions,
         rows: historicalAssertions.rows.map((assertion) => ({
           ...assertion,
+          rights_stopped: false,
           ...(assertionMigrations!.goalResponsibility ? {
             responsibility_basis_goal_row_id: null,
             responsibility_event: null,
@@ -1276,6 +1281,7 @@ describe('current-main 001–006 -> Slice 7 007 populated upgrade (S7-III-M03)',
         ...historicalMessages,
         rows: historicalMessages.rows.map((message) => ({
           ...message,
+          rights_stopped: false,
           initial_statement_case_version: null,
           initial_statement_source: null,
         })),

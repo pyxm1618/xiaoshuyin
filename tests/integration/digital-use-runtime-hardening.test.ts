@@ -3,6 +3,7 @@ import * as familyAuthorization from '../../apps/server/api/src/authz.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
+import { signToken } from '../../apps/server/api/src/auth/session-token.js';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import type { PhoneUseStaticProfessionalContentAuthority } from '../../apps/server/api/src/services/digital-use-phone-contract.js';
 import type { RoleplayAdapter } from '../../apps/server/api/src/services/digital-use-roleplay-adapter.js';
@@ -5488,10 +5489,166 @@ describe('T1218 Digital Use runtime hardening', () => {
         openRevision,
       });
     };
+
+    const endpoint=origin+'/api/v1/cases/'+f.caseId+'/scene/nodes/A4011';
+    type Ref={id:string;version:number};
+    const view=(v:Ref,token=f.manager.token)=>fetch(endpoint+'?view=OWN_EXECUTION_FEEDBACK&contractVersionId='+v.id+'&contractVersion='+v.version,{headers:auth(token)});
+    const items=async (v:Ref)=>{
+      const result=await view(v);
+      expect(result.status).toBe(200);
+      expect(result.headers.get('cache-control')).toBe('private, no-store');
+      const body=await result.json();
+      expect(body).toMatchObject({contractVersionId:v.id,contractVersion:v.version});
+      return body.items;
+    };
+    const submit=async(v:Ref,note:string,key=crypto.randomUUID(),token=f.manager.token,extra={})=>{
+      const detail=await fetch(endpoint,{headers:auth(f.manager.token)});
+      expect(detail.status).toBe(200);
+      const node=await detail.json();
+      expect(JSON.stringify(node)).not.toContain('synthetic-a4011-');
+      return fetch(endpoint+'/responses',{method:'POST',headers:{...auth(token),'idempotency-key':key,'content-type':'application/json'},
+       body:JSON.stringify({expectedCaseVersion:f.caseVersion,expectedNodeRevision:node.node.revision,targetPersonId:f.targetPersonId,
+        response:{action:'EXECUTION_FEEDBACK',contractVersionId:v.id,contractVersion:v.version,note,...extra}})});
+    };
+    const initialRef={id:active1.rows[0].id,version:1};
+    const firstKeyFeedback=crypto.randomUUID();
+    const firstText='synthetic-a4011-before-login';
+    expect(await items(initialRef)).toEqual([]);
+    const records=await Promise.all([submit(initialRef,firstText,firstKeyFeedback),submit(initialRef,firstText,firstKeyFeedback)]);
+    for(const response of records){
+      const raw=await response.text();
+      expect(response.status,raw.slice(0,125)).toBe(200);
+      expect(raw).not.toContain(firstText);
+    }
+    expect((await submit(initialRef,'different',firstKeyFeedback)).status).toBe(409);
+    expect((await submit(initialRef,'   ')).status).toBe(422);
+    expect((await submit(initialRef,'📝'.repeat(2001))).status).toBe(422);
+    for (const invalidQuery of [
+      '?view=OWN_EXECUTION_FEEDBACK',
+      '?contractVersionId=' + initialRef.id + '&contractVersion=1',
+      '?view=OWN_EXECUTION_FEEDBACK&contractVersionId=' + initialRef.id + '&contractVersion=01',
+    ]) {
+      const denied = await fetch(endpoint + invalidQuery, { headers: auth(f.manager.token) });
+      expect(denied.status).toBe(422);
+      expect(await denied.text()).not.toContain(firstText);
+    }
+    expect((await submit(initialRef,'forged',crypto.randomUUID(),f.manager.token,{authorId:child.personId})).status).toBe(422);
+    expect((await submit(legacyAfterDraft.json(),'draft')).status).toBe(409);
+    expect((await view(legacyAfterDraft.json())).status).toBe(409);
+    expect((await view(initialRef,child.token)).status).toBe(404);
+    expect((await submit(initialRef,'child',crypto.randomUUID(),child.token)).status).toBe(404);
+    const priorLogin=await items(initialRef);
+    expect(priorLogin).toEqual([{id:expect.any(String),note:firstText,recordedAt:expect.any(String)}]);
+
+    // Closed policies are immutable. Restore processing only through a successor.
+    async function restoreFeedbackPolicy(policyId: string) {
+      const { rows: [closed] } = await admin.query(
+        'SELECT policy_version, effective_until FROM compliance_feature_policies WHERE id=$1', [policyId]);
+      await migrator.query(`SELECT app.publish_compliance_feature_policy(
+        'DIGITAL_USE_ASSESSMENT_RUNTIME','v1',NULL,$1,
+        'NOT_APPLICABLE','BASELINE','BASELINE','BASELINE','BASELINE',
+        'Restore after A4011 deadline competition','evidence://slice12/a4011-release',
+        greatest(now(), $2::timestamptz),'migration:slice12-feedback-recovery')`,
+        [closed.policy_version + 1, closed.effective_until]);
+    }
+
+    // Delay the exact real SQL read or replay after the service has authorized
+    // and signed it. A stale transaction_timestamp must not release the result.
+    async function blockedPastCutoff(action: () => Promise<Response>) {
+      const blocker = await admin.connect();
+      let pending: Promise<Response> | undefined;
+      let policyId: string | undefined;
+      try {
+        await blocker.query('BEGIN');
+        await blocker.query('LOCK TABLE app.a4011_own_execution_feedback IN ACCESS EXCLUSIVE MODE');
+        const { rows: [owner] } = await blocker.query('SELECT pg_backend_pid() AS pid');
+        const { rows: [policy] } = await admin.query(
+          `UPDATE compliance_feature_policies SET effective_until=clock_timestamp()+interval '1600 milliseconds'
+            WHERE feature_code='DIGITAL_USE_ASSESSMENT_RUNTIME' AND feature_contract_revision='v1'
+              AND effective_until IS NULL RETURNING id, effective_until`);
+        policyId = policy.id;
+        pending = action();
+        await vi.waitFor(async () => {
+          const { rows: [state] } = await admin.query(
+            `SELECT clock_timestamp() < $2 AS live, EXISTS (
+               SELECT FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))
+                 AND query LIKE '%app.a4011_access_own_feedback%') AS waiting`,
+            [owner.pid, policy.effective_until]);
+          expect(state).toEqual({ live: true, waiting: true });
+        }, { interval: 20, timeout: 1400 });
+        await blocker.query('SELECT pg_sleep(greatest(0,extract(epoch FROM $1::timestamptz-clock_timestamp()))+0.05)',
+          [policy.effective_until]);
+        await blocker.query('COMMIT');
+        const result = await pending;
+        expect(result.status).toBe(409);
+        expect(await result.json()).toMatchObject({ code: 'COMPLIANCE_BLOCKED' });
+      } finally {
+        await blocker.query('ROLLBACK').finally(() => blocker.release());
+        if (pending) await Promise.allSettled([pending]);
+        if (policyId) await restoreFeedbackPolicy(policyId);
+      }
+    }
+    await blockedPastCutoff(() => view(initialRef));
+    await blockedPastCutoff(() => submit(initialRef, firstText, firstKeyFeedback));
+
+    // A deferred trigger executes after the write statement and before the
+    // real settlement check. Prove that both cutoff errors escape COMMIT
+    // as typed denials and roll back the entry and the generic receipt.
+    const deferred = 'a4011_0cutoff_' + crypto.randomUUID().replaceAll('-', '');
+    await admin.query(`CREATE FUNCTION ${deferred}() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        PERFORM pg_sleep(greatest(0, extract(epoch FROM
+          least(NEW.session_expires_at, NEW.policy_expires_at) - clock_timestamp())) + 0.05);
+        RETURN NULL;
+      END $$;
+      CREATE CONSTRAINT TRIGGER ${deferred} AFTER INSERT ON app.a4011_own_execution_feedback
+        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+        WHEN (NEW.case_id='${f.caseId}'::uuid) EXECUTE FUNCTION ${deferred}()`);
+    try {
+      for (const policyFirst of [false, true]) {
+        const key = crypto.randomUUID();
+        const { rows: [clock] } = await admin.query(
+          'SELECT session_epoch, extract(epoch FROM clock_timestamp())::float8 AS now FROM accounts WHERE id=$1',
+          [f.manager.accountId]);
+        const cutoff = clock.now + 1.5;
+        const shortSession = signToken({ accountId: f.manager.accountId, epoch: clock.session_epoch,
+          exp: policyFirst ? cutoff + 4 : cutoff }, process.env['SESSION_SECRET']!);
+        let policyId: string | undefined;
+        try {
+          if (policyFirst) {
+            const { rows: [policy] } = await admin.query(
+              `UPDATE compliance_feature_policies SET effective_until=to_timestamp($1)
+                WHERE feature_code='DIGITAL_USE_ASSESSMENT_RUNTIME' AND feature_contract_revision='v1'
+                  AND effective_until IS NULL RETURNING id`, [cutoff]);
+            policyId = policy.id;
+          }
+          const denied = await submit(initialRef, 'synthetic-a4011-deferred', key, shortSession);
+          expect(denied.status).toBe(policyFirst ? 409 : 401);
+          expect(await denied.json()).toMatchObject({ code: policyFirst ? 'COMPLIANCE_BLOCKED' : 'UNAUTHENTICATED' });
+          const { rows: [state] } = await admin.query(
+            `SELECT clock_timestamp()>=to_timestamp($1) AS expired,
+              EXISTS(SELECT FROM app.a4011_own_execution_feedback WHERE account_id=$2 AND key_bytes=convert_to($3,'UTF8')) AS private_row,
+              EXISTS(SELECT FROM idempotency_keys WHERE actor_account_id=$2 AND idempotency_key=$3) AS receipt`,
+            [cutoff, f.manager.accountId, key]);
+          expect(state).toEqual({ expired: true, private_row: false, receipt: false });
+        } finally {
+          if (policyId) await restoreFeedbackPolicy(policyId);
+        }
+      }
+    } finally {
+      await admin.query(`DROP TRIGGER ${deferred} ON app.a4011_own_execution_feedback; DROP FUNCTION ${deferred}()`);
+    }
+    expect(await items(initialRef)).toEqual(priorLogin);
+
     const reentered = await login(app, managerLoginCode);
     expect(reentered).toMatchObject({ accountId: f.manager.accountId, personId: f.manager.personId });
     expect(reentered.token).not.toBe(f.manager.token);
     f.manager = reentered;
+
+    expect(await items(initialRef)).toEqual(priorLogin);
+    expect((await submit(initialRef,firstText,firstKeyFeedback)).status).toBe(200);
+    expect(await items(initialRef)).toEqual(priorLogin);
+
     const activeDraftView = await readVersions(reentered.token);
     expect(activeDraftView.statusCode, activeDraftView.body).toBe(200);
     const v1 = activeDraftView.json().activeVersion.contract;
@@ -5519,6 +5676,78 @@ describe('T1218 Digital Use runtime hardening', () => {
     expect(pending.rows[1]).toMatchObject({
       version:2,status:'DRAFT',supersedes_id:active1.rows[0].id,parent_confirmation:null,child_confirmation:null,
     });
+
+
+    expect((await view(initialRef,outside.manager.token)).status).toBe(404);
+
+    // Change only the bindings of two isolated synthetic identities. Keep
+    // both Bearers valid and both Families intact to distinguish a stale
+    // Account from a new Account that now resolves to the signing Person.
+    const preSwap = await fetch(endpoint, { headers: auth(f.manager.token) });
+    expect(preSwap.status).toBe(200);
+    const originalRevision = (await preSwap.json()).node.revision;
+    const signingPerson = f.manager.personId;
+    const signingAccount = f.manager.accountId;
+    const otherPerson = outside.manager.personId;
+    const otherAccount = outside.manager.accountId;
+    const storedFeedback = async () => (await admin.query(
+      `SELECT id, account_id, author_id, contract_id, version, key_bytes, note, recorded_at
+         FROM app.a4011_own_execution_feedback WHERE case_id=$1 ORDER BY id`, [f.caseId])).rows;
+    const beforeSwap = await storedFeedback();
+    expect(beforeSwap).toEqual([expect.objectContaining({
+      id: priorLogin[0].id, account_id: signingAccount, author_id: signingPerson, contract_id: v1.id,
+      version: 1, key_bytes: Buffer.from(firstKeyFeedback, 'utf8'), note: firstText,
+    })]);
+    async function swapFixtureAccounts(first: string, second: string) {
+      const tx = await admin.connect();
+      try {
+        await tx.query('BEGIN');
+        const detached = await tx.query(
+          `UPDATE persons SET account_id=NULL WHERE (id=$1 AND account_id=$2) OR (id=$3 AND account_id=$4)`,
+          [signingPerson, first, otherPerson, second]);
+        expect(detached.rowCount).toBe(2);
+        const rebound = await tx.query(
+          `UPDATE persons SET account_id=CASE WHEN id=$1 THEN $2::uuid ELSE $4::uuid END
+           WHERE id IN ($1,$3) AND account_id IS NULL`, [signingPerson, second, otherPerson, first]);
+        expect(rebound.rowCount).toBe(2);
+        await tx.query('COMMIT');
+      } catch (error) {
+        await tx.query('ROLLBACK');
+        throw error;
+      } finally {
+        tx.release();
+      }
+    }
+    await swapFixtureAccounts(signingAccount, otherAccount);
+    try {
+      for (const token of [f.manager.token, outside.manager.token]) {
+        const denied = await view(initialRef, token);
+        expect(denied.status).toBe(404);
+        expect(await denied.text()).not.toContain(firstText);
+        for (const key of [firstKeyFeedback, crypto.randomUUID()]) {
+          const refused = await fetch(endpoint + '/responses', {
+            method: 'POST',
+            headers: { ...auth(token), 'idempotency-key': key, 'content-type': 'application/json' },
+            body: JSON.stringify({
+              expectedCaseVersion: f.caseVersion, expectedNodeRevision: originalRevision,
+              targetPersonId: f.targetPersonId, response: { action: 'EXECUTION_FEEDBACK',
+                contractVersionId: initialRef.id, contractVersion: initialRef.version, note: firstText },
+            }),
+          });
+          const refusedBody = await refused.json();
+          expect(refused.status, [refusedBody.code, token === f.manager.token ? 'old-account' : 'old-person',
+            key === firstKeyFeedback ? 'replay' : 'new'].join('/')).toBe(404);
+          expect(JSON.stringify(refusedBody)).not.toContain(firstText);
+        }
+      }
+      expect(await storedFeedback()).toEqual(beforeSwap);
+    } finally {
+      await swapFixtureAccounts(otherAccount, signingAccount);
+    }
+    expect(await items(initialRef)).toEqual(priorLogin);
+    expect((await submit(initialRef, firstText, firstKeyFeedback)).status).toBe(200);
+    expect(await storedFeedback()).toEqual(beforeSwap);
+
 
     const previousCaseChoice = await readChildChoice();
     expect(previousCaseChoice).toMatchObject({ expectedCaseVersion: f.caseVersion, openRevision: { version: 2, draftRevision: 1 } });
@@ -5601,6 +5830,21 @@ describe('T1218 Digital Use runtime hardening', () => {
 
 
 
+
+    expect((await submit(confirmAdult.json(),'single')).status).toBe(409);
+    const singleKey=crypto.randomUUID();
+    const cleanupFeedback=await installFaultTrigger({
+      table:'idempotency_keys',timing:'BEFORE',event:'INSERT',
+      condition:`NEW.actor_account_id='${f.manager.accountId}'::uuid AND NEW.command_type='DIGITAL_USE_NODE_RESPONSE' AND NEW.response_status=200`,
+      label:'feedback_settlement',
+    });
+    try {
+      expect((await submit(v1,'synthetic-a4011-single',singleKey)).status).toBe(500);
+      expect(await items(v1)).toEqual(priorLogin);
+    } finally { await cleanupFeedback(); }
+    expect((await submit(v1,'synthetic-a4011-single',singleKey)).status).toBe(200);
+    expect((await items(v1)).map((item:any)=>item.note)).toEqual([firstText,'synthetic-a4011-single']);
+
     const currentChildChoice = await readChildChoice();
     expect(currentChildChoice).toMatchObject({
       expectedCaseVersion: f.caseVersion, activeVersion: { contract: v1 }, openRevision: confirmAdult.json(),
@@ -5626,7 +5870,67 @@ describe('T1218 Digital Use runtime hardening', () => {
     ]);
     await expectVersions(f.manager.token, v1, confirmAdult.json());
 
-    const confirmChild = await signAsChild(currentChildChoice, childV2Key);
+    // Queue a real feedback write on each side of a competing owner command.
+    // Observe all three database waiters before releasing the Family fence.
+    async function competeWithFeedback<T>(version: Ref, change: () => Promise<T>): Promise<T> {
+      const detail = await fetch(endpoint, { headers: auth(f.manager.token) });
+      expect(detail.status).toBe(200);
+      const revision = (await detail.json()).node.revision;
+      const note = 'synthetic-a4011-fence-' + version.version;
+      const submitLocked = () => fetch(endpoint + '/responses', {
+        method: 'POST',
+        headers: { ...commandHeaders(f.manager.token, 'feedback-fence'), 'content-type': 'application/json' },
+        body: JSON.stringify({
+          expectedCaseVersion: f.caseVersion, expectedNodeRevision: revision, targetPersonId: f.targetPersonId,
+          response: { action: 'EXECUTION_FEEDBACK', contractVersionId: version.id, contractVersion: version.version, note },
+        }),
+      });
+      const blocker = await admin.connect();
+      const requests: Promise<unknown>[] = [];
+      let open = false;
+      try {
+        await blocker.query('BEGIN');
+        open = true;
+        const { rows: [owner] } = await blocker.query(
+          'SELECT pg_backend_pid() AS pid FROM families WHERE id=$1 FOR UPDATE', [f.familyId]);
+        async function queue<R>(request: Promise<R>) {
+          requests.push(request);
+          await vi.waitFor(async () => {
+            const { rows: [state] } = await admin.query(
+              `WITH RECURSIVE waiting(pid) AS (
+                VALUES ($1::integer)
+                UNION
+                SELECT a.pid FROM pg_stat_activity a JOIN waiting w ON w.pid=ANY(pg_blocking_pids(a.pid))
+                  WHERE a.datname=current_database()
+              ) SELECT count(*)::int-1 AS waiting FROM waiting`, [owner.pid]);
+            expect(state.waiting).toBe(requests.length);
+          }, { timeout: 2500, interval: 20 });
+        }
+        const before = submitLocked();
+        await queue(before);
+        const changed = change();
+        await queue(changed);
+        const after = submitLocked();
+        await queue(after);
+        await blocker.query('COMMIT');
+        open = false;
+        const [accepted, outcome, denied] = await Promise.all([before, changed, after]);
+        expect(accepted.status).toBe(200);
+        expect(denied.status).toBe(409);
+        expect(await denied.text()).not.toContain(note);
+        const history = await admin.query(
+          'SELECT id FROM app.a4011_own_execution_feedback WHERE case_id=$1 AND contract_id=$2 AND note=$3',
+          [f.caseId, version.id, note]);
+        expect(history.rowCount).toBe(1);
+        return outcome;
+      } finally {
+        if (open) await blocker.query('ROLLBACK');
+        blocker.release();
+        await Promise.allSettled(requests);
+      }
+    }
+
+    const confirmChild = await competeWithFeedback(v1, () => signAsChild(currentChildChoice, childV2Key));
     expect(confirmChild.status).toBe(200);
     const activatedChild = await confirmChild.json();
     expect(activatedChild.status).toBe('ACTIVE');
@@ -5661,6 +5965,19 @@ describe('T1218 Digital Use runtime hardening', () => {
       owner_person_id:f.manager.personId,
       projection_node_code:'A4012',contract_version_id:activatedChild.id,
     });
+
+
+    expect((await view(v1)).status).toBe(409);
+    expect((await submit(v1,'old')).status).toBe(409);
+    expect((await submit(v1,'synthetic-a4011-single',singleKey)).status).toBe(409);
+    expect(await items(activatedChild)).toEqual([]);
+    const latestKey=crypto.randomUUID();
+    expect((await submit(activatedChild,'synthetic-a4011-new',latestKey)).status).toBe(200);
+    expect((await items(activatedChild)).map((item:any)=>item.note)).toEqual(['synthetic-a4011-new']);
+    expect(JSON.stringify((await readVersions(child.token)).json())).not.toContain('synthetic-a4011-');
+    const envelope=await fetch(origin+'/api/v1/cases/'+f.caseId+'/scene',{headers:auth(f.manager.token)});
+    expect(envelope.status).toBe(200);
+    expect(await envelope.text()).not.toContain('synthetic-a4011-');
 
     const staleSupersede=await app.inject({
       method:'POST',
@@ -5714,9 +6031,22 @@ describe('T1218 Digital Use runtime hardening', () => {
       parent_confirmation: v1.parentConfirmation,
       child_confirmation: v1.childConfirmation,
     });
-    const withdrawn = await withdrawParticipation(app, child.token, p.rows[0]!.id);
+    const withdrawn = await competeWithFeedback(activatedChild, () => withdrawParticipation(app, child.token, p.rows[0]!.id));
     expect(withdrawn.statusCode, withdrawn.body).toBe(200);
     expect(withdrawn.json().state).toBe('WITHDRAWN');
+
+    expect((await view(activatedChild)).status).toBe(409);
+    expect((await submit(activatedChild,'withdrawn')).status).toBe(409);
+    expect((await submit(activatedChild,'synthetic-a4011-new',latestKey)).status).toBe(409);
+    const counts=(await admin.query(`SELECT
+     (SELECT count(*)::int FROM app.a4011_own_execution_feedback WHERE case_id=$1 AND contract_id=$2 AND version=1) v1,
+     (SELECT count(*)::int FROM app.a4011_own_execution_feedback WHERE case_id=$1 AND contract_id=$3 AND version=2) v2,
+     (SELECT count(*)::int FROM scene_artifacts WHERE case_id=$1 AND (artifact_type='PHONE_USE_CONTRACT_SUPPORT_LOG'
+       OR data::text LIKE '%synthetic-a4011-%')) artifacts,
+     (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$4 AND response_body::text LIKE '%synthetic-a4011-%') receipts`,
+     [f.caseId,v1.id,activatedChild.id,f.manager.accountId])).rows[0];
+    expect(counts).toEqual({v1:3,v2:2,artifacts:0,receipts:0});
+
     const childOptInAfterWithdrawal = await fetch(origin + url + optIn, { headers: auth(child.token) });
     expect(childOptInAfterWithdrawal.status).toBe(404);
     const childAfterWithdrawal = await readVersions(child.token);
@@ -6291,6 +6621,16 @@ describe('T1218 Digital Use runtime hardening', () => {
     });
 
     const node=(await admin.query(`SELECT revision FROM scene_node_states WHERE case_id=$1 AND node_code='A4011'`,[f.caseId])).rows[0];
+    const privateView = (id: string, version: number) => app.inject({
+      method: 'GET',
+      url: `/api/v1/cases/${f.caseId}/scene/nodes/A4011?view=OWN_EXECUTION_FEEDBACK&contractVersionId=${id}&contractVersion=${version}`,
+      headers: auth(f.manager.token),
+    });
+    expect((await privateView(before.id, 1)).statusCode).toBe(409);
+    const staleFeedback = await respondSceneNode(f, 'A4011', node.revision, {
+      action: 'EXECUTION_FEEDBACK', contractVersionId: before.id, contractVersion: 1, note: 'synthetic-a4011-stale',
+    }, crypto.randomUUID());
+    expect(staleFeedback.statusCode).toBe(409);
     for(const action of ['FAQ_VIEWED','PERIOD_COMPLETE','NEW_PROBLEM']){
       const blocked=await respondSceneNode(f,'A4011',node.revision,{
         action,...(action==='FAQ_VIEWED'?{topic:'CONTRACT_DURATION'}:{}),contractVersionId:before.id,contractVersion:1,
@@ -6355,10 +6695,13 @@ describe('T1218 Digital Use runtime hardening', () => {
         updateTrigger: 'NEW_PROBLEM', updateReason: 'Review a later family request' },
     });
     expect(heldDraft.statusCode, heldDraft.body).toBe(201);
+    const executableV2 = (await currentVersions(f.manager.token)).json().activeVersion.contract;
+    expect((await privateView(executableV2.id, 2)).json().items).toEqual([]);
     const beforeHold = await contextualVersions(child.token);
     expect(beforeHold.json()).toMatchObject({ openRevision: heldDraft.json(), expectedCaseVersion: f.caseVersion });
 
     await admin.query(`UPDATE cases SET status='SAFETY_HOLD' WHERE id=$1`, [f.caseId]);
+    expect((await privateView(executableV2.id, 2)).statusCode).toBe(409);
     for (const party of [f.manager, child]) {
       const held = await contextualVersions(party.token);
       expect(held.statusCode, held.body).toBe(200);

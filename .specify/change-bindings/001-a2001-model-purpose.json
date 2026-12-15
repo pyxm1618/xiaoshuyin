@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 2,
+  "changeId": "001-a2001-model-purpose",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "001-family-identity-core",
+      "specPath": "specs/001-family-identity-core",
+      "implementationPaths": [
+        "apps/server/api/src/app.ts",
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/consents.ts",
+        "apps/server/api/src/routes/messages.ts",
+        "apps/server/api/src/services/a2001-model-purpose.ts",
+        "apps/server/api/src/services/digital-use-assessment.ts",
+        "db/migrations/107_a2001_model_purpose_enum.sql",
+        "db/migrations/110_a2001_model_purpose.sql",
+        "packages/contracts/src/schemas.ts",
+        "packages/domain/src/repository.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

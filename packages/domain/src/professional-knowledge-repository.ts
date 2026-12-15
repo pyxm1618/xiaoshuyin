@@ -521,36 +521,56 @@ interface ProfessionalCommitAuthorization {
 
 async function commitVerifiedProfessionalKnowledge(
   tx: Tx,
-  operation: 'PROFESSIONAL_KNOWLEDGE_REVIEW_RECORD' | 'PROFESSIONAL_KNOWLEDGE_RELEASE',
+  operation:
+    | 'PROFESSIONAL_KNOWLEDGE_REVIEW_RECORD'
+    | 'PROFESSIONAL_KNOWLEDGE_RELEASE'
+    | 'DEFINITION_PREPARE'
+    | 'DEFINITION_COMPLETE',
   version: ProfessionalKnowledgeVersionSnapshot,
   authorization: ProfessionalCommitAuthorization,
   evidence: object,
-  publicationEffectiveFrom?: Date,
+  publicationEffectiveFrom?: Date
 ): Promise<number | null> {
-  const { rows: [transaction] } = await tx.query<{ id: string; issued_at: string }>(
+  const { sign, ...binding } = authorization;
+  return submitSignedDecision(
+    tx,
+    {
+      operation,
+      ...binding,
+      target: {
+        versionId: version.id,
+        revision: version.revision,
+        knowledgeId: version.knowledgeId,
+        knowledgeKey: version.knowledgeKey,
+        semanticVersion: version.semanticVersion,
+        contentHash: version.contentHash,
+        sourceSetHash: version.sourceSetHash,
+        scope: version.scope,
+        semanticBindingHash: hashProfessionalKnowledgeApprovalBinding(version),
+      },
+      evidence,
+      publicationEffectiveFrom,
+    },
+    sign
+  );
+}
+
+async function submitSignedDecision(
+  tx: Tx,
+  command: object,
+  sign: ProfessionalCommitAuthorization['sign']
+) {
+  const {
+    rows: [transaction],
+  } = await tx.query<{ id: string; issued_at: string }>(
     'SELECT pg_current_xact_id()::text AS id, clock_timestamp()::text AS issued_at'
   );
   if (!transaction) throw new Error('Professional knowledge commit transaction context missing');
-  const { sign, ...binding } = authorization;
   const payload = JSON.stringify({
+    ...command,
     protocol: 'xiaoshuyin.professional-knowledge.commit.v1',
-    operation,
     transactionId: transaction.id,
     issuedAt: transaction.issued_at,
-    ...binding,
-    target: {
-      versionId: version.id,
-      revision: version.revision,
-      knowledgeId: version.knowledgeId,
-      knowledgeKey: version.knowledgeKey,
-      semanticVersion: version.semanticVersion,
-      contentHash: version.contentHash,
-      sourceSetHash: version.sourceSetHash,
-      scope: version.scope,
-      semanticBindingHash: hashProfessionalKnowledgeApprovalBinding(version),
-    },
-    evidence,
-    publicationEffectiveFrom,
   });
   const { keyId, mac } = sign(payload);
   const committed = await tx.query<{ revision: number | null }>(
@@ -558,6 +578,56 @@ async function commitVerifiedProfessionalKnowledge(
     [keyId, payload, mac]
   );
   return committed.rows[0]?.revision ?? null;
+}
+
+export async function writeDefinitionCreation(
+  tx: Tx,
+  command: object,
+  sign: ProfessionalCommitAuthorization['sign']
+) {
+  const revision = await submitSignedDecision(tx, command, sign);
+  if (revision !== 1) throw new Error('DEFINITION_CREATION_FAILED');
+}
+
+export async function readDefinitionCreation(tx: Tx, versionId: string) {
+  const {
+    rows: [row],
+  } = await tx.query<{
+    creation: {
+      accountId: string;
+      personId: string;
+      assignmentId: string;
+      operation: string;
+      target: object;
+      evidence: { qualificationRef: string };
+      requestHash: string;
+      idempotencyKeyHash: string;
+    } | null;
+  }>('SELECT app.read_definition_creation($1) AS creation', [versionId]);
+  return row?.creation ?? null;
+}
+
+export async function readDefinitionReview(tx: Tx, version: ProfessionalKnowledgeVersionSnapshot) {
+  const result = await tx.query<{
+    reviewId: string;
+    accountId: string;
+    personId: string;
+    assignmentRef: string;
+    reviewerIdentity: string;
+    qualificationRef: string;
+  }>(
+    `SELECT r.id AS "reviewId", r.reviewer_account_id AS "accountId", r.reviewer_person_id AS "personId",
+       r.staff_assignment_ref AS "assignmentRef",r.reviewer_identity AS "reviewerIdentity",
+       r.qualification_ref AS "qualificationRef"
+     FROM professional_knowledge_review_evidence r
+    WHERE r.knowledge_version_id=$1 AND r.reviewed_revision+1=$2 AND r.review_outcome='REVIEWED'
+      AND r.content_hash=$3 AND r.source_set_hash=$4 AND r.reviewed_at<=clock_timestamp()
+      AND NOT EXISTS (SELECT 1 FROM professional_knowledge_review_evidence n
+        WHERE n.knowledge_version_id=r.knowledge_version_id AND n.id<>r.id
+          AND (n.reviewed_revision>=r.reviewed_revision OR n.recorded_at>=r.recorded_at))`,
+    [version.id, version.revision, version.contentHash, version.sourceSetHash]
+  );
+  return result.rowCount === 1 ? result.rows[0]! : null;
 }
 
 export async function appendProfessionalKnowledgeReviewEvidence(
@@ -756,6 +826,7 @@ export async function releaseProfessionalKnowledgeVersionWithApprovalEvidence(
     authorization: ProfessionalCommitAuthorization;
     effectiveFrom: Date;
     proof: ProfessionalApprovalProof;
+    conversion?: { decision: object; revision: number; reread: () => Promise<void> };
     sceneBindingRef: {
       readonly sceneCode: string;
       readonly scenePackageVersion: string;
@@ -781,13 +852,29 @@ export async function releaseProfessionalKnowledgeVersionWithApprovalEvidence(
     reviewedAt: input.proof.reviewedAt,
     effectiveFrom: input.proof.effectiveFrom,
     effectiveTo: input.proof.effectiveTo ?? null,
-    professionalContentPackageRef:
-      input.proof.professionalContentPackageRef ?? null,
+    professionalContentPackageRef: input.proof.professionalContentPackageRef ?? null,
     sceneBindingRef: input.sceneBindingRef,
   };
+  const bound = input.conversion ? { ...evidence, conversion: input.conversion.decision } : evidence;
+  if (input.conversion) {
+    const prepared = await commitVerifiedProfessionalKnowledge(
+      tx,
+      'DEFINITION_PREPARE',
+      input.version,
+      input.authorization,
+      bound,
+      input.effectiveFrom
+    );
+    if (prepared !== input.conversion.revision + 1) throw new Error('DEFINITION_PREPARE_FAILED');
+    await input.conversion.reread();
+  }
   const revision = await commitVerifiedProfessionalKnowledge(
-    tx, 'PROFESSIONAL_KNOWLEDGE_RELEASE', input.version, input.authorization,
-    evidence, input.effectiveFrom
+    tx,
+    input.conversion ? 'DEFINITION_COMPLETE' : 'PROFESSIONAL_KNOWLEDGE_RELEASE',
+    input.version,
+    input.authorization,
+    bound,
+    input.effectiveFrom
   );
   if (revision === null) {
     throw Object.assign(new Error('PROFESSIONAL_KNOWLEDGE_RELEASE_CONFLICT'), {
