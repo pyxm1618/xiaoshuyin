@@ -2187,7 +2187,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "e55ad68aa1aa6a5ddf6ec140317ebeb70de127352a9d066be0972be44e3e2b10", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "6d80d672a0451630faa0bdac40852d5c4e6e8fd552668eddc9c5eec808b53b13", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2202,6 +2202,7 @@
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 096 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 098 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 099 on ledger failure and applies it exactly once to the actual predecessor chain"],
+    ["Migration Execution Atomicity (E1 Finding #16)","rolls back the 102 private tables and partition on ledger failure, then upgrades 101 exactly once"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back the exact Referral migration on registration failure, then applies it once on retry"],
     ["Migration Execution Atomicity (E1 Finding #16)","upgrades the exact pre-073 migration history without changing earlier ledger rows"]
   ] },
@@ -2313,7 +2314,7 @@
     ["Slice 19 real PostgreSQL 18 + pgvector readiness","rejects invalid vector dimensions in the real database"],
     ["Slice 19 real PostgreSQL 18 + pgvector readiness","uses PostgreSQL major 18 with the exact installed pgvector version"]
   ] },
-  "tests/db/phase4-caregiver-checkin-storage.test.ts": { "sourceSha256": "fb6324c3fa4ffd1818672d9c409463b4214b03dc8d6aef4679511dbb169ff441", "cases": [
+  "tests/db/phase4-caregiver-checkin-storage.test.ts": { "sourceSha256": "970f528fcc805643b6d9183e93fffdcb1cfa949fe9977af40f6ae4c1e83156b7", "cases": [
     ["Phase 4 caregiver Checkin storage","binds authors and optional Tasks to the exact PlanVersion, Case and Family"],
     ["Phase 4 caregiver Checkin storage","clones the Safety insert fence to the actual PG18 dedicated queue partition"],
     ["Phase 4 caregiver Checkin storage","closes raw writer, private Safety consumers, credentials and role escape"],

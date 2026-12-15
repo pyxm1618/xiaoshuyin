@@ -25,6 +25,43 @@ export async function verifyScopeApplied(client: Pick<Client, 'query'>): Promise
   return (await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [ownMessageScopeMigration])).rowCount === 1;
 }
 
+export const a2001AdmissionMigration = '102_a2001_task_admission.sql';
+
+async function a2001AdmissionApplied(client: Pick<Client, 'query'>): Promise<boolean> {
+  return (await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [a2001AdmissionMigration])).rowCount === 1;
+}
+
+async function expectA2001PrivateInventory(client: Pick<Client, 'query'>): Promise<boolean> {
+  const applied = await a2001AdmissionApplied(client);
+  const { rows: tables } = await client.query(`
+    SELECT c.relname, c.relowner::regrole::text AS owner, c.relrowsecurity, c.relforcerowsecurity,
+      EXISTS (SELECT 1 FROM aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) acl
+              WHERE acl.grantee <> c.relowner) AS external_grant,
+      has_any_column_privilege('xiaoshuyin_app', c.oid, 'SELECT,INSERT,UPDATE,REFERENCES') AS app_columns,
+      has_table_privilege('xiaoshuyin_app', c.oid, 'DELETE,TRUNCATE,TRIGGER,MAINTAIN') AS app_commands
+    FROM pg_class c WHERE c.relnamespace='app'::regnamespace AND c.relkind='r'
+      AND c.relname IN ('a2001_reconciliation_workers','a2001_task_bindings') ORDER BY c.relname`);
+  expect(tables).toEqual(applied ? [
+    { relname: 'a2001_reconciliation_workers', owner: 'xiaoshuyin_migrator', relrowsecurity: false,
+      relforcerowsecurity: false, external_grant: false, app_columns: false, app_commands: false },
+    { relname: 'a2001_task_bindings', owner: 'xiaoshuyin_migrator', relrowsecurity: true,
+      relforcerowsecurity: true, external_grant: false, app_columns: false, app_commands: false },
+  ] : []);
+  const { rows: policies } = await client.query(`
+    SELECT tablename, policyname, roles::text[] AS roles, permissive, cmd, qual, with_check
+    FROM pg_policies WHERE schemaname='app'
+      AND tablename IN ('a2001_reconciliation_workers','a2001_task_bindings') ORDER BY policyname`);
+  const binding = { tablename: 'a2001_task_bindings', roles: ['xiaoshuyin_migrator'], permissive: 'PERMISSIVE' };
+  const worker = "(SESSION_USER = 'xiaoshuyin_a2001_worker'::name)";
+  expect(policies).toEqual(applied ? [
+    { ...binding, policyname: 'a2001_pending_binding', cmd: 'SELECT', with_check: null,
+      qual: "((actor_account_id = app_account_id()) AND (caregiver_person_id = app_person_id()) AND (family_id = app_family_id()) AND (app_current_purpose() = 'FAMILY_MANAGEMENT'::text) AND (xmin = (pg_current_xact_id())::xid))" },
+    { ...binding, policyname: 'a2001_terminal_bindings', cmd: 'SELECT', qual: worker, with_check: null },
+    { ...binding, policyname: 'a2001_terminal_lock', cmd: 'UPDATE', qual: worker, with_check: 'false' },
+  ] : []);
+  return applied;
+}
+
 const expiryMigration = '097_ai_task_worker_expiry.sql';
 export const aiTaskLifecycleMigration = '071_ai_task_runtime_lifecycle.sql';
 
@@ -55,6 +92,9 @@ export async function expectA2001FirstAnswerMigrationInventory(client: Pick<Clie
   expect(policies).toEqual([
     { policyname:'a2001_first_answer_links_insert_own',roles:['xiaoshuyin_app'],permissive:'PERMISSIVE',cmd:'INSERT' },
     { policyname:'a2001_first_answer_links_read_own',roles:['xiaoshuyin_app'],permissive:'PERMISSIVE',cmd:'SELECT' },
+    ...(await a2001AdmissionApplied(client) ? [
+      { policyname:'a2001_pending_answer',roles:['xiaoshuyin_migrator'],permissive:'PERMISSIVE',cmd:'SELECT' },
+    ] : []),
     ...(await verifyScopeApplied(client) ? [
       { policyname:'verify_a2001_first_answer_links',roles:['xiaoshuyin_migrator'],permissive:'PERMISSIVE',cmd:'SELECT' },
     ] : []),
@@ -214,6 +254,9 @@ export async function expectDialogueRunMigrationInventory(
        FROM pg_policies WHERE schemaname = 'public' AND tablename = 'ai_runs' ORDER BY policyname`
   );
   expect(policies).toEqual(state.applied ? [
+    ...(await a2001AdmissionApplied(client) ? [
+      { policyname: 'a2001_terminal_runs', roles: ['xiaoshuyin_migrator'], permissive: 'PERMISSIVE', cmd: 'SELECT' },
+    ] : []),
     ...(state.lifecycle_applied ? [
       { policyname: 'ai_runs_execution_read', roles: ['xiaoshuyin_migrator'], permissive: 'PERMISSIVE', cmd: 'SELECT' },
       { policyname: 'ai_runs_execution_update', roles: ['xiaoshuyin_migrator'], permissive: 'PERMISSIVE', cmd: 'UPDATE' },
@@ -384,6 +427,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
       .toEqual(stopApplied ? [{ policyname, tablename, permissive, cmd, roles: [role] }] : []);
   }
   const claimApplied = await dataRequestScopeReviewApplied(client);
+  const admissionApplied = await expectA2001PrivateInventory(client);
   const dialogueRunApplied = await expectDialogueRunMigrationInventory(client);
   const a2001FirstAnswerApplied = await expectA2001FirstAnswerMigrationInventory(client);
   await expectPhase4DraftPolicyInventory(client);
@@ -426,6 +470,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     (publicationUseApplied ? expectedPublicationUsePolicies.length : 0) +
     (referralApplied ? expectedReferralPolicies.length : 0) +
     (a2001FirstAnswerApplied ? 2 : 0) +
+    (admissionApplied ? 2 : 0) +
     (familyMemoryApplied ? expectedFamilyMemoryPolicies.length : 0) +
     (stopApplied ? stopPolicies.length : 0) +
     (exportApplied ? exportPolicies.length : 0) +
