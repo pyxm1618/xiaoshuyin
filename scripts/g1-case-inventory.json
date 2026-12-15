@@ -4086,7 +4086,7 @@
     ["withholds the receipt and ETag if its session expires during HTTP serialization"],
     ["withholds withdrawal on Profile lock conflict or a real event query failure"]
   ] },
-  "tests/integration/case-maintenance-entry.test.ts": { "sourceSha256": "bd1044da9d48193d908e5302b2a4a1650d527afa29efbdcf080617c2201fd87a", "cases": [
+  "tests/integration/case-maintenance-entry.test.ts": { "sourceSha256": "42af7c29cb6defaf772c852089d67512491406791f789ae2e67859111fc4762a", "cases": [
     ["039 maintenance entry","D4 legacy observation maintenance ACTOR_FUTURE"],
     ["039 maintenance entry","D4 legacy observation maintenance ACTOR_SOURCE"],
     ["039 maintenance entry","D4 legacy observation maintenance SUBJECT_FUTURE"],
