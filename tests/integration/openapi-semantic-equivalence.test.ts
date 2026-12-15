@@ -394,6 +394,29 @@ it('099 verification and progress require UTC microseconds for both scope timest
   }
 });
 
+const consentPath = timestampSpec.paths['/api/v1/consents'];
+const consentViews = consentPath.get.responses[200].content['application/json'].schema.oneOf;
+const modelView = consentViews[1].properties;
+const modelNotice = modelView.notice.anyOf[0].properties;
+const modelOffsetTimes = [
+  consentPath.post.responses[201].content['application/json'].schema.properties.decidedAt,
+  modelNotice.validFrom, modelNotice.validUntil, modelView.record.anyOf[0].properties.decidedAt,
+  timestampSpec.paths['/api/v1/consents/{id}/revoke'].post.responses[200]
+    .content['application/json'].schema.oneOf[1].properties.decidedAt,
+];
+const modelHistoryTime = consentViews[2].properties.items.items.properties.decidedAt;
+
+it('A2001 keeps offset-aware detail times separate from exact UTC microsecond discovery', () => {
+  for (const field of modelOffsetTimes) {
+    expect(field).toMatchObject({ type: 'string', format: 'date-time', pattern: proposalReviewAt.pattern });
+    expect(new RegExp(field.pattern).test('2028-02-29T08:45:02.123Z')).toBe(true);
+  }
+  expect(modelHistoryTime).toEqual(confirmedReturnDueAt);
+  const history = new RegExp(modelHistoryTime.pattern);
+  expect(history.test('2028-02-29T08:45:02.123456Z')).toBe(true);
+  expect(history.test('2028-02-29T08:45:02.123Z')).toBe(false);
+});
+
 describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const yaml = readFileSync(
     join(
@@ -408,7 +431,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const generated = timestampSpec as { paths: Record<string, unknown> };
   const individuallyCheckedTimes = new Set<unknown>([
     proposalReviewAt, ...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt, withdrawalClosedAt,
-    ...exportDueTimes, ...scopeVerificationTimes, ...Object.values(generatedSourceChoiceTimes),
+    ...exportDueTimes, ...scopeVerificationTimes, ...Object.values(generatedSourceChoiceTimes), ...modelOffsetTimes, modelHistoryTime,
   ]);
 
   function collectPatterns(node: unknown, acc = new Set<string>()): Set<string> {
@@ -441,7 +464,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
 
   it('never exempts an unregistered offset-aware lookalike from the old timestamp check', () => {
     for (const field of [...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt, withdrawalClosedAt,
-      ...exportDueTimes, ...scopeVerificationTimes, ...Object.values(generatedSourceChoiceTimes)]) {
+      ...exportDueTimes, ...scopeVerificationTimes, ...Object.values(generatedSourceChoiceTimes), ...modelOffsetTimes, modelHistoryTime]) {
       expect(collectPatterns(field)).toEqual(new Set());
       const lookalike = { properties: { updatedAt: { ...field } } };
       const patterns = collectPatterns(lookalike);

@@ -62,6 +62,7 @@ import {
   withRlsTransaction,
 } from '../db/tx.js';
 import { requireCurrentFamily } from '../family-context.js';
+import { lockA2001ModelPurpose } from '../services/a2001-model-purpose.js';
 import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
 import { parseTokenPayload, type TokenPayload } from '../auth/session-token.js';
 import {
@@ -360,7 +361,7 @@ async function recordDialogueAdmission(
     }),
   };
 
-  return withRlsTransaction(pool, { ...ctx, purpose: PURPOSE }, async (tx) => {
+  const execute = () => withRlsTransaction(pool, { ...ctx, purpose: PURPOSE }, async (tx) => {
     await lockIdempotentCommandInTransaction(tx, config);
     await requireAuthorizedCase(tx, ctx);
     if (!(await lockFamilyForPrimaryDecision(tx, ctx.familyId))) throw caseNotFound();
@@ -391,6 +392,11 @@ async function recordDialogueAdmission(
           caseRow: currentCase,
           session: firstAnswerSession,
         }, firstAnswer.challenge);
+        // Free text cannot establish an exclusive data subject or approved processor.
+        await lockA2001ModelPurpose(commandTx, {
+          prompt, keyDigest: hashPayload(idempotencyKey), requestHash: config.requestHash,
+          source: 'UNKNOWN', sourceDigest: null, processor: null, destination: null,
+        });
       }
       const message = await recordDialogueMessage(commandTx, {
         ...ctx,
@@ -413,6 +419,16 @@ async function recordDialogueAdmission(
     }
     return outcome;
   });
+  // Only the new directed operation may encounter a model-purpose NOWAIT conflict.
+  // Retry the whole command, including authentication, idempotency and the prompt.
+  if (firstAnswer === undefined) return execute();
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await execute();
+    } catch (error) {
+      if (attempt >= 2 || !['55P03', '40001', '40P01'].includes(String((error as {code?: unknown}).code))) throw error;
+    }
+  }
 }
 
 export function registerMessageRoutes(

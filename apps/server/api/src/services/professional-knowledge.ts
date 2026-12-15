@@ -1,3 +1,4 @@
+import type { InterventionProfessionalQualificationProvider } from './intervention-professional-authority.js';
 import { createHmac } from 'node:crypto';
 /**
  * Slice 17 Professional Knowledge command/application service.
@@ -8,6 +9,12 @@ import { createHmac } from 'node:crypto';
 import type pg from 'pg';
 import { requireFamilyAction } from '../authz.js';
 import {
+  prepareInterventionDefinition,
+  type InterventionDefinitionRecord,
+  hashProfessionalKnowledgeSourceSet,
+  writeDefinitionCreation,
+  readDefinitionCreation,
+  readDefinitionReview,
   appendConsumedProfessionalApprovalEvidence,
   appendProfessionalKnowledgeAudit,
   appendProfessionalKnowledgeAuthorityDenialReceipt,
@@ -63,6 +70,66 @@ import {
   withRlsTransaction,
 } from '../db/tx.js';
 import { getExactInterventionDefinition } from '../../../../../packages/domain/src/intervention-definition-repository.js';
+
+const protectedCreators = new WeakSet<InterventionProfessionalQualificationProvider>();
+
+export function protectDefinitionCreation(provider: InterventionProfessionalQualificationProvider) {
+  const wrapped: InterventionProfessionalQualificationProvider = Object.freeze({
+    resolve: provider.resolve.bind(provider),
+  });
+  protectedCreators.add(wrapped);
+  return wrapped;
+}
+
+export function isProtectedCreator(provider: InterventionProfessionalQualificationProvider) {
+  return protectedCreators.has(provider);
+}
+
+function definitionTarget(row: InterventionDefinitionRecord) {
+  return {
+    id: row.id,
+    sceneId: row.sceneId,
+    interventionCode: row.interventionCode,
+    version: row.version,
+    revision: row.revision,
+    supersedesId: row.supersedesId,
+    contentHash: row.contentHash,
+    sourceHash: hashPayload(row.semantic.professional_source_refs),
+  };
+}
+
+export async function recordDefinitionCreation(
+  tx: pg.PoolClient,
+  provider: InterventionProfessionalQualificationProvider,
+  cfg: {
+    accountId: string;
+    personId: string;
+    commandType: string;
+    idempotencyKey: string;
+    requestHash: string;
+  },
+  authority: { assignmentRef: string; qualificationRef: string }
+) {
+  const { takeFreshDefinition } = await import('./intervention-definitions.js');
+  const row = takeFreshDefinition(tx);
+  if (!row || !protectedCreators.has(provider)) invalidAuthority('DEFINITION_CREATOR_INVALID');
+  await writeDefinitionCreation(
+    tx,
+    {
+      operation:
+        cfg.commandType === 'INTERVENTION_DEFINITION_CREATE' ? 'DEFINITION_CREATE' : 'DEFINITION_SUCCESSOR',
+      accountId: cfg.accountId,
+      personId: cfg.personId,
+      assignmentId: authority.assignmentRef,
+      requestHash: cfg.requestHash,
+      idempotencyKeyHash: hashPayload(cfg.idempotencyKey),
+      target: definitionTarget(row),
+      evidence: { qualificationRef: authority.qualificationRef },
+      authorityClockOffsetMs: 0,
+    },
+    signProfessionalKnowledgeCommit
+  );
+}
 
 export const unavailableProductionProfessionalApprovalProvider:
   ProfessionalApprovalProvider = {
@@ -420,6 +487,20 @@ export async function recordKnowledgeReview(input: {
             invalidAuthority('PROFESSIONAL_KNOWLEDGE_SELF_REVIEW_FORBIDDEN');
           }
 
+          // Historical CURRENT references and unlinked versions keep the
+          // original review path, including on the pre-108 upgrade baseline.
+          const ref = version.scope.interventionDefinitionRef;
+          if (ref) {
+            const linked = await getExactInterventionDefinition(tx, {
+              id: ref.definitionId, version: ref.definitionVersion, contentHash: ref.contentHash,
+            });
+            if (linked?.state === 'CANDIDATE') {
+              const author = await readDefinitionCreation(tx, version.id);
+              if (author && (author.accountId === input.accountId || author.personId === input.personId)) {
+                invalidAuthority('PROFESSIONAL_KNOWLEDGE_SELF_REVIEW_FORBIDDEN');
+              }
+            }
+          }
           const staff = await resolveProfessionalReviewStaffAuthority(tx, {
             assignmentRef: input.assignmentId,
             accountId: input.accountId,
@@ -914,6 +995,176 @@ function classifyReleaseAuthorityDenial(error: unknown): Omit<ReleaseAuthorityDe
   return null;
 }
 
+type DefinitionReview = NonNullable<Awaited<ReturnType<typeof readDefinitionReview>>>;
+interface DefinitionProtection {
+  // A successful acquisition serializes withdrawal for this exact Scene,
+  // approval, and both qualifications until release after physical settlement.
+  acquire(request: {
+    transactionId: string;
+    version: ProfessionalKnowledgeVersionSnapshot;
+    review: DefinitionReview;
+    proof: ProfessionalApprovalProof;
+  }): Promise<{ status: 'ACQUIRED'; release(): Promise<void> } | { status: 'UNAVAILABLE' }>;
+}
+interface DefinitionLease {
+  xid: string;
+  release(): Promise<void>;
+}
+
+async function settleDefinitionLease(pool: pg.Pool, lease: DefinitionLease, committed: boolean) {
+  if (!committed) {
+    const {
+      rows: [row],
+    } = await pool.query<{ status: string }>('SELECT pg_xact_status($1::xid8) AS status', [lease.xid]);
+    if (row?.status !== 'committed' && row?.status !== 'aborted') {
+      throw Object.assign(new Error('DEFINITION_SETTLEMENT_UNKNOWN'), { transactionId: lease.xid });
+    }
+    committed = row.status === 'committed';
+  }
+  await lease.release();
+  return committed;
+}
+
+async function authorizeDefinitionConversion(
+  tx: pg.PoolClient,
+  version: ProfessionalKnowledgeVersionSnapshot,
+  row: InterventionDefinitionRecord,
+  actor: { accountId: string; personId: string; assignmentId: string; approvalProofId: string },
+  provider: ProfessionalApprovalProvider,
+  qualifications: ProfessionalQualificationProvider,
+  scene: KnowledgeSceneBindingResolver,
+  protection: DefinitionProtection | undefined,
+  retain: (lease: DefinitionLease) => void
+) {
+  const creation = await readDefinitionCreation(tx, version.id);
+  const review = await readDefinitionReview(tx, version);
+  const author = await getProfessionalKnowledgeCreatorIdentity(tx, version.id);
+  if (
+    !creation ||
+    !review ||
+    !author ||
+    creation.personId !== row.createdByPersonId ||
+    !creation.assignmentId ||
+    !creation.evidence.qualificationRef ||
+    creation.operation !== (row.supersedesId ? 'DEFINITION_SUCCESSOR' : 'DEFINITION_CREATE') ||
+    hashPayload(creation.target) !== hashPayload(definitionTarget(row))
+  )
+    invalidAuthority('INTERVENTION_DEFINITION_INVALID');
+  const embedded = version.content.interventionDefinition;
+  const prepared = prepareInterventionDefinition(row);
+  const refs = row.semantic.professional_source_refs;
+  const sources = version.sources.map((source) => source.sourceRef);
+  if (
+    row.sceneId !== version.scope.sceneCode ||
+    prepared.contentHash !== row.contentHash ||
+    !embedded ||
+    hashPayload(embedded) !== hashPayload(prepared.semantic) ||
+    refs.length !== new Set(refs).size ||
+    sources.length !== new Set(sources).size ||
+    hashPayload([...refs].sort()) !== hashPayload(sources.sort()) ||
+    hashProfessionalKnowledgeContent(version.content) !== version.contentHash ||
+    hashProfessionalKnowledgeSourceSet(version.sources) !== version.sourceSetHash
+  ) {
+    invalidAuthority('INTERVENTION_DEFINITION_INVALID');
+  }
+  const resolved = await readProfessionalApprovalProvider(provider, version, 'RESOLVE');
+  if (resolved.status === 'UNAVAILABLE') unavailable('APPROVAL:' + resolved.reason);
+  if (resolved.status === 'INVALID') invalidAuthority('APPROVAL:' + resolved.reason);
+  if (resolved.proof.proofId !== actor.approvalProofId) invalidAuthority('APPROVAL_PROOF_ID_MISMATCH');
+  const proof = immutableIntakeValue(resolved.proof);
+  const approver = {
+    accountId: proof.reviewerAccountId,
+    personId: proof.reviewerPersonId,
+    assignmentRef: proof.staffAssignmentRef,
+  };
+  for (const signer of [review, approver]) {
+    if (
+      [author.accountId, creation.accountId].includes(signer.accountId) ||
+      [author.personId, creation.personId].includes(signer.personId)
+    )
+      invalidAuthority('PROFESSIONAL_KNOWLEDGE_SELF_REVIEW_FORBIDDEN');
+  }
+  const staff = [
+    review,
+    approver,
+    { accountId: actor.accountId, personId: actor.personId, assignmentRef: actor.assignmentId },
+  ];
+  for (const signer of staff.sort(
+    (a, b) => a.accountId.localeCompare(b.accountId) || a.assignmentRef.localeCompare(b.assignmentRef)
+  )) {
+    const local = await resolveProfessionalReviewStaffAuthority(tx, signer);
+    if (local.status === 'UNAVAILABLE') unavailable('STAFF_AUTHORITY');
+    if (local.status !== 'RESOLVED') invalidAuthority('STAFF_AUTHORITY_INVALID');
+  }
+  if (!protection) unavailable('INTERVENTION_DEFINITION');
+  const {
+    rows: [transaction],
+  } = await tx.query<{ xid: string }>('SELECT pg_current_xact_id()::text AS xid');
+  if (!transaction) unavailable('INTERVENTION_DEFINITION');
+  let lease;
+  try {
+    lease = await protection.acquire(
+      immutableIntakeValue({ transactionId: transaction.xid, version, review, proof })
+    );
+  } catch {
+    unavailable('INTERVENTION_DEFINITION');
+  }
+  if (lease?.status !== 'ACQUIRED' || typeof lease.release !== 'function')
+    unavailable('INTERVENTION_DEFINITION');
+  retain({ xid: transaction.xid, release: lease.release.bind(lease) });
+  const binding = exactSceneBindingForVersion(version, scene);
+  if (binding.status === 'UNAVAILABLE') unavailable('SCENE_PACKAGE_BINDING');
+  if (binding.status !== 'RESOLVED') invalidAuthority('SCENE_PACKAGE_BINDING_INVALID');
+  const { product, sceneCode, scenePackageVersion, stages, ageBands, locale } = version.scope;
+  const { qualification } = await requireQualification({
+    tx,
+    provider: qualifications,
+    reviewerAccountId: review.accountId,
+    reviewerPersonId: review.personId,
+    qualificationRef: review.qualificationRef,
+    reviewerIdentity: review.reviewerIdentity,
+    scope: { product, sceneCode, scenePackageVersion, stages, ageBands, locale },
+  });
+  const { validFrom, validTo } = qualification;
+  const approval = await resolveAndValidateKnowledgeApproval({
+    tx,
+    version,
+    provider,
+    qualificationProvider: qualifications,
+    mode: 'REVALIDATE',
+    proofId: actor.approvalProofId,
+  });
+  if (approval.status === 'UNAVAILABLE') unavailable(approval.dependency);
+  if (approval.status !== 'VALID') invalidAuthority(approval.reason);
+  if (
+    hashPayload(proof) !== hashPayload(approval.proof) ||
+    proof.semanticBindingHash !== hashProfessionalKnowledgeApprovalBinding(version) ||
+    proof.sourceRefs.length !== new Set(proof.sourceRefs).size ||
+    hashPayload([...proof.sourceRefs].sort()) !== hashPayload(sources)
+  )
+    invalidAuthority('APPROVAL_BINDING_INVALID');
+  const conversion = {
+    revision: row.revision,
+    decision: {
+      ...review,
+      revision: row.revision,
+      creationHash: hashPayload(creation),
+      validFrom,
+      validTo,
+      proofHash: hashPayload(proof),
+    },
+    async reread() {
+      const result = await resolveCurrentInterventionDefinition(
+        tx,
+        version.scope.interventionDefinitionRef!
+      );
+      if (result.status === 'UNAVAILABLE') unavailable('INTERVENTION_DEFINITION');
+      if (result.status !== 'RESOLVED') invalidAuthority('INTERVENTION_DEFINITION_INVALID');
+    },
+  };
+  return { conversion, approval: { ...approval, proof } };
+}
+
 export async function releaseKnowledgeVersion(input: {
   pool: pg.Pool;
   accountId: string;
@@ -926,18 +1177,16 @@ export async function releaseKnowledgeVersion(input: {
   approvalProvider?: ProfessionalApprovalProvider;
   qualificationProvider?: ProfessionalQualificationProvider;
   sceneBindingResolver?: KnowledgeSceneBindingResolver;
+  definitionProtection?: DefinitionProtection;
   interventionResolver?: KnowledgeInterventionResolver;
   effectiveFrom?: Date;
   now?: Date;
 }): Promise<{ versionId: string; revision: number; lifecycleStatus: 'PUBLISHED' }> {
-  const approvalProvider =
-    input.approvalProvider ?? unavailableProductionProfessionalApprovalProvider;
+  const approvalProvider = input.approvalProvider ?? unavailableProductionProfessionalApprovalProvider;
   const qualificationProvider =
     input.qualificationProvider ?? unavailableProductionProfessionalQualificationProvider;
-  const sceneBindingResolver =
-    input.sceneBindingResolver ?? resolveDigitalUseProfessionalKnowledgeBinding;
-  const interventionResolver =
-    input.interventionResolver ?? resolveCurrentInterventionDefinition;
+  const sceneBindingResolver = input.sceneBindingResolver ?? resolveDigitalUseProfessionalKnowledgeBinding;
+  const interventionResolver = input.interventionResolver ?? resolveCurrentInterventionDefinition;
 
   const requestHash = hashPayload({
     command: 'PROFESSIONAL_KNOWLEDGE_RELEASE',
@@ -948,8 +1197,10 @@ export async function releaseKnowledgeVersion(input: {
     effectiveFrom: input.effectiveFrom?.toISOString() ?? null,
   });
 
+  const held: { lease?: DefinitionLease } = {};
+  let committed = false;
   try {
-    return await withIdentityTransaction(
+    const result = await withIdentityTransaction(
       input.pool,
       { accountId: input.accountId, purpose: 'PROFESSIONAL_KNOWLEDGE_ADMIN' },
       async (tx) => {
@@ -987,36 +1238,63 @@ export async function releaseKnowledgeVersion(input: {
               invalidAuthority('SCENE_PACKAGE_BINDING_INVALID');
             }
 
-            if (version.scope.interventionDefinitionRef) {
-              const intervention = await interventionResolver(
-                tx,
-                version.scope.interventionDefinitionRef
-              );
+            const ref = version.scope.interventionDefinitionRef;
+            const definition = ref
+              ? await getExactInterventionDefinition(
+                  tx,
+                  {
+                    id: ref.definitionId,
+                    version: ref.definitionVersion,
+                    contentHash: ref.contentHash,
+                  },
+                  true
+                )
+              : null;
+            const reviewed =
+              definition?.state === 'CANDIDATE'
+                ? await authorizeDefinitionConversion(
+                    tx,
+                    version,
+                    definition,
+                    input,
+                    approvalProvider,
+                    qualificationProvider,
+                    sceneBindingResolver,
+                    input.definitionProtection,
+                    (lease) => {
+                      held.lease = lease;
+                    }
+                  )
+                : null;
+            if (ref && !reviewed && definition?.state !== 'CURRENT')
+              invalidAuthority('INTERVENTION_DEFINITION_INVALID');
+            if (!reviewed && version.scope.interventionDefinitionRef) {
+              const intervention = await interventionResolver(tx, version.scope.interventionDefinitionRef);
               if (intervention.status === 'UNAVAILABLE') {
                 unavailable('INTERVENTION_DEFINITION');
               }
               if (
                 intervention.status !== 'RESOLVED' ||
-                intervention.ref.definitionId !==
-                  version.scope.interventionDefinitionRef.definitionId ||
+                intervention.ref.definitionId !== version.scope.interventionDefinitionRef.definitionId ||
                 intervention.ref.definitionVersion !==
                   version.scope.interventionDefinitionRef.definitionVersion ||
-                intervention.ref.contentHash !==
-                  version.scope.interventionDefinitionRef.contentHash
+                intervention.ref.contentHash !== version.scope.interventionDefinitionRef.contentHash
               ) {
                 invalidAuthority('INTERVENTION_DEFINITION_INVALID');
               }
             }
 
-            const approval = await resolveAndValidateKnowledgeApproval({
-              tx,
-              version,
-              provider: approvalProvider,
-              qualificationProvider,
-              mode: 'REVALIDATE',
-              proofId: input.approvalProofId,
-              ...(input.now === undefined ? {} : { now: input.now }),
-            });
+            const approval =
+              reviewed?.approval ??
+              (await resolveAndValidateKnowledgeApproval({
+                tx,
+                version,
+                provider: approvalProvider,
+                qualificationProvider,
+                mode: 'REVALIDATE',
+                proofId: input.approvalProofId,
+                ...(input.now === undefined ? {} : { now: input.now }),
+              }));
             if (approval.status === 'UNAVAILABLE') unavailable(approval.dependency);
             if (approval.status !== 'VALID') invalidAuthority(approval.reason);
 
@@ -1033,29 +1311,26 @@ export async function releaseKnowledgeVersion(input: {
             // directly. The narrow DB primitive revalidates the exact target
             // Staff tuple and atomically persists approval evidence, publication
             // state and the release success audit.
-            const revision =
-              await releaseProfessionalKnowledgeVersionWithApprovalEvidence(tx, {
-                version,
-                effectiveFrom: input.effectiveFrom ?? approval.validatedAt,
-                proof: approval.proof,
-                authorization: {
-                  accountId: input.accountId,
-                  personId: input.personId,
-                  assignmentId: input.assignmentId,
-                  idempotencyKeyHash: hashPayload(input.idempotencyKey),
-                  requestHash,
-                  authorityClockOffsetMs: approval.authorityClockOffsetMs,
-                  qualificationValidFrom: approval.qualification.validFrom,
-                  qualificationValidTo: approval.qualification.validTo,
-                  sign: signProfessionalKnowledgeCommit,
-                },
-                sceneBindingRef,
-              });
+            const revision = await releaseProfessionalKnowledgeVersionWithApprovalEvidence(tx, {
+              version,
+              effectiveFrom: input.effectiveFrom ?? approval.validatedAt,
+              proof: approval.proof,
+              authorization: {
+                accountId: input.accountId,
+                personId: input.personId,
+                assignmentId: input.assignmentId,
+                idempotencyKeyHash: hashPayload(input.idempotencyKey),
+                requestHash,
+                authorityClockOffsetMs: approval.authorityClockOffsetMs,
+                qualificationValidFrom: approval.qualification.validFrom,
+                qualificationValidTo: approval.qualification.validTo,
+                sign: signProfessionalKnowledgeCommit,
+              },
+              ...(reviewed ? { conversion: reviewed.conversion } : {}),
+              sceneBindingRef,
+            });
 
-            const predecessorId = await getProfessionalKnowledgePredecessorId(
-              tx,
-              version.id
-            );
+            const predecessorId = await getProfessionalKnowledgePredecessorId(tx, version.id);
             if (predecessorId) {
               await markProfessionalKnowledgeVersionSuperseded(tx, {
                 versionId: predecessorId,
@@ -1078,10 +1353,23 @@ export async function releaseKnowledgeVersion(input: {
             };
           }
         );
-        return commandResult(outcome);
+        return commandResult<{ versionId: string; revision: number; lifecycleStatus: 'PUBLISHED' }>(
+          outcome
+        );
       }
     );
+    committed = true;
+    if (held.lease) await settleDefinitionLease(input.pool, held.lease, true);
+    return result;
   } catch (error) {
+    if (committed)
+      throw Object.assign(new Error('DEFINITION_PROTECTION_RELEASE_FAILED', { cause: error }), {
+        settlement: 'committed',
+        transactionId: held.lease?.xid,
+      });
+    if (held.lease && (await settleDefinitionLease(input.pool, held.lease, false))) {
+      throw new Error('DEFINITION_COMMIT_ACKNOWLEDGEMENT_LOST', { cause: error });
+    }
     const denial = classifyReleaseAuthorityDenial(error);
     if (denial !== null) {
       const denialFingerprint = hashPayload({
@@ -1103,14 +1391,11 @@ export async function releaseKnowledgeVersion(input: {
           }
         );
       } catch (auditError) {
-        throw Object.assign(
-          new Error('PROFESSIONAL_KNOWLEDGE_AUTHORITY_DENIAL_AUDIT_FAILED'),
-          {
-            code: 'PROFESSIONAL_KNOWLEDGE_AUTHORITY_DENIAL_AUDIT_FAILED',
-            cause: error,
-            auditError,
-          }
-        );
+        throw Object.assign(new Error('PROFESSIONAL_KNOWLEDGE_AUTHORITY_DENIAL_AUDIT_FAILED'), {
+          code: 'PROFESSIONAL_KNOWLEDGE_AUTHORITY_DENIAL_AUDIT_FAILED',
+          cause: error,
+          auditError,
+        });
       }
     }
     throw error;

@@ -422,6 +422,7 @@ const firstAnswerPrompts = new WeakMap<CurrentA2001FirstAnswerPrompt, {
   readonly tx: pg.PoolClient;
   readonly transactionId: string;
   readonly link: Omit<A2001FirstAnswerLinkInput, 'messageId'>;
+  readonly accountId: string; readonly deadline: number;
 }>();
 
 /** Application-composition dependency; the derived key never leaves this service. */
@@ -589,18 +590,19 @@ export interface A2001FirstAnswerScope extends ReadDigitalUseSceneInput {
   readonly session?: A2001FirstAnswerSession;
 }
 
-/** 012 same-transaction seam; only new 030 directed commands call it. */
-export async function lockA2001FirstAnswerPrompt(
-  tx: pg.PoolClient, scope: A2001FirstAnswerScope, challenge: string
-): Promise<CurrentA2001FirstAnswerPrompt> {
+export async function lockCurrentA2001Slot(tx: pg.PoolClient, scope: A2001FirstAnswerScope) {
   await requireFirstAnswerResponseAuthority(tx, scope);
-  const session = currentFirstAnswerSession(scope.session, scope.actor.accountId);
+  return lockAuthorizedSlot(tx, scope);
+}
+
+async function lockAuthorizedSlot(tx: pg.PoolClient, scope: A2001FirstAnswerScope) {
+  let effectiveUntil: Date | null;
   const { caseRow } = scope;
   if (caseRow.id !== scope.caseId.toLowerCase() || caseRow.family_id !== scope.familyId) firstAnswerUnavailable();
   try {
     assertDigitalUseCaseLifecycle(caseRow, resolveDigitalUseRuntimeNode('A2001'), caseRow.version);
     await assertOrdinaryProgressionAllowedRaw(tx, { caseId: scope.caseId });
-    await assertBoundAssessmentCompliance(tx, scope);
+    effectiveUntil = await assertBoundAssessmentCompliance(tx, scope);
   } catch (error) {
     if (knownFirstAnswerUnavailable(error)) firstAnswerUnavailable();
     throw error;
@@ -609,6 +611,19 @@ export async function lockA2001FirstAnswerPrompt(
   const node = await getSceneNodeState(tx, scope.caseId, 'A2001', true);
   if (!node || node.case_id !== caseRow.id || node.family_id !== scope.familyId ||
       !hasCurrentFirstAnswerQuestion(node)) firstAnswerUnavailable();
+  const link = firstAnswerSlot(scope, caseRow, node);
+  if (await hasA2001FirstAnswerLink(tx, link)) firstAnswerUnavailable();
+  return { link: Object.freeze(link), node, effectiveUntil };
+}
+
+/** 012 same-transaction seam; only new 030 directed commands call it. */
+export async function lockA2001FirstAnswerPrompt(
+  tx: pg.PoolClient, scope: A2001FirstAnswerScope, challenge: string
+): Promise<CurrentA2001FirstAnswerPrompt> {
+  await requireFirstAnswerResponseAuthority(tx, scope);
+  const session = currentFirstAnswerSession(scope.session, scope.actor.accountId);
+  const { link, node, effectiveUntil } = await lockAuthorizedSlot(tx, scope);
+  const { caseRow } = scope;
   const parts = /^v1\.([1-9]\d{0,15})\.([A-Za-z0-9_-]{43})$/.exec(challenge);
   const expiry = Number(parts?.[1]);
   const nowSeconds = Math.floor(Date.now() / 1000);
@@ -618,13 +633,22 @@ export async function lockA2001FirstAnswerPrompt(
   const expected = Buffer.from(firstAnswerMac(session, scope, caseRow, node, expiry));
   const supplied = Buffer.from(parts[2]!);
   if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) firstAnswerUnavailable();
-  const link = firstAnswerSlot(scope, caseRow, node);
-  if (await hasA2001FirstAnswerLink(tx, link)) firstAnswerUnavailable();
   const { rows: [transaction] } = await tx.query<{ id: string }>('SELECT pg_current_xact_id()::text AS id');
   if (!transaction) throw new Error('First-answer transaction identity unavailable');
   const prompt = Object.freeze({ [FIRST_ANSWER_PROMPT]: true as const });
-  firstAnswerPrompts.set(prompt, { tx, transactionId: transaction.id, link });
+  firstAnswerPrompts.set(prompt, { tx, transactionId: transaction.id, link,
+    accountId: scope.actor.accountId, deadline: Math.min(session.exp * 1000, expiry * 1000,
+      effectiveUntil?.getTime() ?? Infinity) });
   return prompt;
+}
+
+export async function readLockedA2001Prompt(tx: pg.PoolClient, prompt: CurrentA2001FirstAnswerPrompt) {
+  const held = firstAnswerPrompts.get(prompt);
+  if (!held || held.tx !== tx) return null;
+  const { rows: [transaction] } = await tx.query('SELECT pg_current_xact_id()::text AS id');
+  if (transaction?.id !== held.transactionId) return null;
+  return Object.freeze({ ...held.link, accountId: held.accountId, deadline: held.deadline,
+    transactionId: held.transactionId, scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION });
 }
 
 /** Bind only the original 003 writer-returned message in this exact transaction. */
