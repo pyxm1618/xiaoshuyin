@@ -2837,7 +2837,7 @@
     ["server-owned compliance feature identity","rejects two conflicting current revisions for the same code"],
     ["server-owned compliance feature identity","resolves a registered identity exactly"]
   ] },
-  "tests/domain/compliance-feature-policy-evaluator.test.ts": { "sourceSha256": "0b97136702a38052ddd38894f6ef9246131b0cfa30be0f4446b19c1e1db4c687", "cases": [
+  "tests/domain/compliance-feature-policy-evaluator.test.ts": { "sourceSha256": "9a0d43de8f5add50b09f5514185707dd27c46c6ea6983ca98ed7cf3c2c760a2e", "cases": [
     ["Phase 2 age/consent authority downstream projection","projects purpose/scope/version/revoke semantics and the external legal dependency"],
     ["Phase 2 age/consent authority downstream projection","rejects caller-authored age truth and freezes the four age bands"],
     ["pure compliance feature-policy evaluator","Finding #2: UNDER_14 requiring guardian consent fails closed when consumer does not support it (e.g. Assessment)"],
@@ -4389,12 +4389,12 @@
     ["Consent evidence storage (HIGH-02)","REVOKED evidence uses the same frozen five-field shape"],
     ["Consent evidence storage (HIGH-02)","missing User-Agent is hashed deterministically (no fabricated raw value)"]
   ] },
-  "tests/integration/consent-first.test.ts": { "sourceSha256": "bd4804d1ba92b35ed46e7639ac71e5f27d1d7aadbf8645bf208e96fb66eec2a2", "cases": [
+  "tests/integration/consent-first.test.ts": { "sourceSha256": "153ef585616831744aa893d86263bc56eed88ae53708ac16b297a0d4013712f7", "cases": [
     ["Consent-First Integration (T056)","T056: after consent granted, create succeeds"],
     ["Consent-First Integration (T056)","T056: ageBandSource only GUARDIAN_RELAY/OBSERVATION for UNDER_14"],
     ["Consent-First Integration (T056)","T056: no guardianConsentId → 403, no person/profile created"]
   ] },
-  "tests/integration/consent-grant-authz.test.ts": { "sourceSha256": "707ed510177d53340c07bb90ea315a1105733979b8f95dc7646450c3ec92665a", "cases": [
+  "tests/integration/consent-grant-authz.test.ts": { "sourceSha256": "b6e0335bea7249dde244925807b792a70a9dc595a558b30c53b1f0e3a9ba69fe", "cases": [
     ["Guardian consent grant requires ADULT (F3)","ADULT manager → 201"],
     ["Guardian consent grant requires ADULT (F3)","MINOR_14_17 → 403 FORBIDDEN and no consent row"],
     ["Guardian consent grant requires ADULT (F3)","UNDER_14 → 403 FORBIDDEN and no consent row"],
@@ -4466,7 +4466,7 @@
     ["T074 lawful Consent revocation serialization","serializes 'REVOKE_FIRST' (dependency='GOAL', bound=false) without a deadlock"],
     ["T074 lawful Consent revocation serialization","serializes 'REVOKE_FIRST' (dependency='GOAL', bound=true) without a deadlock"]
   ] },
-  "tests/integration/consent-revoke.test.ts": { "sourceSha256": "72a11903cfb1daa227e54e5e37b803fe6ef1b981919cb9c0cafc142390015f7c", "cases": [
+  "tests/integration/consent-revoke.test.ts": { "sourceSha256": "460b9d3a4d9a2ad34654bb2f5d85e0b2a59d34d08e4e3a86608c4179af14032c", "cases": [
     ["Consent Revoke Integration (T058)","AUTH-006: revoke marks only exact Consent-dependent formulations NEEDS_REVIEW"],
     ["Consent Revoke Integration (T058)","C3 same-family non-guardian cannot distinguish current from stale Consent chain state"],
     ["Consent Revoke Integration (T058)","FND-REM-001: concurrent revoke race creates exactly one successor head"],
@@ -4633,7 +4633,7 @@
     ["Slice 15 authority-reconciled A5001 runtime","subject drift and control-plane drift fail closed with zero A5001 truth"],
     ["Slice 15 authority-reconciled A5001 runtime","test-only exact package completes A5001 atomically and leaves A5002 untouched"]
   ] },
-  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "b2cd4e0049398c23f0541844f8e057e8b495f5bc2f5979237565b95ab33dfe08", "cases": [
+  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "a04bdaea425d52a1068314807b9ad137d6c195039fd37b0be067a4c8076d88fb", "cases": [
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M denies an expired token, a foreign case and an actually revoked session"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M observes a real current-slot route change in READ_FIRST order"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M observes a real current-slot route change in ROUTE_FIRST order"],
@@ -5068,7 +5068,7 @@
   "tests/integration/error-log-redaction.test.ts": { "sourceSha256": "f0c3f32804bf1733cf7abcc15224a084e8f7d7006fa17c9461a0228876d5767d", "cases": [
     ["unexpected error logging is redacted","logs SQLSTATE and request metadata without request-derived values"]
   ] },
-  "tests/integration/evidence-person-processing-gate.test.ts": { "sourceSha256": "3c526be16cd1c30d3a543c0453927ec8c4a8ba152e90b6639ae48de1078152a2", "cases": [
+  "tests/integration/evidence-person-processing-gate.test.ts": { "sourceSha256": "aafafa5390842330fc87359bb2053fd577a128c24a7156822fb85d5b7fddc6b4", "cases": [
     ["T070 — all processed Persons compliance gate (COLD-002)","source compliance matrix (source != subject)","source = ADULT → ALLOW"],
     ["T070 — all processed Persons compliance gate (COLD-002)","source compliance matrix (source != subject)","source = MINOR_14_17 → ALLOW (independent fixture)"],
     ["T070 — all processed Persons compliance gate (COLD-002)","source compliance matrix (source != subject)","source = UNDER_14 + guardian administration consent → BLOCK"],
@@ -5112,7 +5112,7 @@
     ["Internal Evidence writers (T027)","rolls the evidence row back when the audit write fails"],
     ["Internal Evidence writers (T027)","validates source-message family/case/source-person consistency"]
   ] },
-  "tests/integration/evidence-writer-authorization.test.ts": { "sourceSha256": "31109174a1aff087086ebc13a321ce18b7eb2925d3366448df3812ff6019f0f0", "cases": [
+  "tests/integration/evidence-writer-authorization.test.ts": { "sourceSha256": "ca16b7aae72714350e8f11f302593cd45f72b41d7d28eb11750dbdfaf825f3b9", "cases": [
     ["T068 — Evidence writer authorization (COLD-001)","UFA-001 — transaction identity binding","rejects a real manager writer context when the actual transaction actor is an ordinary member for all four capabilities"],
     ["T068 — Evidence writer authorization (COLD-001)","UFA-001 — transaction identity binding","withRlsTransaction rejects account/person splicing before family context is established"],
     ["T068 — Evidence writer authorization (COLD-001)","assignConflictGroup","authorized manager can still assign a conflict group"],
@@ -5128,7 +5128,8 @@
     ["T068 — Evidence writer authorization (COLD-001)","recordStatement","cross-Family Case is rejected with zero writes"],
     ["T068 — Evidence writer authorization (COLD-001)","recordStatement","missing Case is rejected with zero writes"],
     ["T068 — Evidence writer authorization (COLD-001)","recordStatement","ordinary member is rejected with EVIDENCE_CASE_NOT_AUTHORIZED and zero writes"],
-    ["T068 — Evidence writer authorization (COLD-001)","recordStatement","unsupported Purpose is rejected with zero writes"]
+    ["T068 — Evidence writer authorization (COLD-001)","recordStatement","rejects A2001_MODEL_PROCESSING as evidence write authority with zero writes"],
+    ["T068 — Evidence writer authorization (COLD-001)","recordStatement","rejects SELF_IDENTITY as evidence write authority with zero writes"]
   ] },
   "tests/integration/families.test.ts": { "sourceSha256": "dd53f1adf1ead185fb93d40586ee1cc2b7b696cde722d32171c0c02886c04a22", "cases": [
     ["Families Integration (T045)","A4: direct DB family seam rejects a spoofed creator Person"],
@@ -5319,7 +5320,7 @@
     ["identity binding audit (T099)","Phase A blocked audits carry no target Person / Family / invitation id"],
     ["identity binding audit (T099)","RETRYABLE uses BINDING_OPERATION_RETRYABLE, keeps the attempt PENDING, then converges"]
   ] },
-  "tests/integration/identity-binding-authorization-surfaces.test.ts": { "sourceSha256": "d169f4bda62842220f29c22fb168f70dd3f737639b479f12ba81ab665fbb4e01", "cases": [
+  "tests/integration/identity-binding-authorization-surfaces.test.ts": { "sourceSha256": "788183d9dba6777facdd6d9c54ed1352a376344a240dcbe122979dcd36dd6db5", "cases": [
     ["identity binding candidate surfaces use the single authorize()","DENY on bootstrap stays anti-enumeration generic with no business write"],
     ["identity binding candidate surfaces use the single authorize()","DENY on context surfaces is generic and writes nothing"],
     ["identity binding candidate surfaces use the single authorize()","bootstrap / decision / status / session all consult authorize()"]
@@ -5344,7 +5345,7 @@
     ["candidate route authentication (T063)","confirmer surfaces reject the candidate capability header"],
     ["candidate route authentication (T063)","status / decision require X-Binding-Context (no header or Bearer only is 401)"]
   ] },
-  "tests/integration/identity-binding-candidate-eligibility.test.ts": { "sourceSha256": "7038fe07beb84f12578db32974d31c716eb7d760910266435180f257d909a802", "cases": [
+  "tests/integration/identity-binding-candidate-eligibility.test.ts": { "sourceSha256": "a651a831078858b3887a6895ed84b84657db8d2ee76546fa6122f73ca01467e0", "cases": [
     ["M-01 candidate AFFIRM current eligibility (MEDIUM-03)","M-01: P1 binding conflict blocks AFFIRM"],
     ["M-01 candidate AFFIRM current eligibility (MEDIUM-03)","M-01: age-band invalidation blocks AFFIRM"],
     ["M-01 candidate AFFIRM current eligibility (MEDIUM-03)","M-01: candidate identity / account conflict blocks AFFIRM"],
@@ -5869,7 +5870,7 @@
     ["Slice 4 participation audit","records decline and withdraw exactly once"],
     ["Slice 4 participation audit","records invite + accept exactly once with actor/resource and no bearer/openid leakage"]
   ] },
-  "tests/integration/participations-authorization.test.ts": { "sourceSha256": "1081ec3e2c571aacad95d9a9c5d5d239d2ac03c52df82f59f590eec7f70e9c99", "cases": [
+  "tests/integration/participations-authorization.test.ts": { "sourceSha256": "5d6d92172cde9507e75f18b7bd1dc9882d24b8aac7c32a7df4d24c75c2c64f3e", "cases": [
     ["Phase 2 participant age/consent authority projection","describes both authorized groups of self-authored participation responses"],
     ["Phase 2 participant age/consent authority projection","keeps caller age input non-authoritative and consent purpose scoped"],
     ["Phase 2 participant age/consent authority projection","projects the registered invitation lifecycle without an unauthorized terminal state"],
@@ -5950,7 +5951,7 @@
     ["Slice 4 participation read","self and Family manager may read the same minimal participation resource"],
     ["Slice 4 participation read","unrelated authenticated account receives uniform 404"]
   ] },
-  "tests/integration/participations-responses.test.ts": { "sourceSha256": "a63a5217abad97c65c9824d25082c3f056c786218fdb214fd89f1817b3e48600", "cases": [
+  "tests/integration/participations-responses.test.ts": { "sourceSha256": "ac370c7611e05d22336d20d55b046fcb0543aa3f8630952306d73f8ad437a684", "cases": [
     ["Finding #32 Child-authored Participation Responses API","Finding #32 regression: replay waiting on command lock rechecks a committed processing-authority change"],
     ["Finding #32 Child-authored Participation Responses API","Finding #32 regression: same successful key after corrected UNDER_14 profile or consent revoke cannot replay 201"],
     ["Finding #32 Child-authored Participation Responses API","Finding #32 regression: same successful key after withdraw is blocked by preflight with 409 and does not replay 201"],
@@ -6273,7 +6274,7 @@
     ["rolls back resume effects and receipt when the real queue insert fails, then retries the same command"],
     ["serializes competing requests and rejects a different body under an existing decision key"]
   ] },
-  "tests/integration/problem-formulation-review-state-authority.test.ts": { "sourceSha256": "023f0c2f770b0ca42193205d35007c998b69b19b7cdf42c8edb0a3bc1839021d", "cases": [
+  "tests/integration/problem-formulation-review-state-authority.test.ts": { "sourceSha256": "b2cacbc9f42ae9cd83586e97fb3f07192ba3a674d9cfef7e525d10ca39a4af50", "cases": [
     ["AUTH-006 — Problem Formulation lifecycle / review-state separation","Case A — normal confirmed formulation is lifecycle CONFIRMED + review CURRENT"],
     ["AUTH-006 — Problem Formulation lifecycle / review-state separation","Case B — Evidence correction marks review without changing lifecycle"],
     ["AUTH-006 — Problem Formulation lifecycle / review-state separation","Case C — CONFIRMED + NEEDS_REVIEW cannot drive reassessment execution"],
