@@ -4,12 +4,15 @@ import crypto from 'node:crypto';
 import type pg from 'pg';
 import {
   createKnowledgeCandidate,
+  retireKnowledgeVersion,
+  resolveCurrentInterventionDefinition,
   recordKnowledgeReview,
   releaseKnowledgeVersion,
 } from '../apps/server/api/src/services/professional-knowledge.js';
 import { withProfessionalKnowledgeAdminTransaction } from '../apps/server/api/src/db/tx.js';
 import { getProfessionalKnowledgeVersion } from '../packages/domain/src/professional-knowledge-repository.js';
 import {
+  evaluateProfessionalKnowledgeLocalEligibility,
   hashProfessionalKnowledgeApprovalBinding,
   hashProfessionalKnowledgeContent,
   hashProfessionalKnowledgeSourceSet,
@@ -522,4 +525,133 @@ it.each([
   } finally {
     await admin.query(`DROP TRIGGER rd_abort_${id} ON ${relation}; DROP FUNCTION app.rd_abort_${id}()`);
   }
+});
+
+it('future-effective, then retired knowledge cannot be newly used despite CURRENT', async () => {
+  const { command, row } = await reviewed();
+  const published = await releaseKnowledgeVersion({
+    ...command,
+    effectiveFrom: new Date(Date.now() + 3600_000),
+  });
+  const check = async (reason: string) => {
+    const facts = await withProfessionalKnowledgeAdminTransaction(pool, command, async (tx) => {
+      const version = (await getProfessionalKnowledgeVersion(tx, command.versionId))!;
+      const intervention = await resolveCurrentInterventionDefinition(
+        tx,
+        version.scope.interventionDefinitionRef!
+      );
+      return { version, intervention };
+    });
+    expect(facts.intervention.status).toBe('RESOLVED');
+    expect(facts.version.scope.interventionDefinitionRef!.definitionId).toBe(row.id);
+    expect(
+      evaluateProfessionalKnowledgeLocalEligibility({
+        ...facts,
+        stage: 'PLANNING',
+        ageBand: 'ADULT',
+        locale: 'zh-CN',
+        applicabilityFacts: [],
+        exclusionFacts: [],
+        riskLevel: 'LOW',
+        sceneBinding: command.sceneBindingResolver!('v1'),
+      })
+    ).toEqual({ status: 'INELIGIBLE', reason });
+  };
+  await check('EFFECTIVE_WINDOW_FUTURE');
+  await retireKnowledgeVersion({
+    ...command,
+    idempotencyKey: crypto.randomUUID(),
+    expectedRevision: published.revision,
+  });
+  await check('NOT_PUBLISHED');
+});
+
+it('independent substantive reviewer, approver, publisher, definition author and knowledge author', async () => {
+  const { command, proof, qualificationResult, reviewer } = await reviewed();
+  const approver = await actor();
+  const approverQualification = {
+    ...qualificationResult,
+    qualificationRef: crypto.randomUUID(),
+    reviewerIdentity: crypto.randomUUID(),
+    reviewerAccountId: approver.accountId,
+    reviewerPersonId: approver.personId,
+  };
+  Object.assign(proof, {
+    staffAssignmentRef: approver.assignmentId,
+    reviewerAccountId: approver.accountId,
+    reviewerPersonId: approver.personId,
+    qualificationRef: approverQualification.qualificationRef,
+    reviewerIdentity: approverQualification.reviewerIdentity,
+  });
+  command.qualificationProvider = {
+    resolve: async (req) =>
+      req.reviewerPersonId === reviewer.personId ? qualificationResult : approverQualification,
+  };
+  expect((await releaseKnowledgeVersion(command)).lifecycleStatus).toBe('PUBLISHED');
+});
+
+it.each([
+  'disabled-reviewer',
+  'disabled-publisher',
+  'unknown-protection',
+  'throw-protection',
+  'unbound-after-lock',
+  'changed-ref',
+  'qualification-expired',
+  'no-proof',
+  'identity-change',
+  'zero-read',
+  'second-raw',
+])('deny %s and verify all transaction deltas', async (mode) => {
+  const ctx = await reviewed();
+  const { command, reviewer, proof } = ctx;
+  if (mode.startsWith('disabled-'))
+    await admin.query("UPDATE accounts SET status='DISABLED' WHERE id=$1", [
+      mode === 'disabled-reviewer' ? reviewer.accountId : command.accountId,
+    ]);
+  if (mode === 'unknown-protection')
+    command.definitionProtection = {
+      async acquire() {
+        return { status: 'UNAVAILABLE' };
+      },
+    };
+  if (mode === 'throw-protection')
+    command.definitionProtection = {
+      async acquire() {
+        throw new Error('TEST DEPENDENCY');
+      },
+    };
+  if (mode === 'no-proof') delete command.approvalProvider;
+  if (mode === 'changed-ref') Object.assign(proof, { sourceRefs: ['OTHER'] });
+  if (mode === 'qualification-expired')
+    Object.assign(ctx.qualificationResult, { validTo: new Date(0).toISOString() });
+  if (mode === 'unbound-after-lock') {
+    const first = command.sceneBindingResolver!;
+    let calls = 0;
+    command.sceneBindingResolver = (v) => (++calls === 1 ? first(v) : { ...first(v), refs: [] });
+  }
+  if (['identity-change', 'zero-read', 'second-raw'].includes(mode)) {
+    const another = await (await creation()).submit();
+    let crossed = false;
+    command.pool = observeTransaction(async (tx, point) => {
+      if (point !== 'DEFINITION_PREPARE') return;
+      crossed = true;
+      if (mode === 'identity-change')
+        await tx.query("SELECT set_config('app.account_id',$1,true)", [reviewer.accountId]);
+      if (mode === 'second-raw')
+        await tx.query(
+          "UPDATE intervention_definitions SET definition_state='CURRENT',revision=revision+1 WHERE id=$1",
+          [another.id]
+        );
+      if (mode === 'zero-read')
+        await tx.query(
+          "UPDATE intervention_definitions SET definition_state='RETIRED',retired_at=clock_timestamp(),revision=revision+1 WHERE id=$1",
+          [ctx.row.id]
+        );
+    });
+    await expect(releaseKnowledgeVersion(command)).rejects.toThrow();
+    expect(crossed).toBe(true);
+    expect((await state(another.id)).definition_state).toBe('CANDIDATE');
+  } else await expect(releaseKnowledgeVersion(command)).rejects.toThrow();
+  await assertUnchanged(ctx);
 });

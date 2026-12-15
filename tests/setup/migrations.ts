@@ -402,6 +402,24 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
         policyname, tablename, permissive: 'PERMISSIVE', roles: ['xiaoshuyin_migrator'], cmd,
       })) : []);
   }
+  const conversionApplied = (await client.query(
+    "SELECT 1 FROM schema_migrations WHERE filename='108_reviewed_intervention_definition.sql'",
+  )).rowCount === 1;
+  const conversionPolicies = [
+    ['rd_creator_staff', 'staff_assignments', 'SELECT'],
+    ['rd_creator_definition', 'intervention_definitions', 'SELECT'],
+    ['rd_convert', 'intervention_definitions', 'UPDATE'],
+    ['rd_review_read', 'professional_knowledge_review_evidence', 'SELECT'],
+    ['rd_approval_read', 'professional_knowledge_approval_evidence', 'SELECT'],
+    ['rd_release_read', 'business_audit_events', 'SELECT'],
+    ['rd_creator_audit', 'business_audit_events', 'SELECT'],
+    ['rd_creator_receipt', 'idempotency_keys', 'SELECT'],
+  ] as const;
+  for (const [policyname, tablename, cmd] of conversionPolicies) {
+    expect(policies.filter(policy => policy.policyname === policyname)).toEqual(conversionApplied ? [{
+      policyname, tablename, permissive: 'PERMISSIVE', roles: ['xiaoshuyin_migrator'], cmd,
+    }] : []);
+  }
   const phase4Tables = new Set<string>(phase4StorageTables);
   const consumptionApplied = appliedMigrations.some(({ filename }) => filename === consumptionMigration);
   const projectionApplied = appliedMigrations.some(({ filename }) => filename === projectionMigration);
@@ -416,6 +434,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     appliedMigrations.some((migration) => migration.filename === filename)).length;
   expect(policies.filter(({ tablename }) => !phase4Tables.has(tablename))).toHaveLength(
     113 + expectedAuditCount + Number(gatewayApplied) + (dispatchApplied ? 2 * dispatchTables.length : 0) +
+    (conversionApplied ? conversionPolicies.length : 0) +
     (projectionApplied ? expectedProjectionPolicies.length : 0) +
     (consumptionApplied ? expectedConsumptionPolicies.length : 0) +
     (goalResponsibilityApplied ? goalResponsibilityAssertionPolicies.length : 0) +

@@ -487,10 +487,18 @@ export async function recordKnowledgeReview(input: {
             invalidAuthority('PROFESSIONAL_KNOWLEDGE_SELF_REVIEW_FORBIDDEN');
           }
 
-          if (version.scope.interventionDefinitionRef) {
-            const creator = await readDefinitionCreation(tx,version.id);
-            if (creator && (creator.accountId===input.accountId || creator.personId===input.personId)) {
-              invalidAuthority('PROFESSIONAL_KNOWLEDGE_SELF_REVIEW_FORBIDDEN');
+          // Historical CURRENT references and unlinked versions keep the
+          // original review path, including on the pre-108 upgrade baseline.
+          const ref = version.scope.interventionDefinitionRef;
+          if (ref) {
+            const linked = await getExactInterventionDefinition(tx, {
+              id: ref.definitionId, version: ref.definitionVersion, contentHash: ref.contentHash,
+            });
+            if (linked?.state === 'CANDIDATE') {
+              const author = await readDefinitionCreation(tx, version.id);
+              if (author && (author.accountId === input.accountId || author.personId === input.personId)) {
+                invalidAuthority('PROFESSIONAL_KNOWLEDGE_SELF_REVIEW_FORBIDDEN');
+              }
             }
           }
           const staff = await resolveProfessionalReviewStaffAuthority(tx, {
