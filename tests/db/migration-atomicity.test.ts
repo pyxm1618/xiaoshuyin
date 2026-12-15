@@ -643,6 +643,13 @@ async function assertFinding15SecurityDefinerPosture(
       expectedDefiners[name] = { searchPath: 'pg_catalog, public, pg_temp', appExecute: false };
     }
   }
+  if ((await client.query(
+    "SELECT 1 FROM schema_migrations WHERE filename='108_reviewed_intervention_definition.sql'",
+  )).rowCount === 1) {
+    expectedDefiners['app.check_definition_creation'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
+    expectedDefiners['app.check_definition_publication'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
+    expectedDefiners['app.read_definition_creation'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+  }
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -651,6 +658,12 @@ async function assertFinding15SecurityDefinerPosture(
   for (const row of rows) {
     const key = `${row.schema_name}.${row.proname}`;
     const expected = expectedDefiners[key]!;
+    if (key === 'app.read_definition_creation') {
+      expect(row).toMatchObject({ signature: 'uuid', result_type: 'jsonb', volatility: 'v' });
+    }
+    if (key === 'app.check_definition_creation' || key === 'app.check_definition_publication') {
+      expect(row).toMatchObject({ signature: '', result_type: 'trigger', volatility: 'v' });
+    }
     if (key === 'app.lock_own_message_for_use') {
       expect(row).toMatchObject({ signature: 'uuid, uuid, uuid', result_type: 'boolean', volatility: 'v' });
     }
