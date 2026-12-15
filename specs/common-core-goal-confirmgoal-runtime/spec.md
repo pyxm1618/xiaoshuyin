@@ -53,6 +53,8 @@ This prerequisite PR itself contains no production/runtime implementation.
 
 ## Requirements
 
+依据 D5，`A2001_MODEL_PROCESSING`仅供获准成年照护者本人对确证只涉及本人的当次 A2001 新首答单独选择意愿识别。未选择、拒绝或撤回均可照常答题，提交首答不产生模型授权。
+
 - **GCR-001 — Goal contract fidelity:** a confirmable Goal MUST contain non-empty baseline refs, target description, observation method, observation window, protective conditions, parent actions, review point, dependency refs, and participant evidence whenever a participant responsibility is represented.
 - **GCR-002 — Formulation binding:** every Goal MUST bind the exact current confirmed Problem Formulation version for the same Case.
 - **GCR-003 — Legal creation state:** Goal creation/save MUST reject a Case that is not in `GOALS`, is not primary/eligible under current Case advancement authority, or has a non-current/non-confirmed formulation.

@@ -145,6 +145,11 @@ describe('M-01 candidate AFFIRM current eligibility (MEDIUM-03)', () => {
           target.consentId!
         );
         expect([200, 201]).toContain(revoke.statusCode);
+        const chain = await h.admin.query(
+          'SELECT purpose, decision FROM consent_records WHERE supersedes_id = $1',
+          [target.consentId]
+        );
+        expect(chain.rows).toEqual([{ purpose: 'UNDER_14_GUARDIAN_CONSENT', decision: 'REVOKED' }]);
       },
     });
   });

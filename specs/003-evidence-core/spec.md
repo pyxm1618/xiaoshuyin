@@ -158,6 +158,8 @@
 
 ## Requirements
 
+依据 D5，`A2001_MODEL_PROCESSING`不授予证据写入权限。仍须分别核实来源人与所涉主体的处理依据，不能凭成年照护者填写或其本人模型授权处理儿童或他人资料。
+
 - **FR-001** [UPSTREAM: V1-C02 / §5 / §7.2] 系统 MUST 将 Statement、Observation、Fact、Hypothesis 保持为可区分的 Evidence 语义；Observation MUST NOT 被折叠进 `assertions.kind`。
 - **FR-002** [UPSTREAM: V1-C02 / §7.2] `assertions.kind` MUST 仅表达 `STATEMENT | FACT | HYPOTHESIS`，并保留 source_kind、subject_person_id、source_person_id、source_message_id、occurred_at、recorded_at、valid_from、valid_until、confirmation_status、supersedes_id、conflict_group_id 的批准语义。
 - **FR-003** [UPSTREAM: V1-C02 / V1-C23] Evidence MUST 区分发生/观察时间与记录时间；recorded time MUST 为服务端事实，缺失 occurred time 不得由 recorded time 代填。
