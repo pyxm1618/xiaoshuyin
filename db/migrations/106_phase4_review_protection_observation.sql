@@ -55,11 +55,40 @@ ALTER TABLE app.review_protection_inserts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.review_protection_inserts FORCE ROW LEVEL SECURITY;
 CREATE POLICY protection_insert_owner ON app.review_protection_inserts TO xiaoshuyin_migrator USING (true) WITH CHECK (true);
 REVOKE ALL ON app.review_protection_inserts FROM PUBLIC,xiaoshuyin_app;
+-- The successor can later be hidden by 099. Remember only that a bound
+-- predecessor has been replaced, without granting access to the successor.
+CREATE TABLE app.review_protection_superseded (
+  observation_id uuid PRIMARY KEY REFERENCES app.review_protection_bindings(observation_id)
+);
+ALTER TABLE app.review_protection_superseded ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app.review_protection_superseded FORCE ROW LEVEL SECURITY;
+CREATE POLICY protection_superseded_owner ON app.review_protection_superseded
+  TO xiaoshuyin_migrator USING (true) WITH CHECK (true);
+REVOKE ALL ON app.review_protection_superseded FROM PUBLIC,xiaoshuyin_app;
+
+-- Match ECMAScript trim() without changing the original value. Natural
+-- expiry is evaluated by the caller separately from permanent supersession.
+CREATE FUNCTION app.review_protection_value_valid(o public.observations) RETURNS boolean
+LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $valid$
+  SELECT (o.occurred_time_state<>'KNOWN' OR (isfinite(o.occurred_at) AND o.occurred_at<=clock_timestamp()))
+    AND (o.value_state<>'KNOWN' OR o.value_type<>'TEXT' OR btrim(o.value_text,
+      U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF')<>'')
+    AND NOT EXISTS(SELECT FROM app.review_protection_superseded s WHERE s.observation_id=o.id)
+    AND NOT EXISTS(SELECT FROM public.observations newer WHERE newer.supersedes_id=o.id)
+$valid$;
+REVOKE ALL ON FUNCTION app.review_protection_value_valid(public.observations) FROM PUBLIC,xiaoshuyin_app;
+
 CREATE FUNCTION app.track_review_protection_insert() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $track$
 BEGIN
   IF TG_TABLE_SCHEMA='public' THEN
-    INSERT INTO app.review_protection_inserts VALUES (NEW.id);
+    IF NEW.supersedes_id IS NOT NULL THEN
+      INSERT INTO app.review_protection_superseded(observation_id)
+        SELECT observation_id FROM app.review_protection_bindings WHERE observation_id=NEW.supersedes_id
+        ON CONFLICT DO NOTHING;
+    ELSIF NEW.source_kind='GUARDIAN_OBSERVATION' THEN
+      INSERT INTO app.review_protection_inserts VALUES (NEW.id);
+    END IF;
   ELSE
     DELETE FROM app.review_protection_inserts WHERE observation_id=NEW.observation_id;
   END IF;
@@ -67,7 +96,7 @@ BEGIN
 END $track$;
 REVOKE ALL ON FUNCTION app.track_review_protection_insert() FROM PUBLIC,xiaoshuyin_app;
 CREATE TRIGGER track_guardian_insert AFTER INSERT ON public.observations
-  FOR EACH ROW WHEN (NEW.source_kind='GUARDIAN_OBSERVATION') EXECUTE FUNCTION app.track_review_protection_insert();
+  FOR EACH ROW WHEN (NEW.source_kind='GUARDIAN_OBSERVATION' OR NEW.supersedes_id IS NOT NULL) EXECUTE FUNCTION app.track_review_protection_insert();
 CREATE CONSTRAINT TRIGGER forget_guardian_insert AFTER INSERT ON app.review_protection_inserts
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION app.track_review_protection_insert();
 
@@ -194,10 +223,17 @@ BEGIN
   -- RESOLVE must see even out-of-scope bindings before narrowing by owner.
   -- A completed review may be reauthorized for historical disclosure.
   IF operation_name='RESOLVE' THEN
+    -- The 003 successor FK takes KEY SHARE on its predecessor. Lock first
+    -- and read in a fresh snapshot after any in-flight replacement commits.
+    PERFORM o.id FROM public.observations o JOIN app.review_protection_bindings b ON b.observation_id=o.id
+      WHERE b.observation_id=ANY(ids) AND b.account_id=public.app_account_id() AND b.person_id=public.app_person_id()
+        AND b.family_id=kase.family_id AND b.case_id=kase.id AND b.plan_version_id=(envelope->>'planVersionId')::uuid
+      ORDER BY o.id FOR UPDATE OF o;
     IF EXISTS(SELECT FROM app.review_protection_bindings b WHERE b.observation_id=ANY(ids)
       AND (b.account_id<>public.app_account_id() OR b.person_id<>public.app_person_id() OR b.family_id<>kase.family_id
         OR b.case_id<>kase.id OR b.plan_version_id<>(envelope->>'planVersionId')::uuid
-        OR NOT EXISTS(SELECT FROM public.observations o WHERE o.id=b.observation_id AND NOT o.rights_stopped))) THEN
+        OR NOT EXISTS(SELECT FROM public.observations o WHERE o.id=b.observation_id AND NOT o.rights_stopped
+          AND app.review_protection_value_valid(o)))) THEN
       RAISE EXCEPTION 'REVIEW_SCOPE_UNAVAILABLE' USING ERRCODE='P4R04';
     END IF;
     SELECT coalesce(jsonb_agg(b.binding ORDER BY b.observation_id),'[]') INTO result
@@ -256,11 +292,16 @@ BEGIN
       FOR SHARE OF p,g;
   IF NOT FOUND THEN RAISE EXCEPTION 'REVIEW_BASIS_CHANGED' USING ERRCODE='P4R02'; END IF;
   IF operation_name='LIST' THEN
+    PERFORM o.id FROM public.observations o JOIN app.review_protection_bindings b ON b.observation_id=o.id
+      WHERE b.account_id=public.app_account_id() AND b.person_id=public.app_person_id()
+        AND b.family_id=kase.family_id AND b.case_id=kase.id AND b.plan_version_id=opened.plan_version_id
+        AND b.review_id=opened.review_id ORDER BY o.id FOR UPDATE OF o;
     SELECT coalesce(jsonb_agg(b.binding ORDER BY b.observation_id),'[]') INTO result
       FROM app.review_protection_bindings b WHERE b.account_id=public.app_account_id() AND b.person_id=public.app_person_id()
         AND b.family_id=kase.family_id AND b.case_id=kase.id AND b.plan_version_id=opened.plan_version_id
         AND b.review_id=opened.review_id
-        AND EXISTS(SELECT FROM public.observations o WHERE o.id=b.observation_id AND NOT o.rights_stopped);
+        AND EXISTS(SELECT FROM public.observations o WHERE o.id=b.observation_id AND NOT o.rights_stopped
+          AND app.review_protection_value_valid(o));
     RETURN result;
   END IF;
 
@@ -274,7 +315,7 @@ BEGIN
       AND cp.person_id<>opened.reviewer_source AND o.source_message_id IS NULL AND o.supersedes_id IS NULL
       AND o.conflict_group_id IS NULL FOR SHARE OF o,cp,fm;
   IF NOT FOUND THEN RAISE EXCEPTION 'REVIEW_PROTECTION_INSERT_REQUIRED' USING ERRCODE='P4R04'; END IF;
-  IF (binding=jsonb_build_object('observationId',evidence.id,'accountId',public.app_account_id(),
+  IF (app.review_protection_value_valid(evidence) AND binding=jsonb_build_object('observationId',evidence.id,'accountId',public.app_account_id(),
       'personId',opened.reviewer_source,'subjectPersonId',evidence.subject_person_id,'familyId',kase.family_id,
       'caseId',kase.id,'caseVersion',kase.version,'planVersionId',opened.plan_version_id,
       'review',jsonb_build_object('id',opened.review_id,'version',1),'goal',opened.case_overall_open_snapshot#>'{goal,goal}',
@@ -315,7 +356,8 @@ BEGIN
     WHERE c.id=NEW.case_id AND c.family_id=NEW.family_id AND c.is_primary AND c.phase='REVIEW' AND c.status='OPEN'
       AND c.version=(b->>'caseVersion')::integer AND r.review_id=NEW.review_id AND r.version=1 AND r.completed_at IS NULL
       AND r.plan_version_id=NEW.plan_version_id AND r.reviewer_source=NEW.person_id AND cp.guardian_person_id=NEW.person_id
-      AND o.id=NEW.observation_id AND o.xmin=pg_current_xact_id()::xid AND to_jsonb(o)=b->'observation') THEN
+      AND o.id=NEW.observation_id AND o.xmin=pg_current_xact_id()::xid AND to_jsonb(o)=b->'observation'
+      AND app.review_protection_value_valid(o)) THEN
     RAISE EXCEPTION 'REVIEW_PROTECTION_BASIS_CHANGED' USING ERRCODE='P4R02';
   END IF;
   receipt:=jsonb_build_object('operation','RECORD_REVIEW_PROTECTION_OBSERVATION','caseId',NEW.case_id,
@@ -378,7 +420,7 @@ BEGIN
           AND o.conflict_group_id IS NULL AND o.value_state='KNOWN'
           AND (o.valid_from IS NULL OR o.valid_from<=NEW.issued_at)
           AND (o.valid_until IS NULL OR o.valid_until>=NEW.expires_at)
-          AND NOT EXISTS(SELECT FROM public.observations later WHERE later.supersedes_id=o.id)) THEN
+          AND app.review_protection_value_valid(o)) THEN
       RAISE EXCEPTION 'REVIEW_PROTECTION_MAPPING_INVALID' USING ERRCODE='P4R02';
     END IF;
     positions:=array_append(positions,idx);

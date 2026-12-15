@@ -8,6 +8,8 @@ import { registerCaregiverReviewCompleteFixture } from '../support/caregiver-rev
 const protocol = 'xiaoshuyin.phase4.review-protection-observation.v1';
 const command = 'CASE_RECORD_REVIEW_PROTECTION_OBSERVATION';
 const event = 'CAREGIVER_REVIEW_PROTECTION_OBSERVATION_RECORDED';
+type Sample = 'false' | 'zero' | 'unknown' | 'future' | 'blank' | 'text';
+const whitespace = '\n\t\u00a0\u1680\u2003\u2028\u2029\u202f\u205f\u3000\ufeff';
 const call = 'SELECT app.review_protection_observations($1,$2,$3) AS result';
 
 function signed(envelope: object) {
@@ -29,12 +31,13 @@ describe('T007 review protection storage', () => {
     const functions = await fixture.admin.query(`SELECT proname,has_function_privilege('xiaoshuyin_app',oid,'EXECUTE') AS allowed,
       EXISTS(SELECT FROM aclexplode(proacl) WHERE grantee=0 AND privilege_type='EXECUTE') AS exposed
       FROM pg_proc WHERE pronamespace='app'::regnamespace AND proname=ANY($1::text[]) ORDER BY proname`,
-      [['check_maintenance_protection_bindings','guard_review_protection_record','reject_review_protection_change','review_protection_observations','settle_review_protection_binding','track_review_protection_insert']]);
+      [['check_maintenance_protection_bindings','guard_review_protection_record','reject_review_protection_change','review_protection_observations','review_protection_value_valid','settle_review_protection_binding','track_review_protection_insert']]);
     expect(functions.rows).toEqual(['check_maintenance_protection_bindings','guard_review_protection_record','reject_review_protection_change','review_protection_observations',
-      'settle_review_protection_binding','track_review_protection_insert'].map(proname => ({
+      'review_protection_value_valid','settle_review_protection_binding','track_review_protection_insert'].map(proname => ({
       proname, allowed: proname === 'review_protection_observations', exposed: false,
     })));
     await expect(fixture.pool.query('SELECT * FROM app.review_protection_bindings')).rejects.toMatchObject({ code: '42501' });
+    await expect(fixture.pool.query('SELECT * FROM app.review_protection_superseded')).rejects.toMatchObject({ code: '42501' });
     await expect(fixture.pool.query('INSERT INTO app.review_protection_inserts VALUES(uuidv7())')).rejects.toMatchObject({ code: '42501' });
     await expect(fixture.pool.query(call, ['invalid','{}',Buffer.alloc(32)])).rejects.toMatchObject({ code: '42501' });
   });
@@ -56,19 +59,20 @@ describe('T007 review protection storage', () => {
     const target = { planVersionId, review: { id: review.id, version: 1 }, goal: anchor.goal,
       conditionIndex: 0, definitionRef: hashPayload('synthetic-definition') };
     const operation = 'RECORD_REVIEW_PROTECTION_OBSERVATION';
-    const body = { operation, ...target, occurredTimeState: 'UNKNOWN', occurredAt: null,
-      value: { state: 'KNOWN', type: 'BOOLEAN', valueBoolean: false } };
-    const request = { familyId, caseId, expectedCaseVersion: caseVersion, command: { action: command, body } };
-    const requestHash = hashPayload(request);
     const run = <T>(fn: (tx: PoolClient) => Promise<T>) => withRlsTransaction(fixture.pool,context,fn);
 
-    async function insert(tx: PoolClient) {
+    async function insert(tx: PoolClient, sample: Sample = 'false', supersedesId?: string) {
       const { rows: [row] } = await tx.query(`INSERT INTO observations AS o
         (family_id,case_id,subject_person_id,source_kind,source_person_id,occurred_time_state,
-          confirmation_status,observation_code,value_state,value_type,value_boolean)
-        VALUES($1,$2,$3,'GUARDIAN_OBSERVATION',$4,'UNKNOWN','SOURCE_CONFIRMED',
-          'test_only.protection','KNOWN','BOOLEAN',false) RETURNING to_jsonb(o) AS observation`,
-      [familyId,caseId,childId,personId]);
+          occurred_at,confirmation_status,observation_code,value_state,value_type,value_boolean,value_number,value_text,supersedes_id)
+        VALUES($1,$2,$3,'GUARDIAN_OBSERVATION',$4,
+          CASE WHEN $5 THEN 'KNOWN' ELSE 'UNKNOWN' END::evidence_time_state,
+          CASE WHEN $5 THEN clock_timestamp()+interval '1 day' END,'SOURCE_CONFIRMED',
+          'test_only.protection',$6,$7,$8,$9,$10,$11) RETURNING to_jsonb(o) AS observation`,
+      [familyId,caseId,childId,personId,sample === 'future',sample === 'unknown' ? 'UNKNOWN' : 'KNOWN',
+        ({ zero: 'NUMBER', unknown: null, text: 'TEXT', blank: 'TEXT', false: 'BOOLEAN', future: 'BOOLEAN' })[sample],
+        sample === 'false' || sample === 'future' ? false : null, sample === 'zero' ? 0 : null,
+        sample === 'blank' ? whitespace : sample === 'text' ? '  实际原文  ' : null, supersedesId ?? null]);
       return row.observation;
     }
 
@@ -80,9 +84,17 @@ describe('T007 review protection storage', () => {
         snapshot: null };
     }
 
-    async function write(tx: PoolClient, mode: 'normal'|'wrong subject'|'missing audit'|'missing receipt'|'duplicate'|'stale transaction', oldId?: string) {
+    async function write(tx: PoolClient, mode: 'normal'|'wrong subject'|'missing audit'|'missing receipt'|'duplicate'|'stale transaction', oldId?: string, sample: Sample = 'false') {
       const observation = oldId ? (await tx.query(`UPDATE observations AS o SET conflict_group_id=NULL
-        WHERE id=$1 RETURNING to_jsonb(o) AS observation`, [oldId])).rows[0].observation : await insert(tx);
+        WHERE id=$1 RETURNING to_jsonb(o) AS observation`, [oldId])).rows[0].observation : await insert(tx,sample);
+      const value = { state: observation.value_state, ...(observation.value_type && { type: observation.value_type }),
+        ...(observation.value_boolean !== null && { valueBoolean: observation.value_boolean }),
+        ...(observation.value_text !== null && { valueText: observation.value_text }),
+        ...(observation.value_number !== null && { valueNumber: observation.value_number }) };
+      const body = { operation, ...target, occurredTimeState: observation.occurred_time_state,
+        occurredAt: observation.occurred_at, value };
+      const request = { familyId, caseId, expectedCaseVersion: caseVersion, command: { action: command, body } };
+      const requestHash = hashPayload(request);
       const id = observation.id;
       const binding = { ...scope, ...target, observationId: id, observation, caseVersion, requestHash,
         definitionId: 'test_only', definitionVersion: 1, policyKey: 'TEST_ONLY_T007_REVIEW_RULE', policyVersion: 1,
@@ -124,6 +136,64 @@ describe('T007 review protection storage', () => {
     }
     return { run, insert, write, read, effects, caseId, reviewId: review.id, goal: anchor.goal };
   }
+
+  it.each(['future','blank'] as const)('rejects %s content even when the signed body matches the 003 row', async sample => {
+    const f = await setup();
+    const before = await f.effects();
+    await expect(f.run(tx => f.write(tx,'normal',undefined,sample))).rejects.toThrow('REVIEW_PROTECTION_BINDING_INVALID');
+    expect(await f.effects()).toEqual(before);
+  });
+
+  it('preserves false, zero, nonblank text and explicit unknowns without fabricating a time', async () => {
+    const f = await setup();
+    for (const sample of ['false','zero','text','unknown'] as const) {
+      const bound = await f.run(tx => f.write(tx,'normal',undefined,sample));
+      expect(bound.observation).toMatchObject({ occurred_at: null, occurred_time_state: 'UNKNOWN',
+        ...({ false: { value_boolean: false }, zero: { value_number: 0 }, text: { value_text: '  实际原文  ' },
+          unknown: { value_state: 'UNKNOWN', value_type: null } })[sample] });
+      expect(await f.read('RESOLVE',[bound.observationId])).toEqual([bound]);
+    }
+  });
+
+  it('never revives a superseded selection when its successor becomes invisible under RLS', async () => {
+    const f = await setup();
+    const bound = await f.run(tx => f.write(tx,'normal'));
+    const keeper = await f.run(tx => f.write(tx,'normal'));
+    const newer = await f.run(tx => f.insert(tx,'unknown',bound.observationId));
+    const before = await f.effects();
+    for (const hidden of [false,true]) {
+      if (hidden) {
+        const stopped = await fixture.admin.query('UPDATE observations SET rights_stopped=true WHERE id=$1', [newer.id]);
+        expect(stopped.rowCount).toBe(1);
+      }
+      expect((await f.run(tx => tx.query('SELECT id FROM observations WHERE id=$1',[newer.id]))).rowCount).toBe(hidden ? 0 : 1);
+      await expect(f.read('RESOLVE',[bound.observationId,keeper.observationId])).rejects.toMatchObject({ code: 'P4R04' });
+      expect(await f.read('LIST',[])).toEqual([keeper]);
+      expect(await f.read('RESOLVE',[keeper.observationId])).toEqual([keeper]);
+      expect(await f.effects()).toEqual(before);
+    }
+  });
+
+  it.each(['LIST','RESOLVE'] as const)('%s waits for the 003 successor FK and rechecks after commit', async operation => {
+    const f = await setup();
+    const bound = await f.run(tx => f.write(tx,'normal'));
+    const { outcome } = await f.run(async writer => {
+      await f.insert(writer,'unknown',bound.observationId);
+      const { rows: [{ pid: writerPid }] } = await writer.query('SELECT pg_backend_pid() AS pid');
+      const outcome = f.read(operation, operation === 'LIST' ? [] : [bound.observationId])
+        .then(result => ({ result }), (error: unknown) => ({ error }));
+      // Confirm actual lock contention before releasing the writer. A sleep
+      // alone cannot establish which transaction observed the new evidence.
+      await expect.poll(async () => {
+        const { rows: [state] } = await fixture.admin.query(`SELECT EXISTS(SELECT FROM pg_stat_activity
+          WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))) AS blocked`, [writerPid]);
+        return state.blocked;
+      }, { timeout: 5000 }).toBe(true);
+      return { outcome };
+    });
+    if (operation === 'LIST') expect(await outcome).toEqual({ result: [] });
+    else expect(await outcome).toMatchObject({ error: { code: 'P4R04' } });
+  });
 
   it('rejects a re-touched historical row, mismatched subject, stale transaction and duplicate bind', async () => {
     const f = await setup();
@@ -170,12 +240,13 @@ describe('T007 review protection storage', () => {
     const other = { type: 'OBSERVATION', id: (await f.run(f.insert)).id };
     const before = await f.effects();
     // Exercise only the new deferred gate on a synthetic, never committed proof.
-    for (const ordered of [[other,ref],[ref,other]]) {
+    for (const mode of ['substitute','mixed','future','blank','valid'] as const) {
+      const ordered = mode === 'substitute' ? [other,ref] : mode === 'mixed' ? [ref,other] : [ref];
       const policyHash = hashPayload('test-only-policy');
       const decision = { bindingCanonical: canonicalJson({ snapshot: { goal: { goal: f.goal } },
         selectedProtections: ordered.map((observation, conditionIndex) => ({ observation, conditionIndex,
           definitionRef: bound.definitionRef, policyKey: bound.policyKey, policyVersion: bound.policyVersion, policyHash })),
-        request: { sourceRefs: [other,ref] } }), result: {
+        request: { sourceRefs: ordered.length === 1 ? [ref] : [other,ref] } }), result: {
         policy: { key: bound.policyKey, version: String(bound.policyVersion), contentHash: policyHash },
         protectionEvidence: ordered.map((observation,conditionIndex) => ({ conditionIndex,observation })),
         protectiveConditionObservations: ordered,
@@ -185,6 +256,14 @@ describe('T007 review protection storage', () => {
         await client.query('BEGIN');
         await client.query("SELECT app.set_identity_context($1,'FAMILY_MANAGEMENT')", [bound.accountId]);
         await client.query("SELECT app.set_family_context($1,$2,'FAMILY_MANAGEMENT')", [bound.familyId,bound.personId]);
+        // Rollback-only simulation of pre-repair rows: the new BIND cannot create these.
+        if (mode === 'future' || mode === 'blank') {
+          const change = mode === 'future' ? "occurred_time_state='KNOWN',occurred_at=clock_timestamp()+interval '1 day'"
+            : "value_type='TEXT',value_boolean=NULL,value_text=$2";
+          const edited = await client.query(`UPDATE observations SET ${change} WHERE id=$1`,
+            mode === 'future' ? [ref.id] : [ref.id,whitespace]);
+          expect(edited.rowCount).toBe(1);
+        }
         const proof = await client.query(`INSERT INTO app.caregiver_case_review_proofs (
           transaction_id, account_id, person_id, session_epoch, session_expires_at, family_id, case_id,
           old_version, old_phase, new_phase, plan_version_id, plan_version, plan_content_hash, review_id,
@@ -197,8 +276,10 @@ describe('T007 review protection storage', () => {
           FROM app.caregiver_case_review_proofs WHERE case_id=$1 AND review_id=$2 AND operation='CASE_OPEN_REVIEW'`,
         [f.caseId,f.reviewId,decision]);
         expect(proof.rowCount).toBe(1);
-        await expect(client.query('SET CONSTRAINTS app.maintenance_requires_protection_bindings IMMEDIATE'))
-          .rejects.toThrow(ordered[0] === ref ? 'REVIEW_PROTECTION_MAPPING_INCOMPLETE' : 'REVIEW_PROTECTION_MAPPING_INVALID');
+        const gate = client.query('SET CONSTRAINTS app.maintenance_requires_protection_bindings IMMEDIATE');
+        if (mode === 'valid') await gate;
+        else await expect(gate).rejects.toThrow(mode === 'mixed'
+          ? 'REVIEW_PROTECTION_MAPPING_INCOMPLETE' : 'REVIEW_PROTECTION_MAPPING_INVALID');
       } finally {
         await client.query('ROLLBACK');
         client.release();
