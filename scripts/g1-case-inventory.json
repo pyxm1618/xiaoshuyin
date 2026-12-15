@@ -2204,7 +2204,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "d42bd1c37f5192e50b5be63cc4133d0ce483890a7283c816b48fd8d544b52def", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "5bfba1f45ebe688847141429e1b4d501d1d2fed333b74aa0c289466b4cf30fa7", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2220,6 +2220,7 @@
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 096 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 098 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 099 on ledger failure and applies it exactly once to the actual predecessor chain"],
+    ["Migration Execution Atomicity (E1 Finding #16)","rolls back the 102 private tables and partition on ledger failure, then upgrades 101 exactly once"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back the exact Referral migration on registration failure, then applies it once on retry"],
     ["Migration Execution Atomicity (E1 Finding #16)","upgrades the exact pre-073 migration history without changing earlier ledger rows"]
   ] },
@@ -2331,7 +2332,7 @@
     ["Slice 19 real PostgreSQL 18 + pgvector readiness","rejects invalid vector dimensions in the real database"],
     ["Slice 19 real PostgreSQL 18 + pgvector readiness","uses PostgreSQL major 18 with the exact installed pgvector version"]
   ] },
-  "tests/db/phase4-caregiver-checkin-storage.test.ts": { "sourceSha256": "fb6324c3fa4ffd1818672d9c409463b4214b03dc8d6aef4679511dbb169ff441", "cases": [
+  "tests/db/phase4-caregiver-checkin-storage.test.ts": { "sourceSha256": "970f528fcc805643b6d9183e93fffdcb1cfa949fe9977af40f6ae4c1e83156b7", "cases": [
     ["Phase 4 caregiver Checkin storage","binds authors and optional Tasks to the exact PlanVersion, Case and Family"],
     ["Phase 4 caregiver Checkin storage","clones the Safety insert fence to the actual PG18 dedicated queue partition"],
     ["Phase 4 caregiver Checkin storage","closes raw writer, private Safety consumers, credentials and role escape"],
@@ -3936,6 +3937,17 @@
     ["A2001 original usage and durable send evidence","checks 'reasoning tokens' against the admitted non-thinking format"],
     ["A2001 original usage and durable send evidence","checks 'unrecognized billing dimension' against the admitted non-thinking format"],
     ["A2001 original usage and durable send evidence","orders a lawful cancellation after the POST starts and records its observed send"]
+  ] },
+  "tests/integration/ai-task-runtime-host.test.ts": { "sourceSha256": "b2252d2fce7a62421f4f74b5efeea7a498d1cddc93de8e659978f9dd007cd092", "cases": [
+    ["gives the original application client no queue authority through the adapter"],
+    ["isolates the one-shot queue and denies application reconciliation"],
+    ["keeps physical stop propagation independent of Run expiry and queue consumption"],
+    ["keeps source-bound admission evidence private and denies application issuance"],
+    ["rejects extra payload, source lineage and retry state at the partition before checking a binding"],
+    ["rejects non-pointers before touching a transaction"],
+    ["requires a separately registered login on each reconciliation pass"],
+    ["rolls back the caller transaction when a valid pointer has no binding"],
+    ["uses the active 030 PoolClient without committing or replacing the caller transaction"]
   ] },
   "tests/integration/ai-task-runtime-lifecycle.test.ts": { "sourceSha256": "95c4b6a6315263d0cffe7661c5ae44f2608bdb8f92ee95f552dfd33241dd3656", "cases": [
     ["persistent task run transitions","accepts and preserves exact pins and rejects invalid pins in the database"],

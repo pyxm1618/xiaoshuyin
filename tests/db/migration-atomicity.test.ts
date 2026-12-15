@@ -28,7 +28,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { modelBasisApplied, dataRequestScopeReviewMigration, dataRequestScopeReviewApplied, dataRequestMigration, expectDataRequestMigrationInventory, expectPublicRlsPolicyInventory, aiTaskLifecycleMigration, referralMigration, repoMigrationFiles } from '../setup/migrations.js';
+import { a2001AdmissionMigration, modelBasisApplied, dataRequestScopeReviewMigration, dataRequestScopeReviewApplied, dataRequestMigration, expectDataRequestMigrationInventory, expectPublicRlsPolicyInventory, aiTaskLifecycleMigration, referralMigration, repoMigrationFiles } from '../setup/migrations.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   LEGACY_TRANSACTION_WRAPPED_MIGRATIONS,
@@ -626,6 +626,10 @@ async function assertFinding15SecurityDefinerPosture(
     expectedDefiners['app.require_verified_own_scope'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
     expectedDefiners['app.lock_own_message_for_use'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
   }
+  if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [a2001AdmissionMigration])).rowCount === 1) {
+    expectedDefiners['app.require_a2001_pointer'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
+    expectedDefiners['app.reconcile_a2001_jobs'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
+  }
   if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [maintenanceEntryMigration])).rowCount === 1) {
     expectedDefiners['app.enter_case_maintenance'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
     expectedDefiners['app.read_case_maintenance'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
@@ -942,7 +946,8 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
       !modelPurposeMigrations.includes(filename) &&
-      filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration);
+      filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
+      filename !== a2001AdmissionMigration);
     for (const filename of openOnlyFiles) {
       copyFileSync(join(MIGRATIONS_DIR, filename), join(openOnly, filename));
     }
@@ -995,7 +1000,8 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
       !modelPurposeMigrations.includes(filename) &&
-      filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration);
+      filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
+      filename !== a2001AdmissionMigration);
     const beforeFiles = completeOnlyFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
     for (const filename of completeOnlyFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(completeOnly, filename));
     for (const filename of beforeFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(predecessor, filename));
@@ -1805,6 +1811,52 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       const after = await ledger();
       expect(after.slice(0, -1)).toEqual(before);
       expect(migrate()).toContain(`Migration complete: 0 new, ${predecessor.length + 1} previously applied.`);
+      expect(await ledger()).toEqual(after);
+    } finally {
+      await client.end();
+    }
+  });
+
+  it('rolls back the 102 private tables and partition on ledger failure, then upgrades 101 exactly once', async () => {
+    const { dbUrl } = await createTempDatabase('xsy_atom_admission_102');
+    const directory = createTempMigrationDir();
+    const predecessor = repoMigrationFiles.filter(filename => filename < a2001AdmissionMigration);
+    expect(predecessor.at(-1)).toBe(maintenanceEntryMigration);
+    for (const filename of predecessor) copyFileSync(join(MIGRATIONS_DIR, filename), join(directory, filename));
+    const migrate = () => execFileSync('node', ['scripts/db-migrate.mjs'], {
+      cwd: ROOT, encoding: 'utf8', env: { ...process.env, MIGRATION_DATABASE_URL: dbUrl, MIGRATIONS_DIR: directory },
+    });
+    expect(migrate()).toContain(`Migration complete: ${predecessor.length} new, 0 previously applied.`);
+    const client = new Client({ connectionString: dbUrl });
+    await client.connect();
+    try {
+      const ledger = async () => (await client.query('SELECT * FROM schema_migrations ORDER BY filename')).rows;
+      const before = await ledger();
+      const checkAdmission = async (applied: boolean) => {
+        await expectPublicRlsPolicyInventory(client);
+        await assertFinding15SecurityDefinerPosture(client, getMigratorRole(dbUrl), finding15UnauthorizedRole);
+        const { rows } = await client.query(`
+          SELECT EXISTS (SELECT FROM pgboss.queue WHERE name='a2001-task') AS queue,
+            to_regclass('pgboss.j' || encode(sha224(convert_to('a2001-task','UTF8')), 'hex')) IS NOT NULL AS partition`);
+        expect(rows).toEqual([{ queue: applied, partition: applied }]);
+      };
+      await checkAdmission(false);
+      await client.query(`CREATE FUNCTION public.test_abort_102_registration() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'TEST_ADMISSION_102_LEDGER_FAILURE'; END; $$;
+        CREATE TRIGGER test_abort_102_registration BEFORE INSERT ON schema_migrations
+          FOR EACH ROW WHEN (NEW.filename = '${a2001AdmissionMigration}')
+          EXECUTE FUNCTION public.test_abort_102_registration()`);
+      copyFileSync(join(MIGRATIONS_DIR, a2001AdmissionMigration), join(directory, a2001AdmissionMigration));
+      expect(migrate).toThrow('TEST_ADMISSION_102_LEDGER_FAILURE');
+      expect(await ledger()).toEqual(before);
+      await checkAdmission(false);
+      await client.query('DROP TRIGGER test_abort_102_registration ON schema_migrations; DROP FUNCTION public.test_abort_102_registration()');
+      expect(migrate()).toContain(`Migration complete: 1 new, ${predecessor.length} previously applied.`);
+      await checkAdmission(true);
+      const after = await ledger();
+      expect(after.slice(0, -1)).toEqual(before);
+      expect(after.at(-1).filename).toBe(a2001AdmissionMigration);
+      expect(migrate()).toContain(`Migration complete: 0 new, ${after.length} previously applied.`);
       expect(await ledger()).toEqual(after);
     } finally {
       await client.end();
