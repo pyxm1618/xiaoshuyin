@@ -7204,7 +7204,7 @@
     ["Finding #21: Professional Knowledge Effective Window","fails closed for invalid effective bounds {\"effectiveFrom\":null}"],
     ["Finding #21: Professional Knowledge Effective Window","fails closed for invalid effective bounds {\"effectiveTo\":\"invalid\"}"]
   ] },
-  "tests/unit/sleep-intervention.test.ts": { "sourceSha256": "c143fe778c8fcd7e29806f7194217f533364bd5c2f4ee2d96d79db8ffaa65747", "cases": [
+  "tests/unit/sleep-intervention.test.ts": { "sourceSha256": "6555fb7263dc3bf9b7ae59798cd57b1b2c60bc16464aaebce08c3b4ce2614b4f", "cases": [
     ["attributes all 19 additions by field and separates family evidence, product constraints, missing rules and release"],
     ["checks the original 24 + 6 paragraphs and accounts for every semantic field without issuing a definition"],
     ["preserves both editions and independently reconstructs 41 + 8 ordered references and the compilation digest"],

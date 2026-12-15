@@ -125,6 +125,12 @@ it('rejects wrong editions, overlapping or duplicate keys, omissions, changed wo
       writeFileSync(altered,variant);
       expect(() => extended(altered)).toThrow(/paragraph|blob|mismatch/);
     }
+    // Repeated keys that leave the parsed value intact must fail on both inputs.
+    const legacy = readFileSync(source,'utf8');
+    const duplicated = legacy.replace('"1685":','"1685":"shadowed","1685":');
+    expect(JSON.parse(duplicated)).toEqual(excerpts);
+    writeFileSync(altered,duplicated);
+    expect(() => run(altered,excerpts[0].path,supplement)).toThrow(/blob mismatch/);
     expect(() => extended(source)).toThrow();
     expect(() => run(source,excerpts[1].path,supplement)).toThrow(/blob/);
   } finally {
