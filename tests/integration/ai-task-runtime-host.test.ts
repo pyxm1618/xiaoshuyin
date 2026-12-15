@@ -1,3 +1,10 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { safetySchema } from '../../packages/domain/src/safety/index.js';
+import { enqueueA2001Run } from '../../apps/server/api/src/db/a2001-task-queue.js';
+import { reconcileA2001Jobs } from '../../apps/server/api/src/worker/a2001-task.js';
+import { createFamilyMemoryTestDatabase } from '../setup/family-memory-database.js';
 import pg from 'pg';
 import { afterAll, expect, it } from 'vitest';
 import { createAdminPool } from '../setup/db.js';
@@ -50,10 +57,55 @@ it('isolates the one-shot queue and denies application reconciliation', async ()
 });
 
 it('rejects non-pointers before touching a transaction', async () => {
-  const { enqueueA2001Run } = await import('../../apps/server/api/src/db/a2001-task-queue.js');
   const runId = '0194157b-1528-7f01-88fd-c55dd583c0ac';
   for (const invalid of [{ runId, messageId: runId }, { runId, text: 'untrusted' },
     { taskId: runId }, { runId: runId.toUpperCase() }, { runId: 'invalid' }]) {
     await expect(enqueueA2001Run(null as never, invalid)).rejects.toMatchObject({ name: 'ZodError' });
   }
 });
+
+it('rolls back the caller transaction when a valid pointer has no binding', async () => {
+  const runId = randomUUID();
+  const client = await admin.connect();
+  try {
+    const db = drizzle(client, { schema: safetySchema });
+    await expect(db.transaction(async tx => {
+      await tx.execute(sql`CREATE TEMP TABLE a2001_rollback_probe (id uuid)`);
+      await enqueueA2001Run(tx, { runId });
+    })).rejects.toMatchObject({ cause: { code: '23503', constraint: 'a2001_pointer_binding' } });
+    expect((await client.query("SELECT to_regclass('pg_temp.a2001_rollback_probe') AS probe")).rows)
+      .toEqual([{ probe: null }]);
+  } finally {
+    client.release();
+  }
+  expect((await admin.query("SELECT id FROM pgboss.job WHERE name='a2001-task' AND id=$1", [runId])).rows).toEqual([]);
+});
+
+it('requires a separately registered login on each reconciliation pass', async () => {
+  const dispose = await createFamilyMemoryTestDatabase();
+  const isolated = createAdminPool();
+  const url = new URL(process.env['TEST_ADMIN_DATABASE_URL']!);
+  url.username = 'xiaoshuyin_a2001_worker';
+  url.password = randomUUID();
+  const worker = new pg.Pool({ connectionString: url.toString() });
+  let created = false;
+  try {
+    await isolated.query(`CREATE ROLE xiaoshuyin_a2001_worker LOGIN NOINHERIT PASSWORD '${url.password}'`);
+    created = true;
+    await isolated.query(`
+      GRANT USAGE ON SCHEMA app TO xiaoshuyin_a2001_worker;
+      GRANT EXECUTE ON FUNCTION app.reconcile_a2001_jobs() TO xiaoshuyin_a2001_worker`);
+    await expect(reconcileA2001Jobs(worker)).rejects.toMatchObject({ code: '42501' });
+    await isolated.query("INSERT INTO app.a2001_reconciliation_workers VALUES ('xiaoshuyin_a2001_worker'::regrole)");
+    await expect(worker.query('SELECT id FROM pgboss.job')).rejects.toMatchObject({ code: '42501' });
+    await expect(worker.query('SELECT id FROM public.ai_runs')).rejects.toMatchObject({ code: '42501' });
+    await expect(reconcileA2001Jobs(worker)).resolves.toBe(0);
+    await isolated.query("DELETE FROM app.a2001_reconciliation_workers WHERE login_oid='xiaoshuyin_a2001_worker'::regrole");
+    await expect(reconcileA2001Jobs(worker)).rejects.toMatchObject({ code: '42501' });
+  } finally {
+    await worker.end();
+    await isolated.end();
+    await dispose();
+    if (created) await admin.query('DROP ROLE xiaoshuyin_a2001_worker');
+  }
+}, 150000);
