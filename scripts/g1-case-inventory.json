@@ -3843,10 +3843,11 @@
     ["rejects missing files and committed symlinks without exposing content"],
     ["rejects symbolic, short, missing and wrong-type objects and unsafe versions"]
   ] },
-  "tests/integration/a2001-model-purpose.test.ts": { "sourceSha256": "e88f0709f0d3100378049cfaa388f23b9b568ca14f9dd2c572b8208c0df363af", "cases": [
+  "tests/integration/a2001-model-purpose.test.ts": { "sourceSha256": "5d9c4a48af8a5ac3017a147fbe0ba259b16284aa98d5bc9c347287ba06d9a566", "cases": [
     ["MP-T2 TCP and single ledger","MD1 strictly separates discovery and returns no-store even on denial or unavailable storage"],
     ["MP-T2 TCP and single ledger","MD2 discovers complete original visit chains after an occupied slot with only a new session and case id"],
     ["MP-T2 TCP and single ledger","MD3 rejects stale withdrawal after replacement and rechecks shared-family authority on every read"],
+    ["MP-T2 TCP and single ledger","MD4 recovers and revokes an earlier grant after formal closure and fresh login"],
     ["MP-T2 TCP and single ledger","MP5 pins the actual command, connection and transaction, and withdrawal blocks later use"],
     ["MP-T2 TCP and single ledger","denies a different adult, a stale visit, minor authority, and purpose mismatches"],
     ["MP-T2 TCP and single ledger","does not retain a reference after a policy change or a broken transaction"],

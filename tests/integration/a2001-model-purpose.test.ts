@@ -20,7 +20,7 @@ import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createAdminPool } from '../setup/db.js';
 import { login, createFamily, createMember, auth, commandHeaders, type LoginResult } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
@@ -87,6 +87,11 @@ describe('MP-T2 TCP and single ledger', () => {
       url.password = password;
       writer = new pg.Pool({ connectionString: url.toString() });
     }
+    const keyId = crypto.randomUUID();
+    const signingKey = crypto.getRandomValues(new Uint8Array(32));
+    await admin.query('INSERT INTO app.caregiver_draft_commit_keys(key_id, secret) VALUES ($1, $2)', [keyId, signingKey]);
+    vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY_ID', keyId);
+    vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY', Buffer.from(signingKey).toString('hex'));
     app = await buildApp({ intakePublication, modelConsentPool: writer });
     await app.ready();
     intakeFixture = await prepareIntakeFixture(app, admin, appPool);
@@ -106,6 +111,7 @@ describe('MP-T2 TCP and single ledger', () => {
     }
   });
   afterAll(async () => {
+    vi.unstubAllEnvs();
     await app?.close();
     await writer?.end();
     await appPool?.end();
@@ -750,7 +756,15 @@ describe('MP-T2 TCP and single ledger', () => {
   });
 
   it('MD2 discovers complete original visit chains after an occupied slot with only a new session and case id', async () => {
-    const f = await realFixture('history');
+    await verifyHistoryWithdrawal(false);
+  });
+
+  it('MD4 recovers and revokes an earlier grant after formal closure and fresh login', async () => {
+    await verifyHistoryWithdrawal(true);
+  });
+
+  async function verifyHistoryWithdrawal(closeCase: boolean) {
+    const f = await realFixture(closeCase ? 'closed' : 'history');
     await seed(f);
     for (const decision of ['DECLINED', 'GRANTED']) {
       expect((await post(f, choice((await get(f)).json(), decision))).statusCode).toBe(201);
@@ -761,11 +775,37 @@ describe('MP-T2 TCP and single ledger', () => {
     await seed(f);
     expect((await post(f, choice((await get(f)).json()))).statusCode).toBe(201);
     expect((await submit(f, await firstAnswer(f))).statusCode).toBe(201);
+    const path = `/api/v1/cases/${f.caseId}`;
+    if (closeCase) {
+      const active = await http({ method: 'GET', url: path, headers: auth(f.manager.token) });
+      expect(active.statusCode).toBe(200);
+      const closed = await http({
+        method: 'POST',
+        url: path + '/close',
+        headers: {
+          ...auth(f.manager.token),
+          'idempotency-key': crypto.randomUUID(),
+          'if-match': `"case-v${active.json().version}"`,
+        },
+        payload: { reason: 'USER_WITHDREW' },
+      });
+      expect(closed.statusCode).toBe(200);
+      expect(closed.json()).toMatchObject({ status: 'CLOSED', phase: 'CLOSED', caseId: f.caseId });
+    }
     await admin.query('UPDATE accounts SET session_epoch=session_epoch+1 WHERE id=$1', [f.manager.accountId]);
     const fresh = await login(httpClient, sessionCodes.get(f)!);
     expect((await discover(f.manager.token, f.caseId)).statusCode).toBe(401);
     const signedIn = { manager: fresh, caseId: f.caseId };
-    expect((await get(signedIn)).statusCode).toBe(409);
+    if (closeCase) {
+      const listing = await http({ method: 'GET', url: '/api/v1/cases', headers: auth(fresh.token) });
+      expect(listing.statusCode).toBe(200);
+      expect(listing.json().items).toContainEqual(expect.objectContaining({ id: f.caseId, status: 'CLOSED' }));
+      const history = await http({ method: 'GET', url: path, headers: auth(fresh.token) });
+      expect(history.statusCode).toBe(200);
+      expect(history.json()).toMatchObject({ status: 'CLOSED', primary: false, id: f.caseId });
+    } else {
+      expect((await get(signedIn)).statusCode).toBe(409);
+    }
     const before = await facts(f.caseId, fresh.accountId);
     const result = await discover(fresh.token, f.caseId);
     expect(result.statusCode).toBe(200);
@@ -783,7 +823,10 @@ describe('MP-T2 TCP and single ledger', () => {
     expect(items).toHaveLength(3);
     expect(items).toEqual(expected.rows);
     const selected = items.find((r: { version: number }) => r.version === 2);
+    expect(selected).toMatchObject({ decision: 'GRANTED', isChainHead: true });
+    expect(selected.decidedAt).toMatch(/\.\d{6}Z$/);
     const detail = (await get(signedIn, selected.decisionId)).json();
+    if (closeCase) expect(detail.canChoose).toBe(false);
     expect(detail.record).toMatchObject({
       decisionId: selected.decisionId,
       version: selected.version,
@@ -824,7 +867,27 @@ describe('MP-T2 TCP and single ledger', () => {
       audit: before.audit + 1,
       receipts: before.receipts + 1,
     });
-  });
+    expect((await get(signedIn, selected.decisionId)).json()).toMatchObject({
+      revoked: true, effective: false, canRevoke: false,
+    });
+    const remaining = items.find((r: { visitId: string }) => r.visitId !== selected.visitId);
+    expect((await get(signedIn, remaining.decisionId)).json().canRevoke).toBe(true);
+    const snapshot = await facts(f.caseId, fresh.accountId);
+    await admin.query(
+      "UPDATE person_compliance_profiles SET age_band='MINOR_14_17',minor_mode=true WHERE person_id=$1",
+      [fresh.personId],
+    );
+    expect((await discover(fresh.token, f.caseId)).statusCode).toBe(404);
+    expect((await get(signedIn, remaining.decisionId)).statusCode).toBe(404);
+    const denied = await post(
+      signedIn,
+      { purpose, caseId: f.caseId, expectedVersion: remaining.version },
+      crypto.randomUUID(),
+      remaining.decisionId,
+    );
+    expect(denied.statusCode).toBe(404);
+    expect(await facts(f.caseId, fresh.accountId)).toEqual(snapshot);
+  }
 
   it('MD3 rejects stale withdrawal after replacement and rechecks shared-family authority on every read', async () => {
     const f = await realFixture('replace');
