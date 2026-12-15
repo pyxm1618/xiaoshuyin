@@ -13,6 +13,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
+import { checkModelConsent } from './lib/model-purpose-openapi.mjs';
 import { normalize } from './lib/openapi-normalize.mjs';
 import { compareReviewCompleteOpenApi } from './lib/review-openapi-equivalence.mjs';
 
@@ -661,7 +662,12 @@ function main() {
   }));
 
   const collidingSchemaNames = collectCollidingSchemaNames(frozenDocs);
-  const unionOps = new Set();
+  const modelExtension = join(ROOT, 'specs/001-family-identity-core/contracts/a2001-model-purpose.openapi.yaml');
+  checkModelConsent(generated, Bun.YAML.parse(readFileSync(modelExtension,'utf-8')),
+    frozenDocs.find(doc => doc.label === '001-family-identity-core').spec,
+    Bun.YAML.parse(readFileSync(join(ROOT,
+      'specs/001-family-identity-core/contracts/a2001-model-purpose-discovery.openapi.yaml'), 'utf-8')));
+  const unionOps = new Set(['POST /api/v1/consents']);
   // Frozen 012 own-execution-feedback/plan.md adds just these two named schemas.
   const feedback = generated.components.schemas;
   const uuid = feedback.A4011FeedbackRequest?.properties?.contractVersionId;

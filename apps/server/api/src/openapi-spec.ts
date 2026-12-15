@@ -39,6 +39,7 @@ import {
 } from './staff-authority/schemas.js';
 import { CurrentGoalResponse } from './routes/goals.js';
 import {
+  ModelConsentChoice, ModelConsentReceipt, ModelConsentView, ModelConsentWithdrawal, OwnModelDecisions,
   AgeBand,
   WritableSource,
   ProfileAttribute,
@@ -777,22 +778,44 @@ export function buildOpenApiDocument() {
       },
     },
     '/api/v1/consents': {
+      post: {
+        tags: ['consent'], operationId: 'chooseA2001ModelProcessing',
+        security: [{ bearerAuth: [] }], parameters: [idempotencyKeyParam],
+        requestBody: { required: true, content: { 'application/json': {
+          schema: toJsonSchema(ModelConsentChoice, undefined, 'input'),
+        } } },
+        responses: {
+          '201': jsonResponse('本人授权或拒绝事实，不表示当前有效性', toJsonSchema(ModelConsentReceipt)),
+          '400': errorResponse('VALIDATION_ERROR'), '401': errorResponse('UNAUTHENTICATED'),
+          '404': errorResponse('CONSENT_NOT_FOUND'), '409': errorResponse('MODEL_CONSENT_STALE / IDEMPOTENCY_PAYLOAD_MISMATCH'),
+          '422': errorResponse('VALIDATION_ERROR'), '500': errorResponse('INTERNAL_ERROR'),
+        },
+      },
       get: {
+        description: '无参数读取监护记录。模型用途须同时指定 purpose 和 caseId。省略 view 和 decisionId 读取当前题位。view=OWN_A2001_DECISIONS 仅发现本人本案历史，和 decisionId 互斥。明选后按 decisionId 精读。拒绝额外或重复参数。',
+        parameters: [
+          { name: 'purpose', in: 'query', schema: { type: 'string', enum: ['A2001_MODEL_PROCESSING'] } },
+          { name: 'caseId', in: 'query', schema: { type: 'string', format: 'uuid' } },
+          { name: 'decisionId', in: 'query', schema: { type: 'string', format: 'uuid' } },
+          { name: 'view', in: 'query', schema: { type: 'string', enum: ['OWN_A2001_DECISIONS'] } },
+        ],
         tags: ['consent'],
         operationId: 'listConsents',
         security: [{ bearerAuth: [] }],
         responses: {
-          '200': jsonResponse('同意记录', {
+          '200': jsonResponse('同意记录', { oneOf: [{
             type: 'object',
             required: ['items', 'consentAdministrationRecovery'],
             properties: {
               items: { type: 'array', items: ref('ConsentRecord') },
               consentAdministrationRecovery: ref('ConsentAdministrationRecovery'),
             },
-          }),
+          }, toJsonSchema(ModelConsentView), toJsonSchema(OwnModelDecisions)] }),
+          '400': errorResponse('VALIDATION_ERROR'),
+          '404': errorResponse('CONSENT_NOT_FOUND'),
           '401': errorResponse('`UNAUTHENTICATED`'),
           '403': errorResponse('`FORBIDDEN`'),
-          '409': errorResponse('`CURRENT_FAMILY_AMBIGUOUS`'),
+          '409': errorResponse('`CURRENT_FAMILY_AMBIGUOUS / MODEL_CONSENT_STALE`'),
           '500': errorResponse('`INTERNAL_ERROR`'),
         },
       },
@@ -807,19 +830,21 @@ export function buildOpenApiDocument() {
           required: false,
           content: {
             'application/json': {
-              schema: {
+              schema: { oneOf: [{
                 type: 'object',
                 additionalProperties: false,
                 properties: { reason: { type: 'string', maxLength: 200 } },
-              },
+              }, toJsonSchema(ModelConsentWithdrawal, undefined, 'input')] },
             },
           },
         },
         responses: {
-          '200': refResponse('已撤回', 'ConsentRecord'),
+          '200': jsonResponse('已撤回', { oneOf: [ref('ConsentRecord'), toJsonSchema(ModelConsentReceipt)] }),
+          '400': errorResponse('VALIDATION_ERROR'),
+          '404': errorResponse('CONSENT_NOT_FOUND'),
           '401': errorResponse('`UNAUTHENTICATED`'),
           '403': errorResponse('`FORBIDDEN`'),
-          '409': errorResponse('`CURRENT_FAMILY_AMBIGUOUS`'),
+          '409': errorResponse('`CURRENT_FAMILY_AMBIGUOUS / MODEL_CONSENT_STALE / IDEMPOTENCY_PAYLOAD_MISMATCH`'),
           '422': errorResponse('`VALIDATION_ERROR`'),
         },
       },
@@ -2140,15 +2165,15 @@ export function buildOpenApiDocument() {
       parameters: [{ name: 'id', in: 'path', required: true, schema: ref('CaregiverFeedbackId') }],
       get: { operationId: 'listCaregiverPlanReviews', tags: ['case'], security: [{ bearerAuth: [] }],
         parameters: [{ name: 'planVersionId', in: 'query', required: false, schema: ref('CaregiverFeedbackId'),
-          description: 'Required for the default view and MAINTENANCE. Optional for VOLUNTARY_PAUSE. Omit for WAIT_FOR_OWN_OBSERVATION. FULL_HISTORY may omit it only to discover the current open primary case’s maintenance plan. An explicit ID always selects that exact plan.' },
-          { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['FULL_HISTORY', 'VOLUNTARY_PAUSE', 'WAIT_FOR_OWN_OBSERVATION', 'MAINTENANCE'] } }],
-        responses: { '200': { ...refResponse('Default OPEN history, explicit revision history, authorized voluntary pause history, caregiver observation wait or maintenance record', 'CaregiverReviewReadResponse'), headers: feedbackSuccessHeaders },
+          description: 'Required for the default view and MAINTENANCE. Optional for VOLUNTARY_PAUSE. Omit for WAIT_FOR_OWN_OBSERVATION and REVIEW_PROTECTION_OBSERVATIONS. FULL_HISTORY may omit it only to discover the current open primary case’s maintenance plan. An explicit ID always selects that exact plan.' },
+          { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['FULL_HISTORY', 'VOLUNTARY_PAUSE', 'WAIT_FOR_OWN_OBSERVATION', 'MAINTENANCE', 'REVIEW_PROTECTION_OBSERVATIONS'] } }],
+        responses: { '200': { ...refResponse('Default OPEN history, explicit revision history, authorized voluntary pause history, caregiver observation wait, protection observations or maintenance record', 'CaregiverReviewReadResponse'), headers: feedbackSuccessHeaders },
           '401': refResponse('Unauthenticated','CaregiverReviewUnauthenticated'), '404': refResponse('Not found','CaregiverReviewNotFound'),
           '409': refResponse('Conflict','CaregiverReviewConflict'), '422': refResponse('Invalid','CaregiverReviewInvalid'),
           '500': refResponse('Internal error','CaregiverReviewInternalError') } },
       post: { operationId: 'mutateCaregiverPlanReview', tags: ['case'], security: [{ bearerAuth: [] }],
         parameters: [paramRef('CaseVersion'),paramRef('IdempotencyKey')], requestBody: refBody('CaregiverReviewMutationRequest'),
-        responses: { '200': { ...refResponse('Mechanical OPEN, completed Review, voluntary decision, observation wait decision, maintenance record or exact authorized replay','CaregiverReviewMutationResponse'), headers: feedbackSuccessHeaders },
+        responses: { '200': { ...refResponse('Mechanical OPEN, completed Review, voluntary decision, observation wait decision, protection observation receipt, maintenance record or exact authorized replay','CaregiverReviewMutationResponse'), headers: feedbackSuccessHeaders },
           '401': refResponse('Unauthenticated','CaregiverReviewUnauthenticated'), '404': refResponse('Not found','CaregiverReviewNotFound'),
           '409': refResponse('Conflict','CaregiverReviewConflict'), '422': refResponse('Invalid','CaregiverReviewInvalid'),
           '500': refResponse('Internal error','CaregiverReviewInternalError') } },

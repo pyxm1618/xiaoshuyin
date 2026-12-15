@@ -28,7 +28,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { dataRequestScopeReviewMigration, dataRequestScopeReviewApplied, dataRequestMigration, expectDataRequestMigrationInventory, expectPublicRlsPolicyInventory, aiTaskLifecycleMigration, referralMigration, repoMigrationFiles } from '../setup/migrations.js';
+import { modelBasisApplied, dataRequestScopeReviewMigration, dataRequestScopeReviewApplied, dataRequestMigration, expectDataRequestMigrationInventory, expectPublicRlsPolicyInventory, aiTaskLifecycleMigration, referralMigration, repoMigrationFiles } from '../setup/migrations.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   LEGACY_TRANSACTION_WRAPPED_MIGRATIONS,
@@ -228,6 +228,8 @@ const REVIEW_WAIT_DEFINERS: typeof REVIEW_COMPLETION_DEFINERS = {
 };
 const reviewReservationMigration = '091_phase4_caregiver_confirmed_return_pending_review.sql';
 const reviewReservationReader = 'app.read_caregiver_case_review_reservation';
+const modelPurposeMigrations = ['107_a2001_model_purpose_enum.sql', '110_a2001_model_purpose.sql'];
+const observationMigration = '106_phase4_review_protection_observation.sql';
 const maintenanceEntryMigration = '101_case_maintenance_entry.sql';
 const followupDispatchMigration = '100_caregiver_followup_dispatch.sql';
 const ownMessageScopeMigration = '099_data_rights_own_message_scope.sql';
@@ -630,6 +632,17 @@ async function assertFinding15SecurityDefinerPosture(
     expectedDefiners['app.verify_maintenance_envelope'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
     expectedDefiners['app.require_maintenance_settlement'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
   }
+  if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [observationMigration])).rowCount === 1) {
+    expectedDefiners['app.review_protection_observations'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+    for (const name of ['app.track_review_protection_insert', 'app.settle_review_protection_binding', 'app.check_maintenance_protection_bindings', 'app.guard_review_protection_record']) {
+      expectedDefiners[name] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
+    }
+  }
+  if (await modelBasisApplied(client)) {
+    for (const name of ['app.append_a2001_decision', 'app.lock_a2001_choice']) {
+      expectedDefiners[name] = { searchPath: 'pg_catalog, public, pg_temp', appExecute: false };
+    }
+  }
   if ((await client.query(
     "SELECT 1 FROM schema_migrations WHERE filename='108_reviewed_intervention_definition.sql'",
   )).rowCount === 1) {
@@ -922,7 +935,8 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== currentConfirmedReturnMigration &&
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
-      filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration);
+      !modelPurposeMigrations.includes(filename) &&
+      filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration);
     for (const filename of openOnlyFiles) {
       copyFileSync(join(MIGRATIONS_DIR, filename), join(openOnly, filename));
     }
@@ -973,7 +987,8 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration &&
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
-      filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration);
+      !modelPurposeMigrations.includes(filename) &&
+      filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration);
     const beforeFiles = completeOnlyFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
     for (const filename of completeOnlyFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(completeOnly, filename));
     for (const filename of beforeFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(predecessor, filename));
