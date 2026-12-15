@@ -150,6 +150,7 @@ BEGIN
         AND state<>'retry' AND output IS NULL AND dead_letter IS NULL
         AND group_id IS NULL AND group_tier IS NULL AND trace_context IS NULL
         AND source_id IS NULL AND source_name IS NULL AND source_output IS NULL
+        AND source_root_id IS NULL AND source_retry_count IS NULL AND source_created_on IS NULL
         AND NOT blocked AND NOT blocking AND pending_dependencies=0
       ) IS TRUE)
   $ddl$, destination);

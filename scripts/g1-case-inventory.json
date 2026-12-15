@@ -3884,13 +3884,16 @@
     ["A2001 original usage and durable send evidence","checks 'unrecognized billing dimension' against the admitted non-thinking format"],
     ["A2001 original usage and durable send evidence","orders a lawful cancellation after the POST starts and records its observed send"]
   ] },
-  "tests/integration/ai-task-runtime-host.test.ts": { "sourceSha256": "1e3c9cac0caf309f94466e10b535f8be4de45f3665c2df051301cb5e658a107c", "cases": [
+  "tests/integration/ai-task-runtime-host.test.ts": { "sourceSha256": "b2252d2fce7a62421f4f74b5efeea7a498d1cddc93de8e659978f9dd007cd092", "cases": [
+    ["gives the original application client no queue authority through the adapter"],
     ["isolates the one-shot queue and denies application reconciliation"],
     ["keeps physical stop propagation independent of Run expiry and queue consumption"],
     ["keeps source-bound admission evidence private and denies application issuance"],
+    ["rejects extra payload, source lineage and retry state at the partition before checking a binding"],
     ["rejects non-pointers before touching a transaction"],
     ["requires a separately registered login on each reconciliation pass"],
-    ["rolls back the caller transaction when a valid pointer has no binding"]
+    ["rolls back the caller transaction when a valid pointer has no binding"],
+    ["uses the active 030 PoolClient without committing or replacing the caller transaction"]
   ] },
   "tests/integration/ai-task-runtime-lifecycle.test.ts": { "sourceSha256": "95c4b6a6315263d0cffe7661c5ae44f2608bdb8f92ee95f552dfd33241dd3656", "cases": [
     ["persistent task run transitions","accepts and preserves exact pins and rejects invalid pins in the database"],

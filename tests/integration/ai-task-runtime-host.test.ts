@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { safetySchema } from '../../packages/domain/src/safety/index.js';
+import { withTransactionClient } from '../../apps/server/api/src/db/tx.js';
 import { enqueueA2001Run } from '../../apps/server/api/src/db/a2001-task-queue.js';
 import { reconcileA2001Jobs } from '../../apps/server/api/src/worker/a2001-task.js';
 import { createFamilyMemoryTestDatabase } from '../setup/family-memory-database.js';
@@ -109,3 +110,54 @@ it('requires a separately registered login on each reconciliation pass', async (
     if (created) await admin.query('DROP ROLE xiaoshuyin_a2001_worker');
   }
 }, 150000);
+
+it('uses the active 030 PoolClient without committing or replacing the caller transaction', async () => {
+  const client = await admin.connect();
+  const runId = randomUUID();
+  try {
+    await expect(enqueueA2001Run(client, { runId })).rejects.toThrow('A2001_ACTIVE_TRANSACTION_REQUIRED');
+    await client.query('BEGIN');
+    await client.query('CREATE TEMP TABLE a2001_client_probe (id uuid)');
+    // An exact pointer must pass its CHECK and reach the unissued binding FK.
+    await expect(enqueueA2001Run(client, { runId })).rejects.toMatchObject({
+      cause: { code: '23503', constraint: 'a2001_pointer_binding' },
+    });
+    await expect(client.query('SELECT 1')).rejects.toMatchObject({ code: '25P02' });
+    await client.query('ROLLBACK');
+    expect((await client.query("SELECT to_regclass('pg_temp.a2001_client_probe') AS probe")).rows)
+      .toEqual([{ probe: null }]);
+  } finally {
+    if (client.getTransactionStatus() !== 'I') await client.query('ROLLBACK');
+    client.release();
+  }
+  expect((await admin.query("SELECT id FROM pgboss.job WHERE name='a2001-task' AND id=$1", [runId])).rows).toEqual([]);
+});
+
+it('rejects extra payload, source lineage and retry state at the partition before checking a binding', async () => {
+  const runId = randomUUID();
+  for (const extra of [
+    { data: { runId, messageId: randomUUID() } },
+    { singleton_key: randomUUID() },
+    { retry_limit: 1 },
+    { retry_count: 1 },
+    { source_root_id: randomUUID() },
+    { source_retry_count: 1 },
+    { source_created_on: new Date().toISOString() },
+  ]) {
+    const job = { id: runId, data: { runId }, singleton_key: runId, retry_limit: 0, retry_count: 0, ...extra };
+    await expect(admin.query(`INSERT INTO pgboss.job
+      (name,policy,id,data,singleton_key,retry_limit,retry_count,source_root_id,source_retry_count,source_created_on)
+      SELECT 'a2001-task','exclusive',id,data,singleton_key,retry_limit,retry_count,source_root_id,source_retry_count,source_created_on
+      FROM jsonb_populate_record(NULL::pgboss.job,$1::jsonb)`, [job]), JSON.stringify(Object.keys(extra)))
+      .rejects.toMatchObject({ code: '23514', constraint: 'a2001_pointer_exact' });
+  }
+});
+
+it('gives the original application client no queue authority through the adapter', async () => {
+  const runId = randomUUID();
+  await expect(withTransactionClient(application, async client => {
+    expect((await client.query("SELECT name FROM pgboss.queue WHERE name='a2001-task'")).rows).toEqual([]);
+    await enqueueA2001Run(client, { runId });
+  })).rejects.toMatchObject({ code: 'PGBOSS_QUEUE_NOT_FOUND' });
+  expect((await admin.query("SELECT id FROM pgboss.job WHERE name='a2001-task' AND id=$1", [runId])).rows).toEqual([]);
+});
