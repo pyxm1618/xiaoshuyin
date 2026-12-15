@@ -1549,7 +1549,8 @@
     ["T2806 task-model registry architecture boundary","rejects registry runtime loading, internal types and unadmitted type bindings"],
     ["T2806 task-model registry architecture boundary","restricts dependency edges to registry metadata and SHA-256 and forbids runtime loading or I/O"]
   ] },
-  "tests/db/a4003-usage-episode-delivery.test.ts": { "sourceSha256": "c86ba15a0823eba111f47f2a5e85e52e9bea9028ec70113d24f787f9919940ab", "cases": [
+  "tests/db/a4003-usage-episode-delivery.test.ts": { "sourceSha256": "6a97e92685cc0c2ce911e633f052d4a84ac17ce8140db1abad0974d141f32acf", "cases": [
+    ["A4003 creation facts across episodes","allows continuation only in the original transaction even with identical identity and connection"],
     ["A4003 creation facts across episodes","keeps orphan facts unverified across exact ties and sub-millisecond page boundaries"],
     ["A4003 creation facts across episodes","retains ended reminders without opening a new episode and isolates identity and context"],
     ["A4003 creation facts across episodes","waits for the scope writer and never reads rolled-back milestones"],

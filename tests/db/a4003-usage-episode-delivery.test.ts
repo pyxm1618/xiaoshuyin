@@ -287,6 +287,30 @@ describe('A4003 creation facts across episodes', () => {
     expect(await snapshot(actor)).toEqual(before);
   });
 
+  it('allows continuation only in the original transaction even with identical identity and connection', async () => {
+    const actor = await createActor();
+    const context = randomUUID();
+    await admin.query(`INSERT INTO app.a4003_usage_reminders
+      (person_id,policy_applicability_context,episode_id,milestone,created_at)
+      SELECT $1,$2,$3,n,timestamptz '2026-01-01T00:00:00Z'
+      FROM generate_series(1,21) n`, [actor.personId, context, randomUUID()]);
+    const before = await snapshot(actor);
+    const { client, suspended } = await withActor(app, actor, async tx => {
+      const control = readCreatedA4003ReminderBatches(tx, actor, context);
+      const suspended = readCreatedA4003ReminderBatches(tx, actor, context);
+      const first = await control.next();
+      expect(first.value).toHaveLength(20);
+      expect(await suspended.next()).toEqual(first);
+      expect(await control.next()).toMatchObject({ done: false, value: [{ milestone: 21 }] });
+      return { client: tx, suspended };
+    });
+    await withActor(app, actor, async tx => {
+      expect(tx).toBe(client);
+      await expect(suspended.next()).rejects.toThrow('A4003_REMINDER_TRANSACTION_CHANGED');
+    });
+    expect(await snapshot(actor)).toEqual(before);
+  });
+
   it('waits for the scope writer and never reads rolled-back milestones', async () => {
     const actor = await createActor();
     const context = randomUUID();
