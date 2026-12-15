@@ -2364,7 +2364,9 @@
     ["Phase 4 Plan execution storage","pins Tasks to exact plan scope and membership, and Schedules to the Plan owner"],
     ["Phase 4 Plan execution storage","rejects partial materialization when the execution basis is absent"]
   ] },
-  "tests/db/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "dd3a5da9414e9ca55f4f2c26661ad0592d1ed7a7b133ba1ee1c44cc81c392832", "cases": [
+  "tests/db/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "af5352f35167937e79e172fd0584a01b7d60dd2c69c725e84d2211037baf644a", "cases": [
+    ["T007 Complete physical PostgreSQL boundary","RG02 exercises the installed REASSESS guard against independently supplied identities and sets"],
+    ["T007 Complete physical PostgreSQL boundary","RG02 requires the exact active Goal saved and confirmed by the same adult even when already marked"],
     ["T007 Complete physical PostgreSQL boundary","installs only the signed Complete gateway with no public or direct-DML authority"],
     ["T007 Complete physical PostgreSQL boundary","preserves forced RLS and keeps every completion helper finite, private and migrator-owned"],
     ["T007 Complete physical PostgreSQL boundary","rejects naked/forged JSON, proof GUCs, old OPEN signatures and elevated-role aliases"]
@@ -6020,7 +6022,16 @@
     ["T007 Complete exact additive OpenAPI contract","rejects wrong completion version"],
     ["T007 Complete exact additive OpenAPI contract","rejects wrong resume source revision"]
   ] },
-  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "6c6aaadd0c9503c896db0faa297f670511031880a0ddf6a3e8800f8f5f8c9224", "cases": [
+  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "deb5b7886ee1eb7ca0c491b6f487f4bdd74c8a34e6973f460397f6e317212d2c", "cases": [
+    ["T007 CASE_OVERALL complete and three real follow-throughs","RG-AS01 reassesses the exact corrected Goal once"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","RG-AS01 reassesses the exact original Goal once"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","RG-AS01 reassesses the exact propagated Goal once"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","RG-AS02 conceals corrected history and command after consent loss, already completed false"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","RG-AS02 conceals corrected history and command after consent loss, already completed true"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","RG-AS02 never treats a correction as rule support or as a change to an unrelated Goal"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","RG-AS03 fences the claimed revision at OPEN and never reclaims cancelled work at REASSESS"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","RG-AS03 rejects an A3000 correction using the old Case version after REASSESS acquires first"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","RG-AS03 waits for the adult A3000 correction and rechecks the locked Goal without another audit"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 Case G/H/J retains insufficient execution, burden and adverse feedback, and blocks unsupported CONTINUE"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits ADJUST_PLAN and exact version-2 history, preserving OPEN and old receipts"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS01 commits CONTINUE and exact version-2 history, preserving OPEN and old receipts"],
@@ -6035,7 +6046,8 @@
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS02 preserves confirmed microseconds .999999 through the same-transaction schedule, job and replay (Asia/Shanghai)"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS02 reads the explicitly confirmed DST instant and never defaults a missing or invalid next node"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS03 follows ADJUST through an exact successor proposal, fresh feasibility and new confirmation"],
-    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS04 resumes normal Assessment and confirms a new Formulation to GOALS without replacing the old confirmed Goal"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS04 resumes normal Assessment and confirms a new Formulation to GOALS without replacing the old confirmed Goal, corrected false"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS04 resumes normal Assessment and confirms a new Formulation to GOALS without replacing the old confirmed Goal, corrected true"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS04/06 invalidates the exact active chain but preserves same-case history, independent A5001/A5002 subjects and another Case"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 cannot reuse the valid signed command within the same physical transaction"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 conceals the entire completed history when a required subject gate is withdrawn"],
@@ -6052,8 +6064,10 @@
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rejects signed Complete credential attacks through real HTTP: scope"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rejects silently suppressed ADJUST_PLAN writes and proof consumption with whole-object rollback"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rejects silently suppressed CONTINUE writes and proof consumption with whole-object rollback"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rejects silently suppressed CORRECTED writes and proof consumption with whole-object rollback"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rejects silently suppressed REASSESS writes and proof consumption with whole-object rollback"],
-    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 respects real logout and approval withdrawal in both acquisition orders"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 respects real logout and approval withdrawal in both acquisition orders for CONTINUE"],
+    ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 respects real logout and approval withdrawal in both acquisition orders for REASSESS"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when ADJUST_PLAN public.plan_versions UPDATE fails"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when ADJUST_PLAN public.tasks UPDATE fails"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","TC-AS05 rolls back all completion effects when CONTINUE app.caregiver_case_review_proofs INSERT fails"],

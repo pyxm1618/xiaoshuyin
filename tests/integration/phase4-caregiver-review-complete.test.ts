@@ -11,7 +11,7 @@ import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-h
 import { signToken } from '../../apps/server/api/src/auth/session-token.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { recordObservation, recordStatement, runSafetyPrecheck, type ApprovedPolicyIdentity } from '@xiaoshuyin/domain';
-import { auth, commandHeaders, createFamily, createMember, login, type LoginResult } from '../setup/api.js';
+import { auth, commandHeaders, createFamily, createMember, login, revokeConsent, type LoginResult } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
 import { interventionSemantic, TEST_ONLY_QUALIFICATION_PROVIDER } from '../support/intervention.js';
 import { createPublicationRegistryLedger, publishProtectedIntervention, readIsolatedProtectedGoal,
@@ -345,11 +345,197 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     expect((await history(f, true)).json().items).toEqual([original.review, completed.json()]);
   });
 
-  it('TC-AS04 resumes normal Assessment and confirms a new Formulation to GOALS without replacing the old confirmed Goal', async () => {
-    const f = await activeFixture(); const original = await open(f);
+  const assessmentFixture = (linked = true, consent = false) =>
+    activeFixture(false, false, undefined, consent, false, linked ? 'linked' : 'unrelated');
+
+  it.each(['original', 'corrected', 'propagated'] as const)('RG-AS01 reassesses the exact %s Goal once', async variant => {
+    const f = variant === 'propagated' ? await activeFixture() : await assessmentFixture();
+    const { review } = await open(f);
+    const opened = await effects(f);
+    if (variant === 'propagated') {
+      // State-only control, independent of the adult A3000 HTTP path.
+      expect(await propagate(f, { type: 'DIALOGUE_MESSAGE', id: f.messageId })).toMatchObject({ goalsAffected: 1 });
+    } else {
+      expect(opened.goals[0].dependency_refs).toContainEqual({ type: 'EVIDENCE', evidence: f.assertion });
+      if (variant === 'corrected') await f.correctAssessment();
+    }
+    const before = await effects(f);
+    const independent = await independentEffects(f);
+    const goal = before.goals[0];
+    const alreadyMarked = variant !== 'original';
+    expect(goal.review_state).toBe(alreadyMarked ? 'NEEDS_REVIEW' : 'CURRENT');
+    expect(before.kase).toEqual(opened.kase);
+    const goalEvents = (rows: any[]) => rows.filter(row => row.event_type === 'GOAL_REVIEW_STATE_CHANGED');
+    expect(goalEvents(before.audits)).toHaveLength(alreadyMarked ? 1 : 0);
+    expect((await history(f, true)).json().items).toEqual([review]);
+    const body = completeBody(f, review, 'REASSESS'); const h = headers(f, review.caseVersion);
+    const result = await mutate(f, body, h);
+    expect(result.statusCode, result.body).toBe(200);
+    const after = await effects(f);
+    expect(after.kase).toMatchObject({ phase: 'ASSESSMENT', version: review.caseVersion + 1 });
+    expect(after.reviews[0]).toEqual({ ...opened.reviews[0], completed_at: expect.any(String) });
+    expect(after.goals).toEqual(alreadyMarked ? before.goals : [{ ...goal, review_state: 'NEEDS_REVIEW', updated_at: expect.any(String) }]);
+    expect(goalEvents(after.audits)).toHaveLength(1);
+    if (alreadyMarked) expect(goalEvents(after.audits)).toEqual(goalEvents(before.audits));
+    const expected = [
+      { type: 'FORMULATION', id: before.formulations[0].id, version: before.formulations[0].version },
+      ...(alreadyMarked ? [] : [{ type: 'GOAL', id: goal.goal_id, version: goal.version, storageId: goal.id }]),
+      { type: 'PLAN_VERSION', id: f.plan.id, version: before.plans[0].version },
+      { type: 'INTERVENTION_INSTANCE', id: before.interventions[0].id, definitionVersion: before.interventions[0].intervention_definition_version },
+      ...before.tasks.map((task: any) => ({ type: 'TASK', id: task.id, planVersionId: f.plan.id, position: task.position })),
+    ].map(target => ({ ...target, effect: 'NEEDS_REVIEW' }));
+    for (const group of ['formulations', 'plans', 'interventions', 'tasks']) {
+      expect(before[group].length).toBeGreaterThan(0);
+      expect(after[group]).toEqual(before[group].map((row: any) => ({ ...row, review_state: 'NEEDS_REVIEW',
+        ...(group === 'tasks' ? { state: 'PAUSED' } : {}) })));
+    }
+    const proof = after.proofs.find((row: any) => row.operation === 'CASE_COMPLETE_REVIEW');
+    expect(proof.effects).toHaveLength(expected.length);
+    expect(proof.effects).toEqual(expect.arrayContaining(expected));
+    expect(after.audits.filter((row: any) => row.event_type === 'CAREGIVER_REVIEW_COMPLETED'))
+      .toMatchObject([{ metadata: { effects: proof.effects, reviewId: review.id } }]);
+    expect(after.receipts.filter((row: any) => row.command_type === 'CASE_COMPLETE_REVIEW')).toHaveLength(1);
+    expect(before.schedules).toMatchObject([{ status: 'CANCELLED', plan_version_id: f.plan.id }]);
+    const schedule = before.schedules[0];
+    expect(before.jobs).toMatchObject([{ state: 'cancelled', singleton_key: `${schedule.id}:${schedule.schedule_revision}`,
+      data: { scheduleId: schedule.id, scheduleRevision: schedule.schedule_revision } }]);
+    expect(after.jobs).toEqual(before.jobs); expect(after.schedules).toEqual(before.schedules);
+    expect(await independentEffects(f)).toEqual(independent);
+    expect((await history(f, true)).json().items).toEqual([review, result.json()]);
+    expect((await mutate(f, body, h)).json()).toEqual(result.json());
+    await expectRejected(f, { ...body, rationale: '另一项理由' }, 'IDEMPOTENCY_CONFLICT', 409, h);
+    expect(await effects(f)).toEqual(after);
+  });
+
+  it('RG-AS02 never treats a correction as rule support or as a change to an unrelated Goal', async () => {
+    for (const linked of [true, false]) {
+      const f = await assessmentFixture(linked); const { review } = await open(f);
+      const before = await effects(f); await f.correctAssessment();
+      const after = await effects(f);
+      expect(after.reviews).toEqual(before.reviews); expect(after.kase).toEqual(before.kase);
+      if (!linked) expect(after.goals).toEqual(before.goals);
+      else await expectRejected(f, completeBody(f, review, 'CONTINUE'), 'REVIEW_EVIDENCE_UNVERIFIED', 409, headers(f, review.caseVersion));
+      f.authority.ruleAvailable = false;
+      await expectRejected(f, completeBody(f, review, 'REASSESS'), 'REVIEW_EVIDENCE_UNVERIFIED', 409, headers(f, review.caseVersion));
+    }
+  });
+
+  it.each([false, true])('RG-AS02 conceals corrected history and command after consent loss, already completed %s', async completed => {
+    const f = await assessmentFixture(true, true); const { review } = await open(f);
+    await f.correctAssessment();
+    const body = completeBody(f, review, 'REASSESS'); const h = headers(f, review.caseVersion);
+    if (completed) expect((await mutate(f, body, h)).statusCode).toBe(200);
+    const revoked = await revokeConsent(fixture.api, f.manager.token, randomUUID(), f.consentId!);
+    expect(revoked.statusCode, revoked.body).toBe(200);
+    expect((await history(f, true)).statusCode).toBe(404);
+    await expectRejected(f, body, 'CASE_NOT_FOUND', 404, h);
+  });
+
+  it('RG-AS03 waits for the adult A3000 correction and rechecks the locked Goal without another audit', async () => {
+    const f = await assessmentFixture(); const { review } = await open(f);
+    const blocker = await fixture.admin.connect();
+    let correction; let submitted;
+    try {
+      await blocker.query('BEGIN');
+      const { rows: [lock] } = await blocker.query('SELECT pg_backend_pid() AS pid FROM goals WHERE case_id=$1 FOR UPDATE', [f.caseId]);
+      correction = f.correctAssessment();
+      await waitForDatabaseWaiter(lock.pid);
+      const { rows: [writer] } = await blocker.query('SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))', [lock.pid]);
+      submitted = mutate(f, completeBody(f, review, 'REASSESS'), headers(f, review.caseVersion));
+      await waitForDatabaseWaiter(writer.pid);
+    } finally { await blocker.query('ROLLBACK'); blocker.release(); }
+    await correction;
+    const result = await submitted;
+    expect(result.statusCode, result.body).toBe(200);
+    const after = await effects(f);
+    expect(after.audits.filter((row: any) => row.event_type === 'GOAL_REVIEW_STATE_CHANGED')).toHaveLength(1);
+    expect(after.proofs.find((row: any) => row.operation === 'CASE_COMPLETE_REVIEW').effects)
+      .not.toContainEqual(expect.objectContaining({ type: 'GOAL' }));
+  });
+
+  it('RG-AS03 rejects an A3000 correction using the old Case version after REASSESS acquires first', async () => {
+    const f = await assessmentFixture(); const { review } = await open(f);
+    const reached = Promise.withResolvers<number>(); const resume = Promise.withResolvers<void>();
+    f.authority.beforeRule = async tx => {
+      reached.resolve((await tx.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
+      await resume.promise;
+    };
+    const submitted = mutate(f, completeBody(f, review, 'REASSESS'), headers(f, review.caseVersion));
+    const pid = await Promise.race([reached.promise, submitted.then(r => { throw new Error(`No acquisition: ${r.statusCode}`); })]);
+    const correction = f.correctAssessment(409);
+    try { await waitForDatabaseWaiter(pid); } finally { resume.resolve(); }
+    const result = await submitted;
+    expect(result.statusCode, result.body).toBe(200);
+    expect(await correction).toMatchObject({ code: 'STALE_CASE_VERSION' });
+    const after = await effects(f);
+    expect(after.audits.filter((row: any) => row.event_type === 'GOAL_REVIEW_STATE_CHANGED')).toHaveLength(1);
+    expect(after.kase.phase).toBe('ASSESSMENT');
+  });
+
+  it('RG-AS03 fences the claimed revision at OPEN and never reclaims cancelled work at REASSESS', async () => {
+    const f = await assessmentFixture();
+    const initial = await effects(f);
+    expect(initial.schedules).toHaveLength(1); expect(initial.jobs).toHaveLength(1);
+    const [schedule] = initial.schedules; const [job] = initial.jobs;
+    const role = 'rg_' + randomUUID().replaceAll('-', '');
+    const worker = await fixture.admin.connect();
+    try {
+      await worker.query(`CREATE ROLE "${role}" LOGIN NOINHERIT NOBYPASSRLS;
+        GRANT USAGE ON SCHEMA caregiver_dispatch TO "${role}";
+        GRANT EXECUTE ON FUNCTION caregiver_dispatch.claim(), caregiver_dispatch.settle() TO "${role}";
+        INSERT INTO caregiver_dispatch.workers VALUES ('${role}'::regrole);
+        SET SESSION AUTHORIZATION "${role}"`);
+      const due = await fixture.admin.query(`WITH due AS (
+        UPDATE case_followup_schedules SET due_at=clock_timestamp()-interval '1 day'
+        WHERE id=$1 AND schedule_revision=$2 AND status='SCHEDULED' RETURNING due_at)
+        UPDATE pgboss.job SET start_after=due.due_at FROM due WHERE name='caregiver-followup' AND id=$3 AND state='created'`,
+        [schedule.id, schedule.schedule_revision, job.id]);
+      expect(due.rowCount).toBe(1);
+      await worker.query('BEGIN');
+      const claim = await worker.query('SELECT caregiver_dispatch.claim() AS claimed,pg_backend_pid() AS pid');
+      expect(claim.rows[0].claimed).toBe(true);
+      // claim/settle take no ID. Never commit another suite's work.
+      await worker.query('RESET SESSION AUTHORIZATION');
+      expect((await worker.query('SELECT FROM caregiver_dispatch.intents WHERE job_id=$1 AND schedule_id=$2 AND revision=$3',
+        [job.id, schedule.id, schedule.schedule_revision])).rowCount).toBe(1);
+      const pending = open(f);
+      try { await waitForDatabaseWaiter(claim.rows[0].pid); } finally { await worker.query('COMMIT'); }
+      const { review } = await pending;
+      const attempt = async () => (await fixture.admin.query(`SELECT a.state,a.reason,i.schedule_id,i.revision
+        FROM caregiver_dispatch.intents i JOIN caregiver_dispatch.attempts a ON a.intent_id=i.id WHERE i.job_id=$1`, [job.id])).rows;
+      expect(await attempt()).toEqual([{ state: 'CREATED', reason: null, schedule_id: schedule.id, revision: schedule.schedule_revision }]);
+      await f.correctAssessment();
+      const before = await effects(f);
+      expect(before.jobs).toMatchObject([{ id: job.id, state: 'cancelled' }]);
+      expect(before.schedules).toMatchObject([{ id: schedule.id, status: 'CANCELLED' }]);
+      const result = await mutate(f, completeBody(f, review, 'REASSESS'), headers(f, review.caseVersion));
+      expect(result.statusCode, result.body).toBe(200);
+      await worker.query(`BEGIN; SET LOCAL SESSION AUTHORIZATION "${role}"`);
+      expect((await worker.query('SELECT caregiver_dispatch.settle() AS state')).rows[0].state).toBe('CANCELLED');
+      await worker.query('RESET SESSION AUTHORIZATION');
+      expect((await worker.query(`SELECT FROM caregiver_dispatch.attempts a JOIN caregiver_dispatch.intents i ON i.id=a.intent_id
+        WHERE i.job_id=$1 AND a.state='CANCELLED' AND a.reason='OWNER_CANCELLED'`, [job.id])).rowCount).toBe(1);
+      await worker.query('COMMIT');
+      expect(await attempt()).toMatchObject([{ state: 'CANCELLED', reason: 'OWNER_CANCELLED' }]);
+      expect((await effects(f)).jobs).toEqual(before.jobs);
+    } finally {
+      try { await worker.query('ROLLBACK; RESET SESSION AUTHORIZATION'); } finally { worker.release(true); }
+      await fixture.admin.query('DELETE FROM caregiver_dispatch.workers WHERE login_oid=$1::regrole', [role]);
+      await fixture.admin.query(`DROP OWNED BY "${role}"; DROP ROLE "${role}"`);
+    }
+  });
+
+  it.each([false, true])('TC-AS04 resumes normal Assessment and confirms a new Formulation to GOALS without replacing the old confirmed Goal, corrected %s', async corrected => {
+    const f = corrected ? await assessmentFixture() : await activeFixture(); const original = await open(f);
+    if (corrected) await f.correctAssessment();
     const completed = await mutate(f, completeBody(f, original.review, 'REASSESS'), headers(f, original.review.caseVersion));
     expect(completed.statusCode, completed.body).toBe(200);
     const before = await effects(f); const oldGoal = before.goals[0];
+    const stopped = await request({ method: 'POST', url: `/api/v1/cases/${f.caseId}/checkins`, headers: headers(f, completed.json().caseVersion),
+      payload: { clientSubmissionId: randomUUID(), planVersionId: f.plan.id, executionState: 'UNKNOWN', barriers: [], observedChanges: [], newConcerns: [], sourceRefs: [] } });
+    expect(stopped.statusCode, stopped.body).toBe(409);
+    expect(stopped.json().code).toBe('CASE_NOT_CURRENT');
+    expect(await effects(f)).toEqual(before);
     const resumed = await request({ method: 'POST', url: `/api/v1/cases/${f.caseId}/assessments`, headers: commandHeaders(f.manager.token),
       payload: { expectedCaseVersion: completed.json().caseVersion, targetPersonId: f.childId } });
     expect(resumed.statusCode, resumed.body).toBe(200);
@@ -743,16 +929,24 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     ['REASSESS', 'public.plan_versions', 'UPDATE', 'Plan'],
     ['REASSESS', 'public.tasks', 'UPDATE', 'Task'],
     ['REASSESS', 'public.business_audit_events', 'INSERT', 'Goal audit'],
+    ['REASSESS', 'public.business_audit_events', 'INSERT', 'completion audit'],
+    ['REASSESS', 'public.idempotency_keys', 'INSERT', 'receipt'],
+    ['REASSESS', 'public.reviews', 'INSERT', 'completed history'],
+    ['REASSESS', 'public.cases', 'UPDATE', 'Case edge'],
   ] as const;
-  it.each(['CONTINUE', 'ADJUST_PLAN', 'REASSESS'] as const)('TC-AS05 rejects silently suppressed %s writes and proof consumption with whole-object rollback', async action => {
-    const f = await activeFixture(); const original = await open(f);
+  it.each(['CONTINUE', 'ADJUST_PLAN', 'REASSESS', 'CORRECTED'] as const)('TC-AS05 rejects silently suppressed %s writes and proof consumption with whole-object rollback', async variant => {
+    const corrected = variant === 'CORRECTED';
+    const action = corrected ? 'REASSESS' : variant;
+    const f = corrected ? await assessmentFixture() : await activeFixture(); const original = await open(f);
+    if (corrected) await f.correctAssessment();
     const before = await effects(f); const independent = await independentEffects(f);
     const body = completeBody(f, original.review, action); const h = headers(f, original.review.caseVersion);
-    for (const [, table, operation, stage] of silentWritePoints.filter(point => point[0] === action)) {
+    for (const [, table, operation, stage] of silentWritePoints.filter(point => point[0] === action &&
+      !(corrected && (point[3] === 'Goal' || point[3] === 'Goal audit')))) {
       const name = `t007_zero_${randomUUID().replaceAll('-', '')}`;
       const condition = table === 'pgboss.job'
         ? `NEW.name='caregiver-followup' AND public.app_family_id()='${f.familyId}' AND NEW.data->'scheduleRevision'='2'::jsonb`
-        : table === 'public.business_audit_events' ? `NEW.family_id='${f.familyId}' AND NEW.event_type='GOAL_REVIEW_STATE_CHANGED'`
+        : table === 'public.business_audit_events' ? `NEW.family_id='${f.familyId}' AND NEW.event_type='${stage === 'Goal audit' ? 'GOAL_REVIEW_STATE_CHANGED' : 'CAREGIVER_REVIEW_COMPLETED'}'`
         : table === 'public.idempotency_keys' ? `NEW.actor_account_id='${f.manager.accountId}' AND NEW.command_type='CASE_COMPLETE_REVIEW'`
         : table === 'public.cases' ? `NEW.id='${f.caseId}'`
         : table === 'app.caregiver_case_review_proofs' ? `NEW.case_id='${f.caseId}' AND NEW.operation='CASE_COMPLETE_REVIEW'` +
@@ -813,8 +1007,9 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     expect(after.receipts.filter((r: any) => r.command_type === 'CASE_COMPLETE_REVIEW')).toHaveLength(1);
   });
 
-  it('TC-AS05 respects real logout and approval withdrawal in both acquisition orders', async () => {
-    const f = await activeFixture(false, true); const original = await open(f); const h = headers(f, original.review.caseVersion);
+  it.each(['CONTINUE', 'REASSESS'] as const)('TC-AS05 respects real logout and approval withdrawal in both acquisition orders for %s', async action => {
+    const f = await activeFixture(false, true, undefined, false, false, action === 'REASSESS' ? 'linked' : undefined); const original = await open(f); const h = headers(f, original.review.caseVersion);
+    if (action === 'REASSESS') await f.correctAssessment();
     const reached = Promise.withResolvers<number>(); const proceed = Promise.withResolvers<void>();
     let first = true;
     f.authority.beforeRule = async tx => {
@@ -822,7 +1017,7 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
       reached.resolve((await tx.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
       await proceed.promise;
     };
-    const submitted = mutate(f, completeBody(f, original.review, 'CONTINUE'), h);
+    const submitted = mutate(f, completeBody(f, original.review, action), h);
     const pid = await Promise.race([reached.promise, submitted.then(r => { throw new Error(`Complete returned before acquisition: ${r.statusCode} ${r.body}`); })]);
     expect(f.authority.publication.activeLeases()).toBeGreaterThan(0);
     let approvalSettled = false;
@@ -833,10 +1028,11 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     const [completed, revoked] = await Promise.all([submitted, logout]); await approval;
     expect(completed.statusCode, completed.body).toBe(200); expect(revoked.statusCode, revoked.body).toBe(204);
     expect(approvalSettled).toBe(true); expect(f.authority.publication.activeLeases()).toBe(0);
-    await expectRejected(f, completeBody(f, original.review, 'CONTINUE'), 'UNAUTHENTICATED', 401, h);
-    const g = await activeFixture(false, true); const pending = await open(g);
+    await expectRejected(f, completeBody(f, original.review, action), 'UNAUTHENTICATED', 401, h);
+    const g = await activeFixture(false, true, undefined, false, false, action === 'REASSESS' ? 'linked' : undefined); const pending = await open(g);
+    if (action === 'REASSESS') await g.correctAssessment();
     await g.authority.publication.revokeApproval();
-    await expectRejected(g, completeBody(g, pending.review, 'CONTINUE'), 'REVIEW_EVIDENCE_UNVERIFIED', 409, headers(g, pending.review.caseVersion));
+    await expectRejected(g, completeBody(g, pending.review, action), 'REVIEW_EVIDENCE_UNVERIFIED', 409, headers(g, pending.review.caseVersion));
   });
 
   it('TC-AS05 preserves Safety priority and requires a fresh precheck after an already acquired completion advances Case', async () => {

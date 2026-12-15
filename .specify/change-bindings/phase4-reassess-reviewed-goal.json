@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "changeId": "phase4-reassess-reviewed-goal",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "phase4-caregiver-action-plan",
+      "specPath": "specs/phase4-caregiver-action-plan",
+      "implementationPaths": [
+        "db/migrations/105_phase4_reassess_reviewed_goal.sql"
+      ]
+    }
+  ]
+}
