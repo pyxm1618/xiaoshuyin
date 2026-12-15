@@ -1106,3 +1106,21 @@ export const ModelConsentView = z.strictObject({
   record: ModelConsentReceipt.nullable(), canChoose: z.boolean(), canRevoke: z.boolean(),
   revoked: z.boolean(), effective: z.boolean(),
 });
+
+export const OwnModelDecisionsQuery = z.strictObject({
+  purpose: mpPurpose,
+  caseId: mpId,
+  view: z.literal('OWN_A2001_DECISIONS'),
+});
+export const OwnModelDecisions = z.strictObject({
+  items: z.array(mpScope.omit({ purpose: true }).extend({
+    decisionId: mpId,
+    version: mpVersion,
+    decision: z.enum(['GRANTED', 'DECLINED', 'REVOKED']),
+    decidedAt: z.iso.datetime({ precision: 6 }),
+    noticeVersion: mpText,
+    policyVersion: mpText,
+    isChainHead: z.boolean(),
+    revokedBySuccessor: z.boolean(),
+  })),
+});

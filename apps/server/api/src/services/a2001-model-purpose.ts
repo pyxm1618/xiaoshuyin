@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { readOwnA2001ModelDecisions } from '../../../../../packages/domain/src/repository.js';
 import {
   getAccountById,
   getCaseForUpdate,
@@ -7,6 +8,8 @@ import {
 } from '@xiaoshuyin/domain';
 import {
   ModelConsentReceipt,
+  OwnModelDecisions,
+  type OwnModelDecisionsQuery,
   ModelConsentView,
   type ModelConsentChoice,
   type ModelConsentQuery,
@@ -27,7 +30,7 @@ import {
 
 type Actor = { accountId: string; personId: string };
 type Input =
-  | { kind: 'read'; body: ReturnType<typeof ModelConsentQuery.parse> }
+  | { kind: 'read'; body: ReturnType<typeof ModelConsentQuery.parse | typeof OwnModelDecisionsQuery.parse> }
   | { kind: 'choose'; body: ReturnType<typeof ModelConsentChoice.parse>; key: string }
   | { kind: 'withdraw'; body: ReturnType<typeof ModelConsentWithdrawal.parse>; key: string; id: string };
 const purpose = 'A2001_MODEL_PROCESSING' as const;
@@ -237,10 +240,15 @@ export async function modelConsent(
         if (!status.allowed || (await requireCurrentFamily(tx, personId)) !== familyId) throw unavailable();
         await authorize(tx, actor, caseId, familyId);
         const scope = { actor, caseId, familyId, caseRow };
-        const result =
-          input.kind === 'read'
-            ? await view(tx, scope, input.body.decisionId)
-            : await decide(tx, scope, input);
+        let result;
+        if (input.kind !== 'read') {
+          result = await decide(tx, scope, input);
+        } else if ('view' in input.body) {
+          const items = await readOwnA2001ModelDecisions(tx, { ...actor, familyId, caseId });
+          result = OwnModelDecisions.parse({ items });
+        } else {
+          result = await view(tx, scope, input.body.decisionId);
+        }
         if (Date.now() / 1000 >= session.exp) throw toHttpError('UNAUTHENTICATED');
         return result;
       });

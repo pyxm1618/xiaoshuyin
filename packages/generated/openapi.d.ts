@@ -395,7 +395,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description 无参数读取监护记录。本人模型用途须同时指定 purpose、caseId，可按 decisionId 查看原决定。禁止重复或额外参数。 */
+        /** @description 无参数读取监护记录。模型用途须同时指定 purpose 和 caseId。省略 view 和 decisionId 读取当前题位。view=OWN_A2001_DECISIONS 仅发现本人本案历史，和 decisionId 互斥。明选后按 decisionId 精读。拒绝额外或重复参数。 */
         get: operations["listConsents"];
         put?: never;
         post: operations["chooseA2001ModelProcessing"];
@@ -12359,6 +12359,7 @@ export interface operations {
                 purpose?: "A2001_MODEL_PROCESSING";
                 caseId?: string;
                 decisionId?: string;
+                view?: "OWN_A2001_DECISIONS";
             };
             header?: never;
             path?: never;
@@ -12439,6 +12440,29 @@ export interface operations {
                         canRevoke: boolean;
                         revoked: boolean;
                         effective: boolean;
+                    } | {
+                        items: {
+                            /** Format: uuid */
+                            caseId: string;
+                            caseVersion: number;
+                            /** Format: uuid */
+                            nodeId: string;
+                            /** Format: uuid */
+                            visitId: string;
+                            questionVersion: string;
+                            scenePackageVersion: string;
+                            /** Format: uuid */
+                            decisionId: string;
+                            version: number;
+                            /** @enum {string} */
+                            decision: "GRANTED" | "DECLINED" | "REVOKED";
+                            /** Format: date-time */
+                            decidedAt: string;
+                            noticeVersion: string;
+                            policyVersion: string;
+                            isChainHead: boolean;
+                            revokedBySuccessor: boolean;
+                        }[];
                     };
                 };
             };

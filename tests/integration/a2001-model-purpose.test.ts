@@ -294,13 +294,18 @@ describe('MP-T2 TCP and single ledger', () => {
     });
   });
   const purpose = 'A2001_MODEL_PROCESSING';
-  const get = (f: Fixture, id?: string) =>
+  const get = (f: Pick<Fixture, 'caseId' | 'manager'>, id?: string) =>
     http({
       method: 'GET',
       url: `/api/v1/consents?purpose=${purpose}&caseId=${f.caseId}${id ? '&decisionId=' + id : ''}`,
       headers: auth(f.manager.token),
     });
-  const post = (f: Fixture, payload: unknown, key = crypto.randomUUID(), id?: string) =>
+  const post = (
+    f: Pick<Fixture, 'caseId' | 'manager'>,
+    payload: unknown,
+    key = crypto.randomUUID(),
+    id?: string,
+  ) =>
     http({
       method: 'POST',
       url: '/api/v1/consents' + (id ? '/' + id + '/revoke' : ''),
@@ -499,7 +504,13 @@ describe('MP-T2 TCP and single ledger', () => {
       await tx.query('SELECT pg_sleep(2.05)');
       expect(await recheckA2001ModelPurpose(tx, reference!)).toBe(false);
     });
-    expect((await get(f, record.decisionId)).json()).toMatchObject({ effective: false, canRevoke: true });
+    const [expired] = (await discover(f.manager.token, f.caseId)).json().items;
+    expect(expired.decisionId).toBe(record.decisionId);
+    expect((await get(f, expired.decisionId)).json()).toMatchObject({
+      effective: false,
+      canRevoke: true,
+      notice: { policyVersion: record.policyVersion },
+    });
     expect((await post(f, body, key)).json()).toEqual(record);
     expect((await post(f, body)).statusCode).toBe(409);
     const withdraw = { purpose, caseId: f.caseId, expectedVersion: 1 };
@@ -656,7 +667,13 @@ describe('MP-T2 TCP and single ledger', () => {
     await locked(f, async (tx, scope) => {
       expect(await lockA2001ModelPurpose(tx, scope)).toBeNull();
     });
-    expect((await get(f, current.decisionId)).json()).toMatchObject({ effective: false, canRevoke: true });
+    const [retired] = (await discover(f.manager.token, f.caseId)).json().items;
+    expect(retired.decisionId).toBe(current.decisionId);
+    expect((await get(f, retired.decisionId)).json()).toMatchObject({
+      effective: false,
+      canRevoke: true,
+      notice: { policyVersion: current.policyVersion },
+    });
     const withdrawn = await post(
       f,
       { purpose, caseId: f.caseId, expectedVersion: 1 },
@@ -669,5 +686,196 @@ describe('MP-T2 TCP and single ledger', () => {
     expect(regrant.json().version).toBe(3);
     expect((await get(f, current.decisionId)).json().effective).toBe(false);
     expect((await get(f, regrant.json().decisionId)).json().effective).toBe(true);
+  });
+  const discover = (token: string, caseId: string, extra = '') =>
+    http({
+      method: 'GET',
+      url: `/api/v1/consents?purpose=${purpose}&caseId=${caseId}&view=OWN_A2001_DECISIONS${extra}`,
+      headers: auth(token),
+    });
+  async function facts(caseId: string, accountId: string) {
+    return (
+      await admin.query(
+        `SELECT
+      (SELECT count(*)::int FROM consent_records WHERE case_id=$1) AS decisions,
+      (SELECT count(*)::int FROM business_audit_events WHERE actor_account_id=$2) AS audit,
+      (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$2) AS receipts,
+      (SELECT count(*)::int FROM dialogue_messages WHERE case_id=$1) AS messages,
+      (SELECT count(*)::int FROM ai_runs WHERE case_id=$1) AS runs,
+      (SELECT count(*)::int FROM tasks WHERE case_id=$1) AS tasks`,
+        [caseId, accountId],
+      )
+    ).rows[0];
+  }
+
+  it('MD1 strictly separates discovery and returns no-store even on denial or unavailable storage', async () => {
+    const f = await realFixture('discover');
+    const { token } = f.manager;
+    for (const extra of [
+      '&view=OWN_A2001_DECISIONS',
+      '&decisionId=' + crypto.randomUUID(),
+      '&caseId=' + f.caseId,
+      '&purpose=' + purpose,
+      '&extra=1',
+    ]) {
+      const invalid = await discover(token, f.caseId, extra);
+      expect(invalid.statusCode).toBe(400);
+      expect(invalid.headers['cache-control']).toBe('no-store');
+    }
+    for (const params of [
+      'view=OWN_A2001_DECISIONS',
+      'view=ALL&purpose=' + purpose + '&caseId=' + f.caseId,
+      'view=OWN_A2001_DECISIONS&purpose=UNKNOWN&caseId=' + f.caseId,
+      'view=OWN_A2001_DECISIONS&purpose=' + purpose + '&caseId=x',
+    ]) {
+      const invalid = await http({ method: 'GET', url: '/api/v1/consents?' + params, headers: auth(token) });
+      expect(invalid.statusCode).toBe(400);
+    }
+    const denied = await discover('invalid', f.caseId);
+    expect(denied.statusCode).toBe(401);
+    expect(denied.headers['cache-control']).toBe('no-store');
+    const empty = await discover(token, f.caseId);
+    expect(empty.statusCode).toBe(200);
+    expect(empty.json()).toEqual({ items: [] });
+    expect(empty.headers['cache-control']).toBe('no-store');
+    await admin.query('REVOKE SELECT ON consent_records FROM xsy_mp_consent');
+    try {
+      const failure = await discover(token, f.caseId);
+      expect(failure.statusCode).toBe(500);
+      expect(failure.json()).toEqual({ code: 'INTERNAL_ERROR', message: 'An internal error occurred' });
+      expect(failure.headers['cache-control']).toBe('no-store');
+    } finally {
+      await admin.query('GRANT SELECT ON consent_records TO xsy_mp_consent');
+    }
+  });
+
+  it('MD2 discovers complete original visit chains after an occupied slot with only a new session and case id', async () => {
+    const f = await realFixture('history');
+    await seed(f);
+    for (const decision of ['DECLINED', 'GRANTED']) {
+      expect((await post(f, choice((await get(f)).json(), decision))).statusCode).toBe(201);
+    }
+    expect((await submit(f, await firstAnswer(f))).statusCode).toBe(201);
+    await realRespond(f, '01003', { state: 'KNOWN', selection: 'F' });
+    await realRespond(f, '01003', { state: 'KNOWN', selection: 'A' });
+    await seed(f);
+    expect((await post(f, choice((await get(f)).json()))).statusCode).toBe(201);
+    expect((await submit(f, await firstAnswer(f))).statusCode).toBe(201);
+    await admin.query('UPDATE accounts SET session_epoch=session_epoch+1 WHERE id=$1', [f.manager.accountId]);
+    const fresh = await login(httpClient, sessionCodes.get(f)!);
+    expect((await discover(f.manager.token, f.caseId)).statusCode).toBe(401);
+    const signedIn = { manager: fresh, caseId: f.caseId };
+    expect((await get(signedIn)).statusCode).toBe(409);
+    const before = await facts(f.caseId, fresh.accountId);
+    const result = await discover(fresh.token, f.caseId);
+    expect(result.statusCode).toBe(200);
+    const { items } = result.json();
+    const expected = await admin.query(
+      `SELECT case_id AS "caseId",model_case_version AS "caseVersion",
+      model_node_id AS "nodeId",model_visit_id AS "visitId",model_question_version AS "questionVersion",
+      model_package_version AS "scenePackageVersion",id AS "decisionId",version,decision,
+      to_char(decided_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "decidedAt",
+      notice_version AS "noticeVersion",policy_version AS "policyVersion",
+      version=max(version) OVER (PARTITION BY model_visit_id) AS "isChainHead",false AS "revokedBySuccessor"
+      FROM consent_records WHERE case_id=$1 ORDER BY model_visit_id,version`,
+      [f.caseId],
+    );
+    expect(items).toHaveLength(3);
+    expect(items).toEqual(expected.rows);
+    const selected = items.find((r: { version: number }) => r.version === 2);
+    const detail = (await get(signedIn, selected.decisionId)).json();
+    expect(detail.record).toMatchObject({
+      decisionId: selected.decisionId,
+      version: selected.version,
+      decision: selected.decision,
+      nodeId: selected.nodeId,
+      visitId: selected.visitId,
+      caseId: selected.caseId,
+      caseVersion: selected.caseVersion,
+      questionVersion: selected.questionVersion,
+      scenePackageVersion: selected.scenePackageVersion,
+      noticeVersion: selected.noticeVersion,
+      policyVersion: selected.policyVersion,
+      decidedAt: new Date(selected.decidedAt).toISOString(),
+    });
+    expect(detail).toMatchObject({
+      canRevoke: true,
+      effective: false,
+      notice: { noticeText: 'synthetic notice' },
+    });
+    expect(await facts(f.caseId, fresh.accountId)).toEqual(before);
+    const withdrawal = { purpose, caseId: signedIn.caseId, expectedVersion: detail.record.version };
+    expect((await post(signedIn, withdrawal, crypto.randomUUID(), detail.record.decisionId)).statusCode).toBe(
+      200,
+    );
+    const after = (await discover(fresh.token, f.caseId)).json().items;
+    expect(after).toHaveLength(4);
+    expect(after.filter((r: { visitId: string }) => r.visitId === selected.visitId)).toMatchObject([
+      { decision: 'DECLINED', isChainHead: false, revokedBySuccessor: false },
+      { decision: 'GRANTED', isChainHead: false, revokedBySuccessor: true },
+      { decision: 'REVOKED', isChainHead: true, revokedBySuccessor: false },
+    ]);
+    expect(after.filter((r: { visitId: string }) => r.visitId !== selected.visitId)).toEqual(
+      items.filter((r: { visitId: string }) => r.visitId !== selected.visitId),
+    );
+    expect(await facts(f.caseId, fresh.accountId)).toEqual({
+      ...before,
+      decisions: before.decisions + 1,
+      audit: before.audit + 1,
+      receipts: before.receipts + 1,
+    });
+  });
+
+  it('MD3 rejects stale withdrawal after replacement and rechecks shared-family authority on every read', async () => {
+    const f = await realFixture('replace');
+    const peer = await realFixture('second');
+    await seed(f);
+    await post(f, choice((await get(f)).json()));
+    const { token } = f.manager;
+    const [first] = (await discover(token, f.caseId)).json().items;
+    expect((await discover(peer.manager.token, f.caseId)).statusCode).toBe(404);
+    await admin.query('INSERT INTO family_members(family_id,person_id) VALUES($1,$2)', [
+      f.familyId,
+      peer.manager.personId,
+    ]);
+    expect((await discover(peer.manager.token, f.caseId)).statusCode).toBe(404);
+    expect((await post(f, choice((await get(f)).json(), 'DECLINED'))).statusCode).toBe(201);
+    expect((await get(f, first.decisionId)).json().canRevoke).toBe(false);
+    expect((await post(f, choice((await get(f)).json()))).statusCode).toBe(201);
+    const selected = (await discover(token, f.caseId))
+      .json()
+      .items.find((entry: { isChainHead: boolean }) => entry.isChainHead);
+    expect((await get(f, selected.decisionId)).json().canRevoke).toBe(true);
+    const revoke = () =>
+      post(
+        f,
+        { purpose, caseId: f.caseId, expectedVersion: selected.version },
+        crypto.randomUUID(),
+        selected.decisionId,
+      );
+    expect((await post(f, choice((await get(f)).json()))).statusCode).toBe(201);
+    expect((await revoke()).statusCode).toBe(409);
+    const newest = (await discover(token, f.caseId))
+      .json()
+      .items.find((row: { isChainHead: boolean }) => row.isChainHead);
+    expect((await get(f, newest.decisionId)).json().canRevoke).toBe(true);
+    const before = await facts(f.caseId, f.manager.accountId);
+    await admin.query(
+      "UPDATE person_compliance_profiles SET age_band='MINOR_14_17',minor_mode=true WHERE person_id=$1",
+      [f.manager.personId],
+    );
+    expect((await discover(token, f.caseId)).statusCode).toBe(404);
+    expect((await get(f, newest.decisionId)).statusCode).toBe(404);
+    expect(
+      (
+        await post(
+          f,
+          { purpose, caseId: f.caseId, expectedVersion: newest.version },
+          crypto.randomUUID(),
+          newest.decisionId,
+        )
+      ).statusCode,
+    ).toBe(404);
+    expect(await facts(f.caseId, f.manager.accountId)).toEqual(before);
   });
 });

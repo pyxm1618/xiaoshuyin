@@ -3840,7 +3840,10 @@
     ["rejects missing files and committed symlinks without exposing content"],
     ["rejects symbolic, short, missing and wrong-type objects and unsafe versions"]
   ] },
-  "tests/integration/a2001-model-purpose.test.ts": { "sourceSha256": "9433c4269fcff282b5a5758f39580a57089771ff010a906f308f1e124c162283", "cases": [
+  "tests/integration/a2001-model-purpose.test.ts": { "sourceSha256": "e88f0709f0d3100378049cfaa388f23b9b568ca14f9dd2c572b8208c0df363af", "cases": [
+    ["MP-T2 TCP and single ledger","MD1 strictly separates discovery and returns no-store even on denial or unavailable storage"],
+    ["MP-T2 TCP and single ledger","MD2 discovers complete original visit chains after an occupied slot with only a new session and case id"],
+    ["MP-T2 TCP and single ledger","MD3 rejects stale withdrawal after replacement and rechecks shared-family authority on every read"],
     ["MP-T2 TCP and single ledger","MP5 pins the actual command, connection and transaction, and withdrawal blocks later use"],
     ["MP-T2 TCP and single ledger","denies a different adult, a stale visit, minor authority, and purpose mismatches"],
     ["MP-T2 TCP and single ledger","does not retain a reference after a policy change or a broken transaction"],
@@ -7165,7 +7168,7 @@
     ["Slice 11 sparse/non-linear topology fidelity","preserves A3033 exactly and never fills A3023/A3030/A3031/A3032"],
     ["Slice 11 sparse/non-linear topology fidelity","preserves the exact target-family identities without number+1 adjacency"]
   ] },
-  "tests/unit/a2001-model-purpose-openapi.test.ts": { "sourceSha256": "31e54d04da3bd19b071634da3020a198ed7a075c710ffe33f9beab5eb99e7e9d", "cases": [
+  "tests/unit/a2001-model-purpose-openapi.test.ts": { "sourceSha256": "516a32a3e83788018c871b53e085888b9c335a2b14dce82ea436d0738bd1d27c", "cases": [
     ["MP-T5 validates the independent extension, both choice heads and the unmodified guardian branches"]
   ] },
   "tests/unit/goal-responsibility-key-provisioning.test.ts": { "sourceSha256": "d0d4be4d54e22c804d68aa84d428bd8d299e0efa70fd2c5e49cc260401942d03", "cases": [

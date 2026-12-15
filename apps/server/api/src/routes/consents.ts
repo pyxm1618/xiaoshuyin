@@ -9,7 +9,7 @@
 
 import type { FastifyInstance } from 'fastify';
 import { modelConsent } from '../services/a2001-model-purpose.js';
-import { ModelConsentChoice, ModelConsentQuery, ModelConsentWithdrawal, RevokeConsentRequest, type ConsentAdministrationRecoveryType } from '@xiaoshuyin/contracts';
+import { ModelConsentChoice, ModelConsentQuery, OwnModelDecisionsQuery, ModelConsentWithdrawal, RevokeConsentRequest, type ConsentAdministrationRecoveryType } from '@xiaoshuyin/contracts';
 import { withIdentityTransaction, setFamilyContext } from '../db/tx.js';
 import { readIdempotencyKey, runIdempotentCommand, sendCommandOutcome } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
@@ -377,7 +377,11 @@ export function registerConsentRoutes(
   });
 
   // GET /api/v1/consents
-  app.get('/api/v1/consents', async (req, reply) => {
+  app.get('/api/v1/consents', {
+    onRequest: async (req, reply) => {
+      if (Object.keys(req.query as object).length) reply.header('Cache-Control', 'no-store');
+    },
+  }, async (req, reply) => {
     const actor = req.actor;
     const accountId = actor?.accountId;
     const personId = actor?.personId;
@@ -387,8 +391,9 @@ export function registerConsentRoutes(
     }
 
     if (Object.keys(req.query as object).length) {
-      reply.header('Cache-Control','no-store');
-      const query=ModelConsentQuery.safeParse(req.query);
+      const query = Object.hasOwn(req.query as object, 'view')
+        ? OwnModelDecisionsQuery.safeParse(req.query)
+        : ModelConsentQuery.safeParse(req.query);
       if (!query.success) throw invalid();
       const result=await modelConsent(modelPool,{accountId,personId},req.headers.authorization,
         {kind:'read',body:query.data});

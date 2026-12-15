@@ -5427,7 +5427,7 @@
         }
       },
       "get": {
-        "description": "无参数读取监护记录。本人模型用途须同时指定 purpose、caseId，可按 decisionId 查看原决定。禁止重复或额外参数。",
+        "description": "无参数读取监护记录。模型用途须同时指定 purpose 和 caseId。省略 view 和 decisionId 读取当前题位。view=OWN_A2001_DECISIONS 仅发现本人本案历史，和 decisionId 互斥。明选后按 decisionId 精读。拒绝额外或重复参数。",
         "parameters": [
           {
             "name": "purpose",
@@ -5453,6 +5453,16 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "OWN_A2001_DECISIONS"
+              ]
             }
           }
         ],
@@ -5752,6 +5762,105 @@
                         "canRevoke",
                         "revoked",
                         "effective"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "caseId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "caseVersion": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 2147483647
+                              },
+                              "nodeId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "visitId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "questionVersion": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "scenePackageVersion": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "decisionId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "version": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 2147483647
+                              },
+                              "decision": {
+                                "type": "string",
+                                "enum": [
+                                  "GRANTED",
+                                  "DECLINED",
+                                  "REVOKED"
+                                ]
+                              },
+                              "decidedAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{6}(?:Z))$"
+                              },
+                              "noticeVersion": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "policyVersion": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "isChainHead": {
+                                "type": "boolean"
+                              },
+                              "revokedBySuccessor": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "caseId",
+                              "caseVersion",
+                              "nodeId",
+                              "visitId",
+                              "questionVersion",
+                              "scenePackageVersion",
+                              "decisionId",
+                              "version",
+                              "decision",
+                              "decidedAt",
+                              "noticeVersion",
+                              "policyVersion",
+                              "isChainHead",
+                              "revokedBySuccessor"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "items"
                       ],
                       "additionalProperties": false
                     }
