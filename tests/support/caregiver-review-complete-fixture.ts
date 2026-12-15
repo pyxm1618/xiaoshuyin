@@ -114,6 +114,7 @@ vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async origi
 type HttpRequest = { method?: string; url: string; headers?: Record<string, string>; payload?: unknown; raw?: string };
 type HttpResponse = { statusCode: number; body: string; headers: Record<string, string>; json(): any };
 export type ActiveFixture = { manager: LoginResult; signInCode: string; familyId: string; caseId: string; childId: string;
+  correctAssessment: (status?: 200 | 409) => Promise<unknown>; assertion?: { type: string; id: string };
   messageId: string; consentId?: string; plan: any; authority: FixtureAuthority; release: any; interventionCode: string };
 
 // T007/RC1–RC4; TC-AS01–TC-AS06. All family-user requests cross TCP; admin
@@ -216,7 +217,10 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
   let ordinaryPublication: ReturnType<typeof publishFixtureRelease> | undefined;
 
   async function activeFixture(withGoalHistory = false, isolatedPublication = false,
-    initialDeadline?: 'APPROVAL' | 'PROTECTION', withGoalConsent = false, immediateReviewFixture = false, protection?: { guardian: boolean; conditions: string[] }): Promise<ActiveFixture> {
+    initialDeadline?: 'APPROVAL' | 'PROTECTION', withGoalConsent = false, immediateReviewFixture = false,
+    scenario?: 'linked' | 'unrelated' | { guardian: boolean; conditions: string[] }): Promise<ActiveFixture> {
+    const protection = typeof scenario === 'object' ? scenario : undefined;
+    const assessment = typeof scenario === 'string' ? scenario : undefined;
     const signInCode = `t007-complete-${randomUUID()}`;
     const manager = await login(api, signInCode);
     const family = await createFamily(api, manager.token, signInCode);
@@ -268,6 +272,26 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
     await respond('A2005', { decision: 'WILLING' });
     await respond('A2007', { timeline: { reviewDate: '2026-12-20', cadence: 'weekly' } });
     await respond('A2010', { action: 'GENERATE_SUMMARY' });
+    async function submitAssessment(answer: 'YES' | 'NO', status = 200) {
+      const currentScene = await request({ url: `/api/v1/cases/${caseId}/scene`, headers: auth(manager.token) });
+      expect(currentScene.statusCode).toBe(200);
+      const { nodes, caseVersion } = currentScene.json();
+      const node = nodes.find((item: { nodeCode: string }) => item.nodeCode === 'A3000');
+      const result = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/scene/nodes/A3000/responses`,
+        headers: commandHeaders(manager.token), payload: { targetPersonId: childId, expectedCaseVersion: caseVersion,
+          expectedNodeRevision: node?.revision ?? 0, expectedScenePackageVersion: 'v1',
+          response: { kind: 'SELF_ASSESSMENT', answers: { emotionAttention: answer, negotiatedAgreement: answer,
+            trustsAgreement: answer, familyCoordination: answer, parentEmotionFluctuation: answer, keepsPromises: answer } } } });
+      expect(result.statusCode, result.body).toBe(status);
+      return result.json();
+    }
+    let assertion;
+    if (assessment) {
+      scene = await submitAssessment('YES');
+      assertion = scene.nodes.find((node: { nodeCode: string }) => node.nodeCode === 'A3000')
+        .outputRefs.find((ref: { type: string }) => ref.type === 'ASSERTION');
+      expect(assertion).toBeDefined();
+    }
     let consentId: string | undefined;
     if (withGoalConsent) {
       const consentRequest = await createConsentRequest(api, manager.token, signInCode);
@@ -279,7 +303,8 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
     const goalPayload = { operation: 'SAVE', problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
         baselineRefs: [{ type: 'DIALOGUE_MESSAGE', id: message.json().id }], targetDescription: '改变本人的晚间回应并保护必要联系。',
         observationMethod: '记录睡眠、冲突和本人回应。', observationWindow: '14天', protectiveConditions: protection?.conditions ?? ['保护必要学习和家庭联系。'],
-        parentActions: ['本人使用一次平静提示。'], reviewPoint: '约定日期复盘。', dependencyRefs: [...formulation.dependencyRefs, ...(consentId ? [{ type: 'CONSENT', id: consentId, version: 1 }] : [])],
+        parentActions: ['本人使用一次平静提示。'], reviewPoint: '约定日期复盘。', dependencyRefs: [...formulation.dependencyRefs,
+          ...(assessment === 'linked' ? [{ type: 'EVIDENCE', evidence: assertion }] : []), ...(consentId ? [{ type: 'CONSENT', id: consentId, version: 1 }] : [])],
         participantResponsibilities: [] };
     let saved = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/goals`, headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${scene.caseVersion}"` }, payload: goalPayload });
     expect(saved.statusCode, saved.body).toBe(201);
@@ -318,7 +343,7 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
     const activated = await sendPlanCommand({ method: 'POST', url: `/api/v1/plans/${proposed.json().id}/confirm`, headers: h(), payload: { ...exact, decision: 'CONFIRM' } });
     expect(activated.statusCode, activated.body).toBe(200); expect(activated.json().status).toBe('ACTIVE');
     authority.plan = { id: activated.json().id, contentHash: activated.json().contentHash };
-    return { manager, signInCode, familyId, caseId, childId, messageId: message.json().id,
+    return { correctAssessment: status => submitAssessment('NO', status), assertion, manager, signInCode, familyId, caseId, childId, messageId: message.json().id,
       plan: activated.json(), ...(consentId ? { consentId } : {}), authority, release, interventionCode };
   }
 
