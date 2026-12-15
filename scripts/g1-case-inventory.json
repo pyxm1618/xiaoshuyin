@@ -2254,7 +2254,7 @@
     ["Consent 01004 supplemental migration upgrade","preserves every existing guardian row and guardian invariant"],
     ["Consent 01004 supplemental migration upgrade","records both new migrations and a second apply is a zero-new no-op"]
   ] },
-  "tests/db/migration-repro.test.ts": { "sourceSha256": "482506dfaf7f2088803b898325d3aa2a8256ed0591ea9ba8da9db07a86a4e098", "cases": [
+  "tests/db/migration-repro.test.ts": { "sourceSha256": "d25c9f1bdbd7bc13b6283fbac82dca919ba7e530aa990065f82f7c181a4aaae8", "cases": [
     ["Migration Reproducibility (T011 RED)","W-09 installs the additive A2001 first-answer structure through migration 080"],
     ["Migration Reproducibility (T011 RED)","preserves all 33 tables in the baseline owner subset across later registered additions"],
     ["Migration Reproducibility (T011 RED)","preserves the exact predecessor table inventory and registered additions"],
@@ -2438,7 +2438,7 @@
     ["Slice 35 migration 079 physical authority","rolls back a Referral version when its event or audit is missing"],
     ["Slice 35 migration 079 physical authority","verifies only the currently effective exact resource in a live household scope"]
   ] },
-  "tests/db/rls.test.ts": { "sourceSha256": "a5a5eb0b87b868d059702cde10d0a4dea473c08ad4b69d22894fc9a93d54b030", "cases": [
+  "tests/db/rls.test.ts": { "sourceSha256": "f0ee1ebdc4496182a1614ce2a04130156f154966b8913fb3b5180de7ffd5a2e1", "cases": [
     ["RLS","Family A context → cannot see Family B"],
     ["RLS","Slice 2: case policies are Family-scope only"],
     ["RLS","all business tables have ENABLE + FORCE RLS, including accounts"],
@@ -5787,7 +5787,7 @@
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "38fe0b968160805b45451d5fbb4f1c5c345eed4520df1f05bb524da4a13495ab", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "b7bdd0956dc2e26d2d17c1050899adb62a38f4e0bda92d99fff95dfbbb9099b6", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
