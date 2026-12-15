@@ -764,6 +764,19 @@
       }
     },
     {
+      "id": "reviewed-intervention-definition-migration-108",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/108_reviewed_intervention_definition.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "017-professional-knowledge-foundation"
+        ]
+      }
+    },
+    {
       "id": "professional-knowledge-migration-060",
       "match": {
         "kind": "EXACT",
