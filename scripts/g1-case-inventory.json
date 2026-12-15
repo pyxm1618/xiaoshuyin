@@ -2573,6 +2573,9 @@
     ["Schema Structure","persons has no family_id or source_kind columns"],
     ["Schema Structure","persons.account_id is UNIQUE"]
   ] },
+  "tests/db/sleep-intervention.test.ts": { "sourceSha256": "1b2152e871859e8d3ea5b920899732403ded19e3ba5b251406c750eb3e3f591b", "cases": [
+    ["refuses incomplete, misbound or example-only material before writing, then creates and revises a qualified synthetic candidate"]
+  ] },
   "tests/db/sparsevec-readiness.test.ts": { "sourceSha256": "f731b4c0fb020fc5b9a28627778db0a620364b834f3a26e6202fe4209c7a175d", "cases": [
     ["Slice 21 T005/T006 — Real PostgreSQL 18 + pgvector 0.8.7 sparsevec readiness","S21-A2-01 reproduces the exact DB readback hash for float32 midpoint rounding"],
     ["Slice 21 T005/T006 — Real PostgreSQL 18 + pgvector 0.8.7 sparsevec readiness","T006 boundary: 16,000 nnz PASS and 16,001 nnz FAIL"],
@@ -6477,6 +6480,52 @@
     ["AUTH-007/AUTH-008 production Safety resolver staff authority","serializes a concurrent reviewer Account disable after final authority validation"],
     ["AUTH-007/AUTH-008 production Safety resolver staff authority","uses wall-clock authority validity at the actual ResolveRisk transition"]
   ] },
+  "tests/integration/safety-saved-message.test.ts": { "sourceSha256": "2f5c1dfb00e151e392ce716466d932a1c63555b81b2c0ad18795128ba100adcc", "cases": [
+    ["HOLD_REQUIRED holds account writer through U"],
+    ["HOLD_REQUIRED holds consent writer through U"],
+    ["HOLD_REQUIRED holds member writer through U"],
+    ["HOLD_REQUIRED holds profile writer through U"],
+    ["HOLD_REQUIRED holds replacement writer through U"],
+    ["HOLD_REQUIRED holds revision writer through U"],
+    ["HOLD_REQUIRED holds stop writer through U"],
+    ["HOLD_REQUIRED rejects intervening account committed after R"],
+    ["HOLD_REQUIRED rejects intervening consent committed after R"],
+    ["HOLD_REQUIRED rejects intervening member committed after R"],
+    ["HOLD_REQUIRED rejects intervening profile committed after R"],
+    ["HOLD_REQUIRED rejects intervening replacement committed after R"],
+    ["HOLD_REQUIRED rejects intervening revision committed after R"],
+    ["HOLD_REQUIRED rejects intervening stop committed after R"],
+    ["NO_HOLD holds account writer through U"],
+    ["NO_HOLD holds consent writer through U"],
+    ["NO_HOLD holds member writer through U"],
+    ["NO_HOLD holds profile writer through U"],
+    ["NO_HOLD holds replacement writer through U"],
+    ["NO_HOLD holds revision writer through U"],
+    ["NO_HOLD holds stop writer through U"],
+    ["NO_HOLD rejects intervening account committed after R"],
+    ["NO_HOLD rejects intervening consent committed after R"],
+    ["NO_HOLD rejects intervening member committed after R"],
+    ["NO_HOLD rejects intervening profile committed after R"],
+    ["NO_HOLD rejects intervening replacement committed after R"],
+    ["NO_HOLD rejects intervening revision committed after R"],
+    ["NO_HOLD rejects intervening stop committed after R"],
+    ["binds signed current identity and exact committed source before purpose or text"],
+    ["checks session deadline after U locks and refuses unprotected finite leases"],
+    ["enters once under contention, verifies the original source on replay after Resolve and denies revoked access"],
+    ["excludes initial statements, task runs, stopped messages and missing profiles before purpose"],
+    ["keeps HTTP admission independent and fails closed on a mismatched completed receipt"],
+    ["preserves the complete ordinary C2 key domain and never treats an ordinary slot as saved"],
+    ["reads only each selected message once in reverse order and keeps unresolved outcomes distinct"],
+    ["rejects replay when fromStatus is substituted with CLOSED"],
+    ["rejects replay when fromStatus is substituted with NOT_A_STATUS"],
+    ["rejects replay when fromStatus is substituted with SAFETY_HOLD"],
+    ["rejects replay when fromStatus is substituted with WAITING"],
+    ["rejects replay when phase is substituted with ASSESSMENT"],
+    ["rejects replay when phase is substituted with CLOSED"],
+    ["rejects replay when phase is substituted with NOT_A_PHASE"],
+    ["requires transaction-protected scoped purpose and approved release before querying content"],
+    ["rolls back transition, events, audit and slot when completion fails"]
+  ] },
   "tests/integration/safety-scope-negative.test.ts": { "sourceSha256": "1a99a4a7243673be1755116b6f25dba8411262ecd7d82252f71228927304be7b", "cases": [
     ["T918 executable scope negatives","adds no forbidden database object"],
     ["T918 executable scope negatives","has no Safety current-state column on risk_events (cases.status stays the only truth)"],
@@ -6502,6 +6551,17 @@
     ["Server entry point shutdown","listens once and clears the shutdown deadline after graceful close"],
     ["Server entry point shutdown","logs a close failure, clears the deadline, and exits nonzero"],
     ["Server entry point shutdown","skips listening and closes once when a signal arrives during construction"]
+  ] },
+  "tests/integration/sleep-intervention.test.ts": { "sourceSha256": "b16ddf138b49cf10b3b2dc15d1af7f390b2a9f0baf6b47608846ec49c50d29c3", "cases": [
+    ["blocks confirm after a committed Safety hold over TCP with both old and current Case versions"],
+    ["blocks feasibility after a committed Safety hold over TCP with both old and current Case versions"],
+    ["blocks propose after a committed Safety hold over TCP with both old and current Case versions"],
+    ["blocks select after a committed Safety hold over TCP with both old and current Case versions"],
+    ["checks real Staff authority under 072 even with a previously valid snapshot"],
+    ["denies empty inclusion and withdrawn approval over TCP at each U07 step, resumes only with the isolated release"],
+    ["keeps both leases until rollback, then refuses the revoked guarantees and retired publication"],
+    ["pins the single D6 mapping for the original catalog transaction and releases after settlement"],
+    ["rejects the compiled candidate at 017 and uses an isolated CURRENT copy through 072, refuses non-unique and inconsistent evidence before local work"]
   ] },
   "tests/integration/staff-authority-control-plane.test.ts": { "sourceSha256": "2e4289561844e72207c05f6c7ec0a77fb5ceb684fa8858a5ec4f8a95d331fa3c", "cases": [
     ["C3 Staff Assignment Control Plane","exposes exact GLOBAL professional authority to both consumers and keeps qualification separate"],
@@ -7247,5 +7307,12 @@
     ["Finding #21: Professional Knowledge Effective Window","fails closed for invalid effective bounds {\"effectiveFrom\":\"2026\"}"],
     ["Finding #21: Professional Knowledge Effective Window","fails closed for invalid effective bounds {\"effectiveFrom\":null}"],
     ["Finding #21: Professional Knowledge Effective Window","fails closed for invalid effective bounds {\"effectiveTo\":\"invalid\"}"]
+  ] },
+  "tests/unit/sleep-intervention.test.ts": { "sourceSha256": "6555fb7263dc3bf9b7ae59798cd57b1b2c60bc16464aaebce08c3b4ce2614b4f", "cases": [
+    ["attributes all 19 additions by field and separates family evidence, product constraints, missing rules and release"],
+    ["checks the original 24 + 6 paragraphs and accounts for every semantic field without issuing a definition"],
+    ["preserves both editions and independently reconstructs 41 + 8 ordered references and the compilation digest"],
+    ["rejects changed bytes, wrong paragraph attribution and omissions"],
+    ["rejects wrong editions, overlapping or duplicate keys, omissions, changed words, misattribution and truncated exceptions"]
   ] }
 }
