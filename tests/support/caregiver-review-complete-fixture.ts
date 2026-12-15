@@ -419,10 +419,65 @@ export async function checkMaintenanceAge(
   ];
   const postpone = "UPDATE person_compliance_profiles SET effective_at=clock_timestamp()+interval '1 day' WHERE person_id=$1";
   if (scenario === 'SUBJECT_FUTURE_BEFORE_ENTRY') {
+    const original = await fixture.admin.query<{ effective_at: string }>(
+      'SELECT effective_at::text AS effective_at FROM person_compliance_profiles WHERE person_id=$1 AND effective_at<=clock_timestamp()',
+      [f.childId],
+    );
+    expect(original.rowCount).toBe(1);
+    const effectiveAt = original.rows[0]!.effective_at;
     expect((await fixture.admin.query(postpone, [f.childId])).rowCount).toBe(1);
     const before = await fixture.effects(f);
-    expect((await enter()).statusCode).toBe(404);
+    const denied = await enter();
+    expect(denied.statusCode).toBe(404);
+    expect(denied.json().retainedPractices).toBeUndefined();
     expect(await fixture.effects(f)).toEqual(before);
+    expect(before.reviews).toHaveLength(1);
+    const initialReview = before.reviews[0]!;
+    expect(initialReview.version).toBe(1);
+    expect(initialReview.completed_at).toBeNull();
+    const restored = await fixture.admin.query<{ effective_at: string }>(
+      'UPDATE person_compliance_profiles SET effective_at=$2 WHERE person_id=$1 RETURNING effective_at::text AS effective_at',
+      [f.childId, effectiveAt],
+    );
+    expect(restored.rowCount).toBe(1);
+    expect(restored.rows[0]!.effective_at).toBe(effectiveAt);
+    const receipt = await enter();
+    expect(receipt.statusCode, receipt.body).toBe(200);
+    const completed = receipt.json();
+    const after = await fixture.effects(f);
+    expect(after.kase.version).toBe(before.kase.version + 1);
+    expect(after.kase.phase).toBe('MAINTENANCE');
+    expect(completed.caseVersion).toBe(after.kase.version);
+    expect(completed.planVersionId).toBe(f.plan.id);
+    expect(completed.review.version).toBe(2);
+    expect(initialReview.review_id).toBe(completed.review.id);
+    expect(after.reviews).toEqual([
+      expect.objectContaining({ review_id: initialReview.review_id, version: 1 }),
+      expect.objectContaining({
+        review_id: initialReview.review_id, version: 2, next_action: 'MAINTENANCE',
+      }),
+    ]);
+    const completedV1 = after.reviews[0]!;
+    const completedV2 = after.reviews[1]!;
+    for (const review of [completedV1, completedV2]) {
+      expect(review.completed_at).not.toBeNull();
+      expect(Number.isFinite(new Date(review.completed_at).getTime())).toBe(true);
+    }
+    expect(completedV1.completed_at).toStrictEqual(completedV2.completed_at);
+    expect(completedV1).toStrictEqual({ ...initialReview, completed_at: completedV1.completed_at });
+    const observed = await inspect();
+    expect(observed.map(r => r.statusCode)).toEqual([200, 200, 200, 200]);
+    for (const reply of observed.slice(0, 2)) {
+      expect(reply.json().items).toContainEqual(expect.objectContaining({
+        id: completed.review.id,
+        version: 2,
+        nextAction: 'MAINTENANCE',
+        planVersionId: f.plan.id,
+      }));
+    }
+    expect(observed[2]!.json()).toEqual(completed);
+    expect(observed[3]!.json()).toEqual(completed);
+    expect(await fixture.effects(f)).toEqual(after);
     return;
   }
   const receipt = await enter();
