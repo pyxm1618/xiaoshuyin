@@ -6753,7 +6753,9 @@
     ["professional knowledge review / validity plane","keeps NEEDS_REVIEW outside lifecycle and independently invalidates use"],
     ["professional knowledge review / validity plane","restores CURRENT/VALID without a lifecycle mutation when review finds no material impact"]
   ] },
-  "tests/professional-knowledge-reviewed-definition.integration.test.ts": { "sourceSha256": "2259f578cc64748bfc681898165520a9d5135d6b8b6fd87dab9de5c35b8e6f93", "cases": [
+  "tests/professional-knowledge-reviewed-definition.integration.test.ts": { "sourceSha256": "4337dfef454c3558fba1399c0f035a61d70e5b2220276c6bcc442fca4c262034", "cases": [
+    ["audits only one denial when the substantive reviewer qualification expires during after prepare"],
+    ["audits only one denial when the substantive reviewer qualification expires during approval revalidation"],
     ["converts exactly once, replays and refuses a different payload"],
     ["denies ordinary role transition and reads of private decisions"],
     ["deny changed-ref and verify all transaction deltas"],

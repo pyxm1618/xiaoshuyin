@@ -566,8 +566,9 @@ it('future-effective, then retired knowledge cannot be newly used despite CURREN
   await check('NOT_PUBLISHED');
 });
 
-it('independent substantive reviewer, approver, publisher, definition author and knowledge author', async () => {
-  const { command, proof, qualificationResult, reviewer } = await reviewed();
+async function fivePersonReview() {
+  const context = await reviewed();
+  const { command, proof, qualificationResult, reviewer } = context;
   const approver = await actor();
   const approverQualification = {
     ...qualificationResult,
@@ -587,8 +588,70 @@ it('independent substantive reviewer, approver, publisher, definition author and
     resolve: async (req) =>
       req.reviewerPersonId === reviewer.personId ? qualificationResult : approverQualification,
   };
+  return { ...context, approverQualification };
+}
+
+it('independent substantive reviewer, approver, publisher, definition author and knowledge author', async () => {
+  const { command } = await fivePersonReview();
   expect((await releaseKnowledgeVersion(command)).lifecycleStatus).toBe('PUBLISHED');
 });
+
+it.each(['approval revalidation', 'after prepare'])(
+  'audits only one denial when the substantive reviewer qualification expires during %s',
+  async (phase) => {
+    const context = await fivePersonReview();
+    const { command, reviewer, qualificationResult, approverQualification, proof } = context;
+    let cutoff: Date;
+    let boundaries = 0;
+    command.qualificationProvider = {
+      async resolve(request) {
+        if (request.reviewerPersonId !== reviewer.personId) return approverQualification;
+        const { rows: [clock] } = await admin.query<{ deadline: Date }>(
+          "SELECT clock_timestamp() + interval '2 seconds' AS deadline"
+        );
+        cutoff = clock!.deadline;
+        return { ...qualificationResult, validTo: cutoff.toISOString() };
+      },
+    };
+    const waitForExpiry = async (client: pg.Pool | pg.PoolClient) => {
+      await client.query('SELECT pg_sleep_until($1::timestamptz)', [cutoff]);
+      boundaries++;
+    };
+    if (phase === 'approval revalidation') {
+      command.approvalProvider!.revalidate = async () => {
+        await waitForExpiry(admin);
+        return { status: 'RESOLVED', proof };
+      };
+    } else {
+      command.pool = observeTransaction(async (tx, point) => {
+        if (point === 'DEFINITION_PREPARE') await waitForExpiry(tx);
+      });
+    }
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      await expect(releaseKnowledgeVersion(command)).rejects.toMatchObject({
+        code: '42501',
+        message: 'PROFESSIONAL_KNOWLEDGE_COMMIT_QUALIFICATION_INVALID',
+      });
+      expect(boundaries).toBe(attempt);
+      expect(context.release).toHaveBeenCalledTimes(attempt);
+      await assertUnchanged(context);
+      const { rows } = await admin.query(
+        `SELECT actor_account_id, metadata FROM business_audit_events
+          WHERE resource_id=$1 AND event_type='PROFESSIONAL_KNOWLEDGE_AUTHORITY_DENIED'`,
+        [command.versionId]
+      );
+      expect(rows).toEqual([{
+        actor_account_id: command.accountId,
+        metadata: {
+          denialFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+          decisionCategory: 'INVALID',
+          reasonCode: 'PROFESSIONAL_QUALIFICATION_INVALID',
+          dependencyCategory: 'PROFESSIONAL_QUALIFICATION',
+        },
+      }]);
+    }
+  }
+);
 
 it.each([
   'disabled-reviewer',

@@ -406,9 +406,13 @@ BEGIN
                AND r.reviewer_person_id NOT IN (c.author_person,target_version.created_by_person_id)
                AND (evidence->>'reviewerAccountId')::uuid NOT IN (c.author_account,target_version.created_by_account_id)
                AND (evidence->>'reviewerPersonId')::uuid NOT IN (c.author_person,target_version.created_by_person_id))
-           ) IS NOT TRUE OR (conversion->>'validTo')::timestamptz<=db_now
-
+           ) IS NOT TRUE
         THEN RAISE EXCEPTION 'DEFINITION_REVIEW_INVALID' USING ERRCODE='42501'; END IF;
+        -- The substantive reviewer's qualification can expire independently
+        -- of the approver's. Both phases use the existing denial audit path.
+        IF (conversion->>'validTo')::timestamptz <= db_now THEN
+          RAISE EXCEPTION 'PROFESSIONAL_KNOWLEDGE_COMMIT_QUALIFICATION_INVALID' USING ERRCODE='42501';
+        END IF;
         IF command->>'operation'='DEFINITION_PREPARE' THEN
           INSERT INTO app.definition_publication(definition_id,version_id,xid,decision,decision_hash)
             VALUES(definition.id,target_version.id,pg_current_xact_id(),command,sha256(convert_to(signed_decision::text,'UTF8')));
