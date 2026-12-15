@@ -17,7 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { expectOwnReturnExportInventory, ownReturnExportVocabulary, verifyScopeApplied, verifyScopeVocabulary, dataRequestScopeReviewApplied, dataRequestScopeReviewVocabulary, dataRequestIntakeVocabulary, expectDataRequestMigrationInventory, repoMigrationFiles } from '../setup/migrations.js';
+import { modelBasisApplied, expectOwnReturnExportInventory, ownReturnExportVocabulary, verifyScopeApplied, verifyScopeVocabulary, dataRequestScopeReviewApplied, dataRequestScopeReviewVocabulary, dataRequestIntakeVocabulary, expectDataRequestMigrationInventory, repoMigrationFiles } from '../setup/migrations.js';
 import {
   phase4DraftGatewayApplied, phase4PlanActivationApplied, phase4PlanActivationAuditEvents,
   phase4PlanActivationCaseEvents, phase4PlanActivationCommands,
@@ -451,6 +451,9 @@ async function assertUnionConstraints(
   const { rows: [closureMigration] } = await client.query<{ applied: boolean }>(
     "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '083_case_caregiver_closure.sql') AS applied",
   );
+  const observationApplied = (await client.query(
+    "SELECT 1 FROM schema_migrations WHERE filename='106_phase4_review_protection_observation.sql'",
+  )).rowCount === 1;
   const maintenanceApplied = (await client.query(
     "SELECT 1 FROM schema_migrations WHERE filename='101_case_maintenance_entry.sql'",
   )).rowCount === 1;
@@ -558,8 +561,10 @@ async function assertUnionConstraints(
     ...(await phase4ReviewCompletionApplied(client) ? phase4ReviewCompletionAuditEvents : []),
     ...(await phase4VoluntaryPlanApplied(client) ? phase4VoluntaryPlanAuditEvents : []),
     ...(await phase4ReviewWaitApplied(client) ? phase4ReviewWaitAuditEvents : []),
+    ...(observationApplied ? ['CAREGIVER_REVIEW_PROTECTION_OBSERVATION_RECORDED'] : []),
     ...closureEvents,
     ...(maintenanceApplied ? ['CAREGIVER_MAINTENANCE_ENTERED'] : []),
+    ...(await modelBasisApplied(client) ? ['A2001_MODEL_DECIDED'] : []),
     ...(referralApplied ? REFERRAL_EVENTS : []),
     ...(includeSlice17
       ? [
@@ -659,8 +664,10 @@ async function assertUnionConstraints(
     ...(await phase4ReviewCompletionApplied(client) ? phase4ReviewCompletionCommands : []),
     ...(await phase4VoluntaryPlanApplied(client) ? phase4VoluntaryPlanCommands : []),
     ...(await phase4ReviewWaitApplied(client) ? phase4ReviewWaitCommands : []),
+    ...(observationApplied ? ['CASE_RECORD_REVIEW_PROTECTION_OBSERVATION'] : []),
     ...(closureMigration!.applied ? ['CASE_CLOSE'] : []),
     ...(maintenanceApplied ? ['CASE_ENTER_MAINTENANCE'] : []),
+    ...(await modelBasisApplied(client) ? ['A2001_MODEL_DECIDE', 'A2001_MODEL_REVOKE'] : []),
     ...(recurrenceApplied ? ['CASE_CREATE_RECURRENCE'] : []),
     ...(referralApplied ? REFERRAL_COMMANDS : []),
     ...(dataRequestApplied ? [dataRequestIntakeVocabulary.command] : []),

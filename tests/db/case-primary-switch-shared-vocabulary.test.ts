@@ -8,7 +8,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
 import { createAdminPool } from '../setup/db.js';
 import {
-  expectOwnReturnExportInventory, ownReturnExportVocabulary,
+  expectOwnReturnExportInventory, ownReturnExportVocabulary, modelBasisApplied,
   verifyScopeApplied, verifyScopeVocabulary, dataRequestScopeReviewApplied, dataRequestScopeReviewVocabulary, dataRequestIntakeVocabulary, expectDataRequestMigrationInventory, goalResponsibilityMigration, referralMigration,
 } from '../setup/migrations.js';
 import {
@@ -173,7 +173,7 @@ const REFERRAL_COMMANDS = [
 ];
 
 function literalsOf(definition: string): string[] {
-  return [...definition.matchAll(/'([A-Z_]+)'/g)]
+  return [...definition.matchAll(/'([A-Z_][A-Z_0-9]*)'/g)]
     .map((match) => match[1])
     .filter((literal): literal is string => literal !== undefined);
 }
@@ -207,6 +207,11 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
     return migration!.applied;
   }
 
+  async function observationApplied(): Promise<boolean> {
+    return (await admin.query(
+      "SELECT 1 FROM schema_migrations WHERE filename='106_phase4_review_protection_observation.sql'",
+    )).rowCount === 1;
+  }
   async function maintenanceApplied(): Promise<boolean> {
     return (await admin.query(
       "SELECT 1 FROM schema_migrations WHERE filename='101_case_maintenance_entry.sql'",
@@ -231,8 +236,10 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(await phase4ReviewCompletionApplied(admin) ? phase4ReviewCompletionAuditEvents : []),
       ...(await phase4VoluntaryPlanApplied(admin) ? phase4VoluntaryPlanAuditEvents : []),
       ...(await phase4ReviewWaitApplied(admin) ? phase4ReviewWaitAuditEvents : []),
+      ...(await observationApplied() ? ['CAREGIVER_REVIEW_PROTECTION_OBSERVATION_RECORDED'] : []),
       ...(await caregiverClosureApplied() ? ['CASE_CLOSED'] : []),
       ...(await maintenanceApplied() ? ['CAREGIVER_MAINTENANCE_ENTERED'] : []),
+      ...(await modelBasisApplied(admin) ? ['A2001_MODEL_DECIDED'] : []),
       ...(await referralApplied() ? REFERRAL_EVENTS : []),
       ...(await expectDataRequestMigrationInventory(admin) ? [dataRequestIntakeVocabulary.auditEvent] : []),
       ...(await expectOwnReturnExportInventory(admin) ? [ownReturnExportVocabulary.auditEvent] : []),
@@ -273,8 +280,10 @@ describe('shared CHECK vocabulary (S7-II-H01)', () => {
       ...(await phase4ReviewCompletionApplied(admin) ? phase4ReviewCompletionCommands : []),
       ...(await phase4VoluntaryPlanApplied(admin) ? phase4VoluntaryPlanCommands : []),
       ...(await phase4ReviewWaitApplied(admin) ? phase4ReviewWaitCommands : []),
+      ...(await observationApplied() ? ['CASE_RECORD_REVIEW_PROTECTION_OBSERVATION'] : []),
       ...(await caregiverClosureApplied() ? ['CASE_CLOSE'] : []),
       ...(await maintenanceApplied() ? ['CASE_ENTER_MAINTENANCE'] : []),
+      ...(await modelBasisApplied(admin) ? ['A2001_MODEL_DECIDE','A2001_MODEL_REVOKE'] : []),
       ...(await referralApplied() ? REFERRAL_COMMANDS : []),
       ...(await expectDataRequestMigrationInventory(admin) ? [dataRequestIntakeVocabulary.command] : []),
       ...(await expectOwnReturnExportInventory(admin) ? [ownReturnExportVocabulary.command] : []),

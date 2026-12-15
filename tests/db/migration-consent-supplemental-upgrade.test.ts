@@ -320,6 +320,7 @@ describe('Consent 01004 supplemental migration upgrade', () => {
     expect(enums['consent_purpose']).toEqual([
       'UNDER_14_GUARDIAN_CONSENT',
       'DIGITAL_USE_SUPPLEMENTAL_ASSESSMENT',
+      'A2001_MODEL_PROCESSING',
     ]);
   });
 
@@ -364,6 +365,7 @@ it('bootstraps the full schema from an empty database', async () => {
       expect(enums['consent_purpose']).toEqual([
         'UNDER_14_GUARDIAN_CONSENT',
         'DIGITAL_USE_SUPPLEMENTAL_ASSESSMENT',
+        'A2001_MODEL_PROCESSING',
       ]);
 
       const triggerRows = await fresh.query(
