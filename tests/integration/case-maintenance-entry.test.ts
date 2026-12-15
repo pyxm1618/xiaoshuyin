@@ -1,4 +1,4 @@
-import { registerCaregiverReviewCompleteFixture, type ActiveFixture } from '../support/caregiver-review-complete-fixture.js';
+import { checkMaintenanceAge, maintenanceAgeCases, registerCaregiverReviewCompleteFixture, type ActiveFixture } from '../support/caregiver-review-complete-fixture.js';
 import { randomUUID } from 'node:crypto';
 import { createCase } from '../setup/participation.js';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -81,6 +81,10 @@ describe('039 maintenance entry', () => {
 
   const coldHistory = (caseId: string, token: string) => fixture.request({
     url: `/api/v1/cases/${caseId}/reviews?view=FULL_HISTORY`, headers: auth(token),
+  });
+
+  it.each(maintenanceAgeCases)('D4 legacy observation maintenance %s', async scenario => {
+    await checkMaintenanceAge(fixture, scenario, await eligible());
   });
 
   it('enters once from the signed review and reads the same private record after login', async () => {
@@ -169,17 +173,22 @@ describe('039 maintenance entry', () => {
     for (const years of [0, 2, 5]) {
       const session = await login(fixture.api, f.signInCode);
       let hits = 0;
+      let restoreClock: (() => void) | undefined;
       const authority = vi.spyOn(reviews, 'resolveCaregiverFeedbackSources').mockImplementation(async (tx, scope, refs, reports) => {
         const result = await resolve(tx, scope, refs, reports);
         if (refs.some(ref => ref.id === body.sourceRefs[0]!.id)) {
           const query = tx.query.bind(tx);
-          // Substitute exactly the next observation-clock statement on this transaction.
-          const clock = vi.spyOn(tx, 'query').mockImplementationOnce(((statement: string) => {
+          // Keep authorization queries on the real database clock.
+          const clock = vi.spyOn(tx, 'query').mockImplementation(((statement: string, ...args: unknown[]) => {
+            if (statement !== 'SELECT clock_timestamp() AS observation_clock') {
+              return Reflect.apply(query, tx, [statement, ...args]);
+            }
             clock.mockRestore();
-            expect(statement).toBe('SELECT clock_timestamp() AS observation_clock');
+            restoreClock = undefined;
             hits++;
             return query('SELECT $1::timestamptz + make_interval(years => $2) AS observation_clock', [expires, years]);
           }) as typeof tx.query);
+          restoreClock = () => clock.mockRestore();
         }
         return result;
       });
@@ -192,7 +201,7 @@ describe('039 maintenance entry', () => {
             completedAt: completed.completedAt, state: 'COMPLETED_BASIS_EXPIRED' }]);
         }
         expect(hits).toBe(2);
-      } finally { authority.mockRestore(); }
+      } finally { restoreClock?.(); authority.mockRestore(); }
       expect((await coldHistory(f.caseId, session.token)).json()).toEqual(before.json());
     }
   });

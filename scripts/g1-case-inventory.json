@@ -4086,7 +4086,13 @@
     ["withholds the receipt and ETag if its session expires during HTTP serialization"],
     ["withholds withdrawal on Profile lock conflict or a real event query failure"]
   ] },
-  "tests/integration/case-maintenance-entry.test.ts": { "sourceSha256": "2656255d53ea44be8cef8eb33a092d58b2a52a56f305276a4a37277a439bba5a", "cases": [
+  "tests/integration/case-maintenance-entry.test.ts": { "sourceSha256": "42af7c29cb6defaf772c852089d67512491406791f789ae2e67859111fc4762a", "cases": [
+    ["039 maintenance entry","D4 legacy observation maintenance ACTOR_FUTURE"],
+    ["039 maintenance entry","D4 legacy observation maintenance ACTOR_SOURCE"],
+    ["039 maintenance entry","D4 legacy observation maintenance SUBJECT_FUTURE"],
+    ["039 maintenance entry","D4 legacy observation maintenance SUBJECT_FUTURE_BEFORE_ENTRY"],
+    ["039 maintenance entry","D4 legacy observation maintenance SUBJECT_SOURCE"],
+    ["039 maintenance entry","D4 legacy observation maintenance UNRELATED_FUTURE"],
     ["039 maintenance entry","allows only one transition against ordinary completion"],
     ["039 maintenance entry","allows only one transition against separate key"],
     ["039 maintenance entry","allows only one transition against wait"],
@@ -6218,7 +6224,16 @@
     ["T007 Review strict contract equivalence","retains pattern rather than treating a weakened schema as equivalent"],
     ["T007 Review strict contract equivalence","retains uniqueItems rather than treating a weakened schema as equivalent"]
   ] },
-  "tests/integration/phase4-caregiver-review-protection-observation.test.ts": { "sourceSha256": "4d76af2488ee785df57068eab06a8d9f810714739a8c76753a102d23c7640edc", "cases": [
+  "tests/integration/phase4-caregiver-review-protection-observation.test.ts": { "sourceSha256": "97a98a1fffaa5f93c6310e03b3ad7c0e0d159019b70f9d49eaea37aa1ca2f122", "cases": [
+    ["T007 PO1–5 protected observation capture over TCP","D4 bound observation maintenance ACTOR_FUTURE"],
+    ["T007 PO1–5 protected observation capture over TCP","D4 bound observation maintenance ACTOR_SOURCE"],
+    ["T007 PO1–5 protected observation capture over TCP","D4 bound observation maintenance SUBJECT_FUTURE"],
+    ["T007 PO1–5 protected observation capture over TCP","D4 bound observation maintenance SUBJECT_FUTURE_BEFORE_ENTRY"],
+    ["T007 PO1–5 protected observation capture over TCP","D4 bound observation maintenance SUBJECT_SOURCE"],
+    ["T007 PO1–5 protected observation capture over TCP","D4 bound observation maintenance UNRELATED_FUTURE"],
+    ["T007 PO1–5 protected observation capture over TCP","after entering, refresh after real A3000 correction (linked)"],
+    ["T007 PO1–5 protected observation capture over TCP","after entering, refresh after real A3000 correction (unrelated)"],
+    ["T007 PO1–5 protected observation capture over TCP","before entering, linked correction must block MAINTENANCE while REASSESS remains possible"],
     ["T007 PO1–5 protected observation capture over TCP","blocks Safety Hold and conceals observation content"],
     ["T007 PO1–5 protected observation capture over TCP","denies FULL_HISTORY when the HISTORY grant expires during disclosure"],
     ["T007 PO1–5 protected observation capture over TCP","denies current MAINTENANCE and replay across the final disclosure cutoff"],
@@ -6239,6 +6254,8 @@
     ["T007 PO1–5 protected observation capture over TCP","rolls back late owner failure, then recovers an actual committed response loss once"],
     ["T007 PO1–5 protected observation capture over TCP","serializes an actual concurrent session revocation and conceals the receipt after logout"],
     ["T007 PO1–5 protected observation capture over TCP","serializes conflicting keys and a concurrent completion across physical transactions"],
+    ["T007 PO1–5 protected observation capture over TCP","waits for a linked A3000 correction before maintenance read"],
+    ["T007 PO1–5 protected observation capture over TCP","waits for a linked A3000 correction before maintenance replay"],
     ["T007 PO1–5 protected observation capture over TCP","withdraws history, current maintenance and replay when an independent 003 successor replaces the selection"],
     ["T007 PO1–5 protected observation capture over TCP","withdraws target and replay on original consent revocation"],
     ["T007 Review Protection Observation real HTTP perimeter","authenticates then conceals missing Case on GET"],
