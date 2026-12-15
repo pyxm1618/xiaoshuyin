@@ -6217,7 +6217,7 @@
     ["T007 Review strict contract equivalence","retains pattern rather than treating a weakened schema as equivalent"],
     ["T007 Review strict contract equivalence","retains uniqueItems rather than treating a weakened schema as equivalent"]
   ] },
-  "tests/integration/phase4-caregiver-review-protection-observation.test.ts": { "sourceSha256": "b695a9461cc44c16c9697f9b5b0b1dcc4668011061ead05590d5191dcb7525de", "cases": [
+  "tests/integration/phase4-caregiver-review-protection-observation.test.ts": { "sourceSha256": "d2efe1380dfd00b26a831e5034cf8b4ab3c944343f49bd88522cf55e4a89b689", "cases": [
     ["T007 PO1–5 protected observation capture over TCP","after entering, refresh after real A3000 correction (linked)"],
     ["T007 PO1–5 protected observation capture over TCP","after entering, refresh after real A3000 correction (unrelated)"],
     ["T007 PO1–5 protected observation capture over TCP","before entering, linked correction must block MAINTENANCE while REASSESS remains possible"],

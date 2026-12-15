@@ -123,7 +123,7 @@ describe('T007 PO1–5 protected observation capture over TCP', () => {
     expect((await read(f)).json()).toEqual({ state: 'UNAVAILABLE', view: 'REVIEW_PROTECTION_OBSERVATIONS' });
   });
   async function collected(lifetime?: number, assessment?: 'linked' | 'unrelated') {
-    const { f, state, review } = await prepare(true, false, false, lifetime, assessment);
+    const { f, state, review } = await prepare(true, false, assessment !== undefined, lifetime, assessment);
     const initial = (await read(f)).json();
     const write = async (idx: number, value: number) => {
       const result = await fixture.mutate(f, command(initial, idx, value), fixture.headers(f, review.caseVersion));
@@ -185,6 +185,23 @@ describe('T007 PO1–5 protected observation capture over TCP', () => {
       expect.soft(replay.statusCode).toBe(404);
       expect.soft(current.json().retainedPractices).toBeUndefined();
       expect.soft(replay.json().retainedPractices).toBeUndefined();
+      const recovered = await fetchReview('FULL_HISTORY', session.token);
+      expect(recovered.statusCode).toBe(200);
+      expect(recovered.headers.etag).toBe(history.headers.etag);
+      expect(recovered.json()).toEqual(history.json());
+      expect(recovered.json().items).toMatchObject([
+        { id: review.id, caseId: f.caseId, planVersionId: f.plan.id, version: 1 },
+        { id: review.id, caseId: f.caseId, planVersionId: f.plan.id, version: 2,
+          completedAt: expect.any(String), nextAction: 'MAINTENANCE', completionBasis: null },
+      ]);
+      expect(await fixture.effects(f)).toEqual(beforeReads);
+      const revoked = await revokeConsent(fixture.api, session.token, randomUUID(), f.consentId!);
+      expect(revoked.statusCode, revoked.body).toBe(200);
+      const afterRevocation = await fixture.effects(f);
+      expect((await fetchReview('FULL_HISTORY', session.token)).statusCode).toBe(404);
+      expect((await fetchReview('MAINTENANCE&planVersionId=' + f.plan.id, session.token)).statusCode).toBe(404);
+      expect((await fixture.mutate(f, enter([second, first]), { ...headers, ...auth(session.token) })).statusCode).toBe(404);
+      expect(await fixture.effects(f)).toEqual(afterRevocation);
     }
   });
   it.each(['read', 'replay'])('waits for a linked A3000 correction before maintenance %s', async operation => {
