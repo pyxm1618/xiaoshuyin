@@ -99,7 +99,7 @@ export function accessFor(ctx: ObservationContext, entry: Binding, grants: Map<n
   return access;
 }
 
-export function validateInput(ctx: ObservationContext, body: ObservationCommand, grants: Map<number, Access>) {
+export async function validateInput(tx: PoolClient, ctx: ObservationContext, body: ObservationCommand, grants: Map<number, Access>) {
   const access = grants.get(body.conditionIndex);
   if (!access || body.review.id !== ctx.snapshot.id || body.planVersionId !== ctx.snapshot.planVersionId ||
       hashPayload(body.goal) !== hashPayload(ctx.snapshot.goal.goal)) observationDenied();
@@ -108,8 +108,13 @@ export function validateInput(ctx: ObservationContext, body: ObservationCommand,
   if (!input.valueStates.includes(body.value.state) || !input.occurredTimeStates.includes(body.occurredTimeState) ||
     (body.value.state === 'KNOWN' && (body.value.type !== input.valueType ||
       (body.value.type === 'NUMBER' && input.valueType === 'NUMBER' && body.value.unit !== input.unit))) ||
+    (body.value.state === 'KNOWN' && body.value.type === 'TEXT' && !body.value.valueText.trim()) ||
     (body.occurredAt && /\.\d{3}\d*[1-9]\d*Z$/.test(body.occurredAt))) {
     throw Object.assign(new Error('VALIDATION_ERROR'), { statusCode: 422, code: 'VALIDATION_ERROR' });
+  }
+  if (body.occurredTimeState === 'KNOWN') {
+    const { rows: [clock] } = await tx.query('SELECT $1::timestamptz <= clock_timestamp() AS occurred', [body.occurredAt]);
+    if (!clock.occurred) throw Object.assign(new Error('VALIDATION_ERROR'), { statusCode: 422, code: 'VALIDATION_ERROR' });
   }
   return access;
 }
@@ -140,18 +145,19 @@ export function observationReceipt(entry: Binding) {
     recordedAt: new Date(String(entry.observation['recorded_at'])).toISOString() });
 }
 
-export async function lockObservations(tx: PoolClient, ctx: ObservationContext, entries: Binding[]) {
+export async function lockObservations(tx: PoolClient, ctx: ObservationContext, entries: Binding[], history = false) {
   if (!entries.length) return new Set<string>();
   const rows = await tx.query(`SELECT o.id,to_jsonb(o) AS observation,
     (o.valid_from IS NULL OR o.valid_from<=clock_timestamp()) AND
-    (o.valid_until IS NULL OR o.valid_until>clock_timestamp()) AND o.conflict_group_id IS NULL
+    ($5::boolean OR o.valid_until IS NULL OR o.valid_until>clock_timestamp()) AND o.conflict_group_id IS NULL
+    AND (o.occurred_time_state<>'KNOWN' OR o.occurred_at<=clock_timestamp())
     AND NOT o.rights_stopped AND o.confirmation_status<>'DISPUTED' AND NOT EXISTS(SELECT FROM observations newer WHERE newer.supersedes_id=o.id)
     AS usable FROM observations o WHERE o.id=ANY($1::uuid[]) AND family_id=$2 AND case_id=$3
     AND source_kind='GUARDIAN_OBSERVATION' AND source_person_id=$4 ORDER BY o.id FOR UPDATE`,
-    [entries.map(e => e.observationId), ctx.familyId, ctx.caseId, ctx.personId]);
+    [entries.map(e => e.observationId), ctx.familyId, ctx.caseId, ctx.personId, history]);
   const allowed = new Set<string>();
   for (const row of rows.rows) {
-    if (!row.usable) continue;
+    if (!row.usable || (row.observation.value_type === 'TEXT' && !row.observation.value_text?.trim())) continue;
     const entry = entries.find(e => e.observationId === row.id);
     if (!entry || hashPayload(entry.observation) !== hashPayload(row.observation)) continue;
     try {

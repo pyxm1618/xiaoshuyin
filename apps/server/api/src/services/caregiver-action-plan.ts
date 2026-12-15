@@ -2139,14 +2139,16 @@ async function signedReviewHistory(client: pg.PoolClient, scope: DraftScope, inp
   const maintenance = collection.items.filter(item => item.nextAction === 'MAINTENANCE');
   if (discover && (maintenance.length !== 1 || maintenance[0]?.caseVersion !== kase.version)) caseNotFound();
   if (maintenance.length && kase.status === 'SAFETY_HOLD') caseNotFound();
+  const disclosures = new Map<string, { grantUntil: number; observationUntil: number }>();
   for (const completion of maintenance) {
     const originals = collection.items.filter(item => item.version === 1 && item.id === completion.id);
     if (input.view !== 'FULL_HISTORY' || completion.planVersionId !== input.planVersionId ||
         originals.length !== 1 || originals[0]?.planVersionId !== input.planVersionId) caseNotFound();
     const original = originals[0];
     if (!original || original.version !== 1) caseNotFound();
-    await checkProtectionHistory(client, scope, input, kase, sessionExpiresAt, original,
+    const limits = await checkProtectionHistory(client, scope, input, kase, sessionExpiresAt, original,
       completion.protectiveConditionObservations, rules);
+    if (limits) disclosures.set(original.id, limits);
   }
   const items = [];
   for (const snapshot of collection.items) items.push(await discloseReviewVersion(client, scope, snapshot));
@@ -2158,6 +2160,20 @@ async function signedReviewHistory(client: pg.PoolClient, scope: DraftScope, inp
       await readFeedbackCollection(client, scope, plan.id));
   }
   if (!await draftDeadlineIsCurrent(client, sessionExpiresAt)) throwUnauthenticated();
+  if (disclosures.size) {
+    // The original authorization may expire during any of the asynchronous
+    // disclosures above. Only natural observation expiry permits a thin row.
+    const { rows: [clock] } = await client.query('SELECT clock_timestamp() AS at');
+    const now = clock.at.getTime();
+    for (const [index, item] of items.entries()) {
+      if (item.version !== 2) continue;
+      const limits = disclosures.get(item.id);
+      if (!limits) continue;
+      if (now >= limits.grantUntil) caseNotFound();
+      if (now >= limits.observationUntil) items[index] = { id: item.id, version: 2, completedAt: item.completedAt,
+        state: 'COMPLETED_BASIS_EXPIRED' } as const;
+    }
+  }
   return input.view === 'FULL_HISTORY'
     ? CaregiverReviewFullHistoryCollection.parse({ ...collection, items })
     : CaregiverReviewCollection.parse({ ...collection, items });
@@ -2265,8 +2281,12 @@ async function currentMaintenance(client: pg.PoolClient, scope: DraftScope, inpu
   const original = history.items.find(item => item.id === receipt.review.id && item.version === 1);
   if (!original || original.version !== 1) caseNotFound();
   await authorizeStoredReview(client, scope, original);
-  await checkProtectionHistory(client, scope, input, kase, sessionExpiresAt, original, sourceRefs, rules);
+  const limits = await checkProtectionHistory(client, scope, input, kase, sessionExpiresAt, original, sourceRefs, rules);
   if (!await draftDeadlineIsCurrent(client, signed.expiresAt)) draftConflict('REVIEW_EVIDENCE_UNVERIFIED');
+  if (limits) {
+    const cutoff = Math.min(limits.grantUntil, limits.observationUntil);
+    if (Number.isFinite(cutoff) && !await draftDeadlineIsCurrent(client, new Date(cutoff))) caseNotFound();
+  }
   return receipt;
 }
 
@@ -3145,7 +3165,7 @@ export function reviewProtectionObservations(pool: pg.Pool, input: ReviewWaitInp
           await verify();
           return { caseVersion: kase.version, collection, receipt: undefined };
         }
-        const access = observations.validateInput(ctx, write.body, initial);
+        const access = await observations.validateInput(client, ctx, write.body, initial);
         if (prior?.action === 'REPLAY') {
           const entry = entries.find(e => e.requestHash === command.requestHash &&
             hashPayload(observations.observationReceipt(e)) === hashPayload(prior.body));
@@ -3183,11 +3203,24 @@ async function checkProtectionHistory(client: pg.PoolClient, scope: DraftScope, 
   const entries = await resolveBindings(client, scope, input, kase, sessionExpiresAt, refs);
   if (!entries.length) return;
   const ctx = { ...scope, snapshot, caseVersion: kase.version };
+  // A new 003 successor does not modify its predecessor. Recheck the live
+  // relation as well as the unchanged source index on every historical path.
+  const authorized = await observations.lockObservations(client, ctx, entries, true);
   const access = await observations.protections(client, ctx, 'HISTORY', rules);
+  let grantUntil = Infinity;
+  let observationUntil = Infinity;
   for (const entry of entries) {
     const grant = observations.accessFor(ctx, entry, access);
-    if (!grant || (Number.isFinite(grant.deadline) && !await draftDeadlineIsCurrent(client, new Date(grant.deadline)))) caseNotFound();
+    if (!grant || !authorized.has(entry.observationId)) caseNotFound();
+    grantUntil = Math.min(grantUntil, grant.deadline);
+    const end = entry.observation['valid_until'];
+    if (end !== null) {
+      const until = Date.parse(String(end));
+      if (!Number.isFinite(until)) caseNotFound();
+      observationUntil = Math.min(observationUntil, until);
+    }
   }
+  return { grantUntil, observationUntil };
 }
 
 async function selectedProtections(client: pg.PoolClient, scope: DraftScope, input: ExecutionReadInput, kase: CaseRow,

@@ -3,7 +3,8 @@ import { distinguishableChoices } from '../../apps/server/api/src/services/revie
 import { setTimeout as delay } from 'node:timers/promises';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
 import { createConsentRequest, grantConsent, createMember, revokeConsent } from '../setup/api.js';
-import { hashPayload, runSafetyPrecheck } from '@xiaoshuyin/domain';
+import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
+import { hashPayload, runSafetyPrecheck, recordObservation } from '@xiaoshuyin/domain';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -75,7 +76,7 @@ describe('T007 PO1–5 protected observation capture over TCP', () => {
     const { review } = await fixture.open(f);
     const validFrom = new Date(Date.now() - 1000).toISOString();
     const state = { available: true, version: 1, subject: f.childId, validUntil: lifetime ? new Date(Date.now()+lifetime).toISOString() : null,
-      source: f.manager.personId, purpose: '', chainHead: true, validEvidence: true, permissionUntil: null as string | null };
+      textInput: false, source: f.manager.personId, purpose: '', chainHead: true, validEvidence: true, permissionUntil: null as string | null };
     f.authority.readDefinitions = async (tx, input) => {
       if (!state.available) return [];
       const grant = (personId: string) => ({ personId, processing: true, disclosure: true,
@@ -87,7 +88,7 @@ describe('T007 PO1–5 protected observation capture over TCP', () => {
           definitionId: 'isolated-' + conditionIndex, definitionVersion: state.version, contentHash: hashPayload(conditionIndex),
           policyKey: 'TEST_ONLY_T007_REVIEW_RULE', policyVersion: 1, policyHash: hashPayload('TEST_ONLY_T007_REVIEW_RULE:1'),
           observationCode: 'test_only.po106.' + conditionIndex, confirmationStatus: 'UNCONFIRMED',
-          input: { valueType: 'NUMBER', unit: 'test', valueStates: ['KNOWN','UNKNOWN'], occurredTimeStates: ['KNOWN','UNKNOWN'] },
+          input: { ...(state.textInput ? { valueType: 'TEXT' } : { valueType: 'NUMBER', unit: 'test' }), valueStates: ['KNOWN','UNKNOWN'], occurredTimeStates: ['KNOWN','UNKNOWN'] },
           validFrom, validUntil: state.validUntil } }));
     };
     return { f, state, review };
@@ -422,6 +423,106 @@ describe('T007 PO1–5 protected observation capture over TCP', () => {
       const result = await fixture.mutate(f,enter([ref,second]),fixture.headers(f,review.caseVersion));
       expect([404,409],result.body).toContain(result.statusCode);
     }
+  });
+
+  it.each(['future','blank'] as const)('rejects %s KNOWN content before appending evidence or binding', async kind => {
+    const { f, state, review } = await prepare();
+    state.textInput = kind === 'blank';
+    const target = (await read(f)).json();
+    const fields = kind === 'blank' ? { value: { state: 'KNOWN', type: 'TEXT', valueText: ' \n\t　' } }
+      : { occurredTimeState: 'KNOWN', occurredAt: '2099-01-01T00:00:00Z' };
+    const before = await counts(f);
+    const result = await fixture.mutate(f,{ ...command(target,0,0), ...fields },fixture.headers(f,review.caseVersion));
+    expect(result.statusCode,result.body).toBe(422);
+    expect(result.json().code).toBe('VALIDATION_ERROR');
+    expect(await counts(f)).toEqual(before);
+    expect((await read(f)).json().conditions[0].choices).toEqual([]);
+    const good = kind === 'blank' ? { value: { state: 'KNOWN', type: 'TEXT', valueText: '  保留原文  ' } } : {};
+    const accepted = await fixture.mutate(f,{ ...command(target,0,0), ...good },fixture.headers(f,review.caseVersion));
+    expect(accepted.statusCode,accepted.body).toBe(200);
+    expect((await read(f)).json().conditions[0].choices[0].value).toEqual(good.value ?? command(target,0,0).value);
+  });
+
+  it('denies FULL_HISTORY when the HISTORY grant expires during disclosure', async () => {
+    const { f, state, review, first, second, enter } = await collected();
+    const result = await fixture.mutate(f,enter([first,second]),fixture.headers(f,review.caseVersion));
+    expect(result.statusCode,result.body).toBe(200);
+    const owner = f.authority.readDefinitions!;
+    let crossed = false;
+    f.authority.readDefinitions = async (tx, input) => {
+      if (input.purpose === 'HISTORY' && !state.permissionUntil) {
+        state.permissionUntil = new Date(Date.now()+400).toISOString();
+        const original = tx.query.bind(tx);
+        tx.query = (async (statement: string | { text: string }, ...args: unknown[]) => {
+          const sql = typeof statement === 'string' ? statement : statement.text;
+          if (/FROM plan_versions/i.test(sql)) {
+            tx.query = original;
+            await original('SELECT pg_sleep(0.5)');
+            crossed = true;
+          }
+          return Reflect.apply(original,tx,[statement,...args]);
+        }) as typeof tx.query;
+      }
+      return owner(tx,input);
+    };
+    const history = await fixture.history(f,true);
+    expect(crossed).toBe(true);
+    expect(history.statusCode).toBe(404);
+    expect(history.body).not.toContain(first.id);
+  });
+
+  it('denies current MAINTENANCE and replay across the final disclosure cutoff', async () => {
+    const { f, state, review, first, second, enter } = await collected();
+    const headers = fixture.headers(f, review.caseVersion);
+    const submit = () => fixture.mutate(f,enter([first,second]),headers);
+    const entered = await submit();
+    expect(entered.statusCode,entered.body).toBe(200);
+    const owner = f.authority.readDefinitions!;
+    let crossed = 0;
+    f.authority.readDefinitions = async (tx,input) => {
+      if (input.purpose === 'HISTORY') {
+        state.permissionUntil = new Date(Date.now()+400).toISOString();
+        const original = tx.query.bind(tx);
+        tx.query = (async (statement: string | { text: string }, ...args: unknown[]) => {
+          const sql = typeof statement === 'string' ? statement : statement.text;
+          if (sql.includes('clock_timestamp() < $1::timestamptz AS valid')) {
+            tx.query = original;
+            await original('SELECT pg_sleep(0.5)');
+            crossed++;
+          }
+          return Reflect.apply(original,tx,[statement,...args]);
+        }) as typeof tx.query;
+      }
+      return owner(tx,input);
+    };
+    const current = await fixture.request({ url: `/api/v1/cases/${f.caseId}/reviews?view=MAINTENANCE&planVersionId=${f.plan.id}`,
+      headers: auth(f.manager.token) });
+    const replay = await submit();
+    expect(crossed).toBe(2);
+    for (const response of [current,replay]) {
+      expect(response.statusCode,response.body).toBe(404);
+      expect(response.body).not.toContain(entered.json().id);
+    }
+  });
+
+  it('withdraws history, current maintenance and replay when an independent 003 successor replaces the selection', async () => {
+    const { f, review, first, second, enter } = await collected();
+    const headers = fixture.headers(f, review.caseVersion);
+    const submit = () => fixture.mutate(f,enter([first,second]),headers);
+    const entered = await submit();
+    expect(entered.statusCode,entered.body).toBe(200);
+    // Both selected observations came through HTTP. After settlement an
+    // independent Evidence owner supersedes one. This successor is never selected.
+    await withRlsTransaction(fixture.pool, { ...f.manager, familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT' },
+      tx => recordObservation(tx, { familyId: f.familyId, caseId: f.caseId, actorAccountId: f.manager.accountId,
+        actorPersonId: f.manager.personId, purpose: 'FAMILY_MANAGEMENT' }, {
+        subjectPersonId: f.childId, sourcePersonId: f.manager.personId, sourceKind: 'GUARDIAN_OBSERVATION',
+        occurredTimeState: 'UNKNOWN', confirmationStatus: 'UNCONFIRMED', content: '合成独立更正',
+        observationCode: 'test_only.po106.0', supersedesId: first.id, value: { state: 'UNKNOWN' } }));
+    const cold = (view: string) => fixture.request({ url: `/api/v1/cases/${f.caseId}/reviews?view=${view}`, headers: auth(f.manager.token) });
+    const results = [await cold('FULL_HISTORY'),await cold('MAINTENANCE&planVersionId=' + f.plan.id),await submit()];
+    expect(results.map(result => result.statusCode)).toEqual([404,404,404]);
+    for (const result of results) expect(result.body).not.toContain(first.id);
   });
 
   it('isolates a subsequent review on the same plan, including prior IDs from the same person', async () => {
