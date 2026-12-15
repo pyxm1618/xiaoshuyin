@@ -1967,6 +1967,7 @@ async function authorizeStoredReview(client: pg.PoolClient, scope: DraftScope,
   const storedKeys = new Set(snapshot.sourceIndex.map(entry => `${entry.ref.type}:${entry.ref.id}`));
   // A later conflict peer must neither disappear nor silently enter old free text.
   if (currentSources.some(entry => !storedKeys.has(`${entry.ref.type}:${entry.ref.id}`))) caseNotFound();
+  return plan;
 }
 
 function translateReviewError(error: unknown): never {
@@ -2280,7 +2281,17 @@ async function currentMaintenance(client: pg.PoolClient, scope: DraftScope, inpu
   const history = await signedReviewRows(client, scope, read, kase, sessionExpiresAt);
   const original = history.items.find(item => item.id === receipt.review.id && item.version === 1);
   if (!original || original.version !== 1) caseNotFound();
-  await authorizeStoredReview(client, scope, original);
+  const plan = await authorizeStoredReview(client, scope, original);
+  // A correction can invalidate the exact Goal without advancing the Case.
+  // Gate current advice and replay here, leaving historical disclosure intact.
+  const formulation = await lockCurrentProblemFormulation(client, scope.caseId);
+  const goal = await lockActiveGoal(client, scope.caseId);
+  if (!goal || goal.goal_id !== plan.goal_id || goal.version !== plan.goal_version ||
+      goal.goal_id !== original.goal.goal.id || goal.version !== original.goal.goal.version ||
+      goal.confirmation_state !== 'CONFIRMED' || goal.review_state !== 'CURRENT' ||
+      !formulation || formulation.id !== plan.problem_formulation_id || formulation.version !== plan.problem_formulation_version ||
+      !isProblemFormulationAuthoritativeExecutionBasis(formulation) || plan.intervention_review_state !== 'CURRENT' ||
+      (await latestCaregiverDraftVersion(client, scope))?.id !== plan.id) caseNotFound();
   const limits = await checkProtectionHistory(client, scope, input, kase, sessionExpiresAt, original, sourceRefs, rules);
   if (!await draftDeadlineIsCurrent(client, signed.expiresAt)) draftConflict('REVIEW_EVIDENCE_UNVERIFIED');
   if (limits) {
