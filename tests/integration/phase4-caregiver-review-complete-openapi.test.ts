@@ -43,6 +43,35 @@ describe('T007 Complete exact additive OpenAPI contract', () => {
     expect(() => compareReviewCompleteOpenApi(opened, total, changed)).toThrow();
   });
 
+  it.each([
+    ['client supplied subject', (s: any) => { s.CaregiverProtectionObservationRequest.oneOf[0].properties.subjectPersonId = { type: 'string' }; }],
+    ['client supplied validity', (s: any) => { s.CaregiverProtectionObservationRequest.oneOf[1].properties.validUntil = { type: 'string' }; }],
+    ['unknown time with fabricated instant', (s: any) => { s.CaregiverProtectionObservationRequest.oneOf[1].properties.occurredAt = { type: 'string' }; }],
+    ['wrong review revision', (s: any) => { s.CaregiverProtectionObservationReceipt.properties.review.properties.version.const = 2; }],
+    ['checkin receipt', (s: any) => { s.CaregiverProtectionObservationReceipt.properties.sourceRef.properties.type.const = 'CHECKIN'; }],
+    ['unavailable target disclosure', (s: any) => { s.CaregiverProtectionObservationView.oneOf[0].properties.goal = { type: 'object' }; }],
+    ['unrestricted condition', (s: any) => { s.CaregiverProtectionObservationView.oneOf[1].properties.conditions.items.additionalProperties = true; }],
+    ['assertion choice', (s: any) => {
+      const choices = s.CaregiverProtectionObservationView.oneOf[1].properties.conditions.items.properties.choices;
+      choices.items.oneOf[0].properties.sourceRef.properties.type.const = 'ASSERTION';
+    }],
+    ['unknown value offered for selection', (s: any) => {
+      const choices = s.CaregiverProtectionObservationView.oneOf[1].properties.conditions.items.properties.choices;
+      choices.items.oneOf[1].properties.value.oneOf[0].properties.state.const = 'UNKNOWN';
+    }],
+    ['plan selector on case-only query', (s: any) => {
+      const query = s.CaregiverReviewHistoryQuery.anyOf.find((q: any) => q.properties.view.const === 'REVIEW_PROTECTION_OBSERVATIONS');
+      query.properties.planVersionId = { type: 'string' };
+    }],
+    ['missing observation command', (s: any) => { s.CaregiverReviewMutationRequest.anyOf.pop(); }],
+    ['receipt replaced by view', (s: any) => { s.CaregiverReviewMutationResponse.anyOf.splice(-1, 1, s.CaregiverProtectionObservationView); }],
+    ['missing observation read', (s: any) => { s.CaregiverReviewReadResponse.anyOf.pop(); }],
+  ])('rejects protection observation drift %s', (_name, weaken) => {
+    const changed = structuredClone(generated);
+    weaken(changed.components.schemas);
+    expect(() => compareReviewCompleteOpenApi(opened, total, changed)).toThrow(/Review/);
+  });
+
   it('rejects route-level union, error, header, query and method drift', () => {
     for (const weaken of [
       (p: any) => { p.post.requestBody.content['application/json'].schema = { $ref: '#/components/schemas/CaregiverOpenReviewRequest' }; },

@@ -401,8 +401,58 @@ export const CaregiverMaintenanceView = z.strictObject({
   retainedPractices: maintenanceItems, checkpoints: z.array(z.iso.datetime()).min(1),
   relapseSignals: maintenanceItems, reentryConditions: maintenanceItems,
 });
+const protectionView = z.literal('REVIEW_PROTECTION_OBSERVATIONS');
+const protectionOperation = z.literal('RECORD_REVIEW_PROTECTION_OBSERVATION');
+const protectionDefinitionRef = z.string().regex(/^[a-f0-9]{64}$/);
+const protectionConditionIndex = z.number().int().nonnegative();
+const protectionSource = z.strictObject({ type: z.literal('OBSERVATION'), id: commandUuid });
+const knownObservation = z.discriminatedUnion('type', [
+  z.strictObject({ state: z.literal('KNOWN'), type: z.literal('TEXT'), valueText: z.string() }),
+  z.strictObject({ state: z.literal('KNOWN'), type: z.literal('NUMBER'), valueNumber: z.number(), unit: z.string().optional() }),
+  z.strictObject({ state: z.literal('KNOWN'), type: z.literal('BOOLEAN'), valueBoolean: z.boolean() }),
+]);
+const observationValue = z.union([knownObservation,
+  z.strictObject({ state: z.enum(['UNKNOWN', 'NOT_COLLECTED', 'DECLINED', 'NOT_APPLICABLE']) }),
+]);
+const knownTime = { occurredTimeState: z.literal('KNOWN'), occurredAt: feedbackTime };
+const unknownTime = { occurredTimeState: z.literal('UNKNOWN'), occurredAt: z.null() };
+const protectionTarget = {
+  planVersionId: commandUuid, review: pauseReview, goal: z.strictObject({ id: commandUuid, version }),
+};
+const protectionCommand = { operation: protectionOperation, ...protectionTarget,
+  conditionIndex: protectionConditionIndex, definitionRef: protectionDefinitionRef };
+export const CaregiverProtectionObservationRequest = z.discriminatedUnion('occurredTimeState', [
+  z.strictObject({ ...protectionCommand, ...knownTime, value: observationValue }),
+  z.strictObject({ ...protectionCommand, ...unknownTime, value: observationValue }),
+]);
+const protectionCase = { caseId: commandUuid, caseVersion: version };
+const observationIdentity = { sourceRef: protectionSource, recordedAt: feedbackTime };
+export const CaregiverProtectionObservationReceipt = z.strictObject({
+  ...protectionCommand, ...protectionCase, ...observationIdentity,
+});
+const protectionChoice = z.discriminatedUnion('occurredTimeState', [
+  z.strictObject({ ...observationIdentity, ...knownTime, value: knownObservation }),
+  z.strictObject({ ...observationIdentity, ...unknownTime, value: knownObservation }),
+]);
+const protectionInput = {
+  valueStates: z.array(z.enum(['KNOWN','UNKNOWN','NOT_COLLECTED','DECLINED','NOT_APPLICABLE'])).min(1),
+  occurredTimeStates: z.array(z.enum(['KNOWN','UNKNOWN'])).min(1),
+};
+export const CaregiverProtectionObservationView = z.discriminatedUnion('state', [
+  z.strictObject({ view: protectionView, state: z.literal('UNAVAILABLE') }),
+  z.strictObject({ view: protectionView, state: z.literal('AVAILABLE'), ...protectionCase, ...protectionTarget,
+    conditions: z.array(z.strictObject({ conditionIndex: protectionConditionIndex, condition: feedbackText,
+      observationMethod: feedbackText, definitionRef: protectionDefinitionRef,
+      input: z.union([
+        z.strictObject({ valueType: z.literal('NUMBER'), unit: z.string().optional(), ...protectionInput }),
+        z.strictObject({ valueType: z.enum(['TEXT','BOOLEAN']), ...protectionInput }),
+      ]), choices: z.array(protectionChoice),
+    })).min(1),
+  }),
+]);
+
 export const CaregiverReviewMutationRequest = z.union([
-  CaregiverOpenReviewRequest, CaregiverCompleteReviewRequest, CaregiverVoluntaryPlanMutation, CaregiverReviewWaitRequest, CaregiverMaintenanceRequest,
+  CaregiverOpenReviewRequest, CaregiverCompleteReviewRequest, CaregiverVoluntaryPlanMutation, CaregiverReviewWaitRequest, CaregiverMaintenanceRequest, CaregiverProtectionObservationRequest,
 ]);
 const voluntaryDecision = {
   caseId: commandUuid, caseVersion: version, plan: voluntaryPlan, review: resumedReview,
@@ -438,6 +488,7 @@ export const CaregiverReviewHistoryQuery = z.union([
   z.strictObject({ planVersionId: commandUuid, view: z.literal('FULL_HISTORY').optional() }),
   z.strictObject({ planVersionId: commandUuid.optional(), view: voluntaryView }),
   z.strictObject({ view: waitView }),
+  z.strictObject({ view: protectionView }),
   z.strictObject({ view: z.literal('MAINTENANCE'), planVersionId: commandUuid }),
 ]);
 const reviewGoal = CaregiverDraftVersionResponse.shape.goal.extend({
@@ -506,8 +557,8 @@ export const CaregiverReviewFullHistoryCollection = CaregiverStoredReviewCollect
       state: z.literal('COMPLETED_BASIS_EXPIRED') }),
   ])),
 });
-export const CaregiverReviewMutationResponse = z.union([CaregiverReviewVersionView, CaregiverVoluntaryPlanReceipt, CaregiverReviewWaitReceipt, CaregiverMaintenanceView]);
-export const CaregiverReviewReadResponse = z.union([CaregiverReviewFullHistoryCollection, CaregiverVoluntaryPlanView, CaregiverReviewWaitView, CaregiverMaintenanceView]);
+export const CaregiverReviewMutationResponse = z.union([CaregiverReviewVersionView, CaregiverVoluntaryPlanReceipt, CaregiverReviewWaitReceipt, CaregiverMaintenanceView, CaregiverProtectionObservationReceipt]);
+export const CaregiverReviewReadResponse = z.union([CaregiverReviewFullHistoryCollection, CaregiverVoluntaryPlanView, CaregiverReviewWaitView, CaregiverMaintenanceView, CaregiverProtectionObservationView]);
 export const CaregiverReviewNotFound = CaregiverFeedbackError.extend({ code: z.literal('CASE_NOT_FOUND') });
 export const CaregiverReviewUnauthenticated = CaregiverFeedbackError.extend({ code: z.literal('UNAUTHENTICATED') });
 export const CaregiverReviewInternalError = CaregiverFeedbackError.extend({ code: z.literal('INTERNAL_ERROR') });
@@ -517,6 +568,7 @@ export const CaregiverReviewConflict = CaregiverFeedbackError.extend({ code: z.e
   'REVIEW_EVIDENCE_UNVERIFIED','REVIEW_EVIDENCE_BLOCKED','PLAN_NOT_CURRENT','REVIEW_ALREADY_COMPLETE']) });
 export type CaregiverReviewSnapshot = z.infer<typeof CaregiverReviewOpenView>;
 export const caregiverReviewSchemas = {
+  CaregiverProtectionObservationRequest, CaregiverProtectionObservationReceipt, CaregiverProtectionObservationView,
   CaregiverOpenReviewRequest, CaregiverReviewOpenView, CaregiverReviewCollection,
   CaregiverCompleteReviewRequest, CaregiverReviewMutationRequest, CaregiverReviewHistoryQuery,
   CaregiverReviewCompletionBasis, CaregiverReviewCompletedView, CaregiverReviewVersionView, CaregiverReviewFullHistoryCollection,

@@ -28,7 +28,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { a2001AdmissionMigration, dataRequestScopeReviewMigration, dataRequestScopeReviewApplied, dataRequestMigration, expectDataRequestMigrationInventory, expectPublicRlsPolicyInventory, aiTaskLifecycleMigration, referralMigration, repoMigrationFiles } from '../setup/migrations.js';
+import { a2001AdmissionMigration, modelBasisApplied, dataRequestScopeReviewMigration, dataRequestScopeReviewApplied, dataRequestMigration, expectDataRequestMigrationInventory, expectPublicRlsPolicyInventory, aiTaskLifecycleMigration, referralMigration, repoMigrationFiles } from '../setup/migrations.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   LEGACY_TRANSACTION_WRAPPED_MIGRATIONS,
@@ -226,8 +226,11 @@ const REVIEW_WAIT_DEFINERS: typeof REVIEW_COMPLETION_DEFINERS = {
   'app.read_caregiver_review_wait': { signature: 'text, text, bytea', result_type: 'jsonb', appExecute: true, volatility: 'v' },
   'app.verify_caregiver_review_wait_intent': { signature: 'text, text, text, bytea', result_type: 'jsonb', appExecute: false, volatility: 'v' },
 };
+const reviewedGoalMigration = '105_phase4_reassess_reviewed_goal.sql';
 const reviewReservationMigration = '091_phase4_caregiver_confirmed_return_pending_review.sql';
 const reviewReservationReader = 'app.read_caregiver_case_review_reservation';
+const modelPurposeMigrations = ['107_a2001_model_purpose_enum.sql', '110_a2001_model_purpose.sql'];
+const observationMigration = '106_phase4_review_protection_observation.sql';
 const maintenanceEntryMigration = '101_case_maintenance_entry.sql';
 const followupDispatchMigration = '100_caregiver_followup_dispatch.sql';
 const ownMessageScopeMigration = '099_data_rights_own_message_scope.sql';
@@ -634,6 +637,28 @@ async function assertFinding15SecurityDefinerPosture(
     expectedDefiners['app.verify_maintenance_envelope'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
     expectedDefiners['app.require_maintenance_settlement'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
   }
+  if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [observationMigration])).rowCount === 1) {
+    expectedDefiners['app.review_protection_observations'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+    for (const name of ['app.track_review_protection_insert', 'app.settle_review_protection_binding', 'app.check_maintenance_protection_bindings', 'app.guard_review_protection_record']) {
+      expectedDefiners[name] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
+    }
+  }
+  if (await modelBasisApplied(client)) {
+    for (const name of ['app.append_a2001_decision', 'app.lock_a2001_choice']) {
+      expectedDefiners[name] = { searchPath: 'pg_catalog, public, pg_temp', appExecute: false };
+    }
+  }
+  if ((await client.query(
+    "SELECT 1 FROM schema_migrations WHERE filename='108_reviewed_intervention_definition.sql'",
+  )).rowCount === 1) {
+    expectedDefiners['app.check_definition_creation'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
+    expectedDefiners['app.check_definition_publication'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
+    expectedDefiners['app.read_definition_creation'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+  }
+  const staffPendingScope = '111_data_rights_staff_own_pending_scope.sql';
+  if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [staffPendingScope])).rowCount === 1) {
+    expectedDefiners['app.list_staff_own_pending_scope'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+  }
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -642,6 +667,12 @@ async function assertFinding15SecurityDefinerPosture(
   for (const row of rows) {
     const key = `${row.schema_name}.${row.proname}`;
     const expected = expectedDefiners[key]!;
+    if (key === 'app.read_definition_creation') {
+      expect(row).toMatchObject({ signature: 'uuid', result_type: 'jsonb', volatility: 'v' });
+    }
+    if (key === 'app.check_definition_creation' || key === 'app.check_definition_publication') {
+      expect(row).toMatchObject({ signature: '', result_type: 'trigger', volatility: 'v' });
+    }
     if (key === 'app.lock_own_message_for_use') {
       expect(row).toMatchObject({ signature: 'uuid, uuid, uuid', result_type: 'boolean', volatility: 'v' });
     }
@@ -909,11 +940,13 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     // Preserve this historical Open-only upgrade contract. The dependent 076
     // transition is verified separately; it cannot precede its required 073.
     const openOnlyFiles = repoMigrationFiles.filter(filename =>
+      filename !== reviewedGoalMigration &&
       filename !== phase4ReviewCompletionMigrationFile && filename !== phase4VoluntaryPlanMigrationFile &&
       filename !== currentConfirmedReturnMigration &&
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
-      filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration &&
+      !modelPurposeMigrations.includes(filename) &&
+      filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
       filename !== a2001AdmissionMigration);
     for (const filename of openOnlyFiles) {
       copyFileSync(join(MIGRATIONS_DIR, filename), join(openOnly, filename));
@@ -962,10 +995,12 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     const predecessor = createTempMigrationDir();
     const completeOnly = createTempMigrationDir();
     const completeOnlyFiles = repoMigrationFiles.filter(filename =>
+      filename !== reviewedGoalMigration &&
       filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration &&
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
-      filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration &&
+      !modelPurposeMigrations.includes(filename) &&
+      filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
       filename !== a2001AdmissionMigration);
     const beforeFiles = completeOnlyFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
     for (const filename of completeOnlyFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(completeOnly, filename));
@@ -1002,6 +1037,50 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
   });
 
   // ─── 2. Existing Database Upgrade ───
+  it('replaces only the installed Complete writer at 105 and restores it on ledger failure', async () => {
+    const { dbUrl } = await createTempDatabase('xsy_atom_review_105');
+    const directory = createTempMigrationDir();
+    const predecessor = repoMigrationFiles.filter(filename => filename < reviewedGoalMigration);
+    expect(predecessor).toContain(phase4ReviewCompletionMigrationFile);
+    expect(predecessor).toContain(maintenanceEntryMigration);
+    for (const filename of predecessor) copyFileSync(join(MIGRATIONS_DIR, filename), join(directory, filename));
+    const migrate = () => execFileSync('node', ['scripts/db-migrate.mjs'], {
+      cwd: ROOT, encoding: 'utf8', env: { ...process.env, MIGRATION_DATABASE_URL: dbUrl, MIGRATIONS_DIR: directory },
+    });
+    expect(migrate()).toContain(`Migration complete: ${predecessor.length} new, 0 previously applied.`);
+    const client = new Client({ connectionString: dbUrl });
+    await client.connect();
+    try {
+      const ledger = async () => (await client.query('SELECT * FROM schema_migrations ORDER BY filename')).rows;
+      const writer = async () => (await client.query(`SELECT oid,proowner::regrole::text AS owner,proacl::text AS acl,
+        proconfig,prosecdef,pg_get_functiondef(oid) AS definition FROM pg_proc
+        WHERE oid='app.complete_caregiver_case_review(text,text,bytea,text)'::regprocedure`)).rows[0];
+      const before = await ledger(); const original = await writer();
+      expect(before.map(row => row.filename)).toEqual(predecessor);
+      expect(original).toMatchObject({ owner: 'xiaoshuyin_migrator', prosecdef: true, proconfig: ['search_path=pg_catalog, pg_temp'] });
+      await client.query(`CREATE FUNCTION public.test_abort_105_registration() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'TEST_REASSESS_105_LEDGER_FAILURE'; END; $$;
+        CREATE TRIGGER test_abort_105_registration BEFORE INSERT ON schema_migrations
+          FOR EACH ROW WHEN (NEW.filename = '${reviewedGoalMigration}')
+          EXECUTE FUNCTION public.test_abort_105_registration()`);
+      copyFileSync(join(MIGRATIONS_DIR, reviewedGoalMigration), join(directory, reviewedGoalMigration));
+      expect(migrate).toThrow('TEST_REASSESS_105_LEDGER_FAILURE');
+      expect(await ledger()).toEqual(before);
+      expect(await writer()).toEqual(original);
+      await client.query('DROP TRIGGER test_abort_105_registration ON schema_migrations; DROP FUNCTION public.test_abort_105_registration()');
+      expect(migrate()).toContain(`Migration complete: 1 new, ${predecessor.length} previously applied.`);
+      const after = await ledger(); const replacement = await writer();
+      expect(after.slice(0, -1)).toEqual(before);
+      expect(after.at(-1)).toMatchObject({ filename: reviewedGoalMigration, checksum_origin: 'APPLIED',
+        content_checksum: sha256(readFileSync(join(MIGRATIONS_DIR, reviewedGoalMigration), 'utf8')) });
+      expect(replacement.definition).not.toEqual(original.definition);
+      expect(replacement).toEqual({ ...original, definition: replacement.definition });
+      expect(migrate()).toContain(`Migration complete: 0 new, ${after.length} previously applied.`);
+      expect(await ledger()).toEqual(after);
+      expect(await writer()).toEqual(replacement);
+    } finally { await client.end(); }
+  });
+
   it('existing database upgrade preserves 001-003 applied timestamps and transitions legacy rows to LEGACY_BASELINE', async () => {
     const { dbName, dbUrl } = await createTempDatabase('xsy_atom_upg');
 

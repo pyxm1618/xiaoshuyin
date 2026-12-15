@@ -65,6 +65,43 @@ async function expectA2001PrivateInventory(client: Pick<Client, 'query'>): Promi
 const expiryMigration = '097_ai_task_worker_expiry.sql';
 export const aiTaskLifecycleMigration = '071_ai_task_runtime_lifecycle.sql';
 
+export async function modelBasisApplied(client: Pick<Client, 'query'>): Promise<boolean> {
+  return (await client.query(
+    "SELECT 1 FROM schema_migrations WHERE filename='110_a2001_model_purpose.sql'",
+  )).rowCount === 1;
+}
+
+async function modelWriterInstalled(client: Pick<Client, 'query'>): Promise<boolean> {
+  return (await client.query(`
+    SELECT 1 FROM pg_proc WHERE oid=to_regprocedure('app.append_a2001_decision(jsonb)')
+      AND pg_get_userbyid(proowner)='xsy_mp_executor' AND prosecdef
+  `)).rowCount === 1;
+}
+
+async function modelPolicies(client: Client) {
+  const expected = [
+    ['model_own_only','consent_records','RESTRICTIVE'],
+    ['model_basis_read','a2001_model_basis','PERMISSIVE'],
+    ['model_receipts','idempotency_keys','RESTRICTIVE'],
+    ['model_audit','business_audit_events','RESTRICTIVE'],
+  ].map(([policyname,tablename,permissive]) => ({policyname,tablename,permissive,roles:['public'],cmd:'ALL'}));
+  if (!await modelBasisApplied(client)) return [];
+  if (await modelWriterInstalled(client)) {
+    const roles = ['xsy_mp_consent','xsy_mp_executor'];
+    expected.push(
+      {policyname:'mp_first',tablename:'a2001_first_answer_links',permissive:'PERMISSIVE',roles,cmd:'SELECT'},
+      {policyname:'mp_self',tablename:'accounts',permissive:'PERMISSIVE',roles,cmd:'ALL'},
+      {policyname:'mp_compliance',tablename:'compliance_feature_policies',permissive:'PERMISSIVE',
+        roles:['xsy_mp_consent'],cmd:'SELECT'},
+      ...['families','cases','persons','family_members','scene_node_states','person_compliance_profiles',
+        'consent_records','a2001_model_basis'].map(tablename => ({
+          policyname:'mp_lock_only',tablename,roles,cmd:'UPDATE',permissive:'RESTRICTIVE',
+        })),
+    );
+  }
+  return expected;
+}
+
 export async function expectA2001FirstAnswerMigrationInventory(client: Pick<Client, 'query'>): Promise<boolean> {
   const { rows: [state] } = await client.query(`
     SELECT EXISTS (SELECT 1 FROM schema_migrations
@@ -94,6 +131,9 @@ export async function expectA2001FirstAnswerMigrationInventory(client: Pick<Clie
     { policyname:'a2001_first_answer_links_read_own',roles:['xiaoshuyin_app'],permissive:'PERMISSIVE',cmd:'SELECT' },
     ...(await a2001AdmissionApplied(client) ? [
       { policyname:'a2001_pending_answer',roles:['xiaoshuyin_migrator'],permissive:'PERMISSIVE',cmd:'SELECT' },
+    ] : []),
+    ...(await modelWriterInstalled(client) ? [
+      { policyname:'mp_first',roles:['xsy_mp_consent','xsy_mp_executor'],permissive:'PERMISSIVE',cmd:'SELECT' },
     ] : []),
     ...(await verifyScopeApplied(client) ? [
       { policyname:'verify_a2001_first_answer_links',roles:['xiaoshuyin_migrator'],permissive:'PERMISSIVE',cmd:'SELECT' },
@@ -446,6 +486,28 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
         policyname, tablename, permissive: 'PERMISSIVE', roles: ['xiaoshuyin_migrator'], cmd,
       })) : []);
   }
+  const model = await modelPolicies(client);
+  const observedModel = policies.filter(p => p.policyname.startsWith('model_') || p.policyname.startsWith('mp_'));
+  expect(observedModel).toHaveLength(model.length);
+  for (const policy of model) expect(observedModel).toContainEqual(policy);
+  const conversionApplied = (await client.query(
+    "SELECT 1 FROM schema_migrations WHERE filename='108_reviewed_intervention_definition.sql'",
+  )).rowCount === 1;
+  const conversionPolicies = [
+    ['rd_creator_staff', 'staff_assignments', 'SELECT'],
+    ['rd_creator_definition', 'intervention_definitions', 'SELECT'],
+    ['rd_convert', 'intervention_definitions', 'UPDATE'],
+    ['rd_review_read', 'professional_knowledge_review_evidence', 'SELECT'],
+    ['rd_approval_read', 'professional_knowledge_approval_evidence', 'SELECT'],
+    ['rd_release_read', 'business_audit_events', 'SELECT'],
+    ['rd_creator_audit', 'business_audit_events', 'SELECT'],
+    ['rd_creator_receipt', 'idempotency_keys', 'SELECT'],
+  ] as const;
+  for (const [policyname, tablename, cmd] of conversionPolicies) {
+    expect(policies.filter(policy => policy.policyname === policyname)).toEqual(conversionApplied ? [{
+      policyname, tablename, permissive: 'PERMISSIVE', roles: ['xiaoshuyin_migrator'], cmd,
+    }] : []);
+  }
   const phase4Tables = new Set<string>(phase4StorageTables);
   const consumptionApplied = appliedMigrations.some(({ filename }) => filename === consumptionMigration);
   const projectionApplied = appliedMigrations.some(({ filename }) => filename === projectionMigration);
@@ -459,7 +521,8 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const expectedAuditCount = expectedAuditPolicies.filter(([filename]) =>
     appliedMigrations.some((migration) => migration.filename === filename)).length;
   expect(policies.filter(({ tablename }) => !phase4Tables.has(tablename))).toHaveLength(
-    113 + expectedAuditCount + Number(gatewayApplied) + (dispatchApplied ? 2 * dispatchTables.length : 0) +
+    113 + model.length + expectedAuditCount + Number(gatewayApplied) + (dispatchApplied ? 2 * dispatchTables.length : 0) +
+    (conversionApplied ? conversionPolicies.length : 0) +
     (projectionApplied ? expectedProjectionPolicies.length : 0) +
     (consumptionApplied ? expectedConsumptionPolicies.length : 0) +
     (goalResponsibilityApplied ? goalResponsibilityAssertionPolicies.length : 0) +
