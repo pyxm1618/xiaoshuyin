@@ -76,6 +76,11 @@ describe('identity binding candidate surfaces use the single authorize()', () =>
     expect(actions.has('IDENTITY_BINDING_CANDIDATE_DECIDE')).toBe(true);
     expect(actions.has('IDENTITY_BINDING_STATUS_SELF')).toBe(true);
     expect(actions.has('IDENTITY_BINDING_SESSION_EXCHANGE')).toBe(true);
+    const modelDecisions = await h.admin.query(
+      "SELECT id FROM consent_records WHERE family_id = $1 AND purpose = 'A2001_MODEL_PROCESSING'",
+      [target.familyId]
+    );
+    expect(modelDecisions.rows).toEqual([]);
   });
 
   it('DENY on bootstrap stays anti-enumeration generic with no business write', async () => {

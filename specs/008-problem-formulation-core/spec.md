@@ -523,6 +523,8 @@ NEEDS_REVIEW --Correction-->     新版本 PRESENTED；旧版本 SUPERSEDED
 
 ## 11. Evidence Dependency（保真规则）
 
+依据 D5，`A2001_MODEL_PROCESSING`不能充当证据依据，不能解除证据更正引起的复核要求。确认问题理解也不产生模型授权。
+
 1. **来源真实**：`evidence_refs` 必须解析到同一 `family_id` / `case_id` 的真实 `assertions` / `observations` / `dialogue_messages`；跨 Case、跨 Family、不存在 → 拒绝写入。
 2. **有效性**：被引用 Evidence 若已被 SUPERSEDED、超出有效区间、或来源失效，则 `Present` 拒绝、`Confirm` 拒绝；不得把失效证据当作当前事实。
 3. **未知保留**：Evidence 中为 `UNKNOWN / NOT_COLLECTED / DECLINED` 的事项，必须出现在 `unknowns` 中或等价地保留真实状态；不得写成推断答案、默认值、0/false、空字符串。

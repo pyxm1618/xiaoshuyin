@@ -1,0 +1,8 @@
+# 001 本案本人决定发现 · Plan
+
+Phase 1 接 Phase 3，U02 / V1-C21、28、39。仅补 MD1–4。承接 #472 和原 MP1–5，沿原实施 PR 推进。无新路径准入、表、迁移、角色或依赖。
+
+1. MD1。GET /api/v1/consents 在原查询解析前识别显式 view。独立严格对象只收 purpose=A2001_MODEL_PROCESSING、caseId UUID、view=OWN_A2001_DECISIONS。禁止重复键、数组、额外键及 decisionId 混用，不回退监护或当前题位。保持旧 ModelConsentQuery 和撤回 id 校验。禁止缓存，含错误。格式 400、失效会话 401、不可见 404、授权后确无记录 200 空 items。保留原家庭歧义处理，基础设施失败按原错误通道上报，不构造空集合。
+2. MD2。在 modelConsent 的 read 内分派，保持专池 READ COMMITTED、xsy_mp_consent、身份、唯一家庭、CASE_READ、家庭和 Case 锁、账号 epoch、app.mp_actor、二次授权和返回前会话检查。仅在上述检查后、调用 view/currentSlot 之前走独立查询。不得先取本人记录再验权。沿 110 的 RLS 和 SELECT，单条参数化 SQL 显式限定 family_id、case_id、decision_actor_person_id、decision_actor_account_id、purpose。按此范围和 model_node_id、model_visit_id、model_question_version、model_package_version 分链，同链版本升序。caseVersion 为历史快照，不按当前案版本过滤。用同一范围同一链 next.supersedes_id = r.id 左连接直接后继。无后继才 isChainHead，直接后继为 REVOKED 才 revokedBySuccessor，空时明确 false。不得按时间选最新、截断或折叠。
+3. MD2–3。严格响应 {items}。每项仅 caseId、caseVersion、nodeId、visitId、questionVersion、scenePackageVersion、decisionId、version、decision、decidedAt、noticeVersion、policyVersion、isChainHead、revokedBySuccessor。数据库原时间以 UTC ISO 8601 六位小数文本投影，避免 JS Date 舍去微秒。精读沿原毫秒表示，按相同精度核对时间，身份配对靠原 id 和版本、题位及事实。无当前有效性推断。用户明选后才按同案原 id 精读，核对原告知和现态；明确撤回再提交同 id、expectedVersion、新幂等键。发现、精读和撤回各自独立验权。旧头 409 重读，失权停止展示，不自动改选。占槽、过期或停用不阻止历史管理。
+4. MD1/4。仅用已绑定的 packages/contracts/src/schemas.ts、apps/server/api/src/{routes/consents,services/a2001-model-purpose,openapi-spec}.ts、packages/generated/openapi.{json,d.ts}。在现有合同检查中独立核新增参数、互斥说明和 GET 200 第三分支，原监护、模型精读、选择和撤回仍逐项严格比较。新增发现合同单列于 specs/001-family-identity-core/contracts/，沿 scripts/openapi-check.mjs、scripts/lib/model-purpose-openapi.mjs、既有测试和 G1 登记，不回写原冻结合同。不改 107、110、消息与模型执行。

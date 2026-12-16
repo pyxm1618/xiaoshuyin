@@ -1,3 +1,4 @@
+import { isProtectedCreator, recordDefinitionCreation } from './professional-knowledge.js';
 import type pg from 'pg';
 import {
   hashPayload,
@@ -24,6 +25,15 @@ import {
   unavailableProductionInterventionProfessionalQualificationProvider,
   type InterventionProfessionalQualificationProvider,
 } from './intervention-professional-authority.js';
+
+// A receipt is consumed synchronously, before the row can escape a first
+// execution. Neither historical IDs nor caller-constructed records qualify.
+const freshDefinitions = new WeakMap<pg.PoolClient, InterventionDefinitionRecord>();
+export function takeFreshDefinition(tx: pg.PoolClient) {
+  const inserted = freshDefinitions.get(tx);
+  freshDefinitions.delete(tx);
+  return inserted;
+}
 
 export interface InterventionDefinitionMutationActor {
   readonly accountId: string;
@@ -147,6 +157,7 @@ export async function createInterventionDefinitionCandidate(
         prepared.sceneId
       );
       const requestHash = hashPayload({
+        ...(isProtectedCreator(qualificationProvider) ? { protectedCreation:true } : {}),
         sceneId: prepared.sceneId,
         interventionCode: prepared.interventionCode,
         contentHash: prepared.contentHash,
@@ -199,6 +210,10 @@ export async function createInterventionDefinitionCandidate(
             qualificationRef: authority.qualificationRef,
           },
         });
+        if (isProtectedCreator(qualificationProvider)) {
+          freshDefinitions.set(tx, created);
+          await recordDefinitionCreation(tx, qualificationProvider, cfg, finalAuthority);
+        }
         return { status: 201, body: created };
       });
       return outcomeBody(outcome);
@@ -235,6 +250,7 @@ export async function createInterventionDefinitionSuccessor(
         predecessor.sceneId
       );
       const requestHash = hashPayload({
+        ...(isProtectedCreator(qualificationProvider) ? { protectedCreation:true } : {}),
         predecessor: input.predecessor,
         contentHash: prepared.contentHash,
         approvalScope: authoritativeScope,
@@ -309,6 +325,10 @@ export async function createInterventionDefinitionSuccessor(
             qualificationRef: authority.qualificationRef,
           },
         });
+        if (isProtectedCreator(qualificationProvider)) {
+          freshDefinitions.set(tx, created);
+          await recordDefinitionCreation(tx, qualificationProvider, cfg, finalAuthority);
+        }
         return { status: 201, body: created };
       });
       return outcomeBody(outcome);

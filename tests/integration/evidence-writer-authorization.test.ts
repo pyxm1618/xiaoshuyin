@@ -212,9 +212,9 @@ describe('T068 — Evidence writer authorization (COLD-001)', () => {
       expect(await counts(fx.familyB)).toEqual({ assertions: 0, observations: 0, audits: 0 });
     });
 
-    it('unsupported Purpose is rejected with zero writes', async () => {
+    it.each(['SELF_IDENTITY', 'A2001_MODEL_PROCESSING'])('rejects %s as evidence write authority with zero writes', async (purpose) => {
       const before = await counts(fx.familyId);
-      const unsupported = context({ purpose: 'SELF_IDENTITY' });
+      const unsupported = context({ purpose });
       await expectNoWrite(
         runWrite((tx) => recordStatement(tx, unsupported, statementDraft()), unsupported)
       );

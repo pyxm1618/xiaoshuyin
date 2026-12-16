@@ -89,7 +89,7 @@ export function registerDataRequestRoutes(app: FastifyInstance, pool: pg.Pool, s
         querystring: StaffDataRequestListQuery, response: { ...staffErrors, 200: StaffDataRequestList } },
     }, async (req) => listDataRightsWorkItems(pool, {
       actor: req.actor, authorization: req.headers.authorization, sessionSecret,
-    }, req.params.caseId.toLowerCase(), req.query.cursor));
+    }, req.params.caseId.toLowerCase(), req.query));
   app.post<{ Params: z.infer<typeof StaffDataRequestClaimParams> }>(
     '/api/v1/staff/cases/:caseId/data-requests/:requestId/claim', {
       ...prepare,

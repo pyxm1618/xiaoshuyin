@@ -23,6 +23,7 @@ type FixtureAuthority = {
   protectiveAvailable: boolean; protectiveExpiry: string | null; isolatedExecutionAuthority: boolean;
   protectiveTransform?: (facts: any[]) => any[];
   beforeProtection?: (tx: pg.PoolClient) => Promise<void>;
+  readDefinitions?: (tx: pg.PoolClient, input: any) => Promise<readonly unknown[]>;
   beforeRule?: (tx: pg.PoolClient, input: any) => Promise<void>;
   transformRule?: (result: any, input: any) => any;
 };
@@ -82,6 +83,9 @@ vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async origi
   // It leaves the observed outcome UNKNOWN and attests only the requested test
   // action under the exact acquired publication/physical transaction.
   const rules = {
+    async readProtectionDefinitions(tx: pg.PoolClient, input: any) {
+      return owners.cases.get(input.caseId)?.readDefinitions?.(tx, input) ?? [];
+    },
     async readProtected(tx: pg.PoolClient, input: any) {
       const fixture = owners.cases.get(input.caseId);
       if (!fixture?.ruleAvailable) return null;
@@ -110,6 +114,7 @@ vi.mock('../../apps/server/api/src/routes/caregiver-action-plan.js', async origi
 type HttpRequest = { method?: string; url: string; headers?: Record<string, string>; payload?: unknown; raw?: string };
 type HttpResponse = { statusCode: number; body: string; headers: Record<string, string>; json(): any };
 export type ActiveFixture = { manager: LoginResult; signInCode: string; familyId: string; caseId: string; childId: string;
+  correctAssessment: (status?: 200 | 409) => Promise<unknown>; assertion?: { type: string; id: string };
   messageId: string; consentId?: string; plan: any; authority: FixtureAuthority; release: any; interventionCode: string };
 
 // T007/RC1–RC4; TC-AS01–TC-AS06. All family-user requests cross TCP; admin
@@ -212,7 +217,10 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
   let ordinaryPublication: ReturnType<typeof publishFixtureRelease> | undefined;
 
   async function activeFixture(withGoalHistory = false, isolatedPublication = false,
-    initialDeadline?: 'APPROVAL' | 'PROTECTION', withGoalConsent = false, immediateReviewFixture = false): Promise<ActiveFixture> {
+    initialDeadline?: 'APPROVAL' | 'PROTECTION', withGoalConsent = false, immediateReviewFixture = false,
+    scenario?: 'linked' | 'unrelated' | { guardian: boolean; conditions: string[]; assessment?: 'linked' | 'unrelated' }): Promise<ActiveFixture> {
+    const protection = typeof scenario === 'object' ? scenario : undefined;
+    const assessment = typeof scenario === 'string' ? scenario : protection?.assessment;
     const signInCode = `t007-complete-${randomUUID()}`;
     const manager = await login(api, signInCode);
     const family = await createFamily(api, manager.token, signInCode);
@@ -221,6 +229,12 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
     const child = await createMember(api, manager.token, familyId, signInCode, { ageBand: 'MINOR_14_17', ageBandSource: 'OTHER_MEMBER_RELAY' });
     expect(child.statusCode, child.body).toBe(201);
     const childId = child.json().personId;
+    if (protection?.guardian) {
+      // Pre-existing isolated relation before a Case, Goal or Review exists.
+      const relation = await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2 AND guardian_person_id IS NULL',
+        [manager.personId, childId]);
+      expect(relation.rowCount).toBe(1);
+    }
     const created = await createCase(api, manager.token, signInCode);
     expect(created.statusCode, created.body).toBe(201);
     const caseId = created.json().id;
@@ -258,6 +272,26 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
     await respond('A2005', { decision: 'WILLING' });
     await respond('A2007', { timeline: { reviewDate: '2026-12-20', cadence: 'weekly' } });
     await respond('A2010', { action: 'GENERATE_SUMMARY' });
+    async function submitAssessment(answer: 'YES' | 'NO', status = 200) {
+      const currentScene = await request({ url: `/api/v1/cases/${caseId}/scene`, headers: auth(manager.token) });
+      expect(currentScene.statusCode).toBe(200);
+      const { nodes, caseVersion } = currentScene.json();
+      const node = nodes.find((item: { nodeCode: string }) => item.nodeCode === 'A3000');
+      const result = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/scene/nodes/A3000/responses`,
+        headers: commandHeaders(manager.token), payload: { targetPersonId: childId, expectedCaseVersion: caseVersion,
+          expectedNodeRevision: node?.revision ?? 0, expectedScenePackageVersion: 'v1',
+          response: { kind: 'SELF_ASSESSMENT', answers: { emotionAttention: answer, negotiatedAgreement: answer,
+            trustsAgreement: answer, familyCoordination: answer, parentEmotionFluctuation: answer, keepsPromises: answer } } } });
+      expect(result.statusCode, result.body).toBe(status);
+      return result.json();
+    }
+    let assertion;
+    if (assessment) {
+      scene = await submitAssessment('YES');
+      assertion = scene.nodes.find((node: { nodeCode: string }) => node.nodeCode === 'A3000')
+        .outputRefs.find((ref: { type: string }) => ref.type === 'ASSERTION');
+      expect(assertion).toBeDefined();
+    }
     let consentId: string | undefined;
     if (withGoalConsent) {
       const consentRequest = await createConsentRequest(api, manager.token, signInCode);
@@ -268,8 +302,9 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
     }
     const goalPayload = { operation: 'SAVE', problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
         baselineRefs: [{ type: 'DIALOGUE_MESSAGE', id: message.json().id }], targetDescription: '改变本人的晚间回应并保护必要联系。',
-        observationMethod: '记录睡眠、冲突和本人回应。', observationWindow: '14天', protectiveConditions: ['保护必要学习和家庭联系。'],
-        parentActions: ['本人使用一次平静提示。'], reviewPoint: '约定日期复盘。', dependencyRefs: [...formulation.dependencyRefs, ...(consentId ? [{ type: 'CONSENT', id: consentId, version: 1 }] : [])],
+        observationMethod: '记录睡眠、冲突和本人回应。', observationWindow: '14天', protectiveConditions: protection?.conditions ?? ['保护必要学习和家庭联系。'],
+        parentActions: ['本人使用一次平静提示。'], reviewPoint: '约定日期复盘。', dependencyRefs: [...formulation.dependencyRefs,
+          ...(assessment === 'linked' ? [{ type: 'EVIDENCE', evidence: assertion }] : []), ...(consentId ? [{ type: 'CONSENT', id: consentId, version: 1 }] : [])],
         participantResponsibilities: [] };
     let saved = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/goals`, headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${scene.caseVersion}"` }, payload: goalPayload });
     expect(saved.statusCode, saved.body).toBe(201);
@@ -308,7 +343,7 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
     const activated = await sendPlanCommand({ method: 'POST', url: `/api/v1/plans/${proposed.json().id}/confirm`, headers: h(), payload: { ...exact, decision: 'CONFIRM' } });
     expect(activated.statusCode, activated.body).toBe(200); expect(activated.json().status).toBe('ACTIVE');
     authority.plan = { id: activated.json().id, contentHash: activated.json().contentHash };
-    return { manager, signInCode, familyId, caseId, childId, messageId: message.json().id,
+    return { correctAssessment: status => submitAssessment('NO', status), assertion, manager, signInCode, familyId, caseId, childId, messageId: message.json().id,
       plan: activated.json(), ...(consentId ? { consentId } : {}), authority, release, interventionCode };
   }
 
@@ -365,3 +400,108 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
 }
 
 export { owners };
+
+export const maintenanceAgeCases = ['ACTOR_SOURCE', 'SUBJECT_SOURCE', 'ACTOR_FUTURE', 'SUBJECT_FUTURE',
+  'UNRELATED_FUTURE', 'SUBJECT_FUTURE_BEFORE_ENTRY'] as const;
+
+export async function checkMaintenanceAge(
+  fixture: ReturnType<typeof registerCaregiverReviewCompleteFixture>,
+  scenario: typeof maintenanceAgeCases[number],
+  { f, body, headers }: { f: ActiveFixture; body: unknown; headers: Record<string, string> },
+) {
+  const enter = () => fixture.mutate(f, body, headers);
+  const read = (view: string) => fixture.request({
+    url: `/api/v1/cases/${f.caseId}/reviews?view=${view}`, headers: auth(f.manager.token),
+  });
+  const inspect = async () => [
+    await read('FULL_HISTORY'), await fixture.history(f, true),
+    await read('MAINTENANCE&planVersionId=' + f.plan.id), await enter(),
+  ];
+  const postpone = "UPDATE person_compliance_profiles SET effective_at=clock_timestamp()+interval '1 day' WHERE person_id=$1";
+  if (scenario === 'SUBJECT_FUTURE_BEFORE_ENTRY') {
+    const original = await fixture.admin.query<{ effective_at: string }>(
+      'SELECT effective_at::text AS effective_at FROM person_compliance_profiles WHERE person_id=$1 AND effective_at<=clock_timestamp()',
+      [f.childId],
+    );
+    expect(original.rowCount).toBe(1);
+    const effectiveAt = original.rows[0]!.effective_at;
+    expect((await fixture.admin.query(postpone, [f.childId])).rowCount).toBe(1);
+    const before = await fixture.effects(f);
+    const denied = await enter();
+    expect(denied.statusCode).toBe(404);
+    expect(denied.json().retainedPractices).toBeUndefined();
+    expect(await fixture.effects(f)).toEqual(before);
+    expect(before.reviews).toHaveLength(1);
+    const initialReview = before.reviews[0]!;
+    expect(initialReview.version).toBe(1);
+    expect(initialReview.completed_at).toBeNull();
+    const restored = await fixture.admin.query<{ effective_at: string }>(
+      'UPDATE person_compliance_profiles SET effective_at=$2 WHERE person_id=$1 RETURNING effective_at::text AS effective_at',
+      [f.childId, effectiveAt],
+    );
+    expect(restored.rowCount).toBe(1);
+    expect(restored.rows[0]!.effective_at).toBe(effectiveAt);
+    const receipt = await enter();
+    expect(receipt.statusCode, receipt.body).toBe(200);
+    const completed = receipt.json();
+    const after = await fixture.effects(f);
+    expect(after.kase.version).toBe(before.kase.version + 1);
+    expect(after.kase.phase).toBe('MAINTENANCE');
+    expect(completed.caseVersion).toBe(after.kase.version);
+    expect(completed.planVersionId).toBe(f.plan.id);
+    expect(completed.review.version).toBe(2);
+    expect(initialReview.review_id).toBe(completed.review.id);
+    expect(after.reviews).toEqual([
+      expect.objectContaining({ review_id: initialReview.review_id, version: 1 }),
+      expect.objectContaining({
+        review_id: initialReview.review_id, version: 2, next_action: 'MAINTENANCE',
+      }),
+    ]);
+    const completedV1 = after.reviews[0]!;
+    const completedV2 = after.reviews[1]!;
+    for (const review of [completedV1, completedV2]) {
+      expect(review.completed_at).not.toBeNull();
+      expect(Number.isFinite(new Date(review.completed_at).getTime())).toBe(true);
+    }
+    expect(completedV1.completed_at).toStrictEqual(completedV2.completed_at);
+    expect(completedV1).toStrictEqual({ ...initialReview, completed_at: completedV1.completed_at });
+    const observed = await inspect();
+    expect(observed.map(r => r.statusCode)).toEqual([200, 200, 200, 200]);
+    for (const reply of observed.slice(0, 2)) {
+      expect(reply.json().items).toContainEqual(expect.objectContaining({
+        id: completed.review.id,
+        version: 2,
+        nextAction: 'MAINTENANCE',
+        planVersionId: f.plan.id,
+      }));
+    }
+    expect(observed[2]!.json()).toEqual(completed);
+    expect(observed[3]!.json()).toEqual(completed);
+    expect(await fixture.effects(f)).toEqual(after);
+    return;
+  }
+  const receipt = await enter();
+  expect(receipt.statusCode, receipt.body).toBe(200);
+  const baseline = await inspect();
+  expect(baseline.map(r => r.statusCode)).toEqual([200, 200, 200, 200]);
+  let personId = scenario.startsWith('ACTOR') ? f.manager.personId : f.childId;
+  if (scenario === 'UNRELATED_FUTURE') {
+    const member = await createMember(fixture.api, f.manager.token, f.familyId, randomUUID(),
+      { ageBand: 'MINOR_14_17', ageBandSource: 'OTHER_MEMBER_RELAY' });
+    expect(member.statusCode, member.body).toBe(201);
+    personId = member.json().personId;
+  }
+  const change = scenario.endsWith('_SOURCE')
+    ? "UPDATE person_compliance_profiles SET verified_source='STAFF_RECORD' WHERE person_id=$1"
+    : postpone;
+  expect((await fixture.admin.query(change, [personId])).rowCount).toBe(1);
+  const before = await fixture.effects(f);
+  const observed = await inspect();
+  expect(await fixture.effects(f)).toEqual(before);
+  if (scenario === 'UNRELATED_FUTURE') {
+    expect(observed.map(r => r.json())).toEqual(baseline.map(r => r.json()));
+  } else {
+    expect(observed.map(r => r.statusCode)).toEqual([404, 404, 404, 404]);
+    for (const reply of observed) expect(reply.json().retainedPractices).toBeUndefined();
+  }
+}

@@ -2655,6 +2655,32 @@
       }
     },
     {
+      "id": "family-memory-a1001-attempt-migration-104-034",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/104_family_memory_a1001_attempt.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "034-family-memory-foundation"
+        ]
+      }
+    },
+    {
+      "id": "family-memory-a1001-attempt-worker-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/worker/family-memory-a1001-attempt.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
       "id": "family-memory-a1001-cleanup-migration-095-034",
       "match": {
         "kind": "EXACT",
@@ -3215,6 +3241,19 @@
       }
     },
     {
+      "id": "ai-run-stage-evidence-103",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/103_ai_run_stage_evidence.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
       "id": "a2001-task-queue-031",
       "match": {
         "kind": "EXACT",
@@ -3258,6 +3297,19 @@
       "match": {
         "kind": "EXACT",
         "path": "db/migrations/110_a2001_model_purpose.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "001-family-identity-core"
+        ]
+      }
+    },
+    {
+      "id": "a2001-adult-age-authority-001",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/115_a2001_adult_age_authority.sql"
       },
       "ownership": {
         "kind": "FEATURE",

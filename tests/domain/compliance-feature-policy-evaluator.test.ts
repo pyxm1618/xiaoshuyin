@@ -392,6 +392,9 @@ describe('Phase 2 age/consent authority downstream projection', () => {
     }
     expect(spec).toContain('UNDER_14_GUARDIAN_CONSENT');
     expect(spec).toContain('DIGITAL_USE_SUPPLEMENTAL_ASSESSMENT');
+    const purposes = spec.split('FR-033 [Phase2-D5]')[1]?.split('\n')[0];
+    expect(purposes).toContain('`A2001_MODEL_PROCESSING`，三者互不替代');
+    expect(purposes).toContain('涉及儿童、他人或范围不明时必须阻断该用途');
     expect(spec).toContain('blanket authorization');
   });
 });
