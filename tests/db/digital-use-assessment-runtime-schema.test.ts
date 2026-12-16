@@ -71,7 +71,16 @@ describe('T1203 Digital Use Scene persistence', () => {
     ]);
     expect(cleanup[0]?.qual).toContain('A1001');
     expect(cleanup[1]?.qual).toBe(cleanup[0]?.qual);
-    expect(policies.rows.filter(row => !cleanup.includes(row)).map(({ tablename, policyname }) => ({ tablename, policyname }))).toEqual([
+    const verification = policies.rows.filter(row => row.policyname.startsWith('verify_'));
+    expect(verification).toEqual([
+      { tablename: 'scene_node_states', policyname: 'verify_scene_node_states', cmd: 'SELECT',
+        roles: ['xiaoshuyin_migrator'], qual: expect.stringContaining('DATA_RIGHTS_STAFF_REVIEW'), with_check: null },
+      { tablename: 'scene_node_states', policyname: 'verify_scene_node_states_lock', cmd: 'UPDATE',
+        roles: ['xiaoshuyin_migrator'], qual: expect.stringContaining('DATA_RIGHTS_STAFF_REVIEW'), with_check: 'false' },
+    ]);
+    expect(verification[0]?.qual).toContain('app.verify_case');
+    expect(verification[1]?.qual).toBe(verification[0]?.qual);
+    expect(policies.rows.filter(row => !cleanup.includes(row) && !verification.includes(row)).map(({ tablename, policyname }) => ({ tablename, policyname }))).toEqual([
       { tablename: 'scene_artifacts', policyname: 'scene_artifacts_family_scope' },
       { tablename: 'scene_node_states', policyname: 'scene_node_states_family_scope' },
     ]);

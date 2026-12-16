@@ -278,6 +278,11 @@ describe('AUTH-006 — Problem Formulation lifecycle / review-state separation',
     });
 
     expect(confirmed.status).toBe(200);
+    const modelDecisions = await admin.query(
+      "SELECT id FROM consent_records WHERE family_id = $1 AND purpose = 'A2001_MODEL_PROCESSING'",
+      [fx.familyId]
+    );
+    expect(modelDecisions.rows).toEqual([]);
     expect(confirmed.body.current).toMatchObject({
       status: 'CONFIRMED',
       reviewState: 'CURRENT',

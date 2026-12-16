@@ -262,6 +262,11 @@ describe('Finding #32 Child-authored Participation Responses API', () => {
       purpose: 'COMMON_PLAN',
     }, `same-case-injected-purpose-${crypto.randomUUID()}`);
     expect(attemptedPurpose.statusCode).toBe(422);
+    const modelPurpose = await submit(adult.token, adultPart.participationId, {
+      ...adultFeedback,
+      purpose: 'A2001_MODEL_PROCESSING',
+    }, `same-case-model-purpose-${crypto.randomUUID()}`);
+    expect(modelPurpose.statusCode).toBe(422);
     const childResponse = await submit(childToken, childPart.participationId, childFeedback, childKey);
     const adultResponse = await submit(adult.token, adultPart.participationId, adultFeedback, `same-case-adult-${crypto.randomUUID()}`);
     expect(childResponse.statusCode).toBe(201);

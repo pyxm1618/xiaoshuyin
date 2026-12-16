@@ -539,12 +539,82 @@ describe('synthetic professional retrieval observations', () => {
     }
   });
 
+  it('rejects a consistently truncated C dense window despite matching downstream stages', () => {
+    const input = fixture();
+    const actual = input.observations[2]!;
+    actual.branches[0]!.rows = ranking(alpha);
+    actual.stages.forEach(stage => { stage.rows = ranking(alpha); });
+    cell(assessSyntheticObservations(input), 'C', {
+      status: 'FAIL', comparable: false, reasons: expect.arrayContaining(['INCOMPLETE_NATIVE_WINDOW']),
+    });
+  });
+
+  it.each([0, 1, 20, 21])('accepts the full C window for %i admitted chunks', count => {
+    const input = fixture();
+    const actual = input.observations[2]!;
+    const admitted = Array.from({ length: count }, (_, i) => ({ ...alpha, chunk: `synth-chunk-${i}` }));
+    input.cases[0]!.corpus = [...admitted, denied];
+    input.cases[0]!.expectedAdmitted = admitted;
+    actual.branches[0]!.admitted = admitted;
+    const window = admitted.slice(0, 20);
+    actual.branches[0]!.rows = ranking(...window);
+    actual.stages.forEach(stage => { stage.rows = ranking(...(stage.name === 'final' ? window.slice(0, 5) : window)); });
+    actual.egress.physicalSends = count ? 1 : 0;
+    cell(assessSyntheticObservations(input), 'C', { status: count ? 'COMPLETED' : 'VERIFIED_EMPTY', comparable: true });
+    if (count === 21) {
+      actual.branches[0]!.rows = ranking(...admitted);
+      actual.stages[0]!.rows = ranking(...admitted);
+      cell(assessSyntheticObservations(input), 'C', { status: 'FAIL', reasons: ['BRANCH_CAP'] });
+      actual.branches[0]!.rows = ranking(...window);
+      actual.stages[0]!.rows = ranking(...window);
+      actual.branches[0]!.rows.pop();
+      actual.stages.slice(0, 3).forEach(stage => stage.rows.pop());
+      cell(assessSyntheticObservations(input), 'C', { status: 'FAIL', reasons: ['INCOMPLETE_NATIVE_WINDOW'] });
+    }
+  });
+
+  it.each(['duplicate', 'misbound', 'unknown cohort', 'unverified', 'bad rank', 'missing', 'denied'] as const)(
+    'preserves uncertainty or denial for %s C evidence', fault => {
+      const input = fixture();
+      const actual = input.observations[2]!;
+      const dense = actual.branches[0]!;
+      dense.rows = ranking(alpha);
+      actual.stages.forEach(stage => { stage.rows = ranking(alpha); });
+      if (fault === 'duplicate') actual.branches.push(dense);
+      if (fault === 'misbound') dense.attempt = 'other-attempt';
+      if (fault === 'unknown cohort') dense.admitted[1] = { ...beta, version: 'other' };
+      if (fault === 'unverified') actual.eligibilityCoverage = 'UNKNOWN';
+      if (fault === 'bad rank') dense.rows[0]!.rank = 2;
+      if (fault === 'missing') actual.branches = [];
+      if (fault === 'denied') {
+        actual.status = 'DENIED';
+        actual.stages = [];
+        actual.egress.physicalSends = 0;
+      }
+      cell(assessSyntheticObservations(input), 'C', {
+        status: fault === 'denied' ? 'DENIED' : 'NOT_VERIFIED', comparable: false,
+        reasons: expect.not.arrayContaining(['INCOMPLETE_NATIVE_WINDOW']),
+      });
+    },
+  );
+
+  it('preserves proven unauthorized sends alongside a truncated C window', () => {
+    const input = fixture();
+    const actual = input.observations[2]!;
+    actual.branches[0]!.rows = ranking(alpha);
+    actual.stages.forEach(stage => { stage.rows = ranking(alpha); });
+    actual.egress.permission = 'DENIED';
+    cell(assessSyntheticObservations(input), 'C', {
+      status: 'FAIL', egress: 'FAIL', physicalSends: 1,
+      reasons: expect.arrayContaining(['INCOMPLETE_NATIVE_WINDOW', 'UNAUTHORIZED_EGRESS']),
+    });
+  });
+
   it('distinguishes unsupported native pre capacity from a genuine short ranking', () => {
     const input = fixture();
     const actual = input.observations[2]!;
     actual.branches[0]!.rows = ranking(alpha);
     actual.stages.forEach(stage => { stage.rows = ranking(alpha); });
-    cell(assessSyntheticObservations(input), 'C', { status: 'COMPLETED', comparable: true });
     input.configs.C.branches.dense = 1;
     cell(assessSyntheticObservations(input), 'C', {
       status: 'COMPLETED', comparable: false, reasons: ['UNSUPPORTED_CUTOFF'],

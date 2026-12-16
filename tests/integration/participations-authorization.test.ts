@@ -55,6 +55,8 @@ describe('Phase 2 participant age/consent authority projection', () => {
   it('keeps caller age input non-authoritative and consent purpose scoped', () => {
     expect(spec).toContain('FR-032 [Phase2-D4/D5]');
     expect(spec).toContain('FR-033 [Phase2-D5]');
+    expect(spec).toContain('`A2001_MODEL_PROCESSING` are distinct and MUST NOT satisfy each other');
+    expect(spec).toContain('本人模型授权不得替代参与授权或覆盖参与回复');
     expect(spec).toContain('FR-034 [Phase2-D5]');
     expect(spec).toContain('FR-035 [Phase2-D5]');
     expect(spec).toContain('MUST NOT be treated as blanket authority');

@@ -260,6 +260,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/staff/cases/{caseId}/data-requests/{requestId}/verify-scope": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["verifyStaffDataRequestScope"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/staff/me": {
         parameters: {
             query?: never;
@@ -379,9 +395,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description 无参数读取监护记录。模型用途须同时指定 purpose 和 caseId。省略 view 和 decisionId 读取当前题位。view=OWN_A2001_DECISIONS 仅发现本人本案历史，和 decisionId 互斥。明选后按 decisionId 精读。拒绝额外或重复参数。 */
         get: operations["listConsents"];
         put?: never;
-        post?: never;
+        post: operations["chooseA2001ModelProcessing"];
         delete?: never;
         options?: never;
         head?: never;
@@ -913,6 +930,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description A4011 EXECUTION_FEEDBACK uses the strict A4011FeedbackRequest as response. The receipt contains no private feedback. */
         post: operations["completeDigitalUseSceneNode"];
         delete?: never;
         options?: never;
@@ -1887,6 +1905,52 @@ export interface components {
             /** @constant */
             status: "PENDING";
         };
+        DataRequestProgress: {
+            /** Format: uuid */
+            id: string;
+            /** @constant */
+            type: "DELETE";
+            /** @constant */
+            scopeKind: "OWN_DIALOGUE_MESSAGE";
+            /** Format: date-time */
+            submittedAt: string;
+            /** @enum {string} */
+            status: "IN_PROGRESS" | "FAILED" | "PARTIAL";
+            /** Format: date-time */
+            verifiedAt: string;
+            /** Format: date-time */
+            onlineDueAt: string;
+            pendingCategories: ("SOURCE" | "EVIDENCE" | "CASE_PLAN_TASK" | "AI_RUN_CONTEXT_CACHE" | "MEMORY_EMBEDDING_INDEX" | "SCHEDULE_JOB" | "EXPORT" | "OBSERVABILITY" | "CONTROLLED_OBJECT")[];
+        };
+        DataRequestProgressWithClaim: {
+            /** Format: uuid */
+            id: string;
+            /** @constant */
+            type: "DELETE";
+            /** @constant */
+            scopeKind: "OWN_DIALOGUE_MESSAGE";
+            /** Format: date-time */
+            submittedAt: string;
+            /** @enum {string} */
+            status: "IN_PROGRESS" | "FAILED" | "PARTIAL";
+            /** Format: date-time */
+            verifiedAt: string;
+            /** Format: date-time */
+            onlineDueAt: string;
+            pendingCategories: ("SOURCE" | "EVIDENCE" | "CASE_PLAN_TASK" | "AI_RUN_CONTEXT_CACHE" | "MEMORY_EMBEDDING_INDEX" | "SCHEDULE_JOB" | "EXPORT" | "OBSERVABILITY" | "CONTROLLED_OBJECT")[];
+            scopeReviewClaim: {
+                /** Format: date-time */
+                claimedAt: string;
+            };
+        };
+        StaffDataRequestVerification: {
+            /** Format: uuid */
+            requestId: string;
+            /** Format: date-time */
+            verifiedAt: string;
+            /** Format: date-time */
+            onlineDueAt: string;
+        };
         DataRequestDetailsWithClaim: {
             /** Format: uuid */
             id: string;
@@ -1936,6 +2000,26 @@ export interface components {
                 items: components["schemas"]["DataRequestReceiptItem"][];
                 nextCursor: string | null;
             };
+        };
+        A4011FeedbackRequest: {
+            /** Format: uuid */
+            contractVersionId: string;
+            contractVersion: number;
+            /** @constant */
+            action: "EXECUTION_FEEDBACK";
+            note: string;
+        };
+        A4011FeedbackView: {
+            /** Format: uuid */
+            contractVersionId: string;
+            contractVersion: number;
+            items: {
+                /** Format: uuid */
+                id: string;
+                note: string;
+                /** Format: date-time */
+                recordedAt: string;
+            }[];
         };
         A1001Response: {
             reportedAgeYears?: number;
@@ -3049,6 +3133,237 @@ export interface components {
             code: "INTERNAL_ERROR";
             message: string;
         };
+        CaregiverProtectionObservationRequest: {
+            /** @constant */
+            operation: "RECORD_REVIEW_PROTECTION_OBSERVATION";
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            goal: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            };
+            conditionIndex: number;
+            definitionRef: string;
+            /** @constant */
+            occurredTimeState: "KNOWN";
+            /** Format: date-time */
+            occurredAt: string;
+            value: ({
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "TEXT";
+                valueText: string;
+            } | {
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "NUMBER";
+                valueNumber: number;
+                unit?: string;
+            } | {
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "BOOLEAN";
+                valueBoolean: boolean;
+            }) | {
+                /** @enum {string} */
+                state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+            };
+        } | {
+            /** @constant */
+            operation: "RECORD_REVIEW_PROTECTION_OBSERVATION";
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            goal: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            };
+            conditionIndex: number;
+            definitionRef: string;
+            /** @constant */
+            occurredTimeState: "UNKNOWN";
+            occurredAt: null;
+            value: ({
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "TEXT";
+                valueText: string;
+            } | {
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "NUMBER";
+                valueNumber: number;
+                unit?: string;
+            } | {
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "BOOLEAN";
+                valueBoolean: boolean;
+            }) | {
+                /** @enum {string} */
+                state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+            };
+        };
+        CaregiverProtectionObservationReceipt: {
+            /** @constant */
+            operation: "RECORD_REVIEW_PROTECTION_OBSERVATION";
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            goal: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            };
+            conditionIndex: number;
+            definitionRef: string;
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            sourceRef: {
+                /** @constant */
+                type: "OBSERVATION";
+                /** Format: uuid */
+                id: string;
+            };
+            /** Format: date-time */
+            recordedAt: string;
+        };
+        CaregiverProtectionObservationView: {
+            /** @constant */
+            view: "REVIEW_PROTECTION_OBSERVATIONS";
+            /** @constant */
+            state: "UNAVAILABLE";
+        } | {
+            /** @constant */
+            view: "REVIEW_PROTECTION_OBSERVATIONS";
+            /** @constant */
+            state: "AVAILABLE";
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            goal: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            };
+            conditions: {
+                conditionIndex: number;
+                condition: string;
+                observationMethod: string;
+                definitionRef: string;
+                input: {
+                    /** @constant */
+                    valueType: "NUMBER";
+                    unit?: string;
+                    valueStates: ("KNOWN" | "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE")[];
+                    occurredTimeStates: ("KNOWN" | "UNKNOWN")[];
+                } | {
+                    /** @enum {string} */
+                    valueType: "TEXT" | "BOOLEAN";
+                    valueStates: ("KNOWN" | "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE")[];
+                    occurredTimeStates: ("KNOWN" | "UNKNOWN")[];
+                };
+                choices: ({
+                    sourceRef: {
+                        /** @constant */
+                        type: "OBSERVATION";
+                        /** Format: uuid */
+                        id: string;
+                    };
+                    /** Format: date-time */
+                    recordedAt: string;
+                    /** @constant */
+                    occurredTimeState: "KNOWN";
+                    /** Format: date-time */
+                    occurredAt: string;
+                    value: {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "TEXT";
+                        valueText: string;
+                    } | {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "NUMBER";
+                        valueNumber: number;
+                        unit?: string;
+                    } | {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "BOOLEAN";
+                        valueBoolean: boolean;
+                    };
+                } | {
+                    sourceRef: {
+                        /** @constant */
+                        type: "OBSERVATION";
+                        /** Format: uuid */
+                        id: string;
+                    };
+                    /** Format: date-time */
+                    recordedAt: string;
+                    /** @constant */
+                    occurredTimeState: "UNKNOWN";
+                    occurredAt: null;
+                    value: {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "TEXT";
+                        valueText: string;
+                    } | {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "NUMBER";
+                        valueNumber: number;
+                        unit?: string;
+                    } | {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "BOOLEAN";
+                        valueBoolean: boolean;
+                    };
+                })[];
+            }[];
+        };
         CaregiverOpenReviewRequest: {
             /** @constant */
             operation: "OPEN";
@@ -3957,8 +4272,117 @@ export interface components {
             waitId: string;
             /** Format: uuid */
             reportId: string;
+        }) | {
+            /** @constant */
+            operation: "ENTER_MAINTENANCE";
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            sourceRefs: {
+                /** @enum {string} */
+                type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                /** Format: uuid */
+                id: string;
+            }[];
+        } | ({
+            /** @constant */
+            operation: "RECORD_REVIEW_PROTECTION_OBSERVATION";
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            goal: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            };
+            conditionIndex: number;
+            definitionRef: string;
+            /** @constant */
+            occurredTimeState: "KNOWN";
+            /** Format: date-time */
+            occurredAt: string;
+            value: ({
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "TEXT";
+                valueText: string;
+            } | {
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "NUMBER";
+                valueNumber: number;
+                unit?: string;
+            } | {
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "BOOLEAN";
+                valueBoolean: boolean;
+            }) | {
+                /** @enum {string} */
+                state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+            };
+        } | {
+            /** @constant */
+            operation: "RECORD_REVIEW_PROTECTION_OBSERVATION";
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            goal: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            };
+            conditionIndex: number;
+            definitionRef: string;
+            /** @constant */
+            occurredTimeState: "UNKNOWN";
+            occurredAt: null;
+            value: ({
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "TEXT";
+                valueText: string;
+            } | {
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "NUMBER";
+                valueNumber: number;
+                unit?: string;
+            } | {
+                /** @constant */
+                state: "KNOWN";
+                /** @constant */
+                type: "BOOLEAN";
+                valueBoolean: boolean;
+            }) | {
+                /** @enum {string} */
+                state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+            };
         });
         CaregiverReviewHistoryQuery: {
+            /** @constant */
+            view: "FULL_HISTORY";
+        } | {
             /** Format: uuid */
             planVersionId: string;
             /** @constant */
@@ -3971,6 +4395,14 @@ export interface components {
         } | {
             /** @constant */
             view: "WAIT_FOR_OWN_OBSERVATION";
+        } | {
+            /** @constant */
+            view: "REVIEW_PROTECTION_OBSERVATIONS";
+        } | {
+            /** @constant */
+            view: "MAINTENANCE";
+            /** Format: uuid */
+            planVersionId: string;
         };
         CaregiverReviewCompletionBasis: {
             rationale: string;
@@ -5057,7 +5489,7 @@ export interface components {
         CaregiverReviewFullHistoryCollection: {
             /** Format: uuid */
             planVersionId: string;
-            items: ({
+            items: (({
                 /** Format: uuid */
                 id: string;
                 /** @constant */
@@ -5768,6 +6200,367 @@ export interface components {
                 trigger: "DUE" | "MANUAL";
                 /** Format: date-time */
                 completedAt: string;
+            }) | {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 2;
+                /** Format: uuid */
+                caseId: string;
+                caseVersion: number;
+                /** Format: uuid */
+                planVersionId: string;
+                /** @constant */
+                review_scope: "CASE_OVERALL";
+                goal: {
+                    goal: {
+                        /** Format: uuid */
+                        id: string;
+                        version: number;
+                    };
+                    formulation: {
+                        /** Format: uuid */
+                        id: string;
+                        version: number;
+                    };
+                    baselineRefs: {
+                        /** @enum {string} */
+                        type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                        /** Format: uuid */
+                        id: string;
+                    }[];
+                    targetDescription: string;
+                    observationMethod: string;
+                    observationWindow: string;
+                    protectiveConditions: string[];
+                    reviewPoint: string;
+                    /** @enum {string} */
+                    reviewState: "CURRENT" | "NEEDS_REVIEW";
+                };
+                goalParentActions: string[];
+                formulationSnapshot: {
+                    /** Format: uuid */
+                    id: string;
+                    /** Format: uuid */
+                    caseId: string;
+                    version: number;
+                    /** @enum {string} */
+                    status: "DRAFT" | "PRESENTED" | "CONFIRMED" | "DISPUTED" | "SUPERSEDED";
+                    /** @enum {string} */
+                    reviewState: "CURRENT" | "NEEDS_REVIEW";
+                    primaryProblem: {
+                        text: string;
+                        evidenceRefs: ({
+                            /** @constant */
+                            type: "DIALOGUE_MESSAGE";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "ASSERTION";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "OBSERVATION";
+                            /** Format: uuid */
+                            id: string;
+                        })[];
+                    };
+                    keyFactors: {
+                        text: string;
+                        evidenceRefs: ({
+                            /** @constant */
+                            type: "DIALOGUE_MESSAGE";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "ASSERTION";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "OBSERVATION";
+                            /** Format: uuid */
+                            id: string;
+                        })[];
+                    }[];
+                    evidenceRefs: ({
+                        /** @constant */
+                        type: "DIALOGUE_MESSAGE";
+                        /** Format: uuid */
+                        id: string;
+                    } | {
+                        /** @constant */
+                        type: "ASSERTION";
+                        /** Format: uuid */
+                        id: string;
+                    } | {
+                        /** @constant */
+                        type: "OBSERVATION";
+                        /** Format: uuid */
+                        id: string;
+                    })[];
+                    unknowns: {
+                        topic: string;
+                        /** @enum {string} */
+                        state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+                        evidenceRefs: ({
+                            /** @constant */
+                            type: "DIALOGUE_MESSAGE";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "ASSERTION";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "OBSERVATION";
+                            /** Format: uuid */
+                            id: string;
+                        })[];
+                    }[];
+                    conflicts: ({
+                        topic: string;
+                        /** Format: uuid */
+                        conflictGroupId?: string;
+                        evidenceRefs?: ({
+                            /** @constant */
+                            type: "DIALOGUE_MESSAGE";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "ASSERTION";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "OBSERVATION";
+                            /** Format: uuid */
+                            id: string;
+                        })[];
+                    } | unknown | {
+                        evidenceRefs: unknown;
+                    })[];
+                    sceneFit: string;
+                    alternativeExplanations: {
+                        text: string;
+                    }[];
+                    reassessmentConditions: {
+                        text: string;
+                    }[];
+                    exitConditions: {
+                        text: string;
+                    }[];
+                    userResponse: {
+                        /** @enum {string} */
+                        kind: "CONFIRM" | "DISPUTE" | "CORRECTION";
+                        /** Format: uuid */
+                        actorPersonId: string;
+                        /** Format: date-time */
+                        respondedAt: string;
+                        note?: string;
+                    } | null;
+                    confirmedBy: string | null;
+                    confirmedAt: string | null;
+                    dependencyRefs: ({
+                        /** @constant */
+                        type: "EVIDENCE";
+                        evidence: {
+                            /** @constant */
+                            type: "DIALOGUE_MESSAGE";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "ASSERTION";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "OBSERVATION";
+                            /** Format: uuid */
+                            id: string;
+                        };
+                    } | {
+                        /** @constant */
+                        type: "CONSENT";
+                        /** Format: uuid */
+                        id: string;
+                        version?: number;
+                    } | {
+                        /** @enum {string} */
+                        type: "POLICY" | "PACKAGE" | "CONTENT_VERSION";
+                        key: string;
+                        version: string;
+                    })[];
+                    supersedesVersion: number | null;
+                    /** Format: date-time */
+                    createdAt: string;
+                    /** Format: date-time */
+                    updatedAt: string;
+                };
+                planSnapshot: {
+                    /** Format: uuid */
+                    id: string;
+                    version: number;
+                    contentHash: string;
+                    /** Format: uuid */
+                    caseId: string;
+                    /** Format: uuid */
+                    ownerPersonId: string;
+                    /** @constant */
+                    planFormat: "ACTION_PLAN";
+                    rationale: string;
+                    tasks: {
+                        /** Format: uuid */
+                        ownerPersonId: string;
+                        action: string;
+                        triggerOrCadence: string;
+                        observationMethod: string;
+                        supportOrBarrierPlan: string;
+                        requiredCollaboratorPersonIds: unknown[];
+                    }[];
+                    /** Format: date-time */
+                    reviewAt: string;
+                    reviewConditions: string[];
+                    adjustConditions: string[];
+                    pauseConditions: string[];
+                    safetyConditions: string[];
+                    release: {
+                        /** Format: uuid */
+                        definitionId: string;
+                        definitionVersion: number;
+                        contentHash: string;
+                    };
+                    /** Format: uuid */
+                    interventionInstanceId: string;
+                    interventionRationale: string;
+                    confirmation: {
+                        /** Format: uuid */
+                        actorPersonId: string;
+                        /** Format: date-time */
+                        confirmedAt: string;
+                    };
+                };
+                executionSnapshot: {
+                    /** Format: uuid */
+                    planVersionId: string;
+                    items: {
+                        /** Format: uuid */
+                        id: string;
+                        /** Format: uuid */
+                        ownerPersonId: string;
+                        action: string;
+                        triggerOrCadence: string;
+                        observationMethod: string;
+                        supportOrBarrierPlan: string;
+                        /** @enum {string} */
+                        state: "PENDING" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "PAUSED" | "CANCELLED";
+                        /** @enum {string} */
+                        reviewState: "CURRENT" | "NEEDS_REVIEW";
+                        /** Format: date-time */
+                        dueAt?: string;
+                    }[];
+                    checkins: {
+                        /** Format: uuid */
+                        clientSubmissionId: string;
+                        /** Format: uuid */
+                        planVersionId: string;
+                        taskId: string | null;
+                        /** @enum {string} */
+                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                        barriers: string[];
+                        observedChanges: string[];
+                        newConcerns: string[];
+                        sourceRefs: {
+                            /** @enum {string} */
+                            type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                            /** Format: uuid */
+                            id: string;
+                        }[];
+                        /** Format: uuid */
+                        caseId: string;
+                        /** Format: uuid */
+                        id: string;
+                        /** Format: uuid */
+                        submittedByPersonId: string;
+                        /** Format: date-time */
+                        submittedAt: string;
+                    }[];
+                };
+                sourceIndex: {
+                    ref: {
+                        /** @enum {string} */
+                        type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                        /** Format: uuid */
+                        id: string;
+                    };
+                    sourcePersonId: string | null;
+                    subjectPersonId: string | null;
+                    sourceKind: ("SELF_STATEMENT" | "GUARDIAN_OBSERVATION" | "GUARDIAN_RELAY" | "OTHER_MEMBER_RELAY" | "MANUAL_DEVICE_DATA" | "STAFF_RECORD" | "AI_HYPOTHESIS" | "SOURCE_CONFIRMED") | null;
+                    occurredTimeState: ("KNOWN" | "UNKNOWN") | null;
+                    occurredAt: string | null;
+                    /** Format: date-time */
+                    recordedAt: string;
+                    validFrom: string | null;
+                    validUntil: string | null;
+                    confirmationStatus: ("UNCONFIRMED" | "SOURCE_CONFIRMED" | "DISPUTED") | null;
+                    conflictGroupId: string | null;
+                    assertionKind: ("STATEMENT" | "FACT" | "HYPOTHESIS") | null;
+                    observationValueState: ("KNOWN" | "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE") | null;
+                }[];
+                checkinRefs: {
+                    /** @enum {string} */
+                    type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                    /** Format: uuid */
+                    id: string;
+                }[];
+                /** @enum {string} */
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                benefits: {
+                    /** @enum {string} */
+                    type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                    /** Format: uuid */
+                    id: string;
+                }[];
+                adverseObservations: {
+                    /** @enum {string} */
+                    type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                    /** Format: uuid */
+                    id: string;
+                }[];
+                protectiveConditionObservations: {
+                    /** @enum {string} */
+                    type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                    /** Format: uuid */
+                    id: string;
+                }[];
+                uncertainty: string[];
+                /** @constant */
+                nextAction: "MAINTENANCE";
+                completionBasis: null;
+                /** Format: uuid */
+                reviewerSource: string;
+                /** Format: date-time */
+                openedAt: string;
+                /** @enum {string} */
+                trigger: "DUE" | "MANUAL";
+                /** Format: date-time */
+                completedAt: string;
+            } | {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 2;
+                /** Format: date-time */
+                completedAt: string;
+                /** @constant */
+                state: "COMPLETED_BASIS_EXPIRED";
             })[];
         };
         CaregiverPausePlanRequest: {
@@ -6830,11 +7623,61 @@ export interface components {
             };
             /** Format: uuid */
             reportId: string;
-        });
+        }) | {
+            /** Format: uuid */
+            id: string;
+            /** @constant */
+            version: 1;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 2;
+            };
+            /** Format: uuid */
+            planVersionId: string;
+            caseVersion: number;
+            /** Format: date-time */
+            enteredAt: string;
+            stableConditions: string[];
+            retainedPractices: string[];
+            checkpoints: string[];
+            relapseSignals: string[];
+            reentryConditions: string[];
+        } | {
+            /** @constant */
+            operation: "RECORD_REVIEW_PROTECTION_OBSERVATION";
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            goal: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            };
+            conditionIndex: number;
+            definitionRef: string;
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            sourceRef: {
+                /** @constant */
+                type: "OBSERVATION";
+                /** Format: uuid */
+                id: string;
+            };
+            /** Format: date-time */
+            recordedAt: string;
+        };
         CaregiverReviewReadResponse: {
             /** Format: uuid */
             planVersionId: string;
-            items: ({
+            items: (({
                 /** Format: uuid */
                 id: string;
                 /** @constant */
@@ -7545,6 +8388,367 @@ export interface components {
                 trigger: "DUE" | "MANUAL";
                 /** Format: date-time */
                 completedAt: string;
+            }) | {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 2;
+                /** Format: uuid */
+                caseId: string;
+                caseVersion: number;
+                /** Format: uuid */
+                planVersionId: string;
+                /** @constant */
+                review_scope: "CASE_OVERALL";
+                goal: {
+                    goal: {
+                        /** Format: uuid */
+                        id: string;
+                        version: number;
+                    };
+                    formulation: {
+                        /** Format: uuid */
+                        id: string;
+                        version: number;
+                    };
+                    baselineRefs: {
+                        /** @enum {string} */
+                        type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                        /** Format: uuid */
+                        id: string;
+                    }[];
+                    targetDescription: string;
+                    observationMethod: string;
+                    observationWindow: string;
+                    protectiveConditions: string[];
+                    reviewPoint: string;
+                    /** @enum {string} */
+                    reviewState: "CURRENT" | "NEEDS_REVIEW";
+                };
+                goalParentActions: string[];
+                formulationSnapshot: {
+                    /** Format: uuid */
+                    id: string;
+                    /** Format: uuid */
+                    caseId: string;
+                    version: number;
+                    /** @enum {string} */
+                    status: "DRAFT" | "PRESENTED" | "CONFIRMED" | "DISPUTED" | "SUPERSEDED";
+                    /** @enum {string} */
+                    reviewState: "CURRENT" | "NEEDS_REVIEW";
+                    primaryProblem: {
+                        text: string;
+                        evidenceRefs: ({
+                            /** @constant */
+                            type: "DIALOGUE_MESSAGE";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "ASSERTION";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "OBSERVATION";
+                            /** Format: uuid */
+                            id: string;
+                        })[];
+                    };
+                    keyFactors: {
+                        text: string;
+                        evidenceRefs: ({
+                            /** @constant */
+                            type: "DIALOGUE_MESSAGE";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "ASSERTION";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "OBSERVATION";
+                            /** Format: uuid */
+                            id: string;
+                        })[];
+                    }[];
+                    evidenceRefs: ({
+                        /** @constant */
+                        type: "DIALOGUE_MESSAGE";
+                        /** Format: uuid */
+                        id: string;
+                    } | {
+                        /** @constant */
+                        type: "ASSERTION";
+                        /** Format: uuid */
+                        id: string;
+                    } | {
+                        /** @constant */
+                        type: "OBSERVATION";
+                        /** Format: uuid */
+                        id: string;
+                    })[];
+                    unknowns: {
+                        topic: string;
+                        /** @enum {string} */
+                        state: "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE";
+                        evidenceRefs: ({
+                            /** @constant */
+                            type: "DIALOGUE_MESSAGE";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "ASSERTION";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "OBSERVATION";
+                            /** Format: uuid */
+                            id: string;
+                        })[];
+                    }[];
+                    conflicts: ({
+                        topic: string;
+                        /** Format: uuid */
+                        conflictGroupId?: string;
+                        evidenceRefs?: ({
+                            /** @constant */
+                            type: "DIALOGUE_MESSAGE";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "ASSERTION";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "OBSERVATION";
+                            /** Format: uuid */
+                            id: string;
+                        })[];
+                    } | unknown | {
+                        evidenceRefs: unknown;
+                    })[];
+                    sceneFit: string;
+                    alternativeExplanations: {
+                        text: string;
+                    }[];
+                    reassessmentConditions: {
+                        text: string;
+                    }[];
+                    exitConditions: {
+                        text: string;
+                    }[];
+                    userResponse: {
+                        /** @enum {string} */
+                        kind: "CONFIRM" | "DISPUTE" | "CORRECTION";
+                        /** Format: uuid */
+                        actorPersonId: string;
+                        /** Format: date-time */
+                        respondedAt: string;
+                        note?: string;
+                    } | null;
+                    confirmedBy: string | null;
+                    confirmedAt: string | null;
+                    dependencyRefs: ({
+                        /** @constant */
+                        type: "EVIDENCE";
+                        evidence: {
+                            /** @constant */
+                            type: "DIALOGUE_MESSAGE";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "ASSERTION";
+                            /** Format: uuid */
+                            id: string;
+                        } | {
+                            /** @constant */
+                            type: "OBSERVATION";
+                            /** Format: uuid */
+                            id: string;
+                        };
+                    } | {
+                        /** @constant */
+                        type: "CONSENT";
+                        /** Format: uuid */
+                        id: string;
+                        version?: number;
+                    } | {
+                        /** @enum {string} */
+                        type: "POLICY" | "PACKAGE" | "CONTENT_VERSION";
+                        key: string;
+                        version: string;
+                    })[];
+                    supersedesVersion: number | null;
+                    /** Format: date-time */
+                    createdAt: string;
+                    /** Format: date-time */
+                    updatedAt: string;
+                };
+                planSnapshot: {
+                    /** Format: uuid */
+                    id: string;
+                    version: number;
+                    contentHash: string;
+                    /** Format: uuid */
+                    caseId: string;
+                    /** Format: uuid */
+                    ownerPersonId: string;
+                    /** @constant */
+                    planFormat: "ACTION_PLAN";
+                    rationale: string;
+                    tasks: {
+                        /** Format: uuid */
+                        ownerPersonId: string;
+                        action: string;
+                        triggerOrCadence: string;
+                        observationMethod: string;
+                        supportOrBarrierPlan: string;
+                        requiredCollaboratorPersonIds: unknown[];
+                    }[];
+                    /** Format: date-time */
+                    reviewAt: string;
+                    reviewConditions: string[];
+                    adjustConditions: string[];
+                    pauseConditions: string[];
+                    safetyConditions: string[];
+                    release: {
+                        /** Format: uuid */
+                        definitionId: string;
+                        definitionVersion: number;
+                        contentHash: string;
+                    };
+                    /** Format: uuid */
+                    interventionInstanceId: string;
+                    interventionRationale: string;
+                    confirmation: {
+                        /** Format: uuid */
+                        actorPersonId: string;
+                        /** Format: date-time */
+                        confirmedAt: string;
+                    };
+                };
+                executionSnapshot: {
+                    /** Format: uuid */
+                    planVersionId: string;
+                    items: {
+                        /** Format: uuid */
+                        id: string;
+                        /** Format: uuid */
+                        ownerPersonId: string;
+                        action: string;
+                        triggerOrCadence: string;
+                        observationMethod: string;
+                        supportOrBarrierPlan: string;
+                        /** @enum {string} */
+                        state: "PENDING" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "PAUSED" | "CANCELLED";
+                        /** @enum {string} */
+                        reviewState: "CURRENT" | "NEEDS_REVIEW";
+                        /** Format: date-time */
+                        dueAt?: string;
+                    }[];
+                    checkins: {
+                        /** Format: uuid */
+                        clientSubmissionId: string;
+                        /** Format: uuid */
+                        planVersionId: string;
+                        taskId: string | null;
+                        /** @enum {string} */
+                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                        barriers: string[];
+                        observedChanges: string[];
+                        newConcerns: string[];
+                        sourceRefs: {
+                            /** @enum {string} */
+                            type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                            /** Format: uuid */
+                            id: string;
+                        }[];
+                        /** Format: uuid */
+                        caseId: string;
+                        /** Format: uuid */
+                        id: string;
+                        /** Format: uuid */
+                        submittedByPersonId: string;
+                        /** Format: date-time */
+                        submittedAt: string;
+                    }[];
+                };
+                sourceIndex: {
+                    ref: {
+                        /** @enum {string} */
+                        type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                        /** Format: uuid */
+                        id: string;
+                    };
+                    sourcePersonId: string | null;
+                    subjectPersonId: string | null;
+                    sourceKind: ("SELF_STATEMENT" | "GUARDIAN_OBSERVATION" | "GUARDIAN_RELAY" | "OTHER_MEMBER_RELAY" | "MANUAL_DEVICE_DATA" | "STAFF_RECORD" | "AI_HYPOTHESIS" | "SOURCE_CONFIRMED") | null;
+                    occurredTimeState: ("KNOWN" | "UNKNOWN") | null;
+                    occurredAt: string | null;
+                    /** Format: date-time */
+                    recordedAt: string;
+                    validFrom: string | null;
+                    validUntil: string | null;
+                    confirmationStatus: ("UNCONFIRMED" | "SOURCE_CONFIRMED" | "DISPUTED") | null;
+                    conflictGroupId: string | null;
+                    assertionKind: ("STATEMENT" | "FACT" | "HYPOTHESIS") | null;
+                    observationValueState: ("KNOWN" | "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE") | null;
+                }[];
+                checkinRefs: {
+                    /** @enum {string} */
+                    type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                    /** Format: uuid */
+                    id: string;
+                }[];
+                /** @enum {string} */
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                benefits: {
+                    /** @enum {string} */
+                    type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                    /** Format: uuid */
+                    id: string;
+                }[];
+                adverseObservations: {
+                    /** @enum {string} */
+                    type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                    /** Format: uuid */
+                    id: string;
+                }[];
+                protectiveConditionObservations: {
+                    /** @enum {string} */
+                    type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
+                    /** Format: uuid */
+                    id: string;
+                }[];
+                uncertainty: string[];
+                /** @constant */
+                nextAction: "MAINTENANCE";
+                completionBasis: null;
+                /** Format: uuid */
+                reviewerSource: string;
+                /** Format: date-time */
+                openedAt: string;
+                /** @enum {string} */
+                trigger: "DUE" | "MANUAL";
+                /** Format: date-time */
+                completedAt: string;
+            } | {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 2;
+                /** Format: date-time */
+                completedAt: string;
+                /** @constant */
+                state: "COMPLETED_BASIS_EXPIRED";
             })[];
         } | ({
             /** @constant */
@@ -7808,6 +9012,137 @@ export interface components {
                     /** Format: uuid */
                     reportId: string;
                 } | null;
+            }[];
+        }) | {
+            /** Format: uuid */
+            id: string;
+            /** @constant */
+            version: 1;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 2;
+            };
+            /** Format: uuid */
+            planVersionId: string;
+            caseVersion: number;
+            /** Format: date-time */
+            enteredAt: string;
+            stableConditions: string[];
+            retainedPractices: string[];
+            checkpoints: string[];
+            relapseSignals: string[];
+            reentryConditions: string[];
+        } | ({
+            /** @constant */
+            view: "REVIEW_PROTECTION_OBSERVATIONS";
+            /** @constant */
+            state: "UNAVAILABLE";
+        } | {
+            /** @constant */
+            view: "REVIEW_PROTECTION_OBSERVATIONS";
+            /** @constant */
+            state: "AVAILABLE";
+            /** Format: uuid */
+            caseId: string;
+            caseVersion: number;
+            /** Format: uuid */
+            planVersionId: string;
+            review: {
+                /** Format: uuid */
+                id: string;
+                /** @constant */
+                version: 1;
+            };
+            goal: {
+                /** Format: uuid */
+                id: string;
+                version: number;
+            };
+            conditions: {
+                conditionIndex: number;
+                condition: string;
+                observationMethod: string;
+                definitionRef: string;
+                input: {
+                    /** @constant */
+                    valueType: "NUMBER";
+                    unit?: string;
+                    valueStates: ("KNOWN" | "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE")[];
+                    occurredTimeStates: ("KNOWN" | "UNKNOWN")[];
+                } | {
+                    /** @enum {string} */
+                    valueType: "TEXT" | "BOOLEAN";
+                    valueStates: ("KNOWN" | "UNKNOWN" | "NOT_COLLECTED" | "DECLINED" | "NOT_APPLICABLE")[];
+                    occurredTimeStates: ("KNOWN" | "UNKNOWN")[];
+                };
+                choices: ({
+                    sourceRef: {
+                        /** @constant */
+                        type: "OBSERVATION";
+                        /** Format: uuid */
+                        id: string;
+                    };
+                    /** Format: date-time */
+                    recordedAt: string;
+                    /** @constant */
+                    occurredTimeState: "KNOWN";
+                    /** Format: date-time */
+                    occurredAt: string;
+                    value: {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "TEXT";
+                        valueText: string;
+                    } | {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "NUMBER";
+                        valueNumber: number;
+                        unit?: string;
+                    } | {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "BOOLEAN";
+                        valueBoolean: boolean;
+                    };
+                } | {
+                    sourceRef: {
+                        /** @constant */
+                        type: "OBSERVATION";
+                        /** Format: uuid */
+                        id: string;
+                    };
+                    /** Format: date-time */
+                    recordedAt: string;
+                    /** @constant */
+                    occurredTimeState: "UNKNOWN";
+                    occurredAt: null;
+                    value: {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "TEXT";
+                        valueText: string;
+                    } | {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "NUMBER";
+                        valueNumber: number;
+                        unit?: string;
+                    } | {
+                        /** @constant */
+                        state: "KNOWN";
+                        /** @constant */
+                        type: "BOOLEAN";
+                        valueBoolean: boolean;
+                    };
+                })[];
             }[];
         });
         CaregiverReviewPlanSnapshot: {
@@ -10615,7 +11950,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DataRequestDetails"] | components["schemas"]["DataRequestDetailsWithClaim"];
+                    "application/json": components["schemas"]["DataRequestDetails"] | components["schemas"]["DataRequestDetailsWithClaim"] | components["schemas"]["DataRequestProgress"] | components["schemas"]["DataRequestProgressWithClaim"];
                 };
             };
             /** @description Data request error */
@@ -10674,6 +12009,7 @@ export interface operations {
         parameters: {
             query?: {
                 cursor?: string;
+                view?: "MY_CLAIMED_PENDING_SCOPE";
             };
             header?: never;
             path: {
@@ -10787,6 +12123,103 @@ export interface operations {
                         requestId: string;
                         /** Format: date-time */
                         claimedAt: string;
+                    };
+                };
+            };
+            /** @description Data request error */
+            401: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            404: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            409: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            422: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            500: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Data request error */
+            503: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    verifyStaffDataRequestScope: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                caseId: string;
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Verified scope and online deadline */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        requestId: string;
+                        /** Format: date-time */
+                        verifiedAt: string;
+                        /** Format: date-time */
+                        onlineDueAt: string;
                     };
                 };
             };
@@ -11385,7 +12818,12 @@ export interface operations {
     };
     listConsents: {
         parameters: {
-            query?: never;
+            query?: {
+                purpose?: "A2001_MODEL_PROCESSING";
+                caseId?: string;
+                decisionId?: string;
+                view?: "OWN_A2001_DECISIONS";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11401,7 +12839,103 @@ export interface operations {
                     "application/json": {
                         items: components["schemas"]["ConsentRecord"][];
                         consentAdministrationRecovery: components["schemas"]["ConsentAdministrationRecovery"];
+                    } | {
+                        scope: {
+                            /** @constant */
+                            purpose: "A2001_MODEL_PROCESSING";
+                            /** Format: uuid */
+                            caseId: string;
+                            caseVersion: number;
+                            /** Format: uuid */
+                            nodeId: string;
+                            /** Format: uuid */
+                            visitId: string;
+                            questionVersion: string;
+                            scenePackageVersion: string;
+                        };
+                        /** Format: uuid */
+                        familyId: string;
+                        /** Format: uuid */
+                        accountId: string;
+                        /** Format: uuid */
+                        personId: string;
+                        notice: {
+                            noticeVersion: string;
+                            noticeHash: string;
+                            policyVersion: string;
+                            noticeText: string;
+                            purposeText: string;
+                            /** @constant */
+                            category: "OWN_SINGLE_FIRST_ANSWER";
+                            processor: string;
+                            destination: string;
+                            withdrawalPath: string;
+                            withdrawalEffect: string;
+                            /** Format: date-time */
+                            validFrom: string;
+                            /** Format: date-time */
+                            validUntil: string;
+                        } | null;
+                        record: {
+                            /** @constant */
+                            purpose: "A2001_MODEL_PROCESSING";
+                            /** Format: uuid */
+                            caseId: string;
+                            caseVersion: number;
+                            /** Format: uuid */
+                            nodeId: string;
+                            /** Format: uuid */
+                            visitId: string;
+                            questionVersion: string;
+                            scenePackageVersion: string;
+                            noticeVersion: string;
+                            noticeHash: string;
+                            policyVersion: string;
+                            /** Format: uuid */
+                            decisionId: string;
+                            version: number;
+                            /** @enum {string} */
+                            decision: "GRANTED" | "DECLINED" | "REVOKED";
+                            /** Format: date-time */
+                            decidedAt: string;
+                        } | null;
+                        canChoose: boolean;
+                        canRevoke: boolean;
+                        revoked: boolean;
+                        effective: boolean;
+                    } | {
+                        items: {
+                            /** Format: uuid */
+                            caseId: string;
+                            caseVersion: number;
+                            /** Format: uuid */
+                            nodeId: string;
+                            /** Format: uuid */
+                            visitId: string;
+                            questionVersion: string;
+                            scenePackageVersion: string;
+                            /** Format: uuid */
+                            decisionId: string;
+                            version: number;
+                            /** @enum {string} */
+                            decision: "GRANTED" | "DECLINED" | "REVOKED";
+                            /** Format: date-time */
+                            decidedAt: string;
+                            noticeVersion: string;
+                            policyVersion: string;
+                            isChainHead: boolean;
+                            revokedBySuccessor: boolean;
+                        }[];
                     };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description `UNAUTHENTICATED` */
@@ -11422,7 +12956,16 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `CURRENT_FAMILY_AMBIGUOUS` */
+            /** @description CONSENT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `CURRENT_FAMILY_AMBIGUOUS / MODEL_CONSENT_STALE` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11432,6 +12975,148 @@ export interface operations {
                 };
             };
             /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    chooseA2001ModelProcessing: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 关键命令幂等键（§8.5）。同 key 不同 payload → 409。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @constant */
+                    purpose: "A2001_MODEL_PROCESSING";
+                    /** Format: uuid */
+                    caseId: string;
+                    caseVersion: number;
+                    /** Format: uuid */
+                    nodeId: string;
+                    /** Format: uuid */
+                    visitId: string;
+                    questionVersion: string;
+                    scenePackageVersion: string;
+                    noticeVersion: string;
+                    noticeHash: string;
+                    policyVersion: string;
+                    /** @enum {string} */
+                    decision: "GRANTED" | "DECLINED";
+                    expectedDecisionId: null;
+                    expectedVersion: null;
+                } | {
+                    /** @constant */
+                    purpose: "A2001_MODEL_PROCESSING";
+                    /** Format: uuid */
+                    caseId: string;
+                    caseVersion: number;
+                    /** Format: uuid */
+                    nodeId: string;
+                    /** Format: uuid */
+                    visitId: string;
+                    questionVersion: string;
+                    scenePackageVersion: string;
+                    noticeVersion: string;
+                    noticeHash: string;
+                    policyVersion: string;
+                    /** @enum {string} */
+                    decision: "GRANTED" | "DECLINED";
+                    /** Format: uuid */
+                    expectedDecisionId: string;
+                    expectedVersion: number;
+                };
+            };
+        };
+        responses: {
+            /** @description 本人授权或拒绝事实，不表示当前有效性 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        purpose: "A2001_MODEL_PROCESSING";
+                        /** Format: uuid */
+                        caseId: string;
+                        caseVersion: number;
+                        /** Format: uuid */
+                        nodeId: string;
+                        /** Format: uuid */
+                        visitId: string;
+                        questionVersion: string;
+                        scenePackageVersion: string;
+                        noticeVersion: string;
+                        noticeHash: string;
+                        policyVersion: string;
+                        /** Format: uuid */
+                        decisionId: string;
+                        version: number;
+                        /** @enum {string} */
+                        decision: "GRANTED" | "DECLINED" | "REVOKED";
+                        /** Format: date-time */
+                        decidedAt: string;
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description CONSENT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description MODEL_CONSENT_STALE / IDEMPOTENCY_PAYLOAD_MISMATCH */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description INTERNAL_ERROR */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -11458,6 +13143,12 @@ export interface operations {
             content: {
                 "application/json": {
                     reason?: string;
+                } | {
+                    /** @constant */
+                    purpose: "A2001_MODEL_PROCESSING";
+                    /** Format: uuid */
+                    caseId: string;
+                    expectedVersion: number;
                 };
             };
         };
@@ -11468,7 +13159,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConsentRecord"];
+                    "application/json": components["schemas"]["ConsentRecord"] | {
+                        /** @constant */
+                        purpose: "A2001_MODEL_PROCESSING";
+                        /** Format: uuid */
+                        caseId: string;
+                        caseVersion: number;
+                        /** Format: uuid */
+                        nodeId: string;
+                        /** Format: uuid */
+                        visitId: string;
+                        questionVersion: string;
+                        scenePackageVersion: string;
+                        noticeVersion: string;
+                        noticeHash: string;
+                        policyVersion: string;
+                        /** Format: uuid */
+                        decisionId: string;
+                        version: number;
+                        /** @enum {string} */
+                        decision: "GRANTED" | "DECLINED" | "REVOKED";
+                        /** Format: date-time */
+                        decidedAt: string;
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description `UNAUTHENTICATED` */
@@ -11489,7 +13211,16 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `CURRENT_FAMILY_AMBIGUOUS` */
+            /** @description CONSENT_NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `CURRENT_FAMILY_AMBIGUOUS / MODEL_CONSENT_STALE / IDEMPOTENCY_PAYLOAD_MISMATCH` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15424,7 +17155,12 @@ export interface operations {
     };
     getDigitalUseSceneNode: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only on A4011. Requires both exact ACTIVE version parameters and the signing parent. */
+                view?: "OWN_EXECUTION_FEEDBACK";
+                contractVersionId?: string;
+                contractVersion?: number;
+            };
             header?: never;
             path: {
                 id: components["parameters"]["CaseId"];
@@ -15434,10 +17170,10 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Authorized reachable Digital Use node */
+            /** @description Authorized node or explicit A4011 private feedback view */
             200: {
                 headers: {
-                    /** @description Present with an A2001 first-answer challenge or a protected intake publication reference. */
+                    /** @description Present with an A2001 first-answer challenge, a protected intake publication reference or private A4011 feedback. */
                     "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
@@ -16278,7 +18014,7 @@ export interface operations {
                                 reason: string;
                             }[];
                         } | null;
-                    };
+                    } | components["schemas"]["A4011FeedbackView"];
                 };
             };
             /** @description `UNAUTHENTICATED` */
@@ -16526,6 +18262,24 @@ export interface operations {
                     expectedIntakePublicationRef?: string;
                     response: {
                         [key: string]: unknown;
+                    };
+                } | {
+                    /** Format: uuid */
+                    targetPersonId: string;
+                    expectedCaseVersion: number;
+                    expectedNodeRevision: number;
+                    /** @constant */
+                    expectedScenePackageVersion?: "v1";
+                    expectedSelectionRevision?: number;
+                    expectedTargetRevision?: number;
+                    expectedIntakePublicationRef?: string;
+                    response: {
+                        /** Format: uuid */
+                        contractVersionId: string;
+                        contractVersion: number;
+                        /** @constant */
+                        action: "EXECUTION_FEEDBACK";
+                        note: string;
                     };
                 };
             };
@@ -19899,9 +21653,9 @@ export interface operations {
     listCaregiverPlanReviews: {
         parameters: {
             query?: {
-                /** @description Required unless view is VOLUNTARY_PAUSE or WAIT_FOR_OWN_OBSERVATION. Omit for WAIT_FOR_OWN_OBSERVATION. */
+                /** @description Required for the default view and MAINTENANCE. Optional for VOLUNTARY_PAUSE. Omit for WAIT_FOR_OWN_OBSERVATION and REVIEW_PROTECTION_OBSERVATIONS. FULL_HISTORY may omit it only to discover the current open primary case’s maintenance plan. An explicit ID always selects that exact plan. */
                 planVersionId?: components["schemas"]["CaregiverFeedbackId"];
-                view?: "FULL_HISTORY" | "VOLUNTARY_PAUSE" | "WAIT_FOR_OWN_OBSERVATION";
+                view?: "FULL_HISTORY" | "VOLUNTARY_PAUSE" | "WAIT_FOR_OWN_OBSERVATION" | "MAINTENANCE" | "REVIEW_PROTECTION_OBSERVATIONS";
             };
             header?: never;
             path: {
@@ -19911,7 +21665,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Default OPEN history, explicit revision history, authorized voluntary pause history or caregiver observation wait */
+            /** @description Default OPEN history, explicit revision history, authorized voluntary pause history, caregiver observation wait, protection observations or maintenance record */
             200: {
                 headers: {
                     ETag?: string;
@@ -19988,7 +21742,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Mechanical OPEN, completed Review, voluntary decision, observation wait decision or exact authorized replay */
+            /** @description Mechanical OPEN, completed Review, voluntary decision, observation wait decision, protection observation receipt, maintenance record or exact authorized replay */
             200: {
                 headers: {
                     ETag?: string;

@@ -16,7 +16,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CaseReturnCurrentAssessmentStartChoicesResponse } from '../../packages/contracts/src/schemas.js';
-import { CompleteDigitalUseNodeRequest } from '../../packages/contracts/src/digital-use-assessment-schemas.js';
+import { A4011FeedbackRequest, CompleteDigitalUseNodeRequest } from '../../packages/contracts/src/digital-use-assessment-schemas.js';
 import { CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse } from '../../packages/contracts/src/caregiver-action-plan-schemas.js';
 
 const spec = JSON.parse(
@@ -100,7 +100,24 @@ it('publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D
   const { $schema: _dialect, ...runtime } = CompleteDigitalUseNodeRequest.toJSONSchema({
     io: 'output', target: 'draft-2020-12', unrepresentable: 'any',
   });
-  expect(published).toEqual(runtime);
+  // Ordinary Scene writes retain their strict schema. Feedback must not
+  // fall through to that branch when its private payload is invalid.
+  const { $schema: _feedbackDialect, ...feedback } = CompleteDigitalUseNodeRequest
+    .extend({ response: A4011FeedbackRequest })
+    .toJSONSchema({ io: 'input', target: 'draft-2020-12', unrepresentable: 'any' });
+  expect(published).toEqual({
+    anyOf: [
+      {
+        ...runtime,
+        not: {
+          properties: {
+            response: { required: ['action'], properties: { action: { const: 'EXECUTION_FEEDBACK' } } },
+          },
+        },
+      },
+      feedback,
+    ],
+  });
 
   const firstResponse = {
     targetPersonId: '45079d23-9719-4f44-a190-1edb935561a2',

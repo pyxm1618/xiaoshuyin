@@ -13,6 +13,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
+import { checkModelConsent } from './lib/model-purpose-openapi.mjs';
 import { normalize } from './lib/openapi-normalize.mjs';
 import { compareReviewCompleteOpenApi } from './lib/review-openapi-equivalence.mjs';
 
@@ -376,6 +377,14 @@ function compareDataRequestContract(frozen, generated, label) {
   const operations = [];
   for (const [key, expected] of collectOperations(frozen)) {
     let actual = generatedOps.get(key);
+    if (label === '038-staff-scope-review-claim' &&
+        key === 'GET /api/v1/staff/cases/{caseId}/data-requests' && actual) {
+      // FR-01 adds exactly one optional selector to the historical queue.
+      const view = { name: 'view', in: 'query', required: false,
+        schema: { type: 'string', const: 'MY_CLAIMED_PENDING_SCOPE' } };
+      if (!equal(actual.parameters?.at(-1), view)) fail(`[${label}] ${key}: pending scope view differs`);
+      actual = { ...actual, parameters: actual.parameters.slice(0, -1) };
+    }
     if (key === 'POST /api/v1/data-requests' && actual) {
       const branch = label === '038-own-confirmed-return-export' ? 1 : 0;
       const project = (message, members) => {
@@ -389,6 +398,16 @@ function compareDataRequestContract(frozen, generated, label) {
       for (const code of ['200', '201']) responses[code] = project(responses[code], ['DataRequestReceipt', 'OwnReturnReceipt']);
       if (!branch) delete responses['503'];
       actual = { ...actual, requestBody: project(actual.requestBody, ['CreateDataRequestBody', 'CreateOwnReturnExport']), responses };
+    }
+    if (key === 'GET /api/v1/data-requests/{id}' && actual) {
+      const response = actual.responses?.['200'];
+      const schema = response?.content?.['application/json']?.schema;
+      const names = ['DataRequestDetails', 'DataRequestDetailsWithClaim', 'DataRequestProgress', 'DataRequestProgressWithClaim'];
+      if (!equal(schema, { anyOf: names.map(name => ({ $ref: `#/components/schemas/${name}` })) })) {
+        fail(`[${label}] unexpected request detail branches`);
+      }
+      actual = { ...actual, responses: { ...actual.responses, '200': { ...response,
+        content: { 'application/json': { schema: { anyOf: schema.anyOf.slice(0, 2) } } } } } };
     }
     if (label === '038-data-rights-request-intake' && key === 'GET /api/v1/data-requests/{id}' && actual) {
       const response = actual.responses?.['200'];
@@ -451,6 +470,35 @@ function compareSubset(frozen, generated, label, collidingSchemaNames, options =
       } };
     }
     if (!g) fail(`[${label}] missing operation ${key}`);
+
+    // Validate both bounded A4011 additions before applying the original comparison to the legacy projection.
+    if (label === '012-digital-use-assessment-runtime') {
+      const nodePath = '/api/v1/cases/{id}/scene/nodes/{nodeCode}';
+      if (key === `GET ${nodePath}`) {
+        const expectedQueries = [
+          { name: 'view', in: 'query', required: false, schema: { type: 'string', const: 'OWN_EXECUTION_FEEDBACK' } },
+          { name: 'contractVersionId', in: 'query', required: false, schema: { type: 'string', format: 'uuid' } },
+          { name: 'contractVersion', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 2147483647 } },
+        ];
+        const success = g.responses['200'];
+        const choices = success.content['application/json'].schema.anyOf;
+        if (!equal(g.parameters.slice(2).map(({ description, ...param }) => param), expectedQueries)
+            || choices?.length !== 2 || !equal(choices[1], { $ref: '#/components/schemas/A4011FeedbackView' })
+            || success.headers?.['Cache-Control']?.schema?.const !== 'private, no-store') {
+          fail('A4011 private read contract differs');
+        }
+        g = { ...g, parameters: g.parameters.slice(0, 2), responses: { ...g.responses,
+          '200': { ...success, content: { 'application/json': { schema: choices[0] } } } } };
+      } else if (key === `POST ${nodePath}/responses`) {
+        const choices = g.requestBody.content['application/json'].schema.anyOf;
+        if (choices?.length !== 2) fail('Missing A4011 write contract');
+        const { not, ...base } = choices[0];
+        const expected = { ...base, properties: { ...base.properties, response: generated.components.schemas.A4011FeedbackRequest } };
+        if (!equal(not, { properties: { response: { required: ['action'], properties: { action: { const: 'EXECUTION_FEEDBACK' } } } } })
+            || !equal(choices[1], expected)) fail('A4011 write differs from strict action or original outer envelope');
+        g = { ...g, requestBody: { ...g.requestBody, content: { 'application/json': { schema: base } } } };
+      }
+    }
 
     const followupsPath = '/api/v1/cases/{id}/followups';
     const tasksPath = '/api/v1/cases/{id}/tasks';
@@ -622,8 +670,48 @@ function main() {
   }));
 
   const collidingSchemaNames = collectCollidingSchemaNames(frozenDocs);
-  const unionOps = new Set();
-  const unionSchemas = new Set();
+  const modelExtension = join(ROOT, 'specs/001-family-identity-core/contracts/a2001-model-purpose.openapi.yaml');
+  checkModelConsent(generated, Bun.YAML.parse(readFileSync(modelExtension,'utf-8')),
+    frozenDocs.find(doc => doc.label === '001-family-identity-core').spec,
+    Bun.YAML.parse(readFileSync(join(ROOT,
+      'specs/001-family-identity-core/contracts/a2001-model-purpose-discovery.openapi.yaml'), 'utf-8')));
+  const unionOps = new Set(['POST /api/v1/consents']);
+  // Frozen 012 own-execution-feedback/plan.md adds just these two named schemas.
+  const feedback = generated.components.schemas;
+  const uuid = feedback.A4011FeedbackRequest?.properties?.contractVersionId;
+  const utc = feedback.A4011FeedbackView?.properties?.items?.items?.properties?.recordedAt;
+  const ref = { contractVersionId: uuid, contractVersion: { type: 'integer', exclusiveMinimum: 0, maximum: 2147483647 } };
+  const note = { type: 'string', minLength: 1, maxLength: 4000 };
+  if (uuid?.format !== 'uuid' || uuid.type !== 'string' || utc?.format !== 'date-time' || utc.type !== 'string'
+      || !equal(feedback.A4011FeedbackRequest, strictResponseBranch({ ...ref, action: { type: 'string', const: 'EXECUTION_FEEDBACK' }, note }))
+      || !equal(feedback.A4011FeedbackView, strictResponseBranch({ ...ref, items: { type: 'array',
+        items: strictResponseBranch({ id: uuid, note, recordedAt: utc }) } }))) {
+    fail('A4011 private feedback schema differs');
+  }
+  const unionSchemas = new Set(['A4011FeedbackRequest', 'A4011FeedbackView']);
+  const verifyPath = '/api/v1/staff/cases/{caseId}/data-requests/{requestId}/verify-scope';
+  const verify = structuredClone(generated.paths[verifyPath.replace('verify-scope', 'claim')].post);
+  verify.operationId = 'verifyStaffDataRequestScope';
+  verify.responses['200'].description = 'Verified scope and online deadline';
+  verify.responses['200'].content['application/json'].schema = feedback.StaffDataRequestVerification;
+  if (!equal(verify, generated.paths[verifyPath]?.post)) fail('Staff verify-scope operation differs');
+  unionOps.add('POST ' + verifyPath);
+  const { requestId, claimedAt } = feedback.StaffDataRequestClaimReceipt.properties;
+  const clock = { ...claimedAt, pattern: claimedAt.pattern.replace(String.raw`(?:\.\d+)?`, String.raw`\.\d{6}`) };
+  const dates = { verifiedAt: clock, onlineDueAt: clock };
+  const progress = { ...feedback.DataRequestReceiptItem.properties,
+    status: { type: 'string', enum: ['IN_PROGRESS', 'FAILED', 'PARTIAL'] }, ...dates,
+    pendingCategories: { minItems: 1, maxItems: 9, type: 'array', items: { type: 'string',
+      enum: ['SOURCE', 'EVIDENCE', 'CASE_PLAN_TASK', 'AI_RUN_CONTEXT_CACHE', 'MEMORY_EMBEDDING_INDEX',
+        'SCHEDULE_JOB', 'EXPORT', 'OBSERVABILITY', 'CONTROLLED_OBJECT'] } } };
+  for (const [name, properties] of Object.entries({
+    StaffDataRequestVerification: { requestId, ...dates },
+    DataRequestProgress: progress,
+    DataRequestProgressWithClaim: { ...progress, scopeReviewClaim: strictResponseBranch({ claimedAt }) },
+  })) {
+    if (!equal(feedback[name], strictResponseBranch(properties))) fail(name + ' schema differs');
+    unionSchemas.add(name);
+  }
   for (const doc of frozenDocs) {
     if (doc.label === 'phase4-caregiver-review-open-read') {
       let result;

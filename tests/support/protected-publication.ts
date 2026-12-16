@@ -63,6 +63,10 @@ export interface ProtectedPublication {
   readonly semantic: InterventionDefinitionSemanticPayload;
   readonly scenePackageVersion: string;
   readonly reviewer: PublicationActor & { readonly assignmentId: string };
+  readonly dependencies: {
+    qualification: ProtectedInterventionUseDependency<ProtectedInterventionQualificationGuarantee>;
+    approval: ProtectedInterventionUseDependency<ProtectedInterventionApprovalGuarantee>;
+  };
   /** New ledger over the currently persisted snapshot with controllable sources. */
   createLedger(overrides?: {
     qualification?: ProtectedInterventionQualificationGuarantee;
@@ -365,6 +369,7 @@ export async function publishProtectedIntervention(
     semantic: input.semantic,
     scenePackageVersion,
     reviewer,
+    dependencies: { qualification: qualificationSource.dependency, approval: approvalSource.dependency },
     createLedger(overrides = {}) {
       const qualificationDependency =
         overrides.qualificationAvailable === false

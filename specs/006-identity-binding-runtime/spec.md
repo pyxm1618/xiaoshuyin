@@ -577,6 +577,8 @@ Slice 4（Case Participant Core）后续**可以依赖**的 contract-level 事�
 
 ## Requirements
 
+依据 D5，`A2001_MODEL_PROCESSING`不能替代身份绑定授权或有效监护同意。绑定、确认和换取会话均不产生本人模型授权，监护同意失效时原有阻断不变。
+
 - **FR-001** [UPSTREAM: V1-C44 / §28.1 / 005 IB-001] 本 Slice MUST 提供独立于普通微信登录的 invitation-aware identity binding capability。普通 `POST /api/v1/auth/wechat` MUST 保持既有行为（new openid → Account + Person；existing openid → 复用），MUST NOT 通过 `mode=invite`、隐藏参数或任何开关改变；本 Slice MUST NOT 依赖普通登录识别 / 阻断 Case C。
 - **FR-002** [UPSTREAM: V1-C44 / §10 / 005 IB-002] 当用户从 participation invitation 进入 Case C 时，系统 MUST 在调用普通 login 之前 route 到本 capability；no-P2 guarantee MUST 仅适用于该 flow；调用序列中 MUST NOT 出现「先普通登录创建 P2 再绑定」。
 - **FR-003** [UPSTREAM: §7.1 / 005 IB-004] Case B：P1 已有 Account B 时，当前已认证 Account == B → MUST 复用既有 binding、MUST NOT 进入 bootstrap、MUST NOT 要求重新双确认；!= B → MUST 拒绝，MUST NOT rebind / 替换 / 创建 active participation。

@@ -20,8 +20,8 @@ import {
 import { confirmCaregiverActionPlan, getCaregiverDraftVersion, listCaregiverInterventionOptions, proposeCaregiverActionPlan,
   recordCaregiverPlanFeasibility, selectCaregiverIntervention, type CaregiverProtectiveFactsResolver,
   recordCaregiverPlanCheckin, listCaregiverPlanTasks, listCaregiverPlanFollowups, readCurrentConfirmedCaregiverReturn,
-  openCaregiverPlanReview, completeCaregiverPlanReview, listCaregiverPlanReviews,
-  listCaregiverVoluntaryPause, mutateCaregiverVoluntaryPlan, listCaregiverReviewWait, mutateCaregiverReviewWait,
+  openCaregiverPlanReview, completeCaregiverPlanReview, listCaregiverPlanReviews, readCaregiverMaintenance,
+  listCaregiverVoluntaryPause, mutateCaregiverVoluntaryPlan, listCaregiverReviewWait, mutateCaregiverReviewWait, reviewProtectionObservations,
   type CaregiverReviewRulesResolver } from '../services/caregiver-action-plan.js';
 import type { ProtectedInterventionUseLedger } from '../services/intervention-professional-authority.js';
 
@@ -256,11 +256,15 @@ export function registerCaregiverActionPlanRoutes(
     const { id: caseId } = request.params as z.infer<typeof planParams>;
     const query = request.query as z.infer<typeof CaregiverReviewHistoryQuery>;
     const scope = { ...readCaregiverSession(request, sessionSecret), caseId };
-    const result = query.view === 'WAIT_FOR_OWN_OBSERVATION'
+    const result = query.view === 'REVIEW_PROTECTION_OBSERVATIONS'
+      ? await reviewProtectionObservations(pool, scope, null, protectiveFacts, protectedUseLedger, reviewRules)
+      : query.view === 'MAINTENANCE'
+      ? await readCaregiverMaintenance(pool, { ...scope, planVersionId: query.planVersionId }, reviewRules)
+      : query.view === 'WAIT_FOR_OWN_OBSERVATION'
       ? await listCaregiverReviewWait(pool, scope)
       : query.view === 'VOLUNTARY_PAUSE'
       ? await listCaregiverVoluntaryPause(pool, { ...scope, ...(query.planVersionId ? { planVersionId: query.planVersionId } : {}) }, protectiveFacts, protectedUseLedger)
-      : await listCaregiverPlanReviews(pool, { ...scope, planVersionId: query.planVersionId, ...(query.view ? { view: query.view } : {}) });
+      : await listCaregiverPlanReviews(pool, { ...scope, ...query }, reviewRules);
     return reply.header('ETag', caseVersionEtag(result.caseVersion))
       .header('Cache-Control', query.view === 'VOLUNTARY_PAUSE' ? 'private, no-store' : 'no-store').send(result.collection);
   });
@@ -273,9 +277,11 @@ export function registerCaregiverActionPlanRoutes(
     const { id: caseId } = request.params as z.infer<typeof planParams>;
     const body = request.body as z.infer<typeof CaregiverReviewMutationRequest>;
     const input = { ...readCommand(request, sessionSecret), caseId };
-    const result = body.operation === 'OPEN'
+    const result = body.operation === 'RECORD_REVIEW_PROTECTION_OBSERVATION'
+      ? await reviewProtectionObservations(pool, input, { input, body }, protectiveFacts, protectedUseLedger, reviewRules)
+      : body.operation === 'OPEN'
       ? await openCaregiverPlanReview(pool, input, body)
-      : body.operation === 'COMPLETE'
+      : body.operation === 'COMPLETE' || body.operation === 'ENTER_MAINTENANCE'
         ? await completeCaregiverPlanReview(pool, input, body, protectiveFacts, protectedUseLedger, reviewRules)
         : body.operation === 'PAUSE_PLAN' || body.operation === 'RESUME_PLAN'
           ? await mutateCaregiverVoluntaryPlan(pool, input, body, protectiveFacts, protectedUseLedger)

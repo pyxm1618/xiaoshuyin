@@ -122,7 +122,7 @@ describe('Evidence RLS / grants (T015)', () => {
     }
   });
 
-  it('policies are command-specific and never FOR ALL / DELETE', async () => {
+  it('only 099 restrictive stop policies cover ALL commands and no policy grants DELETE', async () => {
     const { rows } = await catalog.query(
       `SELECT tablename, policyname, cmd, permissive, roles::text[] AS roles, qual, with_check
          FROM pg_policies
@@ -130,8 +130,43 @@ describe('Evidence RLS / grants (T015)', () => {
         ORDER BY tablename, policyname`,
       [NEW_TABLES]
     );
+    const stopNames = ['assertions_rights_stop', 'messages_rights_stop', 'observations_rights_stop'];
+    const stops = rows.filter(row => row.cmd === 'ALL');
+    expect(stops.map(row => row.policyname)).toEqual(stopNames);
+    for (const stop of stops) {
+      expect(stop.permissive).toBe('RESTRICTIVE');
+      expect(stop.roles).toEqual(['public']);
+      expect(stop.qual).toContain('NOT rights_stopped');
+      expect(stop.qual).toContain('app.verify_message');
+      expect(stop.with_check).toContain('NOT rights_stopped');
+      expect(stop.policyname).toBe(stop.tablename === 'dialogue_messages'
+        ? 'messages_rights_stop' : stop.tablename + '_rights_stop');
+    }
+    const verification = rows.filter(row => row.policyname.startsWith('verify_'));
+    expect(verification.map(row => [row.tablename, row.policyname, row.cmd])).toEqual([
+      ['assertions', 'verify_assertions', 'SELECT'],
+      ['dialogue_messages', 'verify_dialogue_messages', 'SELECT'],
+      ['dialogue_messages', 'verify_dialogue_messages_lock', 'UPDATE'],
+      ['observations', 'verify_observations', 'SELECT'],
+    ]);
+    for (const row of verification) {
+      expect(row.roles).toEqual(['xiaoshuyin_migrator']);
+      expect(row.qual).toContain('DATA_RIGHTS_STAFF_REVIEW');
+      expect(row.qual).toContain('app.verify_message');
+      if (row.cmd === 'UPDATE') {
+        expect(row.with_check).toContain('rights_stopped');
+        expect(row.with_check).toContain('app.verify_message');
+        expect(row.with_check).toContain('DATA_RIGHTS_STAFF_REVIEW');
+      } else expect(row.with_check).toBeNull();
+    }
+    const locks = rows.filter(row => row.policyname === 'messages_rights_use_lock');
+    expect(locks).toEqual([expect.objectContaining({
+      tablename: 'dialogue_messages', cmd: 'UPDATE', roles: ['xiaoshuyin_migrator'],
+      qual: expect.stringContaining('FAMILY_MANAGEMENT'), with_check: 'false',
+    })]);
     const byTable = new Map<string, any[]>();
     for (const row of rows as any[]) {
+      if (stops.includes(row) || verification.includes(row) || locks.includes(row)) continue;
       byTable.set(row.tablename, [...(byTable.get(row.tablename) ?? []), row]);
     }
 
@@ -180,7 +215,7 @@ describe('Evidence RLS / grants (T015)', () => {
       'UPDATE',
     ]);
     for (const row of rows as any[]) {
-      expect(row.cmd).not.toBe('ALL');
+      if (row.permissive === 'PERMISSIVE') expect(row.cmd).not.toBe('ALL');
       expect(row.cmd).not.toBe('DELETE');
     }
   });
