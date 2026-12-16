@@ -159,6 +159,11 @@ describe('T070 — all processed Persons compliance gate (COLD-002)', () => {
   describe('source compliance matrix (source != subject)', () => {
     it('source = ADULT → ALLOW', async () => {
       await expectWrite(fx.managerPersonId, fx.adultPersonId, 'source-adult');
+      const modelDecisions = await admin.query(
+        "SELECT id FROM consent_records WHERE family_id = $1 AND purpose = 'A2001_MODEL_PROCESSING'",
+        [fx.familyId]
+      );
+      expect(modelDecisions.rows).toEqual([]);
     });
 
     it('source = MINOR_14_17 → ALLOW (independent fixture)', async () => {

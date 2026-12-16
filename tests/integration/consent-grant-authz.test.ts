@@ -67,6 +67,8 @@ describe('Guardian consent grant requires ADULT (F3)', () => {
 
     const res = await grant(actor.token, 'f3_adult', req.json().requestId);
     expect(res.statusCode).toBe(201);
+    const decisions = await adminPool.query('SELECT purpose FROM consent_records WHERE family_id = $1', [fam.json().id]);
+    expect(decisions.rows).toEqual([{ purpose: 'UNDER_14_GUARDIAN_CONSENT' }]);
   });
 
   for (const band of ['UNKNOWN', 'MINOR_14_17'] as const) {
