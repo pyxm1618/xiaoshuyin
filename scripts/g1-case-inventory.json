@@ -1562,6 +1562,11 @@
     ["T2806 task-model registry architecture boundary","rejects registry runtime loading, internal types and unadmitted type bindings"],
     ["T2806 task-model registry architecture boundary","restricts dependency edges to registry metadata and SHA-256 and forbids runtime loading or I/O"]
   ] },
+  "tests/db/a2001-decision-binding.test.ts": { "sourceSha256": "abb9fe71576a59f5ccc8df690d05104cc736f25e41ee7258b2b6fc6cf11f4d50", "cases": [
+    ["PC-B1 decision binding","keeps the predecessor guards, unique index and closed ACL without requiring optional roles"],
+    ["PC-B1 decision binding","pins the exact decision through required immutable keys without a default"],
+    ["PC-B1 decision binding","restricts the successor trigger and policies to the migrator without granting issuance"]
+  ] },
   "tests/db/a2001-model-purpose.test.ts": { "sourceSha256": "ea27ae2fa456913b25aa8d917dadf1d35a5d0d3f94ea30d947e2a15251a30568", "cases": [
     ["MP-T1 purpose isolation","keeps the ledger and basis forced, and ordinary callers outside the writer"]
   ] },
@@ -2208,7 +2213,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "5bfba1f45ebe688847141429e1b4d501d1d2fed333b74aa0c289466b4cf30fa7", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "a5ce7ccd77d643b5bc2f496de2a43ea15e59cb65cb868f10527fa1bbc44c7d7a", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -3864,7 +3869,7 @@
     ["rejects missing files and committed symlinks without exposing content"],
     ["rejects symbolic, short, missing and wrong-type objects and unsafe versions"]
   ] },
-  "tests/integration/a2001-model-purpose.test.ts": { "sourceSha256": "72e347875927e5f5f39322561b1c25c387eee35efb2371f51ce7467b5cae9b81", "cases": [
+  "tests/integration/a2001-model-purpose.test.ts": { "sourceSha256": "65d4aa1a725b8e54058f2be61d5839a6faf2e30bf4175bf82ee358a2fc05b3ab", "cases": [
     ["MP-T2 TCP and single ledger","D4 aborts on NOWAIT contention and rechecks the same command after source commit"],
     ["MP-T2 TCP and single ledger","D4 accepts only the age condition for GUARDIAN_OBSERVATION"],
     ["MP-T2 TCP and single ledger","D4 accepts only the age condition for GUARDIAN_RELAY"],
@@ -3910,6 +3915,11 @@
     ["MP-T2 TCP and single ledger","rejects ambiguous consent queries and never falls back to the ordinary pool"],
     ["MP-T2 TCP and single ledger","rejects superseded evidence, expired authority and stale heads but preserves withdrawal and a new choice"],
     ["MP-T2 TCP and single ledger","supports a separate choice, replay, fresh login and historical withdrawal"]
+  ] },
+  "tests/integration/a2001-purpose-consumption.test.ts": { "sourceSha256": "5822dbe73dcee40676860ae61948fb22985cf9a57f955bf6823374229082cd3f", "cases": [
+    ["PC-B1 unbound successor","B1 successor rollback and exact retry"],
+    ["PC-B1 unbound successor","serializes competing replacements and replays withdrawal after the answer without issuing work"],
+    ["PC-B1 unbound successor","stops a grant through replacement and permits historical withdrawal after expiry"]
   ] },
   "tests/integration/age-band-source.test.ts": { "sourceSha256": "f654c0acdebac95b5bffe79c61d31ee59850cf9cf279d6785669686fbf4e080d", "cases": [
     ["Provenance Provider Validation (T051)","UNDER_14 create + GUARDIAN_OBSERVATION + guardian provider → 201"],
