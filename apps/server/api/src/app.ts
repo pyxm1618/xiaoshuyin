@@ -25,7 +25,7 @@ import { registerGoalRoutes } from './routes/goals.js';
 import { registerReferralRoutes } from './routes/referrals.js';
 import { registerCaregiverActionPlanRoutes } from './routes/caregiver-action-plan.js';
 import { registerDigitalUseAssessmentRoutes } from './routes/digital-use-assessment.js';
-import { createA2001FirstAnswerAuthority, type IntakeQuestionConsumer } from './services/digital-use-assessment.js';
+import { createA2001FirstAnswerAuthority, type IntakeQuestionConsumer, type A1000ProfessionalContentSource } from './services/digital-use-assessment.js';
 import { registerDigitalUsePhoneContractRoutes } from './routes/digital-use-phone-contract.js';
 import { validatorCompiler, serializerCompiler } from 'fastify-type-provider-zod';
 import { createWechatProvider, loadRuntimeConfig, type RuntimeConfig } from './runtime-env.js';
@@ -1100,6 +1100,7 @@ export interface BuildAppOptions {
   ownReturnExportTtlMs?: number;
   env?: NodeJS.ProcessEnv;
   intakePublication?: IntakeQuestionConsumer;
+  digitalUseA1000Source?: A1000ProfessionalContentSource;
   /** Test-only sink used to assert log privacy (F11). */
   loggerStream?: NodeJS.WritableStream;
   /** Test-only sink to capture real registered route schemas (contract drift). */
@@ -1306,6 +1307,9 @@ export async function buildApp(options: BuildAppOptions = {}) {
     evidencePepper: runtime.evidencePepper,
     firstAnswerAuthority,
     ...(options.intakePublication ? { intakePublication: options.intakePublication } : {}),
+    ...(options.digitalUseA1000Source === undefined
+      ? {}
+      : { a1000Source: options.digitalUseA1000Source }),
     ...(options.digitalUseReview?.professionalContent === undefined
       ? {}
       : {

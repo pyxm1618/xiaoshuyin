@@ -1,8 +1,9 @@
 import { intakeTestConsumer, prepareIntakeFixture, readIntakePublicationRef } from '../support/intake-publication.js';
-import { readCurrentA2001FirstAnswerMetadata } from '../../apps/server/api/src/services/digital-use-assessment.js';
+import { readCurrentA2001FirstAnswerMetadata, type A1000ApprovedPolicy, type A1000ProfessionalContentSource } from '../../apps/server/api/src/services/digital-use-assessment.js';
 import { updateHistoricalClosedCase } from '../setup/db.js';
 import { execFile } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { Writable } from 'node:stream';
 import { promisify } from 'node:util';
@@ -12,8 +13,30 @@ import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { signToken, verifyToken } from '../../apps/server/api/src/auth/session-token.js';
 import { selectCaregiverIntervention, type ReadProtectedCaregiverGoalFacts } from '../../apps/server/api/src/services/caregiver-action-plan.js';
-import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
+import { withRlsTransaction, withProfessionalKnowledgeAdminTransaction } from '../../apps/server/api/src/db/tx.js';
 import { createAdminPool } from '../setup/db.js';
+import {
+  createKnowledgeCandidate,
+  recordKnowledgeReview,
+  releaseKnowledgeVersion,
+} from '../../apps/server/api/src/services/professional-knowledge.js';
+import { getProfessionalKnowledgeVersion } from '../../packages/domain/src/professional-knowledge-repository.js';
+import {
+  hashProfessionalKnowledgeApprovalBinding,
+  hashProfessionalKnowledgeContent,
+  hashProfessionalKnowledgeSourceSet,
+  matchesCurrentProfessionalApprovalProof,
+  type ProfessionalApprovalProof,
+  type ProfessionalApprovalProvider,
+  type ProfessionalApprovalProviderResult,
+  type ProfessionalContentPackageRef,
+  type ProfessionalKnowledgeSourceSnapshot,
+  type ProfessionalKnowledgeVersionSnapshot,
+  type ProfessionalQualificationProvider,
+  type ProfessionalQualificationResult,
+  type ScenePackageKnowledgeBindingResult,
+} from '../../packages/domain/src/professional-knowledge.js';
+import type { VerifiedKnowledgeEligibilityFacts } from '../../apps/server/api/src/services/professional-knowledge-consumption.js';
 import {
   auth,
   commandHeaders,
@@ -544,6 +567,1035 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       expectCurrent(f.scene, 'A2001');
       return f;
     }
+
+    describe('A1000 frozen professional content read', () => {
+      interface A1000KnowledgeFixture {
+        readonly version: ProfessionalKnowledgeVersionSnapshot;
+        readonly proof: ProfessionalApprovalProof;
+        readonly qualification: Extract<ProfessionalQualificationResult, { status: 'RESOLVED' }>;
+        readonly packageRef: ProfessionalContentPackageRef;
+      }
+
+      let configuredApp: FastifyInstance | null = null;
+      let configuredOrigin = '';
+      let docText = '';
+      let docHash = '';
+      let baseKnowledge: A1000KnowledgeFixture | undefined;
+      let badSourceKnowledge: A1000KnowledgeFixture | undefined;
+      let badPayloadKnowledge: A1000KnowledgeFixture | undefined;
+      let consumptionPolicyVersion = 0;
+      const publishedPolicyIds: string[] = [];
+
+      const sourceCalls = { policy: 0, eligibility: 0, approval: 0, qualification: 0, sceneBinding: 0 };
+      const sourceHooks: {
+        onPolicy: ((call: number) => void) | undefined;
+        onEligibility: ((call: number) => void) | undefined;
+        onApprovalResolve: ((call: number) => void) | undefined;
+        onApprovalRevalidate: ((call: number) => void) | undefined;
+        onQualificationResolve: ((call: number) => void) | undefined;
+        onSceneBinding: ((call: number) => void) | undefined;
+      } = {
+        onPolicy: undefined,
+        onEligibility: undefined,
+        onApprovalResolve: undefined,
+        onApprovalRevalidate: undefined,
+        onQualificationResolve: undefined,
+        onSceneBinding: undefined,
+      };
+      let sourcePolicies: A1000ApprovedPolicy[] = [];
+      let sourceFacts: VerifiedKnowledgeEligibilityFacts = {
+        stage: 'UNKNOWN', ageBand: 'UNKNOWN', locale: null,
+        applicabilityFacts: null, exclusionFacts: null, riskLevel: 'UNKNOWN',
+      };
+      let sourceApproval: ProfessionalApprovalProviderResult = {
+        status: 'UNAVAILABLE', reason: 'PROVIDER_UNAVAILABLE',
+      };
+      let sourceQualification: ProfessionalQualificationResult = {
+        status: 'UNAVAILABLE', reason: 'UNINITIALIZED',
+      };
+      let sourceBinding: ScenePackageKnowledgeBindingResult = {
+        status: 'INVALID', reason: 'UNINITIALIZED',
+      };
+      let sourcePolicyError: Error | undefined;
+
+      const scopes = new Map<string, Fixture>();
+      let detachedPolicyInput: unknown;
+      let detachedEligibilityInput: unknown;
+      let suspendDetachedKind: 'policy' | 'eligibility' | undefined;
+      let detachedBarrier: Promise<void> | undefined;
+      let detachedEntered: (() => void) | undefined;
+      let mutateDetachedPolicyPurpose: string | undefined;
+      let detachedPolicyMutationApplied: boolean | undefined;
+      const a1000Source: A1000ProfessionalContentSource = {
+        localAuthority: {
+          acquire(scope) {
+            const f = scopes.get(scope.caseId);
+            sourceHooks.onPolicy?.(++sourceCalls.policy);
+            const p = sourcePolicies[0];
+            if (!f || scope.actorPersonId !== f.manager.personId || scope.targetPersonId !== f.targetPersonId ||
+                scope.familyId !== f.familyId || sourcePolicies.length !== 1 || !p ||
+                scope.versionId !== p.versionId || scope.revision !== p.revision ||
+                sourceApproval.status !== 'RESOLVED' || sourceQualification.status !== 'RESOLVED') {
+              return {status:'UNAVAILABLE'};
+            }
+            const current = () => ({policy:sourcePolicies[0], sceneBinding:sourceBinding, facts:sourceFacts,
+              proof:sourceApproval.status==='RESOLVED'?sourceApproval.proof:null, qualification:sourceQualification});
+            const snapshot = JSON.stringify(current());
+            let active = true;
+            return {status:'ACQUIRED',scope:{familyId:f.familyId,caseId:f.caseId,actorPersonId:f.manager.personId,
+              targetPersonId:f.targetPersonId,versionId:p.versionId,revision:p.revision},
+              value:{policy:p,sceneBinding:sourceBinding,facts:sourceFacts,proof:sourceApproval.proof,qualification:sourceQualification},
+              validFrom:new Date(p.effectiveFrom),validUntil:p.effectiveTo===null?null:new Date(p.effectiveTo),
+              stillCurrent:()=>active && snapshot === JSON.stringify(current()),
+              release:()=>{if(!active)throw new Error('duplicate release');active=false;}};
+          },
+        },
+        async loadApprovedPolicies(selector) {
+          detachedPolicyInput = selector;
+          if (mutateDetachedPolicyPurpose !== undefined) {
+            detachedPolicyMutationApplied = Reflect.set(selector, 'purpose', mutateDetachedPolicyPurpose);
+          }
+          sourceCalls.policy += 1;
+          sourceHooks.onPolicy?.(sourceCalls.policy);
+          if (sourcePolicyError !== undefined) throw sourcePolicyError;
+          if (suspendDetachedKind === 'policy') {
+            suspendDetachedKind = undefined;
+            detachedEntered?.();
+            await detachedBarrier;
+          }
+          return structuredClone(sourcePolicies);
+        },
+        async resolveEligibilityFacts(input) {
+          detachedEligibilityInput = input;
+          sourceCalls.eligibility += 1;
+          sourceHooks.onEligibility?.(sourceCalls.eligibility);
+          if (suspendDetachedKind === 'eligibility') {
+            suspendDetachedKind = undefined;
+            detachedEntered?.();
+            await detachedBarrier;
+          }
+          return structuredClone(sourceFacts);
+        },
+        approvalProvider: {
+          async resolve(_request) {
+            sourceCalls.approval += 1;
+            sourceHooks.onApprovalResolve?.(sourceCalls.approval);
+            return structuredClone(sourceApproval);
+          },
+          async revalidate(_request) {
+            sourceCalls.approval += 1;
+            sourceHooks.onApprovalRevalidate?.(sourceCalls.approval);
+            return structuredClone(sourceApproval);
+          },
+        },
+        qualificationProvider: {
+          async resolve(_request) {
+            sourceCalls.qualification += 1;
+            sourceHooks.onQualificationResolve?.(sourceCalls.qualification);
+            return structuredClone(sourceQualification);
+          },
+        },
+        resolveSceneBinding(_scenePackageVersion) {
+          sourceCalls.sceneBinding += 1;
+          sourceHooks.onSceneBinding?.(sourceCalls.sceneBinding);
+          return structuredClone(sourceBinding);
+        },
+      };
+
+      async function publishConsumptionPolicy(applicability: 'NOT_APPLICABLE' | 'UNKNOWN') {
+        const expected = consumptionPolicyVersion === 0 ? null : consumptionPolicyVersion;
+        const nextVersion = consumptionPolicyVersion + 1;
+        const { rows } = await migrator.query<{ id: string | null }>(
+          `SELECT app.publish_compliance_feature_policy(
+             'PROFESSIONAL_KNOWLEDGE_CONSUMPTION','v1',$1,$2,$3,
+             'BASELINE','BASELINE','BASELINE','BASELINE',$4,$5,
+             clock_timestamp() - interval '1 minute','migration:slice12-a1000'
+           ) AS id`,
+          [
+            expected,
+            nextVersion,
+            applicability,
+            applicability === 'UNKNOWN' ? null : 'Slice 12 A1000 isolated consumption basis',
+            applicability === 'UNKNOWN' ? null : 'evidence://slice12/a1000',
+          ]
+        );
+        const id = rows[0]?.id;
+        if (typeof id !== 'string' || id.length === 0) {
+          throw new Error('publish_compliance_feature_policy returned no policy id');
+        }
+        publishedPolicyIds.push(id);
+        consumptionPolicyVersion = nextVersion;
+      }
+
+      async function a1000Staff(label: string) {
+        const actor = await loginWithLabel(app, label + crypto.randomUUID());
+        const { rows: [assignment] } = await admin.query<{ id: string }>(
+          `INSERT INTO staff_assignments (account_id, person_id, capability, scope_type, granted_by_account_id, valid_from)
+           VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1,clock_timestamp() - interval '1 minute') RETURNING id`,
+          [actor.accountId, actor.personId],
+        );
+        return { ...actor, assignmentId: assignment!.id };
+      }
+
+      function baseSources(): ProfessionalKnowledgeSourceSnapshot[] {
+        return [{
+          sourceRef: 'Docs/V1产品需求.md',
+          sourceVersion: 'v3.9',
+          sourceHash: docHash,
+          locator: '1889–1935',
+          metadata: {
+            sourceBlob: '41a04a12db3d3a6ce59141e136de968f8a4944ee',
+            sectionHeading: '使用手机的建议',
+          },
+        }];
+      }
+
+      const baseApprovalScope = {
+        product: 'V1' as const,
+        sceneCode: 'DIGITAL_USE',
+        scenePackageVersion: 'v1',
+        stages: ['ASSESSMENT'],
+        ageBands: ['MINOR_14_17' as const],
+        locale: 'zh-CN',
+      };
+
+      async function createA1000Knowledge(
+        label: string,
+        overrides: {
+          readonly content?: Readonly<Record<string, unknown>>;
+          readonly sources?: readonly ProfessionalKnowledgeSourceSnapshot[];
+          readonly semanticVersion?: string;
+        } = {}
+      ): Promise<A1000KnowledgeFixture> {
+        const author = await a1000Staff(`a1000-${label}-author-`);
+        const reviewer = await a1000Staff(`a1000-${label}-reviewer-`);
+        const content = overrides.content ?? { nodeCode: 'A1000', policyVersion: 1, body: docText };
+        const sources = overrides.sources ?? baseSources();
+        const packageRef: ProfessionalContentPackageRef = {
+          packageId: 'digital-use-a1000-content',
+          packageVersion: '3.9.0',
+          contentHash: hashProfessionalKnowledgeContent(content),
+        };
+        const candidate = {
+          knowledgeKey: `a1000-${label}-${crypto.randomUUID()}`,
+          semanticVersion: overrides.semanticVersion ?? '1.0.0',
+          content,
+          sources,
+          contentHash: hashProfessionalKnowledgeContent(content),
+          sourceSetHash: hashProfessionalKnowledgeSourceSet(sources),
+          scope: {
+            ...baseApprovalScope,
+            applicability: ['GENERAL_ADVICE'],
+            exclusions: ['A1000_EXCLUDED'],
+            riskLevels: ['LOW' as const],
+            professionalContentPackageRef: packageRef,
+          },
+        };
+        const created = await createKnowledgeCandidate({
+          pool: appPool, ...author, idempotencyKey: crypto.randomUUID(), candidate,
+        });
+        const now = Date.now();
+        const qualification: Extract<ProfessionalQualificationResult, { status: 'RESOLVED' }> = {
+          status: 'RESOLVED',
+          qualificationRef: `a1000-qualification-${label}`,
+          reviewerIdentity: `a1000-reviewer-${label}`,
+          reviewerAccountId: reviewer.accountId,
+          reviewerPersonId: reviewer.personId,
+          scope: baseApprovalScope,
+          validFrom: new Date(now - 60_000).toISOString(),
+          validTo: new Date(now + 15 * 60_000).toISOString(),
+        };
+        const qualificationProvider: ProfessionalQualificationProvider = {
+          async resolve() { return qualification; },
+        };
+        await recordKnowledgeReview({
+          pool: appPool, ...reviewer, idempotencyKey: crypto.randomUUID(),
+          versionId: created.versionId, expectedRevision: created.revision,
+          outcome: 'REVIEWED', qualificationProvider,
+          reviewerIdentity: qualification.reviewerIdentity,
+          qualificationRef: qualification.qualificationRef,
+        });
+        const versionBeforeRelease = await withProfessionalKnowledgeAdminTransaction(
+          appPool, reviewer, (tx) => getProfessionalKnowledgeVersion(tx, created.versionId)
+        );
+        expect(versionBeforeRelease).not.toBeNull();
+        const proof: ProfessionalApprovalProof = {
+          proofId: `a1000-proof-${label}-${crypto.randomUUID()}`,
+          knowledgeId: created.knowledgeId,
+          semanticVersion: candidate.semanticVersion,
+          contentHash: candidate.contentHash,
+          sourceSetHash: candidate.sourceSetHash,
+          semanticBindingHash: hashProfessionalKnowledgeApprovalBinding(versionBeforeRelease!),
+          sourceRefs: sources.map((source) => source.sourceRef),
+          scope: baseApprovalScope,
+          professionalContentPackageRef: packageRef,
+          reviewerIdentity: qualification.reviewerIdentity,
+          reviewerAccountId: reviewer.accountId,
+          reviewerPersonId: reviewer.personId,
+          staffAssignmentRef: reviewer.assignmentId,
+          staffCapability: 'PROFESSIONAL_REVIEW',
+          qualificationRef: qualification.qualificationRef,
+          qualificationScope: baseApprovalScope,
+          approvalStatus: 'APPROVED',
+          publicationStatus: 'EFFECTIVE',
+          reviewedAt: new Date(now - 2_000).toISOString(),
+          effectiveFrom: new Date(now - 2_000).toISOString(),
+          effectiveTo: new Date(now + 15 * 60_000).toISOString(),
+        };
+        expect(matchesCurrentProfessionalApprovalProof(versionBeforeRelease!, proof, new Date())).toBe(true);
+        const approvalProvider: ProfessionalApprovalProvider = {
+          async resolve() { return { status: 'RESOLVED', proof }; },
+          async revalidate() { return { status: 'RESOLVED', proof }; },
+        };
+        const released = await releaseKnowledgeVersion({
+          pool: appPool, ...reviewer, idempotencyKey: crypto.randomUUID(),
+          versionId: created.versionId, expectedRevision: versionBeforeRelease!.revision,
+          approvalProofId: proof.proofId, qualificationProvider, approvalProvider,
+          sceneBindingResolver(scenePackageVersion) {
+            return {
+              status: 'RESOLVED',
+              sceneCode: baseApprovalScope.sceneCode,
+              scenePackageVersion,
+              refs: [{
+                knowledgeId: proof.knowledgeId,
+                semanticVersion: proof.semanticVersion,
+                contentHash: proof.contentHash,
+                sourceSetHash: proof.sourceSetHash,
+              }],
+            };
+          },
+        });
+        const finalVersion = await withProfessionalKnowledgeAdminTransaction(
+          appPool, reviewer, (tx) => getProfessionalKnowledgeVersion(tx, created.versionId)
+        );
+        expect(finalVersion).not.toBeNull();
+        expect(finalVersion!.revision).toBe(released.revision);
+        expect(matchesCurrentProfessionalApprovalProof(finalVersion!, proof, new Date())).toBe(true);
+        return { version: finalVersion!, proof, qualification, packageRef };
+      }
+
+      function policyFor(
+        knowledge: A1000KnowledgeFixture,
+        overrides: Partial<A1000ApprovedPolicy> = {}
+      ): A1000ApprovedPolicy {
+        return {
+          product: 'V1',
+          sceneCode: 'DIGITAL_USE',
+          scenePackageVersion: 'v1',
+          nodeCode: 'A1000',
+          purpose: 'GENERAL_ADVICE',
+          policyVersion: 1,
+          status: 'CURRENT',
+          effectiveFrom: new Date(Date.now() - 60_000).toISOString(),
+          effectiveTo: new Date(Date.now() + 15 * 60_000).toISOString(),
+          professionalContentPackageRef: knowledge.packageRef,
+          versionId: knowledge.version.id,
+          revision: knowledge.version.revision,
+          sceneRef: {
+            knowledgeId: knowledge.version.knowledgeId,
+            semanticVersion: knowledge.version.semanticVersion,
+            contentHash: knowledge.version.contentHash,
+            sourceSetHash: knowledge.version.sourceSetHash,
+          },
+          ...overrides,
+        };
+      }
+
+      function sceneBindingFor(knowledge: A1000KnowledgeFixture): ScenePackageKnowledgeBindingResult {
+        return {
+          status: 'RESOLVED',
+          sceneCode: 'DIGITAL_USE',
+          scenePackageVersion: 'v1',
+          refs: [{
+            knowledgeId: knowledge.version.knowledgeId,
+            semanticVersion: knowledge.version.semanticVersion,
+            contentHash: knowledge.version.contentHash,
+            sourceSetHash: knowledge.version.sourceSetHash,
+          }],
+        };
+      }
+
+      function resetSource() {
+        const knowledge = baseKnowledge;
+        if (!knowledge) throw new Error('A1000 base fixture not initialized');
+        sourcePolicies = [policyFor(knowledge)];
+        sourceFacts = {
+          stage: 'ASSESSMENT',
+          ageBand: 'MINOR_14_17',
+          locale: 'zh-CN',
+          applicabilityFacts: ['GENERAL_ADVICE'],
+          exclusionFacts: [],
+          riskLevel: 'LOW',
+        };
+        sourceApproval = { status: 'RESOLVED', proof: structuredClone(knowledge.proof) };
+        sourceQualification = structuredClone(knowledge.qualification);
+        sourceBinding = sceneBindingFor(knowledge);
+        sourcePolicyError = undefined;
+        detachedPolicyInput = undefined;
+        detachedEligibilityInput = undefined;
+        suspendDetachedKind = undefined;
+        detachedBarrier = undefined;
+        detachedEntered = undefined;
+        mutateDetachedPolicyPurpose = undefined;
+        detachedPolicyMutationApplied = undefined;
+        sourceCalls.policy = 0;
+        sourceCalls.eligibility = 0;
+        sourceCalls.approval = 0;
+        sourceCalls.qualification = 0;
+        sourceCalls.sceneBinding = 0;
+        sourceHooks.onPolicy = undefined;
+        sourceHooks.onEligibility = undefined;
+        sourceHooks.onApprovalResolve = undefined;
+        sourceHooks.onApprovalRevalidate = undefined;
+        sourceHooks.onQualificationResolve = undefined;
+        sourceHooks.onSceneBinding = undefined;
+      }
+
+      function expectNoSourceCalls() {
+        expect(sourceCalls).toEqual({
+          policy: 0, eligibility: 0, approval: 0, qualification: 0, sceneBinding: 0,
+        });
+      }
+
+      async function asConfigured<T>(operation: () => Promise<T>): Promise<T> {
+        const previous = origin;
+        origin = configuredOrigin;
+        try {
+          return await operation();
+        } finally {
+          origin = previous;
+        }
+      }
+
+      async function enterA1000(label: string) {
+        const f = await realFixture(`${label}-${crypto.randomUUID().slice(0, 8)}`);
+        scopes.set(f.caseId, f);
+        expectCurrent(f.scene, 'A2001');
+        await realRespond(f, 'A2001', { choice: 'GENERAL_ADVICE' });
+        expectCurrent(f.scene, 'A1000');
+        return { f };
+      }
+
+      const readA1000 = (f: Pick<Fixture, 'caseId' | 'manager'>) => http({
+        method: 'GET',
+        url: `/api/v1/cases/${f.caseId}/scene/nodes/A1000`,
+        headers: auth(f.manager.token),
+      });
+
+      const readScene = (f: Pick<Fixture, 'caseId' | 'manager'>) => http({
+        method: 'GET',
+        url: `/api/v1/cases/${f.caseId}/scene`,
+        headers: auth(f.manager.token),
+      });
+
+      function expectA1000Unavailable(result: HttpResult, f: Fixture) {
+        expect(result.statusCode).toBe(200);
+        expect(result.headers['cache-control']).toBe('private, no-store');
+        const body = result.json();
+        expect(body.caseId).toBe(f.caseId);
+        expect(body.targetPersonId).toBe(f.targetPersonId);
+        expect(body.sceneCode).toBe('DIGITAL_USE');
+        expect(body.scenePackageVersion).toBe('v1');
+        expect(body.node.nodeCode).toBe('A1000');
+        expect(body.content).toMatchObject({
+          nodeCode: 'A1000',
+          availability: 'UNAVAILABLE',
+          authorityKind: null,
+          provenance: null,
+          body: null,
+          question: null,
+        });
+        expect(body.content.missing).toEqual(expect.any(Array));
+        expect(body.content.missing.length).toBeGreaterThan(0);
+      }
+
+      function waitForA1000TestDeadline<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+        return new Promise<T>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            reject(new Error('A1000 HTTP regression exceeded its bounded test wait'));
+          }, timeoutMs);
+          promise.then(
+            (value) => {
+              clearTimeout(timer);
+              resolve(value);
+            },
+            (error: unknown) => {
+              clearTimeout(timer);
+              reject(error);
+            }
+          );
+        });
+      }
+
+      async function expectA1000ReturnMainHandoff(f: Fixture) {
+        const scene = await readScene(f);
+        expect(scene.statusCode).toBe(200);
+        const body = scene.json();
+        expect(body.caseId).toBe(f.caseId);
+        expect(body.routeReasonCode).toBe('RETURN_MAIN');
+        expect(body.activeNodes).toEqual([]);
+        const a1000Nodes = (body.nodes as ReadonlyArray<{
+          readonly nodeCode: string;
+          readonly status: string;
+          readonly branchReasonCodes?: readonly string[];
+        }>).filter((node) => node.nodeCode === 'A1000');
+        expect(a1000Nodes).toHaveLength(1);
+        expect(a1000Nodes[0]!.status).toBe('COMPLETED');
+        expect(a1000Nodes[0]!.branchReasonCodes).toContain('RETURN_MAIN');
+      }
+
+      function expectA1000Available(
+        result: HttpResult,
+        f: Fixture,
+        knowledge: A1000KnowledgeFixture
+      ) {
+        expect(result.statusCode).toBe(200);
+        expect(result.headers['cache-control']).toBe('private, no-store');
+        const body = result.json();
+        expect(Object.keys(body).sort()).toEqual([
+          'activeNodes', 'artifacts', 'caseId', 'caseVersion', 'content', 'downstream',
+          'node', 'reachableNodes', 'recovery', 'routeReasonCode', 'sceneCode',
+          'scenePackageVersion', 'targetCatalog', 'targetPersonId',
+          'targetSelectionRevision', 'targets',
+        ]);
+        expect(body.caseId).toBe(f.caseId);
+        expect(body.targetPersonId).toBe(f.targetPersonId);
+        expect(body.sceneCode).toBe('DIGITAL_USE');
+        expect(body.scenePackageVersion).toBe('v1');
+        expect(body.node.nodeCode).toBe('A1000');
+        expect(Object.keys(body.content).sort()).toEqual([
+          'authorityKind', 'availability', 'body', 'contentVersion', 'missing',
+          'nodeCode', 'provenance', 'question',
+        ]);
+        expect(body.content).toMatchObject({
+          nodeCode: 'A1000',
+          contentVersion: knowledge.version.semanticVersion,
+          availability: 'AVAILABLE',
+          authorityKind: 'PROFESSIONAL_PUBLISHED',
+          provenance: {
+            authorityDocument: 'Docs/V1产品需求.md',
+            authorityDocumentVersion: 'v3.9',
+            sourceBlob: '41a04a12db3d3a6ce59141e136de968f8a4944ee',
+            sectionHeading: '使用手机的建议',
+            contentVersion: knowledge.version.semanticVersion,
+          },
+          question: null,
+          missing: [],
+        });
+        expect(body.content.body).toEqual(expect.any(String));
+        const returnedBody = body.content.body as string;
+        expect(returnedBody.length).toBe(docText.length);
+        const returnedHash = createHash('sha256').update(returnedBody, 'utf8').digest('hex');
+        expect(returnedHash).toBe(docHash);
+        expect(returnedHash).toBe('ba2c4d0c55a54e070f207fff2582a6fc7df632e276a73b1ce6e822cbbf86e1c7');
+      }
+
+      async function forceSafetyHold(caseId: string) {
+        const held = await admin.query(
+          "UPDATE cases SET status='SAFETY_HOLD',version=version+1 WHERE id=$1 AND status='OPEN'", [caseId]);
+        expect(held.rowCount).toBe(1);
+      }
+
+      beforeAll(async () => {
+        docText = readFileSync(new URL('../../Docs/V1产品需求.md', import.meta.url), 'utf8')
+          .split('\n').slice(1888, 1935).join('\n') + '\n';
+        docHash = createHash('sha256').update(docText, 'utf8').digest('hex');
+        expect(docHash).toBe('ba2c4d0c55a54e070f207fff2582a6fc7df632e276a73b1ce6e822cbbf86e1c7');
+        expect(docText.endsWith('\n')).toBe(true);
+
+        await publishConsumptionPolicy('NOT_APPLICABLE');
+        baseKnowledge = await createA1000Knowledge('base');
+        badSourceKnowledge = await createA1000Knowledge('bad-source', {
+          sources: [{
+            sourceRef: 'Docs/Wrong.md',
+            sourceVersion: 'v3.9',
+            sourceHash: docHash,
+            locator: '1889–1935',
+            metadata: {
+              sourceBlob: '41a04a12db3d3a6ce59141e136de968f8a4944ee',
+              sectionHeading: '使用手机的建议',
+            },
+          }],
+        });
+        badPayloadKnowledge = await createA1000Knowledge('bad-payload', {
+          content: {
+            nodeCode: 'A1000',
+            policyVersion: 1,
+            body: docText,
+            extra: 'unexpected',
+          },
+        });
+        resetSource();
+
+        const configuredEnv = { ...process.env };
+        for (const key of Object.keys(configuredEnv)) {
+          if (MODEL_ENV_PATTERN.test(key)) delete configuredEnv[key];
+        }
+        expect(Object.keys(configuredEnv).some((key) => MODEL_ENV_PATTERN.test(key))).toBe(false);
+        configuredApp = await buildApp({
+          env: configuredEnv,
+          intakePublication,
+          digitalUseA1000Source: a1000Source,
+        });
+        await configuredApp.ready();
+        configuredOrigin = await configuredApp.listen({ host: '127.0.0.1', port: 0 });
+      });
+
+      afterAll(async () => {
+        try {
+          if (publishedPolicyIds.length === 0) return;
+          const deleted = await admin.query(
+            `DELETE FROM compliance_feature_policies
+              WHERE id = ANY($1::uuid[])
+                AND feature_code = 'PROFESSIONAL_KNOWLEDGE_CONSUMPTION'
+                AND feature_contract_revision = 'v1'
+                AND publication_source_ref = 'migration:slice12-a1000'`,
+            [publishedPolicyIds]
+          );
+          if (deleted.rowCount !== publishedPolicyIds.length) {
+            throw new Error(
+              `Expected to delete ${publishedPolicyIds.length} published policies, affected ${deleted.rowCount}`
+            );
+          }
+        } finally {
+          if (configuredApp) await configuredApp.close();
+        }
+      });
+
+      it('A1000 default unconfigured keeps original UNAVAILABLE and RETURN_MAIN', async () => {
+        resetSource();
+        const { f } = await enterA1000('default');
+        const result = await readA1000(f);
+        expectA1000Unavailable(result, f);
+        expectNoSourceCalls();
+        await realRespond(f, 'A1000', { action: 'RETURN_MAIN' });
+        expect(f.scene.routeReasonCode).toBe('RETURN_MAIN');
+        await expectA1000ReturnMainHandoff(f);
+      });
+
+      it('A1000 configured returns full frozen body with stable facts, same-adult relogin and RETURN_MAIN', async () => {
+        await asConfigured(async () => {
+          resetSource();
+          const { f } = await enterA1000('available');
+          const beforeScene = await readScene(f);
+          expect(beforeScene.statusCode).toBe(200);
+          const before = beforeScene.json();
+          const result = await readA1000(f);
+          expectA1000Available(result, f, baseKnowledge!);
+          const afterScene = await readScene(f);
+          expect(afterScene.statusCode).toBe(200);
+          const after = afterScene.json();
+          expect({
+            caseVersion: after.caseVersion,
+            targetSelectionRevision: after.targetSelectionRevision,
+            targets: after.targets,
+            activeNodes: after.activeNodes,
+            reachableNodes: after.reachableNodes,
+          }).toEqual({
+            caseVersion: before.caseVersion,
+            targetSelectionRevision: before.targetSelectionRevision,
+            targets: before.targets,
+            activeNodes: before.activeNodes,
+            reachableNodes: before.reachableNodes,
+          });
+          expect(result.json().caseVersion).toBe(before.caseVersion);
+
+          const relogin = await login(httpClient, sessionCodes.get(f)!);
+          expect((await readA1000(f)).statusCode).toBe(401);
+          const session = { caseId: f.caseId, manager: relogin };
+          const fresh = await readScene(session);
+          expect(fresh.statusCode).toBe(200);
+          const resumed = { ...f, ...session, scene: fresh.json() };
+          expectCurrent(resumed.scene, 'A1000');
+          const reloginResult = await readA1000(resumed);
+          expectA1000Available(reloginResult, resumed, baseKnowledge!);
+          await realRespond(resumed, 'A1000', { action: 'RETURN_MAIN' });
+          expect(resumed.scene.routeReasonCode).toBe('RETURN_MAIN');
+          await expectA1000ReturnMainHandoff(resumed);
+        });
+      });
+
+      it('A1000 professional failures fail closed to original UNAVAILABLE and retry succeeds', async () => {
+        await asConfigured(async () => {
+          const { f } = await enterA1000('failures');
+          const unavailable = async () => {
+            const result = await readA1000(f);
+            expectA1000Unavailable(result, f);
+          };
+
+          resetSource();
+          sourcePolicies = [];
+          await unavailable();
+
+          resetSource();
+          sourcePolicies = [policyFor(baseKnowledge!), policyFor(baseKnowledge!, { policyVersion: 2 })];
+          await unavailable();
+
+          resetSource();
+          sourcePolicies = [{
+            ...policyFor(baseKnowledge!),
+            scenePackageVersion: 'v2',
+          } as unknown as A1000ApprovedPolicy];
+          await unavailable();
+
+          resetSource();
+          sourcePolicies = [policyFor(baseKnowledge!, { versionId: crypto.randomUUID() })];
+          await unavailable();
+
+          resetSource();
+          sourcePolicies = [policyFor(baseKnowledge!, {
+            revision: baseKnowledge!.version.revision + 1,
+          })];
+          await unavailable();
+
+          resetSource();
+          sourcePolicies = [policyFor(baseKnowledge!, {
+            professionalContentPackageRef: {
+              ...baseKnowledge!.packageRef,
+              packageVersion: '9.9.9',
+            },
+          })];
+          await unavailable();
+
+          resetSource();
+          sourceBinding = {
+            status: 'RESOLVED', sceneCode: 'DIGITAL_USE', scenePackageVersion: 'v1', refs: [],
+          };
+          await unavailable();
+
+          resetSource();
+          const baseRef = sceneBindingFor(baseKnowledge!) as Extract<
+            ScenePackageKnowledgeBindingResult, { status: 'RESOLVED' }
+          >;
+          sourceBinding = { ...baseRef, refs: [...baseRef.refs, ...baseRef.refs] };
+          await unavailable();
+
+          resetSource();
+          sourcePolicies = [policyFor(badSourceKnowledge!)];
+          sourceBinding = sceneBindingFor(badSourceKnowledge!);
+          await unavailable();
+
+          resetSource();
+          sourcePolicies = [policyFor(badPayloadKnowledge!)];
+          sourceBinding = sceneBindingFor(badPayloadKnowledge!);
+          await unavailable();
+
+          resetSource();
+          sourceFacts = { ...sourceFacts, stage: 'UNKNOWN' };
+          await unavailable();
+
+          resetSource();
+          sourceFacts = { ...sourceFacts, riskLevel: 'UNKNOWN' };
+          await unavailable();
+
+          resetSource();
+          sourceFacts = { ...sourceFacts, exclusionFacts: ['A1000_EXCLUDED'] };
+          await unavailable();
+
+          resetSource();
+          sourceFacts = { ...sourceFacts, applicabilityFacts: [] };
+          await unavailable();
+
+          resetSource();
+          sourcePolicies = [policyFor(baseKnowledge!, {
+            effectiveTo: new Date(Date.now() - 1_000).toISOString(),
+          })];
+          await unavailable();
+
+          resetSource();
+          sourcePolicies = [policyFor(baseKnowledge!, { status: 'SUPERSEDED' })];
+          await unavailable();
+
+          resetSource();
+          sourceApproval = {
+            status: 'RESOLVED',
+            proof: { ...baseKnowledge!.proof, effectiveTo: new Date(Date.now() - 1_000).toISOString() },
+          };
+          await unavailable();
+
+          resetSource();
+          sourceApproval = {
+            status: 'RESOLVED',
+            proof: { ...baseKnowledge!.proof, approvalStatus: 'REVOKED' as const },
+          };
+          await unavailable();
+
+          resetSource();
+          sourceApproval = {
+            status: 'RESOLVED',
+            proof: { ...baseKnowledge!.proof, publicationStatus: 'WITHDRAWN' as const },
+          };
+          await unavailable();
+
+          resetSource();
+          sourceQualification = {
+            ...baseKnowledge!.qualification,
+            validTo: new Date(Date.now() - 1_000).toISOString(),
+          };
+          await unavailable();
+
+          resetSource();
+          sourceQualification = { status: 'INVALID', reason: 'QUALIFICATION_REVOKED' };
+          await unavailable();
+
+          resetSource();
+          sourceApproval = { status: 'UNAVAILABLE', reason: 'TIMEOUT' };
+          await unavailable();
+
+          resetSource();
+          expectA1000Available(await readA1000(f), f, baseKnowledge!);
+
+          resetSource();
+          sourcePolicies = [];
+          expectA1000Unavailable(await readA1000(f), f);
+          await realRespond(f, 'A1000', { action: 'RETURN_MAIN' });
+          expect(f.scene.routeReasonCode).toBe('RETURN_MAIN');
+        });
+      });
+
+      it('A1000 rejects mid-check policy, approval, qualification, Staff and final protection changes', async () => {
+        await asConfigured(async () => {
+          const { f } = await enterA1000('mid-check');
+          const unavailable = async () => {
+            expectA1000Unavailable(await readA1000(f), f);
+          };
+
+          resetSource();
+          sourceHooks.onPolicy = (call) => {
+            if (call === 2) {
+              sourcePolicies = [policyFor(baseKnowledge!, { versionId: crypto.randomUUID() })];
+            }
+          };
+          await unavailable();
+
+          resetSource();
+          sourceHooks.onPolicy = (call) => {
+            if (call === 4) {
+              sourceApproval = {
+                status: 'RESOLVED',
+                proof: { ...baseKnowledge!.proof, approvalStatus: 'REVOKED' },
+              };
+            }
+          };
+          await unavailable();
+
+          resetSource();
+          sourceHooks.onPolicy = (call) => {
+            if (call === 4) {
+              sourceQualification = { status: 'INVALID', reason: 'QUALIFICATION_REVOKED' };
+            }
+          };
+          await unavailable();
+
+          resetSource();
+          sourceHooks.onPolicy = (call) => {
+            if (call === 4) {
+              sourceApproval = { status: 'INVALID', reason: 'STAFF_AUTHORITY_REVOKED' };
+            }
+          };
+          await unavailable();
+
+          resetSource();
+          sourceHooks.onPolicy = (call) => {
+            if (call === 4) {
+              sourceApproval = { status: 'UNAVAILABLE', reason: 'TIMEOUT' };
+            }
+          };
+          await unavailable();
+
+          resetSource();
+          expectA1000Available(await readA1000(f), f, baseKnowledge!);
+        });
+      });
+
+      it('A1000 validates strict policy timestamp windows without Date.parse rollover', async () => {
+        await asConfigured(async () => {
+          resetSource();
+          const { f } = await enterA1000('windows');
+          const policyWithWindow = (overrides: Partial<A1000ApprovedPolicy>): A1000ApprovedPolicy =>
+            ({ ...policyFor(baseKnowledge!), ...overrides } as unknown as A1000ApprovedPolicy);
+          const invalidWindows: readonly Partial<A1000ApprovedPolicy>[] = [
+            { effectiveFrom: '2020-02-31T00:00:00Z' },
+            { effectiveFrom: '2023-02-29T00:00:00Z' },
+            { effectiveFrom: '2024-01-01T24:00:00Z' },
+            { effectiveFrom: '2024-01-01T00:60:00Z' },
+            { effectiveFrom: '2024-01-01T00:00:60Z' },
+            { effectiveFrom: '2024-01-01T00:00:00+24:00' },
+            { effectiveFrom: '2024-01-01T00:00:00+00:60' },
+            { effectiveTo: '2999-02-31T00:00:00Z' },
+          ];
+          for (const overrides of invalidWindows) {
+            resetSource();
+            sourcePolicies = [policyWithWindow(overrides)];
+            expectA1000Unavailable(await readA1000(f), f);
+          }
+
+          resetSource();
+          sourcePolicies = [policyWithWindow({
+            effectiveFrom: '2000-02-29T23:30:00-05:00',
+            effectiveTo: null,
+          })];
+          expectA1000Available(await readA1000(f), f, baseKnowledge!);
+
+          resetSource();
+          sourcePolicies = [policyWithWindow({
+            effectiveFrom: '2000-02-29T00:00:00+14:00',
+            effectiveTo: null,
+          })];
+          expectA1000Available(await readA1000(f), f, baseKnowledge!);
+        });
+      });
+
+      it.each(['policy', 'eligibility'] as const)(
+        'A1000 bounds detached %s snapshot calls and recovers after fallback',
+        async (kind) => {
+          await asConfigured(async () => {
+            resetSource();
+            const { f } = await enterA1000('timing-' + kind);
+            const expectedPolicy = policyFor(baseKnowledge!);
+            let releaseBarrier!: () => void;
+            const barrier = new Promise<void>((resolve) => { releaseBarrier = resolve; });
+            let enteredResolve!: () => void;
+            const entered = new Promise<void>((resolve) => { enteredResolve = resolve; });
+            suspendDetachedKind = kind;
+            detachedBarrier = barrier;
+            detachedEntered = enteredResolve;
+            try {
+              const pending = readA1000(f);
+              await waitForA1000TestDeadline(entered, 8000);
+              if (kind === 'policy') {
+                expect(detachedPolicyInput).toEqual({
+                  product: 'V1',
+                  sceneCode: 'DIGITAL_USE',
+                  scenePackageVersion: expectedPolicy.scenePackageVersion,
+                  nodeCode: 'A1000',
+                  purpose: 'GENERAL_ADVICE',
+                });
+                const input = detachedPolicyInput as Record<string, unknown>;
+                expect(Object.keys(input).sort()).toEqual([
+                  'nodeCode', 'product', 'purpose', 'sceneCode', 'scenePackageVersion',
+                ]);
+                expect(Object.values(input).every((value) => typeof value === 'string')).toBe(true);
+              } else {
+                expect(detachedEligibilityInput).toEqual({
+                  familyId: f.familyId,
+                  caseId: f.caseId,
+                  actorPersonId: f.manager.personId,
+                  targetPersonId: f.targetPersonId,
+                  versionId: expectedPolicy.versionId,
+                  revision: expectedPolicy.revision,
+                });
+                const input = detachedEligibilityInput as Record<string, unknown>;
+                expect(Object.keys(input).sort()).toEqual([
+                  'actorPersonId', 'caseId', 'familyId', 'revision', 'targetPersonId', 'versionId',
+                ]);
+                expect(Object.values(input).every((value) =>
+                  typeof value === 'string' || (typeof value === 'number' && Number.isSafeInteger(value))
+                )).toBe(true);
+                expect(input).not.toHaveProperty('version');
+                expect(input).not.toHaveProperty('client');
+                expect(input).not.toHaveProperty('body');
+              }
+              const result = await waitForA1000TestDeadline(pending, 8000);
+              expectA1000Unavailable(result, f);
+            } finally {
+              releaseBarrier();
+              suspendDetachedKind = undefined;
+              detachedBarrier = undefined;
+              detachedEntered = undefined;
+            }
+            expectA1000Available(await readA1000(f), f, baseKnowledge!);
+          });
+        }
+      );
+
+      it('A1000 rejects a policy mismatched to the original purpose even if the provider mutates its copy', async () => {
+        await asConfigured(async () => {
+          resetSource();
+          const { f } = await enterA1000('purpose-mismatch');
+          const mismatchedPurpose = 'OTHER_PURPOSE' as unknown as A1000ApprovedPolicy['purpose'];
+          const mismatchedPolicy: A1000ApprovedPolicy = {
+            ...policyFor(baseKnowledge!),
+            purpose: mismatchedPurpose,
+          };
+          mutateDetachedPolicyPurpose = mismatchedPurpose;
+          detachedPolicyMutationApplied = undefined;
+          sourcePolicies = [mismatchedPolicy];
+          try {
+            expectA1000Unavailable(await readA1000(f), f);
+            expect(detachedPolicyMutationApplied).toBe(false);
+          } finally {
+            mutateDetachedPolicyPurpose = undefined;
+            detachedPolicyMutationApplied = undefined;
+          }
+          resetSource();
+          expectA1000Available(await readA1000(f), f, baseKnowledge!);
+        });
+      });
+
+      it('A1000 rejects unreachable, cross-family and revoked authentication before any source call', async () => {
+        await asConfigured(async () => {
+          resetSource();
+          const unreached = await realFixture(`unreached-${crypto.randomUUID().slice(0, 8)}`);
+          const unreachable = await readA1000(unreached);
+          expect(unreachable.statusCode).toBe(409);
+          expect(unreachable.json().code).toBe('SCENE_NODE_UNREACHABLE');
+          expectNoSourceCalls();
+
+          resetSource();
+          const { f } = await enterA1000('cross');
+          const outsider = await login(httpClient, `a1000-outsider-${crypto.randomUUID()}`);
+          const outsiderFamily = await createFamily(httpClient, outsider.token, 'a1000-outsider');
+          expect(outsiderFamily.statusCode).toBe(201);
+          const crossFamily = await readA1000({ caseId: f.caseId, manager: outsider });
+          expect(crossFamily.statusCode).toBe(404);
+          expect(crossFamily.json().code).toBe('CASE_NOT_FOUND');
+          expectNoSourceCalls();
+
+          resetSource();
+          const revoked = await http({
+            method: 'GET',
+            url: `/api/v1/cases/${f.caseId}/scene/nodes/A1000`,
+            headers: auth(`${f.manager.token}tampered`),
+          });
+          expect(revoked.statusCode).toBe(401);
+          expectNoSourceCalls();
+        });
+      });
+
+      it('A1000 preserves original Safety hold, Compliance denial and database failures', async () => {
+        await asConfigured(async () => {
+          resetSource();
+          const safety = await enterA1000('safety');
+          await forceSafetyHold(safety.f.caseId);
+          const safetyResult = await readA1000(safety.f);
+          expect(safetyResult.statusCode).toBe(403);
+          expect(safetyResult.json().code).toBe('SAFETY_HOLD_BLOCKED');
+          expectNoSourceCalls();
+
+          resetSource();
+          const compliance = await enterA1000('compliance');
+          await publishConsumptionPolicy('UNKNOWN');
+          try {
+            const complianceResult = await readA1000(compliance.f);
+            expect(complianceResult.statusCode).toBe(403);
+            expect(complianceResult.json().code).toBe('COMPLIANCE_BLOCKED');
+            expectNoSourceCalls();
+          } finally {
+            await publishConsumptionPolicy('NOT_APPLICABLE');
+          }
+
+          resetSource();
+          sourcePolicyError = Object.assign(
+            new Error('A1000 source database unavailable'),
+            { code: '08006' },
+          );
+          const databaseResult = await readA1000(compliance.f);
+          expect(databaseResult.statusCode).toBe(500);
+          expect(sourceCalls.policy).toBeGreaterThanOrEqual(1);
+        });
+      });
+    });
 
     async function visit(f: Fixture) {
       const { rows: [row] } = await admin.query<{
