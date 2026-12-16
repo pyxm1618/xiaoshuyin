@@ -1827,7 +1827,7 @@
     ["T2602 paired PostgreSQL representation","round-trips Float32 weights and zero-based sparse boundary coordinates"],
     ["T2602 paired PostgreSQL representation","uses the exact empty PostgreSQL and ordinary runtime role"]
   ] },
-  "tests/db/digital-use-assessment-runtime-schema.test.ts": { "sourceSha256": "66842099dc4984c22f184defcd871454d7a6fb9001cb5307e936eb22aea15c26", "cases": [
+  "tests/db/digital-use-assessment-runtime-schema.test.ts": { "sourceSha256": "b95a99fd996942a39c2f6a4eb3af55b089fec3f4d35d795da2e8e4604b681ce7", "cases": [
     ["T1203 Digital Use Scene persistence","enables and forces family-scoped RLS on both tables"],
     ["T1203 Digital Use Scene persistence","has hard A200401, revision, refs, artifact-class and package-binding constraints"],
     ["T1203 Digital Use Scene persistence","keeps artifacts append-only and node updates column-limited"],
@@ -1952,7 +1952,7 @@
     ["ULT-001 raw Evidence writer fail-closed","refuses frozen-disabled provenance and HYPOTHESIS with evidence/audit rows +0"],
     ["ULT-001 raw Evidence writer fail-closed","still admits all four frozen approved provenance combinations"]
   ] },
-  "tests/db/evidence-rls-grants.test.ts": { "sourceSha256": "4b2f4f60f2cacd582b3c3fa3812c6c25b215ad3b2c4232fea4dcaa468619aaa1", "cases": [
+  "tests/db/evidence-rls-grants.test.ts": { "sourceSha256": "ff756197161ae49f03d9b3a58958868afc4d46fb3bc14777cecd72ddb973943c", "cases": [
     ["Evidence RLS / grants (T015)","ENABLE + FORCE row level security on all three tables"],
     ["Evidence RLS / grants (T015)","correct Family context allows the legal operations granted to runtime"],
     ["Evidence RLS / grants (T015)","grants are SELECT/INSERT only at table level, with column-level conflict_group_id UPDATE"],

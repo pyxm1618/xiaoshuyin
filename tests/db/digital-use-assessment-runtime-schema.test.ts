@@ -80,7 +80,16 @@ describe('T1203 Digital Use Scene persistence', () => {
     ]);
     expect(verification[0]?.qual).toContain('app.verify_case');
     expect(verification[1]?.qual).toBe(verification[0]?.qual);
-    expect(policies.rows.filter(row => !cleanup.includes(row) && !verification.includes(row)).map(({ tablename, policyname }) => ({ tablename, policyname }))).toEqual([
+    const attempt = policies.rows.filter(row => row.policyname.startsWith('attempt_'));
+    expect(attempt).toEqual([
+      { tablename: 'scene_node_states', policyname: 'attempt_node', cmd: 'SELECT',
+        roles: ['xiaoshuyin_migrator'], qual: expect.stringContaining('family_memory_attempt_scope'), with_check: null },
+      { tablename: 'scene_node_states', policyname: 'attempt_node_lock', cmd: 'UPDATE',
+        roles: ['xiaoshuyin_migrator'], qual: expect.stringContaining('family_memory_attempt_scope'), with_check: 'false' },
+    ]);
+    expect(attempt[0]?.qual).toContain('A1001');
+    expect(attempt[1]?.qual).toBe(attempt[0]?.qual);
+    expect(policies.rows.filter(row => !cleanup.includes(row) && !verification.includes(row) && !attempt.includes(row)).map(({ tablename, policyname }) => ({ tablename, policyname }))).toEqual([
       { tablename: 'scene_artifacts', policyname: 'scene_artifacts_family_scope' },
       { tablename: 'scene_node_states', policyname: 'scene_node_states_family_scope' },
     ]);

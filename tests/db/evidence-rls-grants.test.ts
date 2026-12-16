@@ -202,7 +202,35 @@ describe('Evidence RLS / grants (T015)', () => {
     expect(cleanup[0].qual).toContain('family_memory_cleanup_scope');
     expect(cleanup[0].qual).toContain('DUA:v1:a1001.impact.sleep:');
     expect(cleanup[1].qual).toBe(cleanup[0].qual);
-    expect(assertionPolicies.filter((row) => !markerPolicies.includes(row) && !cleanup.includes(row)).map((row) => row.cmd)).toEqual([
+    const attempt = assertionPolicies.filter((row) => ['attempt_sleep', 'attempt_sleep_lock'].includes(row.policyname));
+    expect(attempt).toEqual([
+      expect.objectContaining({ policyname: 'attempt_sleep', permissive: 'PERMISSIVE', cmd: 'SELECT', roles: ['xiaoshuyin_migrator'], with_check: null }),
+      expect.objectContaining({ policyname: 'attempt_sleep_lock', permissive: 'PERMISSIVE', cmd: 'UPDATE', roles: ['xiaoshuyin_migrator'], with_check: 'false' }),
+    ]);
+    expect(attempt[1].qual).toBe(attempt[0].qual);
+    const attemptQual = attempt[0].qual ?? '';
+    expect(attemptQual).toContain('family_memory_attempt_scope');
+    expect(attemptQual).not.toContain('family_memory_cleanup_scope');
+    const attemptScopeMatch = /\bfamily_memory_attempt_scope\b(?:\s+(?:as\s+)?(?!(?:where|join|on|using|and|or)\b)([a-z_][a-z0-9_]*))?/i.exec(attemptQual);
+    expect(attemptScopeMatch).not.toBeNull();
+    const attemptAlias = attemptScopeMatch![1] ?? 'family_memory_attempt_scope';
+    const compactAttemptQual = attemptQual.replace(/\s+/g, '');
+    const attemptRowComparison = new RegExp(
+      `(?:(?:\\(|ROW\\())?assertions\\.family_id,assertions\\.case_id,assertions\\.source_person_id,assertions\\.subject_person_id\\)?=` +
+      `(?:(?:\\(|ROW\\())?${attemptAlias}\\.family_id,${attemptAlias}\\.case_id,${attemptAlias}\\.reporter_person_id,${attemptAlias}\\.target_person_id\\)?`,
+      'i',
+    ).test(compactAttemptQual);
+    const attemptColumns = [
+      ['family_id', 'family_id'],
+      ['case_id', 'case_id'],
+      ['source_person_id', 'reporter_person_id'],
+      ['subject_person_id', 'target_person_id'],
+    ] as const;
+    const attemptColumnEqualities = attemptColumns.every(([left, right]) =>
+      compactAttemptQual.includes(`assertions.${left}=${attemptAlias}.${right}`) ||
+      compactAttemptQual.includes(`${attemptAlias}.${right}=assertions.${left}`));
+    expect(attemptRowComparison || attemptColumnEqualities).toBe(true);
+    expect(assertionPolicies.filter((row) => !markerPolicies.includes(row) && !cleanup.includes(row) && !attempt.includes(row)).map((row) => row.cmd)).toEqual([
       'INSERT',
       'SELECT',
       'SELECT',
