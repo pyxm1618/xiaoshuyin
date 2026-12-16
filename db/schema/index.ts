@@ -37,6 +37,7 @@ export const aiRuns = pgTable('ai_runs', {
   taskName: text('task_name'),
   taskRole: text('task_role'),
   taskBinding: jsonb('task_binding'),
+  stageEvidence: jsonb('stage_evidence'),
   acceptedAt: timestamp('accepted_at', { withTimezone: true }),
   deadlineAt: timestamp('deadline_at', { withTimezone: true }),
   startedAt: timestamp('started_at', { withTimezone: true }),
@@ -64,6 +65,29 @@ export const aiRuns = pgTable('ai_runs', {
 }, (table) => [
   check('ai_runs_case_version_positive', sql`${table.caseVersion} > 0`),
   check('ai_runs_ingress_purpose', sql`${table.purpose} = 'FAMILY_MANAGEMENT'`),
+  check('ai_runs_stage_shape', sql`
+    stage_evidence IS NULL OR (
+      task_name IS NOT NULL AND task_binding IS NOT NULL AND max_attempts = 2
+      AND claim_generation = 1 AND attempt_count = 1
+      AND attempt_input_tokens = reserved_input_tokens AND attempt_output_tokens = reserved_output_tokens
+      AND send_state = 'UNKNOWN' AND started_at IS NULL
+      AND measured_input_tokens IS NULL AND measured_output_tokens IS NULL
+      AND ((status = 'PROCESSING' AND attempt_state = 'RESERVED')
+        OR (attempt_state = 'UNKNOWN' AND (
+          (status = 'FAILED' AND error_code = 'TIMEOUT' AND completed_at >= deadline_at)
+          OR (status = 'INTERRUPTED' AND outcome_reason = 'ABANDONED' AND completed_at < deadline_at)
+        )))
+      AND octet_length(stage_evidence::text) <= 1024
+      AND stage_evidence = jsonb_build_object(
+        'runId', id, 'caseVersion', case_version, 'generation', claim_generation,
+        'task', task_name, 'role', task_role,
+        'bindingSha256', encode(sha256(convert_to(task_binding::text, 'UTF8')), 'hex'),
+        'attempt', attempt_count, 'reservedAtUs', extract(epoch FROM reserved_at) * 1000000,
+        'inputTokens', reserved_input_tokens, 'outputTokens', reserved_output_tokens,
+        'cost', reserved_estimated_cost, 'currency', cost_currency, 'unit', cost_unit
+      )
+    ) IS TRUE
+  `),
   check('ai_runs_lifecycle_shape', sql`
     (
       task_name IS NULL AND task_role IS NULL AND task_binding IS NULL

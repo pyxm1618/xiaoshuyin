@@ -44,3 +44,26 @@ describe('071 AI task lifecycle database boundary', () => {
     }]);
   });
 });
+
+it('keeps 103 stage evidence private and uninitialized', async () => {
+  const { rows } = await runtime.query(`
+    SELECT has_column_privilege(current_user, 'public.ai_runs', 'stage_evidence', privilege) AS allowed
+    FROM unnest(ARRAY['SELECT','INSERT','UPDATE']) AS privilege
+  `);
+  expect(rows).toEqual(Array(3).fill({ allowed: false }));
+  expect((await admin.query('SELECT id FROM public.ai_runs WHERE stage_evidence IS NOT NULL')).rows).toEqual([]);
+});
+
+it('guards both 074 row locks and preserves the wrapper delegation and 097 exception', async () => {
+  const { rows } = await admin.query(`
+    SELECT proname, prosrc FROM pg_proc WHERE pronamespace = 'app'::regnamespace AND proname IN
+      ('transition_ai_task_run', 'transition_ai_task_run_evidence', 'check_ai_task_execution')
+  `);
+  expect(rows).toHaveLength(3);
+  const bodies = Object.fromEntries(rows.map(row => [row.proname, row.prosrc]));
+  expect(bodies.transition_ai_task_run).toContain('FROM app.transition_ai_task_run_evidence(');
+  expect(bodies.transition_ai_task_run_evidence).toContain(
+    "AND (stage_evidence IS NULL OR (operation = 'EXPIRE' AND session_user = 'xiaoshuyin_task_expiry')) FOR UPDATE"
+  );
+  expect(bodies.check_ai_task_execution).toContain('AND stage_evidence IS NULL FOR UPDATE');
+});

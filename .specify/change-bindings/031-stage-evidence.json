@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "changeId": "031-stage-evidence",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "031-ai-task-runtime-foundation",
+      "specPath": "specs/031-ai-task-runtime-foundation",
+      "implementationPaths": [
+        "db/migrations/103_ai_run_stage_evidence.sql",
+        "db/schema/index.ts"
+      ]
+    }
+  ]
+}

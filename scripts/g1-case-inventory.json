@@ -1592,9 +1592,11 @@
     ["098 confines private rows to the single transaction-bound access function"],
     ["098 rejects missing signed authority even with family management scope"]
   ] },
-  "tests/db/ai-task-runtime-migration.test.ts": { "sourceSha256": "a533654263d038a6fa3f12fbba1d7770e5ee8fbc9b6fafa2b2a51fbae87a0e8e", "cases": [
+  "tests/db/ai-task-runtime-migration.test.ts": { "sourceSha256": "a21342d2342aff735f04366d19b86dcdc659e769802c10af424ac196c9033a00", "cases": [
     ["071 AI task lifecycle database boundary","keeps FORCE RLS and deny-by-default privileges for runtime"],
-    ["071 AI task lifecycle database boundary","retains the exact 070 source FK and has one 071 migration record"]
+    ["071 AI task lifecycle database boundary","retains the exact 070 source FK and has one 071 migration record"],
+    ["guards both 074 row locks and preserves the wrapper delegation and 097 exception"],
+    ["keeps 103 stage evidence private and uninitialized"]
   ] },
   "tests/db/broken-client-classifier.test.ts": { "sourceSha256": "c87258d68ed844def43337a13c18af242faa4d275bbbea269dc98c31102b119c", "cases": [
     ["Finding #31: Broken DB Client Classifier","bounds cyclic and excessively deep cause chains"],
@@ -3992,7 +3994,7 @@
     ["rolls back the caller transaction when a valid pointer has no binding"],
     ["uses the active 030 PoolClient without committing or replacing the caller transaction"]
   ] },
-  "tests/integration/ai-task-runtime-lifecycle.test.ts": { "sourceSha256": "95c4b6a6315263d0cffe7661c5ae44f2608bdb8f92ee95f552dfd33241dd3656", "cases": [
+  "tests/integration/ai-task-runtime-lifecycle.test.ts": { "sourceSha256": "7612ac6ac5653d4e2711616a1c1e7d3070c1177843466bc5f55262a725f78865", "cases": [
     ["persistent task run transitions","accepts and preserves exact pins and rejects invalid pins in the database"],
     ["persistent task run transitions","applies the second reservation rather than the cumulative budget to measured retry usage"],
     ["persistent task run transitions","can terminalize an unstarted run using attempt zero without fabricating dispatch evidence"],
@@ -4015,7 +4017,8 @@
     ["persistent task run transitions","records the reservation millisecond in FINISH without relaxing fencing"],
     ["persistent task run transitions","records the reservation millisecond in SENT without relaxing fencing"],
     ["persistent task run transitions","requires a live fence and a real reservation before committing a timed response"],
-    ["persistent task run transitions","rolls back a claim and recovers a reserved attempt as unknown after connection loss"]
+    ["persistent task run transitions","rolls back a claim and recovers a reserved attempt as unknown after connection loss"],
+    ["rejects stage assignment and limits the dormant shape to an exact first reservation"]
   ] },
   "tests/integration/ai-task-runtime-sdk.test.ts": { "sourceSha256": "ae86b67497f65db56cad35187d1976c0d0de2be1db29e88000cebd4d875b8c88", "cases": [
     ["A2 SDK + PostgreSQL E2E lifecycle","admits an exact decimal cost boundary and refuses one decimal step above it"],
