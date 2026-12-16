@@ -3332,6 +3332,32 @@
       }
     },
     {
+      "id": "038-deletion-replay-ledger",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/services/deletion-replay-ledger.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "038-data-rights-request-intake"
+        ]
+      }
+    },
+    {
+      "id": "038-deletion-replay",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/worker/deletion-replay.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "038-data-rights-request-intake"
+        ]
+      }
+    },
+    {
       "id": "a2001-decision-binding-112",
       "match": {
         "kind": "EXACT",
