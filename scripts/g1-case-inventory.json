@@ -1565,7 +1565,11 @@
   "tests/db/a2001-model-purpose.test.ts": { "sourceSha256": "ea27ae2fa456913b25aa8d917dadf1d35a5d0d3f94ea30d947e2a15251a30568", "cases": [
     ["MP-T1 purpose isolation","keeps the ledger and basis forced, and ordinary callers outside the writer"]
   ] },
-  "tests/db/a4003-usage-episode-delivery.test.ts": { "sourceSha256": "b1c3cfe5b429b54466ea53ecb08c57c4d655a00f79e265855e8ce8a86d06305e", "cases": [
+  "tests/db/a4003-usage-episode-delivery.test.ts": { "sourceSha256": "6a97e92685cc0c2ce911e633f052d4a84ac17ce8140db1abad0974d141f32acf", "cases": [
+    ["A4003 creation facts across episodes","allows continuation only in the original transaction even with identical identity and connection"],
+    ["A4003 creation facts across episodes","keeps orphan facts unverified across exact ties and sub-millisecond page boundaries"],
+    ["A4003 creation facts across episodes","retains ended reminders without opening a new episode and isolates identity and context"],
+    ["A4003 creation facts across episodes","waits for the scope writer and never reads rolled-back milestones"],
     ["A4003 server-owned training episode persistence","gives concurrent entry one open ID and keeps explicit END replay from closing its replacement"],
     ["A4003 server-owned training episode persistence","keeps server-assigned identity, verified time and pending reminders across relogin and interruption"],
     ["A4003 server-owned training episode persistence","rejects END across Person, context and purpose and rolls back a failed close"],
