@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { afterEach, expect, it } from 'vitest';
 import {
-  initializeLedger, prepareDeletion, confirmDeletion, readDeletion,
+  initializeLedger, prepareDeletion, confirmDeletion, readDeletion, canAdmitDeletion,
 } from '../../apps/server/api/src/services/deletion-replay-ledger.js';
 import { reconcileDeletionReplay } from '../../apps/server/api/src/worker/deletion-replay.js';
 
@@ -345,4 +345,12 @@ it('serializes duplicate and distinct submissions across independent runtimes', 
   expect(results).toEqual([0, 0, 0, 0, 0, 0]);
   expect(readdirSync(db.ledger)).toHaveLength(3);
   for (const input of inputs) expect(readDeletion(db, input.scope.requestId, 1)?.state).toBe('PENDING');
+});
+
+it('reserves one binding page per obligation regardless of how many are pending', () => {
+  // 2047 accepted requests leave one pair, even if none has been bound yet.
+  expect(canAdmitDeletion(2047)).toBe(true);
+  // At 4095 pages with one pending, or 2048 pages with all pending, no pair remains.
+  expect(canAdmitDeletion(2048)).toBe(false);
+  expect(canAdmitDeletion(2049)).toBe(false);
 });

@@ -214,6 +214,12 @@ function finishIntent(store: ReplayStore, index: number, bytes: Buffer, intent: 
   publish(store.witness, 2 * index, seal(store, 'receipt/' + index, hash(intent)));
 }
 
+// Each request has exactly one PENDING page and one reserved or written BOUND
+// page. Thus pages already written + outstanding bindings = 2 * entries.size.
+export function canAdmitDeletion(obligations: number): boolean {
+  return Number.isSafeInteger(obligations) && obligations >= 0 && 2 * (obligations + 1) <= maxEvents;
+}
+
 function snapshot(store: ReplayStore, write?: Obligation) {
   // Re-read the winner after every collision. The trusted object set is
   // append-only, so there are at most two advancements per event.
@@ -233,6 +239,7 @@ function snapshot(store: ReplayStore, write?: Obligation) {
     const previous = entries.get(write.scope.requestId);
     if (previous && corresponds(previous, write)
       && (write.state === 'PENDING' || previous.state === 'BOUND')) return entries;
+    if (write.state === 'PENDING') requireInput(canAdmitDeletion(entries.size));
     transition(entries, write);
     requireInput(pages < maxEvents);
     const label = (pages + 1) + '/' + digest;

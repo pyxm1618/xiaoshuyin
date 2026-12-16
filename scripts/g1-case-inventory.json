@@ -4607,7 +4607,7 @@
     ["rolls back the request, protected audit and key together when settlement fails, and permits a valid retry"],
     ["uses an accurate account-scoped pagination cursor and never queries receipts on default identity reads"]
   ] },
-  "tests/integration/deletion-replay.test.ts": { "sourceSha256": "33b35ff1b48b0a6d8d9a701d65267860a55cefed55b769a25a43afd8f89ce92d", "cases": [
+  "tests/integration/deletion-replay.test.ts": { "sourceSha256": "b4f8a42172989c2be4023cf3104b635ebe989270bee8829b5c487b31472549c6", "cases": [
     ["blocks missing or damaged witness objects and never resets a lost witness"],
     ["checks the entire set in both directions including changes during the read"],
     ["detects missing pages, corruption, truncation and a complete older replica"],
@@ -4622,6 +4622,7 @@
     ["rejects another authenticated branch of identical length even with the same key and identity"],
     ["rejects incomplete or extraneous inputs without disclosing the payload"],
     ["rejects nested stores in either direction even on explicit initialization"],
+    ["reserves one binding page per obligation regardless of how many are pending"],
     ["retains the independent obligation across all three isolated restore points"],
     ["serializes duplicate and distinct submissions across independent runtimes"]
   ] },
