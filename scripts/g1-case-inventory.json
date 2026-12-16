@@ -1986,10 +1986,11 @@
     ["T1326 private structured assertion bodies","rejects an extension without the completion proof at commit and rolls back the parent and audit"],
     ["T1326 private structured assertion bodies","rejects an unproven inline completion and ignores ordinary evidence carrying the same prefix"]
   ] },
-  "tests/db/family-memory-queue.test.ts": { "sourceSha256": "cfdb896c53cf8567bf91528520a9ab283844762597d5b3a2601876b502b2f3e6", "cases": [
+  "tests/db/family-memory-queue.test.ts": { "sourceSha256": "b24726f1dffadd2113d7d6a9d92801fa968e611f2bc5530e6e71e4e84bcbb9e7", "cases": [
     ["A1001 Memory queue installation","grants only the isolated partition INSERT and RETURNING id, with no caller-supplied job outside scope"],
     ["A1001 Memory queue installation","provisions a dedicated queue and leaves its partition inaccessible to the default producer"],
-    ["keeps the dedicated cleanup authority and command private"]
+    ["keeps the dedicated cleanup authority and command private"],
+    ["leaves the synthetic attempt boundary unseeded and unavailable to app and expiry"]
   ] },
   "tests/db/family-memory.test.ts": { "sourceSha256": "acb49142c361f8c218e584d942559eab3750f038cc0639c7881da5986f061dd0", "cases": [
     ["Slice 34 Group A — concurrency and version consistency","admits exactly one generation and rejects a stale expected version"],
@@ -2216,7 +2217,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "a5ce7ccd77d643b5bc2f496de2a43ea15e59cb65cb868f10527fa1bbc44c7d7a", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "4a71878e96ab3ebce76494eb0a11276f232e4c49e11051c82e179976d0576c90", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
@@ -2232,6 +2233,7 @@
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 096 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 098 on ledger failure and applies it exactly once to the actual predecessor chain"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 099 on ledger failure and applies it exactly once to the actual predecessor chain"],
+    ["Migration Execution Atomicity (E1 Finding #16)","rolls back 104 on ledger failure and applies it exactly once after all other migrations"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back the 102 private tables and partition on ledger failure, then upgrades 101 exactly once"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back the exact Referral migration on registration failure, then applies it once on retry"],
     ["Migration Execution Atomicity (E1 Finding #16)","upgrades the exact pre-073 migration history without changing earlier ledger rows"]
@@ -5247,7 +5249,19 @@
     ["Slice 34 Group A — SQL reader policy currentness","refuses to release a locked result after the policy that authorized the read expires"],
     ["Slice 34 Group A — policy cutoff versus row-lock wait","refuses a purge whose row lock wait crosses the technical policy cutoff"]
   ] },
-  "tests/integration/family-memory-queue.test.ts": { "sourceSha256": "1d0f93aeb108512115b78c1259d1ce668dcde660d6b1224c8b5a5a63bceaaeb7", "cases": [
+  "tests/integration/family-memory-queue.test.ts": { "sourceSha256": "96d836cd1b9bff6cf254c371c82ba46e93ce8245b0488741c7c50af046ffcf51", "cases": [
+    ["A1001 attempt authority and rollback races","preserves the original queue across correction"],
+    ["A1001 attempt authority and rollback races","preserves the original queue across disconnect"],
+    ["A1001 attempt authority and rollback races","preserves the original queue across expire"],
+    ["A1001 attempt authority and rollback races","preserves the original queue across expired-source"],
+    ["A1001 attempt authority and rollback races","preserves the original queue across expiry-in-flight"],
+    ["A1001 attempt authority and rollback races","preserves the original queue across future"],
+    ["A1001 attempt authority and rollback races","preserves the original queue across policy"],
+    ["A1001 attempt authority and rollback races","preserves the original queue across retry"],
+    ["A1001 attempt authority and rollback races","preserves the original queue across revoke"],
+    ["A1001 attempt authority and rollback races","preserves the original queue across safety"],
+    ["A1001 attempt authority and rollback races","preserves the original queue across scope"],
+    ["A1001 attempt authority and rollback races","preserves the original queue across stop"],
     ["A1001 authorization at transaction settlement","rolls back when the original policy expires after receipt insertion with a allowed successor"],
     ["A1001 authorization at transaction settlement","rolls back when the original policy expires after receipt insertion with a blocked"],
     ["A1001 cleanup exact evidence and final release","pins live authorities against independent writers and rejects expiration at the actual COMMIT"],
@@ -5282,6 +5296,10 @@
     ["A1001 queue failure boundaries","rolls back the complete A2003 handoff on missing equivalent and retries with the original key"],
     ["A1001 queue failure boundaries","rolls back the complete A2003 handoff on private payload field and retries with the original key"],
     ["A1001 queue failure boundaries","rolls back the complete A2003 handoff on queue write and retries with the original key"],
+    ["A1001 rollback-only native attempts","claims only the exact correction job and preserves the obligation"],
+    ["A1001 rollback-only native attempts","claims only the exact initial job and preserves the obligation"],
+    ["A1001 rollback-only native attempts","claims only the exact rebuild job and preserves the obligation"],
+    ["A1001 rollback-only native attempts","isolates CLEANUP and rejects dual service identities"],
     ["W-02 re-reads the same A2001 after a first-answer save failure and advances only on explicit caregiver intent"],
     ["continues default HTTP and unscoped command execution when the Memory queue cannot insert"],
     ["keeps a Safety-held A1001 out of the producer even in an authorized technical scope"],

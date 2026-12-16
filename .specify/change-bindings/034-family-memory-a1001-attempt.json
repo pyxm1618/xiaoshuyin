@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 2,
+  "changeId": "034-family-memory-a1001-attempt",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "031-ai-task-runtime-foundation",
+      "specPath": "specs/031-ai-task-runtime-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/worker/family-memory-a1001-attempt.ts"
+      ]
+    },
+    {
+      "feature": "034-family-memory-foundation",
+      "specPath": "specs/034-family-memory-foundation",
+      "implementationPaths": [
+        "db/migrations/104_family_memory_a1001_attempt.sql"
+      ]
+    }
+  ]
+}

@@ -250,6 +250,13 @@ const cleanupDefiners: Record<string, Pick<SecurityDefinerRow, 'signature' | 're
   'app.guard_family_memory_cleanup_transition': { signature: '', result_type: 'trigger', volatility: 'v' },
   'app.check_family_memory_cleanup_settlement': { signature: '', result_type: 'trigger', volatility: 'v' },
 };
+const familyMemoryAttemptMigration = '104_family_memory_a1001_attempt.sql';
+const attemptDefiners: Record<string, Pick<SecurityDefinerRow, 'signature' | 'result_type' | 'volatility'>> = {
+  'app.family_memory_attempt_allowed': { signature: 'uuid, text, jsonb', result_type: 'boolean', volatility: 'v' },
+  'app.reserve_family_memory_attempt': { signature: '', result_type: 'uuid', volatility: 'v' },
+  'app.verify_family_memory_attempt': { signature: 'uuid, integer', result_type: 'void', volatility: 'v' },
+  'app.guard_family_memory_attempt': { signature: '', result_type: 'trigger', volatility: 'v' },
+};
 const familyMemoryQueueMigration = '090_family_memory_a1001_queue.sql';
 const familyMemoryQueueDefiners: Record<string, Pick<SecurityDefinerRow, 'signature' | 'result_type' | 'volatility'>> = {
   'app.family_memory_a1001_scope_ok': {
@@ -613,6 +620,12 @@ async function assertFinding15SecurityDefinerPosture(
       expectedDefiners[name] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
     }
   }
+  const attempt = await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [familyMemoryAttemptMigration]);
+  if (attempt.rowCount === 1) {
+    for (const name of Object.keys(attemptDefiners)) {
+      expectedDefiners[name] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
+    }
+  }
 
   if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [feedbackMigration])).rowCount === 1) {
     expectedDefiners['app.a4011_access_own_feedback'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
@@ -679,7 +692,7 @@ async function assertFinding15SecurityDefinerPosture(
     if (key === 'app.lock_own_message_for_use') {
       expect(row).toMatchObject({ signature: 'uuid, uuid, uuid', result_type: 'boolean', volatility: 'v' });
     }
-    const queueDefiner = familyMemoryQueueDefiners[key] ?? cleanupDefiners[key] ?? exportDefiners[key];
+    const queueDefiner = familyMemoryQueueDefiners[key] ?? cleanupDefiners[key] ?? attemptDefiners[key] ?? exportDefiners[key];
     if (queueDefiner) expect(row).toMatchObject(queueDefiner);
     const familyAlliance = FAMILY_ALLIANCE_ASSERTION_DEFINERS[key as keyof typeof FAMILY_ALLIANCE_ASSERTION_DEFINERS];
     if (familyAlliance) {
@@ -946,7 +959,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== reviewedGoalMigration &&
       filename !== phase4ReviewCompletionMigrationFile && filename !== phase4VoluntaryPlanMigrationFile &&
       filename !== currentConfirmedReturnMigration &&
-      filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== reviewReservationMigration &&
+      filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== familyMemoryAttemptMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
       !modelPurposeMigrations.includes(filename) &&
       filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
@@ -1000,7 +1013,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     const completeOnlyFiles = repoMigrationFiles.filter(filename =>
       filename !== reviewedGoalMigration &&
       filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration &&
-      filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== reviewReservationMigration &&
+      filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== familyMemoryAttemptMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
       !modelPurposeMigrations.includes(filename) &&
       filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
@@ -1861,6 +1874,156 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       expect(after.at(-1).filename).toBe(a2001AdmissionMigration);
       expect(migrate()).toContain(`Migration complete: 0 new, ${after.length} previously applied.`);
       expect(await ledger()).toEqual(after);
+    } finally {
+      await client.end();
+    }
+  });
+
+  it('rolls back 104 on ledger failure and applies it exactly once after all other migrations', async () => {
+    const { dbUrl } = await createTempDatabase('xsy_atom_attempt_104');
+    const directory = createTempMigrationDir();
+    const predecessor = repoMigrationFiles.filter(filename => filename !== familyMemoryAttemptMigration);
+    expect(predecessor).toContain('103_ai_run_stage_evidence.sql');
+    expect(predecessor).toContain('115_a2001_adult_age_authority.sql');
+    for (const filename of predecessor) copyFileSync(join(MIGRATIONS_DIR, filename), join(directory, filename));
+    const migrate = () => execFileSync('node', ['scripts/db-migrate.mjs'], {
+      cwd: ROOT, encoding: 'utf8', env: { ...process.env, MIGRATION_DATABASE_URL: dbUrl, MIGRATIONS_DIR: directory },
+    });
+    expect(migrate()).toContain(`Migration complete: ${predecessor.length} new, 0 previously applied.`);
+    const client = new Client({ connectionString: dbUrl });
+    await client.connect();
+    try {
+      const ledger = async () => (await client.query('SELECT * FROM schema_migrations ORDER BY filename')).rows;
+      const before = await ledger();
+      expect(before.some((row: { filename: string }) => row.filename === familyMemoryAttemptMigration)).toBe(false);
+      const part = (await client.query(
+        "SELECT table_name FROM pgboss.queue WHERE name='family-memory-a1001' AND partition",
+      )).rows[0].table_name;
+      const attemptFunctionNames = [
+        'family_memory_attempt_login', 'family_memory_attempt_allowed', 'reserve_family_memory_attempt',
+        'verify_family_memory_attempt', 'guard_family_memory_attempt', 'install_family_memory_attempt_worker',
+      ];
+      const functions = async () => (await client.query(`
+        SELECT p.proname AS name,
+          p.prosecdef AS definer,
+          p.provolatile AS volatility,
+          p.prorettype::regtype::text AS result_type,
+          CASE WHEN array_length(p.proconfig, 1) = 1
+            THEN regexp_replace(p.proconfig[1], '[[:space:]"]+', '', 'g') END AS config,
+          has_function_privilege('xiaoshuyin_app', p.oid, 'EXECUTE') AS app_execute
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'app' AND p.proname = ANY($1::text[])
+        ORDER BY p.proname`, [attemptFunctionNames])).rows;
+      const relations = async () => (await client.query(`
+        SELECT c.relname AS name, c.relkind::text AS kind,
+          coalesce(c.reloptions @> ARRAY['security_invoker=true'], false) AS security_invoker,
+          has_table_privilege('xiaoshuyin_app', c.oid, 'SELECT') AS app_select,
+          has_table_privilege('xiaoshuyin_app', c.oid, 'INSERT') AS app_insert,
+          has_table_privilege('xiaoshuyin_app', c.oid, 'UPDATE') AS app_update,
+          has_table_privilege('xiaoshuyin_app', c.oid, 'DELETE') AS app_delete
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'app' AND c.relname = ANY($1::text[])
+        ORDER BY c.relname`, [['family_memory_attempt_grants', 'family_memory_attempt_scope']])).rows;
+      const attemptTriggers = async () => (await client.query(`
+        SELECT t.tgname AS name,
+          (t.tgtype::integer & 1) = 1 AS row_level,
+          (t.tgtype::integer & 2) = 2 AS before_update,
+          (t.tgtype::integer & 16) = 16 AS on_update,
+          (t.tgtype::integer & 64) = 0 AS not_instead_of,
+          t.tgconstraint <> 0::oid AS constraint_trigger,
+          t.tgdeferrable AS deferrable,
+          t.tginitdeferred AS initially_deferred,
+          t.tgqual IS NOT NULL AS has_when,
+          pn.nspname || '.' || p.proname AS function_name
+        FROM pg_trigger t
+        JOIN pg_proc p ON p.oid = t.tgfoid
+        JOIN pg_namespace pn ON pn.oid = p.pronamespace
+        JOIN pg_class c ON c.oid = t.tgrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'pgboss' AND c.relname = $1
+          AND t.tgname IN ('attempt_transition', 'attempt_rollback') AND NOT t.tgisinternal
+        ORDER BY t.tgname`, [part])).rows;
+      const partitionTriggers = async () => (await client.query(`
+        SELECT t.tgname AS name, t.tgtype, t.tgdeferrable, t.tginitdeferred,
+          p.oid::regprocedure::text AS function_name
+        FROM pg_trigger t
+        JOIN pg_proc p ON p.oid = t.tgfoid
+        JOIN pg_class c ON c.oid = t.tgrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'pgboss' AND c.relname = $1 AND NOT t.tgisinternal
+        ORDER BY t.tgname`, [part])).rows;
+      const grants = async () => (await client.query(
+        'SELECT count(*)::int AS count FROM app.family_memory_attempt_grants',
+      )).rows[0].count;
+      const triggersBefore = await partitionTriggers();
+      expect(await functions()).toEqual([]);
+      expect(await relations()).toEqual([]);
+      expect(await attemptTriggers()).toEqual([]);
+      await expectPublicRlsPolicyInventory(client);
+      await client.query(`CREATE FUNCTION public.test_abort_104_registration() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'TEST_ATTEMPT_104_LEDGER_FAILURE'; END; $$;
+        CREATE TRIGGER test_abort_104_registration BEFORE INSERT ON schema_migrations
+          FOR EACH ROW WHEN (NEW.filename = '${familyMemoryAttemptMigration}')
+          EXECUTE FUNCTION public.test_abort_104_registration()`);
+      copyFileSync(join(MIGRATIONS_DIR, familyMemoryAttemptMigration), join(directory, familyMemoryAttemptMigration));
+      expect(migrate).toThrow('TEST_ATTEMPT_104_LEDGER_FAILURE');
+      expect(await ledger()).toEqual(before);
+      expect(await functions()).toEqual([]);
+      expect(await relations()).toEqual([]);
+      expect(await attemptTriggers()).toEqual([]);
+      expect(await partitionTriggers()).toEqual(triggersBefore);
+      await expectPublicRlsPolicyInventory(client);
+      await assertFinding15SecurityDefinerPosture(client, getMigratorRole(dbUrl), finding15UnauthorizedRole);
+      await client.query('DROP TRIGGER test_abort_104_registration ON schema_migrations; DROP FUNCTION public.test_abort_104_registration()');
+      expect(migrate()).toContain(`Migration complete: 1 new, ${predecessor.length} previously applied.`);
+      const after = await ledger();
+      expect(after).toHaveLength(before.length + 1);
+      expect(after.filter((row: { filename: string }) => row.filename !== familyMemoryAttemptMigration)).toEqual(before);
+      const added = after.filter((row: { filename: string }) => row.filename === familyMemoryAttemptMigration);
+      expect(added).toHaveLength(1);
+      expect(added[0].filename).toBe(familyMemoryAttemptMigration);
+      expect(added[0].content_checksum).toBe(createHash('sha256')
+        .update(readFileSync(join(MIGRATIONS_DIR, familyMemoryAttemptMigration)))
+        .digest('hex'));
+      expect(added[0].checksum_origin).toBe('APPLIED');
+      expect(after.map((row: { filename: string }) => row.filename)).toEqual(repoMigrationFiles);
+      expect(await grants()).toBe(0);
+      expect(await functions()).toEqual([
+        { name: 'family_memory_attempt_allowed', definer: true, volatility: 'v', result_type: 'boolean', config: 'search_path=pg_catalog,pg_temp', app_execute: false },
+        { name: 'family_memory_attempt_login', definer: false, volatility: 's', result_type: 'boolean', config: 'search_path=pg_catalog,pg_temp', app_execute: false },
+        { name: 'guard_family_memory_attempt', definer: true, volatility: 'v', result_type: 'trigger', config: 'search_path=pg_catalog,pg_temp', app_execute: false },
+        { name: 'install_family_memory_attempt_worker', definer: false, volatility: 'v', result_type: 'void', config: 'search_path=pg_catalog,pg_temp', app_execute: false },
+        { name: 'reserve_family_memory_attempt', definer: true, volatility: 'v', result_type: 'uuid', config: 'search_path=pg_catalog,pg_temp', app_execute: false },
+        { name: 'verify_family_memory_attempt', definer: true, volatility: 'v', result_type: 'void', config: 'search_path=pg_catalog,pg_temp', app_execute: false },
+      ]);
+      expect(await relations()).toEqual([
+        { name: 'family_memory_attempt_grants', kind: 'r', security_invoker: false, app_select: false, app_insert: false, app_update: false, app_delete: false },
+        { name: 'family_memory_attempt_scope', kind: 'v', security_invoker: true, app_select: false, app_insert: false, app_update: false, app_delete: false },
+      ]);
+      expect(await attemptTriggers()).toEqual([
+        { name: 'attempt_rollback', row_level: true, before_update: false, on_update: true, not_instead_of: true, constraint_trigger: true, deferrable: true, initially_deferred: true, has_when: true, function_name: 'app.guard_family_memory_attempt' },
+        { name: 'attempt_transition', row_level: true, before_update: true, on_update: true, not_instead_of: true, constraint_trigger: false, deferrable: false, initially_deferred: false, has_when: true, function_name: 'app.guard_family_memory_attempt' },
+      ]);
+      expect((await partitionTriggers()).filter((row: { name: string }) => !['attempt_transition', 'attempt_rollback'].includes(row.name))).toEqual(triggersBefore);
+      await expectPublicRlsPolicyInventory(client);
+      await assertFinding15SecurityDefinerPosture(client, getMigratorRole(dbUrl), finding15UnauthorizedRole);
+      const installed = {
+        ledger: after,
+        functions: await functions(),
+        relations: await relations(),
+        attemptTriggers: await attemptTriggers(),
+        partitionTriggers: await partitionTriggers(),
+        grants: await grants(),
+      };
+      expect(migrate()).toContain(`Migration complete: 0 new, ${predecessor.length + 1} previously applied.`);
+      expect(await ledger()).toEqual(installed.ledger);
+      expect(await functions()).toEqual(installed.functions);
+      expect(await relations()).toEqual(installed.relations);
+      expect(await attemptTriggers()).toEqual(installed.attemptTriggers);
+      expect(await partitionTriggers()).toEqual(installed.partitionTriggers);
+      expect(await grants()).toBe(installed.grants);
+      await expectPublicRlsPolicyInventory(client);
+      await assertFinding15SecurityDefinerPosture(client, getMigratorRole(dbUrl), finding15UnauthorizedRole);
     } finally {
       await client.end();
     }
