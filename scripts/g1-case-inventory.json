@@ -5247,7 +5247,7 @@
     ["Slice 34 Group A — SQL reader policy currentness","refuses to release a locked result after the policy that authorized the read expires"],
     ["Slice 34 Group A — policy cutoff versus row-lock wait","refuses a purge whose row lock wait crosses the technical policy cutoff"]
   ] },
-  "tests/integration/family-memory-queue.test.ts": { "sourceSha256": "e3351c3f298a944c6981bb305ceb8cb9edbb2f0328582df587b4c199fd64d74b", "cases": [
+  "tests/integration/family-memory-queue.test.ts": { "sourceSha256": "1d0f93aeb108512115b78c1259d1ce668dcde660d6b1224c8b5a5a63bceaaeb7", "cases": [
     ["A1001 authorization at transaction settlement","rolls back when the original policy expires after receipt insertion with a allowed successor"],
     ["A1001 authorization at transaction settlement","rolls back when the original policy expires after receipt insertion with a blocked"],
     ["A1001 cleanup exact evidence and final release","pins live authorities against independent writers and rejects expiration at the actual COMMIT"],
@@ -5262,6 +5262,8 @@
     ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'A2003 correction'"],
     ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'initial'"],
     ["A1001 completion source shared with the queue transaction","supplies the persisted event and output refs for 'ordinary correction'"],
+    ["A1001 dedicated pg-boss producer","adds one superseding EXTRACT for 'queue-correction-with-pending-extract' without a derived generation"],
+    ["A1001 dedicated pg-boss producer","adds one superseding EXTRACT for 'queue-correction-without-prior-job' without a derived generation"],
     ["A1001 dedicated pg-boss producer","cleans up the exact predecessor for DECLINED sleep and preserves another Case generation"],
     ["A1001 dedicated pg-boss producer","cleans up the exact predecessor for NOT_APPLICABLE sleep and preserves another Case generation"],
     ["A1001 dedicated pg-boss producer","cleans up the exact predecessor for NOT_COLLECTED sleep and preserves another Case generation"],
@@ -5270,6 +5272,8 @@
     ["A1001 dedicated pg-boss producer","commits 'initial false' with the source, audit, receipt and exact job in one transaction"],
     ["A1001 dedicated pg-boss producer","commits 'initial true' with the source, audit, receipt and exact job in one transaction"],
     ["A1001 dedicated pg-boss producer","commits 'ordinary correction' with the source, audit, receipt and exact job in one transaction"],
+    ["A1001 dedicated pg-boss producer","completes to 01002 without enqueuing a job 'with a wrong target'"],
+    ["A1001 dedicated pg-boss producer","completes to 01002 without enqueuing a job 'without authorization'"],
     ["A1001 dedicated pg-boss producer","does not enqueue DECLINED without a dependent generation"],
     ["A1001 dedicated pg-boss producer","does not enqueue NOT_APPLICABLE without a dependent generation"],
     ["A1001 dedicated pg-boss producer","does not enqueue NOT_COLLECTED without a dependent generation"],

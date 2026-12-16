@@ -340,6 +340,133 @@ async function authorizeProducer(fixture: PreparedA1001OwnerScene) {
   });
 }
 
+async function expectCommittedFamilyMemorySource(
+  fixture: PreparedA1001OwnerScene,
+  command: Awaited<ReturnType<typeof makeA1001Command>>,
+  expectedKind: 'EXTRACT' | 'REBUILD' | 'CLEANUP',
+  correctionExpectation?: { jobId: string; totalJobs: number; priorJobAssertionId?: string },
+) {
+  expect(command.expectedScenePackageVersion).toBe('v1');
+  const { rows: jobCountRows } = await admin.query<{ count: number }>(
+    `SELECT count(*)::int AS count
+       FROM pgboss.job j JOIN case_events e ON e.id = (j.data->>'eventId')::uuid
+      WHERE j.name = 'family-memory-a1001' AND e.case_id = $1`, [fixture.caseId],
+  );
+  expect(jobCountRows[0]?.count).toBe(correctionExpectation?.totalJobs ?? 1);
+  const { rows } = await admin.query<{
+    job_data: Record<string, unknown>;
+    job_state: string;
+    job_xid: string;
+    event_id: string;
+    assertion_id: string;
+    supersedes_id: string | null;
+    same_transaction: boolean;
+    singleton_key_matches: boolean;
+  }>(
+    `SELECT j.data AS job_data, j.state AS job_state, j.xmin::text AS job_xid,
+            e.id::text AS event_id, a.id::text AS assertion_id, a.supersedes_id,
+            (e.xmin::text = j.xmin::text AND a.xmin::text = j.xmin::text
+             AND receipt.xmin::text = j.xmin::text) AS same_transaction,
+            (j.singleton_key = app.family_memory_a1001_job_key(
+              e.id, a.id, e.family_id, e.case_id, e.actor_account_id,
+              a.source_person_id, a.subject_person_id,
+              e.metadata->>'scenePackageVersion', (e.metadata->>'nodeRevision')::int,
+              $9, p.effective_from, p.effective_until
+            )) AS singleton_key_matches
+       FROM pgboss.job j
+       JOIN case_events e ON e.id = (j.data->>'eventId')::uuid
+        AND e.family_id = $2 AND e.case_id = $1 AND e.actor_account_id = $3
+        AND e.event_type = 'CASE_DIGITAL_USE_NODE_COMPLETED'
+        AND e.metadata->>'nodeCode' = 'A1001'
+        AND (e.metadata->>'nodeRevision')::int = $7
+        AND e.metadata->>'scenePackageVersion' = $8
+       JOIN assertions a ON a.id = (j.data->>'assertionId')::uuid
+        AND a.family_id = $2 AND a.case_id = $1
+        AND a.source_person_id = $4 AND a.subject_person_id = $5
+        AND a.rights_stopped IS FALSE AND a.source_message_id IS NULL
+       JOIN idempotency_keys receipt ON receipt.actor_account_id = $3
+        AND receipt.command_type = 'DIGITAL_USE_NODE_RESPONSE'
+        AND receipt.idempotency_key = $6
+       JOIN compliance_feature_policies p ON p.feature_code = 'FAMILY_MEMORY_FOUNDATION_A_TECHNICAL'
+        AND p.feature_contract_revision = 'v1'
+        AND p.effective_from <= j.created_on
+        AND (p.effective_until IS NULL OR p.effective_until > j.created_on)
+      WHERE j.name = 'family-memory-a1001'
+        AND ($10::uuid IS NULL OR j.id = $10::uuid)
+        AND EXISTS (
+          SELECT 1 FROM jsonb_array_elements(e.metadata->'outputRefs') ref
+           WHERE ref->>'type' = 'ASSERTION' AND ref->>'id' = a.id::text
+        )`,
+    [
+      fixture.caseId, fixture.familyId, fixture.manager.accountId, fixture.manager.personId,
+      fixture.targetPersonId, command.idempotencyKey, command.expectedNodeRevision + 1,
+      command.expectedScenePackageVersion, expectedKind, correctionExpectation?.jobId ?? null,
+    ],
+  );
+  expect(rows).toHaveLength(1);
+  const committed = rows[0]!;
+  expect(committed.job_state).toBe('created');
+  expect(Object.keys(committed.job_data).sort()).toEqual(['assertionId', 'eventId', 'kind']);
+  expect(committed.job_data).toEqual({
+    kind: expectedKind,
+    eventId: committed.event_id,
+    assertionId: committed.assertion_id,
+  });
+  expect(committed.same_transaction).toBe(true);
+  expect(committed.singleton_key_matches).toBe(true);
+  const scope = [fixture.familyId, fixture.caseId, fixture.manager.personId, fixture.targetPersonId];
+  if (expectedKind === 'EXTRACT') {
+    const { rows: generations } = await admin.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM derived_memories
+        WHERE family_id = $1 AND case_id = $2
+          AND reporter_person_id = $3 AND subject_person_id = $4`, scope,
+    );
+    expect(generations[0]?.count).toBe(0);
+    if (!correctionExpectation) {
+      expect(committed.supersedes_id).toBeNull();
+      return;
+    }
+    expect(committed.supersedes_id).toEqual(expect.any(String));
+    if (correctionExpectation.priorJobAssertionId !== undefined) {
+      expect(committed.supersedes_id).toBe(correctionExpectation.priorJobAssertionId);
+    }
+    const { rows: priorEvents } = await admin.query<{ count: number }>(
+      `SELECT count(*)::int AS count
+         FROM assertions prior
+         JOIN case_events prev ON prev.family_id = $2 AND prev.case_id = $1
+          AND prev.actor_account_id = $3 AND prev.id <> $5
+          AND prev.event_type = 'CASE_DIGITAL_USE_NODE_COMPLETED'
+          AND prev.metadata->>'nodeCode' = 'A1001'
+         JOIN jsonb_array_elements(prev.metadata->'outputRefs') ref
+          ON ref->>'type' = 'ASSERTION' AND ref->>'id' = prior.id::text
+        WHERE prior.id = $4 AND prior.family_id = $2 AND prior.case_id = $1
+          AND prior.source_person_id = $6 AND prior.subject_person_id = $7
+          AND prior.rights_stopped IS FALSE AND prior.source_message_id IS NULL`,
+      [
+        fixture.caseId, fixture.familyId, fixture.manager.accountId,
+        committed.supersedes_id, committed.event_id, fixture.manager.personId,
+        fixture.targetPersonId,
+      ],
+    );
+    expect(priorEvents[0]?.count).toBe(1);
+    return;
+  }
+  expect(committed.supersedes_id).toEqual(expect.any(String));
+  const { rows: predecessors } = await admin.query<{ xid: string; source_id: string | null }>(
+    `SELECT m.xmin::text AS xid, l.source_id
+       FROM derived_memories m
+       LEFT JOIN memory_source_links l ON l.memory_id = m.memory_id
+        AND l.version = m.version AND l.family_id = m.family_id
+        AND l.case_id = m.case_id AND l.reporter_person_id = m.reporter_person_id
+        AND l.subject_person_id = m.subject_person_id
+        AND l.source_kind = 'EVIDENCE_ASSERTION' AND l.source_id = $5
+      WHERE m.family_id = $1 AND m.case_id = $2
+        AND m.reporter_person_id = $3 AND m.subject_person_id = $4
+        AND m.state = 'INVALIDATED'`, [...scope, committed.supersedes_id],
+  );
+  expect(predecessors).toEqual([{ xid: committed.job_xid, source_id: committed.supersedes_id }]);
+}
+
 async function memoryJobs(caseId: string) {
   const { rows } = await admin.query<{
     id: string;
@@ -491,8 +618,95 @@ describe('A1001 dedicated pg-boss producer', () => {
       expect(rows).toEqual([{ state: 'INVALIDATED', xid: job.xid, source_id: persisted.supersedes_id }]);
       expect((await readFamilyMemoryProjection(memoryRequest(fixture))).status).toBe('STALE');
     }
+    await expectCommittedFamilyMemorySource(fixture, command, correction ? 'REBUILD' : 'EXTRACT');
     await expect(completeDigitalUseNodeResponse(appPool, command, producerOptions)).resolves.toEqual(result);
     expect(await memoryJobs(fixture.caseId)).toEqual(jobs);
+  });
+
+  it.each([
+    { path: 'without authorization', wrongTarget: false },
+    { path: 'with a wrong target', wrongTarget: true },
+  ])('completes to 01002 without enqueuing a job $path', async ({ path, wrongTarget }) => {
+    const label = `queue-denied-${path.replaceAll(' ', '-')}`;
+    if (!wrongTarget) {
+      const other = await prepareScene(`${label}-other`, true);
+      await authorizeProducer(other);
+    }
+    const fixture = await prepareScene(label, true);
+    if (wrongTarget) {
+      await authorizeFamilyMemoryA1001Producer(admin, {
+        familyId: fixture.familyId,
+        caseId: fixture.caseId,
+        actorAccountId: fixture.manager.accountId,
+        reporterPersonId: fixture.manager.personId,
+        targetPersonId: randomUUID(),
+      });
+    }
+    const command = await makeA1001Command(fixture, a1001ResponseForTest(true));
+    let producerRuns = 0;
+    const observer: typeof producerOptions = {
+      a1001CompletionProducer: async (client, tx, source) => {
+        await produceA1001FamilyMemory(client, tx, source);
+        producerRuns += 1;
+      },
+    };
+    const result = await completeDigitalUseNodeResponse(appPool, command, observer);
+    expect(result.currentNode?.nodeCode).toBe('01002');
+    expect(producerRuns).toBe(1);
+    expect(await memoryJobs(fixture.caseId)).toEqual([]);
+    await expect(completeDigitalUseNodeResponse(appPool, command, observer)).resolves.toEqual(result);
+    expect(producerRuns).toBe(1);
+    expect(await memoryJobs(fixture.caseId)).toEqual([]);
+  });
+
+  it.each([
+    { label: 'queue-correction-without-prior-job', pendingExtract: false },
+    { label: 'queue-correction-with-pending-extract', pendingExtract: true },
+  ])('adds one superseding EXTRACT for $label without a derived generation', async ({
+    label, pendingExtract,
+  }) => {
+    const fixture = pendingExtract
+      ? await prepareScene(label, true)
+      : await prepareCorrection(label, true);
+    await authorizeProducer(fixture);
+    if (pendingExtract) {
+      const first = await makeA1001Command(fixture, sleepKnownWithStudyUnknown());
+      await completeDigitalUseNodeResponse(appPool, first, producerOptions);
+      const initialJobs = await memoryJobs(fixture.caseId);
+      expect(initialJobs).toHaveLength(1);
+      expect(initialJobs[0]!).toMatchObject({ state: 'created', data: { kind: 'EXTRACT' } });
+      await holdTriageForCorrection(fixture);
+    }
+    const oldJobs = await memoryJobs(fixture.caseId);
+    expect(oldJobs).toHaveLength(pendingExtract ? 1 : 0);
+    const command = await makeA1001Command(fixture, a1001ResponseForTest(true));
+    const result = await completeDigitalUseNodeResponse(appPool, command, producerOptions);
+    expect(result.currentNode?.nodeCode).toBe('A2003');
+    const jobsAfter = await memoryJobs(fixture.caseId);
+    expect(jobsAfter).toHaveLength(oldJobs.length + 1);
+    expect(jobsAfter).toEqual(expect.arrayContaining(oldJobs));
+    const addedJobs = jobsAfter.filter((job) => !oldJobs.some((old) => old.id === job.id));
+    expect(addedJobs).toHaveLength(1);
+    const addedJob = addedJobs[0]!;
+    expect(addedJob.state).toBe('created');
+    expect(Object.keys(addedJob.data).sort()).toEqual(['assertionId', 'eventId', 'kind']);
+    expect(addedJob.data).toEqual({
+      kind: 'EXTRACT',
+      eventId: expect.any(String),
+      assertionId: expect.any(String),
+    });
+    const correctionExpectation = pendingExtract
+      ? {
+        jobId: addedJob.id,
+        totalJobs: jobsAfter.length,
+        priorJobAssertionId: oldJobs[0]!.data.assertionId,
+      }
+      : { jobId: addedJob.id, totalJobs: jobsAfter.length };
+    await expectCommittedFamilyMemorySource(fixture, command, 'EXTRACT', correctionExpectation);
+    await expect(completeDigitalUseNodeResponse(appPool, command, producerOptions)).resolves.toEqual(result);
+    const replayedJobs = await memoryJobs(fixture.caseId);
+    expect(replayedJobs).toHaveLength(jobsAfter.length);
+    expect(replayedJobs).toEqual(expect.arrayContaining(jobsAfter));
   });
 
   it.each(['UNKNOWN', 'NOT_COLLECTED', 'DECLINED', 'NOT_APPLICABLE'])(
@@ -518,6 +732,7 @@ describe('A1001 dedicated pg-boss producer', () => {
       const receipt = await completeDigitalUseNodeResponse(appPool, command, producerOptions);
       expect(await memoryJobs(fixture.caseId)).toMatchObject([{ data: { kind: 'CLEANUP' } }]);
       expect(await memoryJobs(unrelated.caseId)).toEqual([]);
+      await expectCommittedFamilyMemorySource(fixture, command, 'CLEANUP');
       expect((await admin.query(
         'SELECT case_id, state FROM derived_memories WHERE case_id = ANY($1::uuid[])',
         [[fixture.caseId, unrelated.caseId]],
