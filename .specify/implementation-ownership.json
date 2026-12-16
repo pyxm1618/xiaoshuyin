@@ -3356,6 +3356,20 @@
           "038-data-rights-request-intake"
         ]
       }
+    },
+    {
+      "id": "a2001-decision-binding-112",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/112_a2001_decision_binding.sql"
+      },
+      "ownership": {
+        "kind": "SHARED",
+        "features": [
+          "001-family-identity-core",
+          "031-ai-task-runtime-foundation"
+        ]
+      }
     }
   ]
 }
