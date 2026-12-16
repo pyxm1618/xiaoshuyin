@@ -2,11 +2,10 @@
 // independently of any replica restore. Rolling BOTH stores back is out of scope.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import {
-  closeSync, fsyncSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync,
-  writeFileSync,
+  closeSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync,
+  unlinkSync, writeFileSync,
 } from 'node:fs';
 import { join, sep } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 
 export type ReplayStore = {
   ledger: string;
@@ -128,22 +127,8 @@ function unseal(store: ReplayStore, label: string, bytes: Uint8Array): unknown {
   return JSON.parse(plain.toString('utf8'));
 }
 
-type Head = { count: number; digest: string; intent: string | null };
-
-function readHead(db: DatabaseSync, store: ReplayStore): Head {
-  const rows = db.prepare('SELECT sealed FROM head LIMIT 2').all();
-  const bytes = rows[0]?.sealed;
-  requireInput(rows.length === 1 && bytes instanceof Uint8Array && bytes.length <= maxPage * 2);
-  const head = unseal(store, 'head', bytes);
-  fields(head, ['count', 'digest', 'intent']);
-  const { count, digest, intent } = head;
-  requireInput(typeof count === 'number' && Number.isInteger(count) && count >= 0 && count <= maxEvents
-    && typeof digest === 'string' && (intent === null || typeof intent === 'string'));
-  return { count, digest, intent };
-}
-
-function syncPath(path: string) {
-  const fd = openSync(path, 'r');
+function syncDirectory(directory: string) {
+  const fd = openSync(directory, 'r');
   try {
     fsyncSync(fd);
   } finally {
@@ -151,53 +136,33 @@ function syncPath(path: string) {
   }
 }
 
-function privatePath(path: string, directory: boolean) {
-  const info = lstatSync(path);
-  requireInput((info.mode & 0o077) === 0 && (directory
-    ? info.isDirectory() : info.isFile() && info.nlink === 1 && info.size > 0));
-  return info;
-}
-
-function withWitness<T>(config: ReplayStore, initialize: boolean,
-  run: (db: DatabaseSync, store: ReplayStore) => T): T {
+// A private, fsynced staging file is not a published record. link() assigns the
+// immutable sequence number exactly once. No stale lock or clock-based takeover.
+function publish(directory: string, index: number, bytes: Buffer): boolean {
+  const temporary = join(directory, '.stage-' + randomBytes(16).toString('hex'));
+  writeFileSync(temporary, bytes, { flag: 'wx', mode: 0o600, flush: true });
   try {
-    const { key, ledgerId } = config;
-    requireInput(key instanceof Uint8Array && key.length === 32);
-    const ledger = realpathSync(config.ledger);
-    const witness = realpathSync(config.witness);
-    const a = privatePath(ledger, true);
-    const b = privatePath(witness, true);
-    requireInput((a.dev !== b.dev || a.ino !== b.ino)
-      && !ledger.startsWith(witness + sep) && !witness.startsWith(ledger + sep));
-    const store = { ledger, witness, ledgerId: uuid(ledgerId), key: Buffer.from(key) };
-    const path = join(witness, 'head.sqlite');
-    if (initialize) {
-      requireInput(!readdirSync(ledger).length && !readdirSync(witness).length);
-      closeSync(openSync(path, 'wx', 0o600));
-    } else {
-      privatePath(path, false);
-    }
-    const db = new DatabaseSync(path, { timeout: 5000 });
     try {
-      db.exec('PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF; BEGIN IMMEDIATE');
-      if (initialize) {
-        db.exec('CREATE TABLE head (sealed BLOB NOT NULL) STRICT');
-        db.prepare('INSERT INTO head VALUES (?)').run(seal(store, 'head', { count: 0, digest: '', intent: null }));
-        db.exec('COMMIT; BEGIN IMMEDIATE');
-        syncPath(witness);
-      }
-      return run(db, store);
-    } finally {
-      db.close();
+      linkSync(temporary, join(directory, String(index)));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      return false;
     }
-  } catch {
-    throw new Error('Replay: independent storage unavailable or inconsistent');
+    syncDirectory(directory);
+    return true;
+  } finally {
+    unlinkSync(temporary);
   }
 }
 
-function page(store: ReplayStore, index: number): Buffer {
-  const path = join(store.ledger, String(index));
-  requireInput(privatePath(path, false).size <= maxPage);
+function publishedCount(directory: string) {
+  return readdirSync(directory).filter(name => !/^\.stage-[0-9a-f]{32}$/.test(name)).length;
+}
+
+function objectBytes(directory: string, index: number) {
+  const path = join(directory, String(index));
+  const info = lstatSync(path);
+  requireInput(info.isFile() && (info.mode & 0o077) === 0 && info.size > 0 && info.size <= maxPage * 2);
   return readFileSync(path);
 }
 
@@ -205,74 +170,107 @@ function hash(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-function verify(store: ReplayStore, head: Head) {
+function eventFromPage(store: ReplayStore, label: string, bytes: Buffer): Obligation {
+  requireInput(bytes.length <= maxPage);
+  const event = unseal(store, label, bytes);
+  fields(event, ['keyId', 'scope', 'state']);
+  const { keyId, scope, state } = event;
+  requireInput(state === 'PENDING' || state === 'BOUND');
+  return { ...command({ keyId, scope }), state };
+}
+
+// Object zero pins the ledger identity. Odd objects witness the exact encrypted
+// page before publication. Even objects attest its durable readback. Every
+// subsequent intent binds the preceding authenticated receipt.
+function verify(store: ReplayStore, count: number) {
+  requireInput(count > 0 && count <= 2 * maxEvents + 1);
   const entries = new Map<string, Obligation>();
-  let digest = '';
-  for (let index = 1; index <= head.count; index++) {
-    const bytes = page(store, index);
-    const event = unseal(store, index + '/' + digest, bytes);
-    fields(event, ['keyId', 'scope', 'state']);
-    const { keyId, scope, state } = event;
-    requireInput(state === 'PENDING' || state === 'BOUND');
-    transition(entries, { ...command({ keyId, scope }), state });
-    digest = hash(bytes);
+  const genesis = objectBytes(store.witness, 0);
+  requireInput(unseal(store, 'genesis', genesis) === 1);
+  let digest = hash(genesis);
+  for (let index = 1; index * 2 <= count; index++) {
+    const label = index + '/' + digest;
+    const intent = objectBytes(store.witness, 2 * index - 1);
+    const encoded = unseal(store, 'intent/' + label, intent);
+    requireInput(typeof encoded === 'string');
+    const bytes = Buffer.from(encoded, 'base64');
+    transition(entries, eventFromPage(store, 'page/' + label, bytes));
+    if (index * 2 === count) return { entries, digest, pending: { index, bytes, intent } };
+    requireInput(objectBytes(store.ledger, index).equals(bytes));
+    const receipt = objectBytes(store.witness, 2 * index);
+    requireInput(unseal(store, 'receipt/' + index, receipt) === hash(intent));
+    digest = hash(receipt);
   }
-  requireInput(digest === head.digest);
-  return entries;
+  return { entries, digest, pending: null };
 }
 
-function publish(db: DatabaseSync, store: ReplayStore, next: Head) {
-  requireInput(db.prepare('UPDATE head SET sealed=?').run(seal(store, 'head', next)).changes === 1);
-  db.exec('COMMIT; BEGIN IMMEDIATE');
+// Only a writer may complete an authenticated intent. Never fill a gap in a
+// committed prefix. A concurrent publisher must have installed identical bytes.
+function finishIntent(store: ReplayStore, index: number, bytes: Buffer, intent: Buffer, pages: number) {
+  syncDirectory(store.witness);
+  if (pages < index) publish(store.ledger, index, bytes);
+  syncDirectory(store.ledger);
+  requireInput(objectBytes(store.ledger, index).equals(bytes));
+  publish(store.witness, 2 * index, seal(store, 'receipt/' + index, hash(intent)));
 }
 
-// Only writers may finish an authenticated durable intent. Recovery is read-only
-// and refuses even an exact replica while the final witness update is uncertain.
-function finishIntent(db: DatabaseSync, store: ReplayStore, head: Head) {
-  requireInput(head.intent !== null && head.count < maxEvents);
-  const index = head.count + 1;
-  const bytes = Buffer.from(head.intent, 'base64');
-  const files = readdirSync(store.ledger);
-  if (!files.includes(String(index))) {
-    requireInput(files.length === head.count);
-    writeFileSync(join(store.ledger, String(index)), bytes, { flag: 'wx', mode: 0o600, flush: true });
-  }
-  requireInput(page(store, index).equals(bytes));
-  syncPath(join(store.ledger, String(index)));
-  syncPath(store.ledger);
-  publish(db, store, { count: index, digest: hash(bytes), intent: null });
-}
-
-function snapshot(db: DatabaseSync, store: ReplayStore, write?: Obligation) {
-  // Each intervening writer must advance the bounded log or leave an intent.
-  for (let attempt = 0; attempt <= maxEvents + 1; attempt++) {
-    const head = readHead(db, store);
-    const entries = verify(store, head);
-    if (head.intent !== null) {
-      requireInput(write);
-      finishIntent(db, store, head);
+function snapshot(store: ReplayStore, write?: Obligation) {
+  // Re-read the winner after every collision. The trusted object set is
+  // append-only, so there are at most two advancements per event.
+  for (let attempt = 0; attempt <= 2 * maxEvents + 1; attempt++) {
+    const count = publishedCount(store.witness);
+    const { entries, digest, pending } = verify(store, count);
+    const pages = publishedCount(store.ledger);
+    if (publishedCount(store.witness) !== count) continue;
+    if (pending) {
+      requireInput(write && (pages === pending.index - 1 || pages === pending.index));
+      finishIntent(store, pending.index, pending.bytes, pending.intent, pages);
       continue;
     }
-    requireInput(readdirSync(store.ledger).length === head.count);
+    requireInput(pages === (count - 1) / 2);
+    syncDirectory(store.witness);
     if (!write) return entries;
     const previous = entries.get(write.scope.requestId);
     if (previous && corresponds(previous, write)
       && (write.state === 'PENDING' || previous.state === 'BOUND')) return entries;
     transition(entries, write);
-    requireInput(head.count < maxEvents);
-    const bytes = seal(store, (head.count + 1) + '/' + head.digest, write);
+    requireInput(pages < maxEvents);
+    const label = (pages + 1) + '/' + digest;
+    const bytes = seal(store, 'page/' + label, write);
     requireInput(bytes.length <= maxPage);
-    publish(db, store, { ...head, intent: bytes.toString('base64') });
+    publish(store.witness, count, seal(store, 'intent/' + label, bytes.toString('base64')));
   }
   throw new Error('Replay: busy');
 }
 
+function access(config: ReplayStore, initialize: boolean, write?: Obligation) {
+  try {
+    const { key, ledgerId } = config;
+    requireInput(key instanceof Uint8Array && key.length === 32);
+    const ledger = realpathSync(config.ledger);
+    const witness = realpathSync(config.witness);
+    const a = lstatSync(ledger);
+    const b = lstatSync(witness);
+    requireInput(a.isDirectory() && b.isDirectory() && ((a.mode | b.mode) & 0o077) === 0
+      && (a.dev !== b.dev || a.ino !== b.ino)
+      && !ledger.startsWith(witness + sep) && !witness.startsWith(ledger + sep));
+    const store = { ledger, witness, ledgerId: uuid(ledgerId), key: Buffer.from(key) };
+    if (initialize) {
+      requireInput(!readdirSync(ledger).length && !readdirSync(witness).length);
+      requireInput(publish(witness, 0, seal(store, 'genesis', 1)));
+    }
+    return snapshot(store, write);
+  } catch {
+    throw new Error('Replay: independent storage unavailable or inconsistent');
+  }
+}
+
 export function initializeLedger(store: ReplayStore): void {
-  withWitness(store, true, (db, config) => requireInput(snapshot(db, config).size === 0));
+  requireInput(access(store, true).size === 0);
 }
 
 export function readObligations(store: ReplayStore): Obligation[] {
-  return withWitness(store, false, (db, config) => [...snapshot(db, config).values()]);
+  return [...access(store, false).values()];
 }
 
 export function readDeletion(store: ReplayStore, requestId: string, version: number) {
@@ -282,7 +280,7 @@ export function readDeletion(store: ReplayStore, requestId: string, version: num
 }
 
 function append(store: ReplayStore, event: Obligation): Obligation {
-  return withWitness(store, false, (db, config) => snapshot(db, config, event).get(event.scope.requestId)!);
+  return access(store, false, event).get(event.scope.requestId)!;
 }
 
 export function prepareDeletion(store: ReplayStore, input: unknown): Obligation {

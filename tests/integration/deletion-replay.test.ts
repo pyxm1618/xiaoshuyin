@@ -1,11 +1,10 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
-  cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync,
+  chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync,
   statSync, truncateSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { afterEach, expect, it } from 'vitest';
@@ -37,6 +36,8 @@ function scope() {
   return {
     requestId, messageId, scopeVersion: 1,
     items: [
+      { category: 'EVIDENCE', referenceKind: 'ASSERTION', referenceId: randomUUID() },
+      { category: 'EVIDENCE', referenceKind: 'OBSERVATION', referenceId: randomUUID() },
       { category: 'SOURCE', referenceKind: 'MESSAGE', referenceId: messageId },
       { category: 'AI_RUN_CONTEXT_CACHE', referenceKind: 'RUN', referenceId: randomUUID() },
       ...['EVIDENCE', 'CASE_PLAN_TASK', 'AI_RUN_CONTEXT_CACHE', 'MEMORY_EMBEDDING_INDEX',
@@ -106,15 +107,16 @@ it('rejects incomplete or extraneous inputs without disclosing the payload', () 
   const db = fixture();
   const input = command();
   const { items } = input.scope;
+  const source = items.find(item => item.category === 'SOURCE')!;
   const secret = 'private-synthetic-text';
   for (const invalid of [
     { ...input, body: secret }, { ...input, keyId: secret },
     { ...input, scope: { ...input.scope, digest: secret } },
-    ...[items.slice(1), items.slice(0, -1), [...items, items[0]],
+    ...[items.filter(item => item.referenceKind !== 'RUN'), items.slice(0, -1), [...items, items[0]],
       [...items, { ...items[0], token: secret }],
-      [{ ...items[0], referenceId: randomUUID() }, ...items.slice(1)],
+      [...items.slice(0, -1), { ...source, referenceId: randomUUID() }],
       [...items, { ...items[1], category: 'EXPORT' }],
-      [...items, { ...items[2], referenceId: randomUUID() }],
+      [...items, { ...items[0], referenceId: randomUUID() }],
     ].map(list => ({ ...input, scope: { ...input.scope, items: list } })),
   ]) {
     expect(() => prepareDeletion(db, invalid)).toThrow(/^Replay: invalid input$/);
@@ -185,12 +187,12 @@ it('fails closed on absent keys, same storage, switched identities or witness lo
     expect(() => prepareDeletion(bad, command())).toThrow();
   }
   expect(() => initializeLedger(db)).toThrow();
-  truncateSync(join(db.witness, 'head.sqlite'), 0);
+  truncateSync(join(db.witness, '0'), 0);
   expect(() => initializeLedger(db)).toThrow();
   expect(() => prepareDeletion(db, command())).toThrow();
-  unlinkSync(join(db.witness, 'head.sqlite'));
+  unlinkSync(join(db.witness, '0'));
   expect(reconcileDeletionReplay(db, () => []).result).toBe('BLOCKED');
-  expect(readdirSync(db.witness)).toEqual([]);
+  expect(readdirSync(db.witness).sort()).toEqual(['1', '2']);
 });
 
 it('detects missing pages, corruption, truncation and a complete older replica', () => {
@@ -222,28 +224,52 @@ it('detects missing pages, corruption, truncation and a complete older replica',
   blocked();
 });
 
-function interruptPublication(witness: DatabaseSync) {
-  witness.exec(`CREATE TABLE attempts(n INTEGER);
-      CREATE TRIGGER interrupt BEFORE UPDATE ON head BEGIN
-      INSERT INTO attempts VALUES (1);
-      SELECT RAISE(ABORT, 'publication interrupted') WHERE (SELECT count(*) FROM attempts)>1;
-      END`);
-}
-
 it('refuses a failed witness write before appending any replica page', () => {
   const db = fixture();
   const input = command();
-  const witness = new DatabaseSync(join(db.witness, 'head.sqlite'));
+  chmodSync(db.witness, 0o500);
   try {
-    witness.exec("CREATE TRIGGER refuse BEFORE UPDATE ON head BEGIN SELECT RAISE(ABORT, 'offline'); END");
     expect(() => prepareDeletion(db, input)).toThrow();
     expect(readdirSync(db.ledger)).toEqual([]);
     expect(() => confirmDeletion(db, input, () => fact(input))).toThrow();
-    witness.exec('DROP TRIGGER refuse');
-    expect(prepareDeletion(db, input).state).toBe('PENDING');
   } finally {
-    witness.close();
+    chmodSync(db.witness, 0o700);
   }
+  expect(prepareDeletion(db, input).state).toBe('PENDING');
+});
+
+it('rejects nested stores in either direction even on explicit initialization', () => {
+  const db = fixture();
+  const nested = join(db.ledger, 'inside');
+  mkdirSync(nested, { mode: 0o700 });
+  const bad = { ...db, witness: nested };
+  for (const store of [bad, { ...bad, ledger: nested, witness: db.ledger }]) {
+    expect(() => initializeLedger(store)).toThrow();
+    expect(() => prepareDeletion(store, command())).toThrow();
+  }
+});
+
+it('blocks missing or damaged witness objects and never resets a lost witness', () => {
+  const db = fixture();
+  const input = command();
+  prepareDeletion(db, input);
+  confirmDeletion(db, input, () => fact(input));
+  expect(readdirSync(db.witness).sort()).toEqual(['0', '1', '2', '3', '4']);
+  for (const name of readdirSync(db.witness)) {
+    const path = join(db.witness, name);
+    const bytes = readFileSync(path);
+    unlinkSync(path);
+    expect(reconcileDeletionReplay(db, () => [fact(input)]).result).toBe('BLOCKED');
+    writeFileSync(path, bytes.subarray(1), { mode: 0o600 });
+    expect(reconcileDeletionReplay(db, () => [fact(input)]).result).toBe('BLOCKED');
+    expect(() => prepareDeletion(db, input)).toThrow();
+    writeFileSync(path, bytes);
+  }
+  renameSync(db.witness, db.witness + '-offline');
+  mkdirSync(db.witness, { mode: 0o700 });
+  expect(() => prepareDeletion(db, input)).toThrow();
+  expect(() => initializeLedger(db)).toThrow();
+  expect(readdirSync(db.witness)).toEqual([]);
 });
 
 it('rejects another authenticated branch of identical length even with the same key and identity', () => {
@@ -262,36 +288,45 @@ it('rejects another authenticated branch of identical length even with the same 
 it('preserves a witnessed intent and refuses recovery until interrupted publication converges', () => {
   const db = fixture();
   const input = command();
-  const witness = new DatabaseSync(join(db.witness, 'head.sqlite'));
-  try {
-    interruptPublication(witness);
-    expect(() => prepareDeletion(db, input)).toThrow();
-    expect(readdirSync(db.ledger)).toHaveLength(1);
-    expect(reconcileDeletionReplay(db, () => []).result).toBe('BLOCKED');
-    witness.exec('DROP TRIGGER interrupt');
-    expect(prepareDeletion(db, input).state).toBe('PENDING');
-    expect(readdirSync(db.ledger)).toHaveLength(1);
-  } finally {
-    witness.close();
-  }
+  prepareDeletion(db, input);
+  // Reconstruct the durable cut after the page and before the final witness object.
+  unlinkSync(join(db.witness, '2'));
+  expect(readdirSync(db.ledger)).toHaveLength(1);
+  expect(reconcileDeletionReplay(db, () => []).result).toBe('BLOCKED');
+  expect(prepareDeletion(db, input).state).toBe('PENDING');
+  expect(readdirSync(db.ledger)).toHaveLength(1);
 });
 
 it('recovers the exact missing publication from the independent intent only', () => {
   const db = fixture();
   const input = command();
   prepareDeletion(db, input);
-  const witness = new DatabaseSync(join(db.witness, 'head.sqlite'));
+  chmodSync(db.ledger, 0o500);
   try {
-    interruptPublication(witness);
     expect(() => confirmDeletion(db, input, () => fact(input))).toThrow();
-    witness.exec('DROP TRIGGER interrupt');
-    unlinkSync(join(db.ledger, '2'));
-    expect(reconcileDeletionReplay(db, () => [fact(input)]).result).toBe('BLOCKED');
-    expect(prepareDeletion(db, input).state).toBe('BOUND');
-    expect(reconcileDeletionReplay(db, () => [fact(input)]).result).toBe('MATCHED');
   } finally {
-    witness.close();
+    chmodSync(db.ledger, 0o700);
   }
+  expect(readdirSync(db.witness).sort()).toEqual(['0', '1', '2', '3']);
+  expect(readdirSync(db.ledger)).toEqual(['1']);
+  expect(reconcileDeletionReplay(db, () => [fact(input)]).result).toBe('BLOCKED');
+  expect(prepareDeletion(db, input).state).toBe('BOUND');
+  expect(reconcileDeletionReplay(db, () => [fact(input)]).result).toBe('MATCHED');
+});
+
+it('does not promote a torn staging file or overwrite a partially published page', () => {
+  const db = fixture();
+  const input = command();
+  const temporary = join(db.witness, '.stage-' + randomBytes(16).toString('hex'));
+  writeFileSync(temporary, randomBytes(3), { mode: 0o600 });
+  prepareDeletion(db, input);
+  expect(statSync(temporary).size).toBe(3);
+  unlinkSync(join(db.witness, '2'));
+  const page = join(db.ledger, '1');
+  truncateSync(page, 3);
+  expect(() => prepareDeletion(db, input)).toThrow();
+  expect(statSync(page).size).toBe(3);
+  expect(reconcileDeletionReplay(db, () => []).result).toBe('BLOCKED');
 });
 
 it('serializes duplicate and distinct submissions across independent runtimes', async () => {
