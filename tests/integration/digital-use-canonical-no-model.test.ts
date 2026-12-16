@@ -507,7 +507,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       return f.scene;
     }
 
-    async function realFixture(label: string): Promise<Fixture> {
+    async function realFixture(label: string, primary = false): Promise<Fixture & { initialId: string }> {
       const loginCode = `a2001-w-${label}-${crypto.randomUUID()}`;
       const manager = await login(httpClient, loginCode);
       const family = await createFamily(httpClient, manager.token, `a2001-w-${label}`);
@@ -518,18 +518,25 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       });
       expect(child.statusCode).toBe(201);
       const targetPersonId = child.json().personId as string;
-      const kase = await createCase(httpClient, manager.token, `a2001-w-${label}`);
+      const headers = commandHeaders(manager.token, 'a2001-start-primary');
+      const kase = primary
+        ? await http({ method: 'POST', url: '/api/v1/cases', headers, payload: { mode: 'START_PRIMARY' } })
+        : await createCase(httpClient, manager.token, `a2001-w-${label}`);
       expect(kase.statusCode).toBe(201);
       const caseId = kase.json().id as string;
       const message = await http({ method: 'POST', url: `/api/v1/cases/${caseId}/messages`,
         headers: commandHeaders(manager.token, 'a2001-w-initial-raw'),
-        payload: { content: 'Concern about digital use.' } });
+        payload: { content: 'Concern about digital use.', ...(primary ? {
+          mode: 'INITIAL_PROBLEM_STATEMENT', expectedCaseVersion: kase.json().version, source: 'SELF_STATEMENT',
+          submission: { kind: 'W1_CREATED', startIdempotencyKey: headers['idempotency-key'] },
+        } : {}) } });
       expect(message.statusCode).toBe(201);
       const start = await http({ method: 'POST', url: `/api/v1/cases/${caseId}/assessments`,
         headers: commandHeaders(manager.token, 'a2001-w-start'),
-        payload: { expectedCaseVersion: kase.json().version, targetPersonId } });
+        payload: { expectedCaseVersion: kase.json().version, targetPersonId,
+          ...(primary ? { mode: 'INITIAL_PROBLEM_STATEMENT', initialStatementId: message.json().id } : {}) } });
       expect(start.statusCode,start.json().code).toBe(200);
-      const f = { manager, familyId, caseId, targetPersonId, scene: start.json() };
+      const f = { manager, familyId, caseId, targetPersonId, scene: start.json(), initialId: message.json().id };
       sessionCodes.set(f, loginCode);
       await realRespond(f, 'A1001', a1001(false));
       await realRespond(f, '01002', { state: 'KNOWN', selections: ['A'] });
@@ -587,6 +594,93 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         after[key as keyof typeof after] - before[key as keyof typeof before]])))
         .toEqual({ messages: 1, audits: 1, links: 1, runs: 1, receipts: 1 });
     }
+
+    it.each([false, true])('A2001 explicit continuation from Case alone (saved answer and fresh login: %s)', async saved => {
+      const f = await realFixture('continuation', true);
+      const entry = await visit(f);
+      const { caseId } = f;
+      const before = await writes(f);
+      expect(before.links).toBe(0);
+      expect(before.runs).toBe(0);
+      const networkBefore = networkRouteTruthCalls;
+      const path = `/api/v1/cases/${caseId}`;
+      if (saved) {
+        const result = await submit(f, await firstAnswer(f));
+        expect(result.statusCode).toBe(201);
+        expect(result.json()).toMatchObject({
+          persisted: true, state: 'FAILED', error_code: 'DIALOGUE_RUNTIME_UNAVAILABLE',
+        });
+        expectOneWrite(before, await writes(f));
+        const later = await submit(f, { content: 'A separate follow-up about this concern.' });
+        expect(later.statusCode).toBe(201);
+        expect(later.json().id).not.toBe(f.initialId);
+        expect((await http({ method: 'POST', url: '/api/v1/auth/logout', headers: auth(f.manager.token) })).statusCode).toBe(204);
+        expect((await readQuestion(f)).statusCode).toBe(401);
+        expect((await http({ method: 'GET', url: path + '/scene', headers: auth(f.manager.token) })).statusCode).toBe(401);
+      }
+      const manager = saved ? await login(httpClient, sessionCodes.get(f)!) : f.manager;
+      expect(manager.personId).toBe(f.manager.personId);
+      const committed = await writes(f);
+      expect(committed.links).toBe(saved ? 1 : 0);
+      expect(committed.runs).toBe(saved ? 1 : 0);
+      expect(await visit(f)).toEqual(entry);
+      async function read(suffix: string) {
+        const result = await http({ method: 'GET', url: path + suffix, headers: auth(manager.token) });
+        expect(result.statusCode, suffix).toBe(200);
+        return result.json();
+      }
+      const scene = await read('/scene');
+      expectCurrent(scene, 'A2001');
+      expect(scene.caseId).toBe(caseId);
+      expect(scene.targetPersonId).toBe(f.targetPersonId);
+      expect((await read('')).phase).toBe('ASSESSMENT');
+      const current = '/problem-formulations/current';
+      expect((await read(current)).current).toBeNull();
+      const { content } = await read('/scene/nodes/A2001');
+      expect(Object.hasOwn(content, 'firstAnswerChallenge')).toBe(!saved);
+      expect(content.question.options.map(({ value }: { value: string }) => value)).toEqual(['GENERAL_ADVICE']);
+      const intent = content.explicitIntentSubmission;
+      expect(intent).toEqual({
+        when: 'USER_EXPLICITLY_STATES_INTENT', field: 'choice',
+        acceptedValues: ['GENERAL_ADVICE', 'CONTINUE_DIGITAL_USE', 'OTHER_CONTENT'],
+      });
+      const choice = intent.acceptedValues.find((value: string) => value === 'CONTINUE_DIGITAL_USE');
+      const response = await http({ method: 'POST', url: path + '/scene/nodes/A2001/responses',
+        headers: commandHeaders(manager.token, 'explicit-continue'),
+        payload: { targetPersonId: scene.targetPersonId, expectedCaseVersion: scene.caseVersion,
+          expectedNodeRevision: scene.currentNode.revision, response: { [intent.field]: choice } },
+      });
+      expect(response.statusCode).toBe(200);
+      expectCurrent(response.json(), 'A2003');
+      const presented = await read('/scene');
+      expectCurrent(presented, 'A2003');
+      expect((await read('')).phase).toBe('PROBLEM_FORMULATION');
+      const formulation = (await read(current)).current;
+      expect(formulation.status).toBe('PRESENTED');
+      const original = { type: 'DIALOGUE_MESSAGE', id: f.initialId };
+      expect(formulation.primaryProblem.evidenceRefs).toEqual([original]);
+      expect(formulation.evidenceRefs.filter((ref: { type: string }) => ref.type === 'DIALOGUE_MESSAGE')).toEqual([original]);
+      const confirm = await http({ method: 'POST', url: path + `/problem-formulations/${formulation.version}/confirm`,
+        headers: { ...commandHeaders(manager.token, 'confirm-understanding'), 'if-match': `"case-v${presented.caseVersion}"` },
+        payload: {},
+      });
+      expect(confirm.statusCode).toBe(200);
+      const confirmed = (await read(current)).current;
+      expect(confirmed.status).toBe('CONFIRMED');
+      expect(confirmed.version).toBe(formulation.version);
+      expect(confirmed.primaryProblem.evidenceRefs).toEqual([original]);
+      expect((await read('')).phase).toBe('GOALS');
+      expectCurrent(await read('/scene'), 'A2003');
+      expect((await read('/scene/nodes/A2003')).content.interview.fields).toHaveLength(5);
+      const { rows: [sideEffects] } = await admin.query(`SELECT
+        (SELECT count(*)::integer FROM ai_runs WHERE case_id=$1 AND
+          (task_name IS NOT NULL OR task_binding IS NOT NULL OR started_at IS NOT NULL OR send_state IS NOT NULL)) AS executions,
+        (SELECT count(*)::integer FROM tasks WHERE case_id=$1) AS tasks,
+        (SELECT count(*)::integer FROM case_followup_schedules WHERE case_id=$1) AS schedules`, [caseId]);
+      expect(sideEffects).toEqual({ executions: 0, tasks: 0, schedules: 0 });
+      expect(await writes(f)).toEqual(committed);
+      expect(networkRouteTruthCalls).toBe(networkBefore);
+    });
 
     it('W-01 creates one visit on real routed entry; reads, resume and replay never create another', async () => {
       const f = await realFixture('entry');
