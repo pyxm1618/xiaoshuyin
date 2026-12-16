@@ -56,13 +56,18 @@ export function assessAttemptBudget(input: AttemptBudget): BudgetDecision {
     priorChainInputTokens, priorChainOutputTokens, route.max_retries, chain.max_retries];
   if (positiveValues.some(value => !Number.isSafeInteger(value) || value <= 0) ||
       counters.some(value => !Number.isSafeInteger(value) || value < 0) ||
-      nowMs < acceptedAtMs || priorChainRetries > priorChainCalls) return refused;
+      nowMs < acceptedAtMs) return refused;
 
   const maxCalls = Math.min(route.max_foreground_calls, chain.max_foreground_calls, impact === 'highest' ? 3 : 2);
   const maxRetries = Math.min(route.max_retries, chain.max_retries, 1);
+  // Prior calls include retries. A retry needs an original call, even when
+  // the proposed attempt is the first retry in the chain.
+  const retrying = taskAttempts === 1;
   if (priorChainCalls >= maxCalls || taskAttempts > 1 ||
+      priorChainRetries + (retrying ? 1 : 0) > maxRetries ||
+      ((priorChainRetries > 0 || retrying) && priorChainCalls <= priorChainRetries) ||
       (taskAttempts === 0 && priorFailure !== null) ||
-      (taskAttempts === 1 && (priorFailure !== 'TRANSIENT_NOT_SENT' || priorChainRetries >= maxRetries))) {
+      (retrying && priorFailure !== 'TRANSIENT_NOT_SENT')) {
     return refused;
   }
 

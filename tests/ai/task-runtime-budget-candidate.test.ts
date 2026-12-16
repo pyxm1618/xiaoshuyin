@@ -78,3 +78,17 @@ describe('bounded task mechanics', () => {
     ]) expect(validateTaskCandidate(rejected, shape, [source], [source])).toEqual({ status: 'INVALID' });
   });
 });
+
+it('requires a prior call for every retry, including the proposed retry', () => {
+  const highest = { ...request, impact: 'highest', chain: route } as const;
+  expect(assessAttemptBudget({
+    ...highest, priorChainCalls: 0, taskAttempts: 1, priorFailure: 'TRANSIENT_NOT_SENT',
+    spent: { ...request.spent, amount: 0 },
+  }).status).toBe('REFUSED');
+  expect(assessAttemptBudget({ ...highest, priorChainRetries: 1 }).status).toBe('REFUSED');
+  const used = { ...highest, priorChainCalls: 2, priorChainRetries: 1 };
+  expect(assessAttemptBudget(used).status).toBe('ALLOWED');
+  expect(assessAttemptBudget({ ...used, priorChainRetries: 2 }).status).toBe('REFUSED');
+  expect(assessAttemptBudget({ ...used, chain: { ...route, max_retries: 0 } }).status).toBe('REFUSED');
+  expect(assessAttemptBudget({ ...used, route: { ...route, max_retries: 0 } }).status).toBe('REFUSED');
+});

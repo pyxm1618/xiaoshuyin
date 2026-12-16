@@ -377,3 +377,49 @@ describe('persistent task run transitions', () => {
   });
 
 });
+
+it('rejects stage assignment and limits the dormant shape to an exact first reservation', async () => {
+  const run = await seedRun();
+  const fence = (await transitionTaskRun(runtimeA, run, { kind: 'CLAIM', claimMs: 30_000 }))!;
+  expect(await transitionTaskRun(runtimeA, run, { ...reservation, fence })).toMatchObject({ attempts: 1 });
+  const client = await admin.connect();
+  try {
+    await client.query('BEGIN');
+    // Check the physical shape on a temporary copy. No issuer or production
+    // trigger is added, disabled or impersonated.
+    await client.query('CREATE TEMP TABLE stage_copy (LIKE public.ai_runs INCLUDING CONSTRAINTS) ON COMMIT DROP');
+    await client.query('INSERT INTO stage_copy SELECT * FROM public.ai_runs WHERE id = $1', [run.runId]);
+    const stage = `jsonb_build_object(
+      'runId', id, 'caseVersion', case_version, 'generation', 1, 'task', task_name, 'role', task_role,
+      'bindingSha256', encode(sha256(convert_to(task_binding::text, 'UTF8')), 'hex'),
+      'attempt', 1, 'reservedAtUs', extract(epoch FROM reserved_at) * 1000000,
+      'inputTokens', 20, 'outputTokens', 10, 'cost', 0.25, 'currency', 'CNY', 'unit', 'MICRO'
+    )`;
+    expect((await client.query(`UPDATE stage_copy SET stage_evidence = ${stage}`)).rowCount).toBe(1);
+    for (const patch of [
+      { runId: randomUUID() }, { caseVersion: -1 }, { generation: 2 }, { attempt: 2 },
+      { bindingSha256: null }, { inputTokens: 21 }, { cost: 0 }, { body: 'synthetic' },
+    ]) {
+      await client.query('SAVEPOINT malformed');
+      await expect(client.query('UPDATE stage_copy SET stage_evidence = stage_evidence || $1::jsonb', [patch]))
+        .rejects.toMatchObject({ code: '23514', constraint: 'ai_runs_stage_shape' });
+      await client.query('ROLLBACK TO malformed');
+    }
+    await client.query('SAVEPOINT expiry');
+    expect((await client.query(`
+      UPDATE stage_copy SET status = 'FAILED', error_code = 'TIMEOUT', completed_at = deadline_at,
+        attempt_state = 'UNKNOWN', claim_token = NULL, claim_until = NULL
+      RETURNING send_state, measured_input_tokens, measured_output_tokens
+    `)).rows).toEqual([{ send_state: 'UNKNOWN', measured_input_tokens: null, measured_output_tokens: null }]);
+    await client.query('ROLLBACK TO expiry');
+    await client.query('SAVEPOINT assignment');
+    await expect(client.query('INSERT INTO public.ai_runs SELECT * FROM stage_copy'))
+      .rejects.toThrow('AI_STAGE_ASSIGNMENT_UNAVAILABLE');
+    await client.query('ROLLBACK TO assignment');
+    await expect(client.query(`UPDATE public.ai_runs SET stage_evidence = ${stage} WHERE id = $1`, [run.runId]))
+      .rejects.toThrow('AI_STAGE_ASSIGNMENT_UNAVAILABLE');
+  } finally {
+    await client.query('ROLLBACK');
+    client.release();
+  }
+});
