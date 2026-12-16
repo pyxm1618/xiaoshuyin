@@ -229,7 +229,7 @@ const REVIEW_WAIT_DEFINERS: typeof REVIEW_COMPLETION_DEFINERS = {
 const reviewedGoalMigration = '105_phase4_reassess_reviewed_goal.sql';
 const reviewReservationMigration = '091_phase4_caregiver_confirmed_return_pending_review.sql';
 const reviewReservationReader = 'app.read_caregiver_case_review_reservation';
-const modelPurposeMigrations = ['107_a2001_model_purpose_enum.sql', '110_a2001_model_purpose.sql'];
+const modelPurposeMigrations = ['107_a2001_model_purpose_enum.sql', '110_a2001_model_purpose.sql', '112_a2001_decision_binding.sql'];
 const observationMigration = '106_phase4_review_protection_observation.sql';
 const maintenanceEntryMigration = '101_case_maintenance_entry.sql';
 const followupDispatchMigration = '100_caregiver_followup_dispatch.sql';
@@ -658,6 +658,9 @@ async function assertFinding15SecurityDefinerPosture(
   const staffPendingScope = '111_data_rights_staff_own_pending_scope.sql';
   if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [staffPendingScope])).rowCount === 1) {
     expectedDefiners['app.list_staff_own_pending_scope'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+  }
+  if ((await client.query("SELECT 1 FROM schema_migrations WHERE filename='112_a2001_decision_binding.sql'")).rowCount === 1) {
+    expectedDefiners['app.stop_a2001_predecessor'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
   }
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)

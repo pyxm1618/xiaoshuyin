@@ -53,11 +53,21 @@ async function expectA2001PrivateInventory(client: Pick<Client, 'query'>): Promi
       AND tablename IN ('a2001_reconciliation_workers','a2001_task_bindings') ORDER BY policyname`);
   const binding = { tablename: 'a2001_task_bindings', roles: ['xiaoshuyin_migrator'], permissive: 'PERMISSIVE' };
   const worker = "(SESSION_USER = 'xiaoshuyin_a2001_worker'::name)";
+  const hasDecisionBinding = (await client.query(
+    "SELECT 1 FROM schema_migrations WHERE filename='112_a2001_decision_binding.sql'",
+  )).rowCount === 1;
+  const ownerScope = "(family_id = app_family_id()) AND (case_id = (NULLIF(current_setting('app.mp_case'::text, true), ''::text))::uuid) AND (actor_account_id = app_account_id()) AND (caregiver_person_id = app_person_id())";
   expect(policies).toEqual(applied ? [
     { ...binding, policyname: 'a2001_pending_binding', cmd: 'SELECT', with_check: null,
       qual: "((actor_account_id = app_account_id()) AND (caregiver_person_id = app_person_id()) AND (family_id = app_family_id()) AND (app_current_purpose() = 'FAMILY_MANAGEMENT'::text) AND (xmin = (pg_current_xact_id())::xid))" },
     { ...binding, policyname: 'a2001_terminal_bindings', cmd: 'SELECT', qual: worker, with_check: null },
     { ...binding, policyname: 'a2001_terminal_lock', cmd: 'UPDATE', qual: worker, with_check: 'false' },
+    ...(hasDecisionBinding ? [
+      { ...binding, policyname: 'decision_stop_read', cmd: 'SELECT', qual: 'app.in_a2001_successor()', with_check: null },
+      { ...binding, policyname: 'decision_stop_update', cmd: 'UPDATE',
+        qual: `(app.in_a2001_successor() AND ${ownerScope})`,
+        with_check: `(app.in_a2001_successor() AND (revoked_at IS NOT NULL) AND ${ownerScope})` },
+    ] : []),
   ] : []);
   return applied;
 }

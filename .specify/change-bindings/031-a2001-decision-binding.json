@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "changeId": "031-a2001-decision-binding",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "031-ai-task-runtime-foundation",
+      "specPath": "specs/031-ai-task-runtime-foundation",
+      "implementationPaths": [
+        "db/migrations/112_a2001_decision_binding.sql"
+      ]
+    }
+  ]
+}
