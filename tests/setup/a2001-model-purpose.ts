@@ -334,5 +334,11 @@ export function purposeFixture() {
       expectedVersion: view.record?.version ?? null,
     };
   }
-  return { get admin(){return admin}, get writer(){return writer}, get appPool(){return appPool}, sessionCodes, http, httpClient, realRespond, realFixture, writes, submit, firstAnswer, purpose, get, post, material, seed, choice };
+  return {
+    get admin() { return admin; },
+    get writer() { return writer; },
+    get appPool() { return appPool; },
+    sessionCodes, http, httpClient, realRespond, realFixture, writes, submit, firstAnswer,
+    purpose, get, post, material, seed, choice,
+  };
 }

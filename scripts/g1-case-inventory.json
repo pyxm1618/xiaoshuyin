@@ -1562,7 +1562,7 @@
     ["T2806 task-model registry architecture boundary","rejects registry runtime loading, internal types and unadmitted type bindings"],
     ["T2806 task-model registry architecture boundary","restricts dependency edges to registry metadata and SHA-256 and forbids runtime loading or I/O"]
   ] },
-  "tests/db/a2001-decision-binding.test.ts": { "sourceSha256": "62818c6a9f312cdc4c41c6340fcacd2039f72789b6a2a44ffbec37728de46315", "cases": [
+  "tests/db/a2001-decision-binding.test.ts": { "sourceSha256": "abb9fe71576a59f5ccc8df690d05104cc736f25e41ee7258b2b6fc6cf11f4d50", "cases": [
     ["PC-B1 decision binding","keeps the predecessor guards, unique index and closed ACL without requiring optional roles"],
     ["PC-B1 decision binding","pins the exact decision through required immutable keys without a default"],
     ["PC-B1 decision binding","restricts the successor trigger and policies to the migrator without granting issuance"]
@@ -3916,7 +3916,8 @@
     ["MP-T2 TCP and single ledger","rejects superseded evidence, expired authority and stale heads but preserves withdrawal and a new choice"],
     ["MP-T2 TCP and single ledger","supports a separate choice, replay, fresh login and historical withdrawal"]
   ] },
-  "tests/integration/a2001-purpose-consumption.test.ts": { "sourceSha256": "b95dfa25288724c975571ec035de8a0b089a8f67163f6e44454fe10d05674607", "cases": [
+  "tests/integration/a2001-purpose-consumption.test.ts": { "sourceSha256": "5822dbe73dcee40676860ae61948fb22985cf9a57f955bf6823374229082cd3f", "cases": [
+    ["PC-B1 unbound successor","B1 successor rollback and exact retry"],
     ["PC-B1 unbound successor","serializes competing replacements and replays withdrawal after the answer without issuing work"],
     ["PC-B1 unbound successor","stops a grant through replacement and permits historical withdrawal after expiry"]
   ] },
