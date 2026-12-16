@@ -307,3 +307,7 @@ No requirement may be invented to make implementation easier.
 - **FR-021 [V1-C21,C22,C28]**: technical serialization of current revoke/consumer paths is independent of expanded legal scope, real race proof required.
 
 See [minimal Authority redline](contracts/consent-authority-redline.md), [bounded contract](contracts/case-source-purpose.md), [Phase4 serialization](../phase4-caregiver-action-plan/contracts/consent-revocation-serialization.md). No current feature approval claimed, no 08 dependency on expansion.
+
+## Phase 2 D4 · A2001 本人成年资格
+
+按 [D4-1 至 D4-4](spec-a2001-adult-age-authority.md)，本人决定的查询、历史发现、写入、重放及 MP5 取用都须在原事务内核准当前生效的成年资料及其四种允许来源。失权时不披露旧决定或回执。年龄通过只满足一项必要条件。现行《V1产品需求》D5 与《V1技术设计》D5 要求各用途独立，本次不启用模型处理或外发。

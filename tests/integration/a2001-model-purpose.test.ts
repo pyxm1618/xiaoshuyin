@@ -1,5 +1,6 @@
 import { hashPayload, getCaseForUpdate, lockFamilyForPrimaryDecision } from '@xiaoshuyin/domain';
-import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
+import { getCurrentNoticeHash } from '../../packages/compliance/src/notices.js';
+import { withRlsTransaction, setFamilyContext } from '../../apps/server/api/src/db/tx.js';
 import {
   lockA2001FirstAnswerPrompt,
   createA2001FirstAnswerAuthority,
@@ -22,7 +23,7 @@ import { buildApp } from '../../apps/server/api/src/app.js';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createAdminPool } from '../setup/db.js';
-import { login, createFamily, createMember, auth, commandHeaders, type LoginResult } from '../setup/api.js';
+import { consentRequestPayload, login, createFamily, createMember, auth, commandHeaders, type LoginResult } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
 interface Fixture {
   manager: LoginResult;
@@ -712,6 +713,337 @@ describe('MP-T2 TCP and single ledger', () => {
         [caseId, accountId],
       )
     ).rows[0];
+  }
+
+  async function loseAgeSource(f: Fixture) {
+    const changed = await admin.query(
+      `UPDATE person_compliance_profiles SET verified_source='AI_HYPOTHESIS'
+       WHERE person_id=$1 AND verified_source='SELF_STATEMENT' AND age_band='ADULT'
+         AND NOT minor_mode AND effective_at<=clock_timestamp()
+       RETURNING age_band,verified_source,minor_mode`,
+      [f.manager.personId],
+    );
+    expect(changed.rows).toEqual([{ age_band: 'ADULT', verified_source: 'AI_HYPOTHESIS', minor_mode: false }]);
+  }
+
+  async function expectSourceDenial(f: Fixture, request: () => Promise<HttpResult>, original?: HttpResult) {
+    const before = await facts(f.caseId, f.manager.accountId);
+    await loseAgeSource(f);
+    const reply = await request();
+    const after = await facts(f.caseId, f.manager.accountId);
+    const status = reply.statusCode;
+    const fields = Object.keys(reply.json()).sort();
+    const sameBody = original && reply.body === original.body;
+    const diagnostic = JSON.stringify({ status, fields, sameBody, before, after });
+    expect({ status, after }, diagnostic).toEqual({ status: 404, after: before });
+    expect(reply.json()).toEqual({ code: 'CONSENT_NOT_FOUND', message: 'Consent unavailable' });
+  }
+
+  for (const read of ['current', 'answered history', 'decision']) {
+    it('D4 denies ' + read + ' after adult source loss', async () => {
+      const f = await realFixture('d4-read');
+      await seed(f);
+      const grant = await post(f, choice((await get(f)).json()));
+      expect(grant.statusCode).toBe(201);
+      const id = grant.json().decisionId;
+      if (read === 'answered history') expect((await submit(f, await firstAnswer(f))).statusCode).toBe(201);
+      const request = () => read === 'answered history'
+        ? discover(f.manager.token, f.caseId)
+        : get(f, read === 'decision' ? id : undefined);
+      const control = await request();
+      expect(control.statusCode).toBe(200);
+      expect(control.json()).toMatchObject(read === 'answered history'
+        ? { items: [{ decisionId: id }] }
+        : { record: { decisionId: id }, effective: true });
+      await expectSourceDenial(f, request, control);
+    });
+  }
+
+  for (const decision of ['GRANTED', 'DECLINED', 'REVOKED']) {
+    for (const replay of [false, true]) {
+      it('D4 denies ' + decision + (replay ? ' replay' : ' write') + ' after adult source loss', async () => {
+        const f = await realFixture('d4-write');
+        await seed(f);
+        async function prepare() {
+          const view = await get(f);
+          expect(view.statusCode).toBe(200);
+          expect(view.json().canChoose).toBe(true);
+          const key = crypto.randomUUID();
+          if (decision !== 'REVOKED') {
+            const body = choice(view.json(), decision);
+            return () => post(f, body, key);
+          }
+          const grant = await post(f, choice(view.json()));
+          expect(grant.statusCode).toBe(201);
+          const { decisionId, version } = grant.json();
+          expect((await get(f, decisionId)).json().canRevoke).toBe(true);
+          return () => post(f, { purpose, caseId: f.caseId, expectedVersion: version }, key, decisionId);
+        }
+        const request = await prepare();
+        const before = await facts(f.caseId, f.manager.accountId);
+        const control = await request();
+        expect(control.statusCode).toBe(decision === 'REVOKED' ? 200 : 201);
+        expect(control.json().decision).toBe(decision);
+        if (replay) {
+          const repeated = await request();
+          expect(repeated.statusCode).toBe(control.statusCode);
+          expect(repeated.json()).toEqual(control.json());
+        }
+        expect(await facts(f.caseId, f.manager.accountId)).toEqual({
+          ...before, decisions: before.decisions + 1, audit: before.audit + 1, receipts: before.receipts + 1,
+        });
+        // A fresh command must target the new head, never the consumed version.
+        await expectSourceDenial(f, replay ? request : await prepare(), replay ? control : undefined);
+      });
+    }
+  }
+
+  it('D4 withholds the MP5 reference after adult source loss', async () => {
+    const f = await realFixture('d4-pin');
+    await seed(f);
+    expect((await post(f, choice((await get(f)).json()))).statusCode).toBe(201);
+    const before = await facts(f.caseId, f.manager.accountId);
+    await locked(f, async (tx, scope) => {
+      const reference = await lockA2001ModelPurpose(tx, scope);
+      expect(reference).not.toBeNull();
+      expect(await recheckA2001ModelPurpose(tx, reference!)).toBe(true);
+    });
+    await loseAgeSource(f);
+    await locked(f, async (tx, scope) => {
+      const reference = await lockA2001ModelPurpose(tx, scope);
+      const usable = reference !== null && await recheckA2001ModelPurpose(tx, reference);
+      const after = await facts(f.caseId, f.manager.accountId);
+      const observed = { issued: reference !== null, usable, after };
+      expect(observed, JSON.stringify({ ...observed, before })).toEqual({ issued: false, usable: false, after: before });
+    });
+  });
+
+  const invalidateSource = "UPDATE person_compliance_profiles SET verified_source='AI_HYPOTHESIS' WHERE person_id=$1";
+
+  async function expectInvalidated(f: Fixture, payload: unknown, key: ReturnType<typeof crypto.randomUUID>) {
+    for (const reply of [await get(f), await post(f, payload, key)]) {
+      expect(reply.statusCode).toBe(404);
+      expect(reply.json()).toEqual({ code: 'CONSENT_NOT_FOUND', message: 'Consent unavailable' });
+    }
+  }
+
+  it('D4 rechecks a committed source change before read and replay on the original session', async () => {
+    const f = await realFixture('d4-first');
+    await seed(f);
+    const payload = choice((await get(f)).json());
+    const key = crypto.randomUUID();
+    expect((await post(f, payload, key)).statusCode).toBe(201);
+    const before = await facts(f.caseId, f.manager.accountId);
+    await loseAgeSource(f);
+    await expectInvalidated(f, payload, key);
+    expect(await facts(f.caseId, f.manager.accountId)).toEqual(before);
+  });
+
+  it('D4 holds the source through MP5 recheck and rejects the next transaction after commit', async () => {
+    const f = await realFixture('d4-lock');
+    await seed(f);
+    expect((await post(f, choice((await get(f)).json()))).statusCode).toBe(201);
+    const before = await facts(f.caseId, f.manager.accountId);
+    const changer = await admin.connect();
+    try {
+      await changer.query("BEGIN; SET LOCAL lock_timeout='8s'");
+      const pid = (await changer.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+      let change: Promise<pg.QueryResult> | undefined;
+      await locked(f, async (tx, scope) => {
+        const reference = await lockA2001ModelPurpose(tx, scope);
+        expect(reference).not.toBeNull();
+        expect(await recheckA2001ModelPurpose(tx, reference!)).toBe(true);
+        change = changer.query(invalidateSource, [f.manager.personId]);
+        // Attach the rejection handler immediately while the update waits for this transaction.
+        const blocked = async () => {
+          const deadline = Date.now() + 4000;
+          while (Date.now() < deadline) {
+            const check = await tx.query('SELECT pg_backend_pid()=ANY(pg_blocking_pids($1)) AS waiting', [pid]);
+            if (check.rows[0].waiting) return;
+            await new Promise(resolve => setTimeout(resolve, 10));
+          }
+          throw new Error('Profile writer did not block behind MP5');
+        };
+        await Promise.race([blocked(), change.then(() => { throw new Error('Profile changed before commit'); })]);
+        expect(await recheckA2001ModelPurpose(tx, reference!)).toBe(true);
+      });
+      expect((await change)?.rowCount).toBe(1);
+      await changer.query('COMMIT');
+    } catch (error) {
+      await changer.query('ROLLBACK');
+      throw error;
+    } finally {
+      changer.release();
+    }
+    expect((await get(f)).statusCode).toBe(404);
+    await locked(f, async (tx, scope) => {
+      expect(await lockA2001ModelPurpose(tx, scope)).toBeNull();
+    });
+    expect(await facts(f.caseId, f.manager.accountId)).toEqual(before);
+  });
+
+  it('D4 aborts on NOWAIT contention and rechecks the same command after source commit', async () => {
+    const f = await realFixture('d4-busy');
+    await seed(f);
+    const payload = choice((await get(f)).json());
+    const key = crypto.randomUUID();
+    const before = await facts(f.caseId, f.manager.accountId);
+    const changer = await admin.connect();
+    try {
+      await changer.query('BEGIN');
+      expect((await changer.query(invalidateSource, [f.manager.personId])).rowCount).toBe(1);
+      const tx = await writer.connect();
+      try {
+        await tx.query('BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL ROLE xsy_mp_consent');
+        await tx.query("SELECT app.set_identity_context($1,'FAMILY_MANAGEMENT')", [f.manager.accountId]);
+        await setFamilyContext(tx, f.familyId, f.manager.personId, 'FAMILY_MANAGEMENT');
+        await expect(tx.query('SELECT app.mp_actor($1)', [f.caseId])).rejects.toMatchObject({ code: '55P03' });
+        await expect(tx.query('SELECT 1')).rejects.toMatchObject({ code: '25P02' });
+      } finally {
+        await tx.query('ROLLBACK');
+        tx.release();
+      }
+      const busy = await post(f, payload, key);
+      expect(busy.statusCode).toBe(409);
+      expect(busy.json().code).toBe('MODEL_CONSENT_STALE');
+      expect(await facts(f.caseId, f.manager.accountId)).toEqual(before);
+      await changer.query('COMMIT');
+    } catch (error) {
+      await changer.query('ROLLBACK');
+      throw error;
+    } finally {
+      changer.release();
+    }
+    await expectInvalidated(f, payload, key);
+    expect(await facts(f.caseId, f.manager.accountId)).toEqual(before);
+  });
+
+  for (const source of ['SELF_STATEMENT', 'OTHER_MEMBER_RELAY', 'GUARDIAN_RELAY', 'GUARDIAN_OBSERVATION']) {
+    it('D4 accepts only the age condition for ' + source, async () => {
+      const f = await realFixture('d4-age');
+      expect((await admin.query('UPDATE person_compliance_profiles SET verified_source=$2 WHERE person_id=$1',
+        [f.manager.personId, source])).rowCount).toBe(1);
+      expect((await get(f)).json()).toMatchObject({ canChoose: false, record: null, effective: false });
+      await seed(f);
+      expect((await get(f)).json()).toMatchObject({ canChoose: true, record: null, effective: false });
+    });
+  }
+
+  async function setUnder14(f: Fixture) {
+    const { manager: actor, familyId } = f;
+    const req = await http({
+      method: 'POST', url: '/api/v1/compliance/guardian-consents/requests',
+      headers: commandHeaders(actor.token, 'd4-under14'), payload: consentRequestPayload(),
+    });
+    expect(req.statusCode).toBe(201);
+    const requestId = req.json().requestId;
+    const guardian = await login(httpClient, 'd4-guardian-' + crypto.randomUUID());
+    await admin.query(
+      'INSERT INTO family_members (family_id, person_id) VALUES ($1, $2)',
+      [familyId, guardian.personId]
+    );
+
+    const noticeHash = getCurrentNoticeHash();
+    const consentId = crypto.randomUUID();
+    await admin.query(
+      `INSERT INTO consent_records
+         (id, family_id, guardian_person_id, guardian_account_id, purpose, decision,
+          version, onboarding_request_id, bound_person_id, bound_at,
+          notice_version, notice_hash, policy_version, evidence)
+       VALUES ($1, $2, $3, $4, 'UNDER_14_GUARDIAN_CONSENT', 'GRANTED',
+               1, $5, $6, now(), 'v1', $7, 'v1', $8::jsonb)`,
+      [
+        consentId, familyId, guardian.personId, guardian.accountId, requestId, actor.personId,
+        noticeHash,
+        JSON.stringify({
+          channel: 'TEST',
+          accepted_text_hash: 'a'.repeat(64),
+          declared_age_band: 'UNDER_14',
+          client_ip_hash: 'b'.repeat(64),
+          user_agent_hash: 'c'.repeat(64),
+        }),
+      ]
+    );
+
+    await admin.query(
+      `UPDATE person_compliance_profiles
+       SET age_band = 'UNDER_14', minor_mode = true,
+           guardian_person_id = $1, guardian_consent_record_id = $2,
+           guardian_consent_version = 1, verified_source = 'GUARDIAN_RELAY'
+       WHERE person_id = $3`,
+      [guardian.personId, consentId, actor.personId]
+    );
+  }
+
+  for (const condition of ['AI_HYPOTHESIS', 'MANUAL_DEVICE_DATA', 'STAFF_RECORD', 'SOURCE_CONFIRMED',
+    'missing', 'UNKNOWN', 'MINOR_14_17', 'UNDER_14', 'future']) {
+    it('D4 blocks the current profile condition ' + condition, async () => {
+      const f = await realFixture('d4-block');
+      await seed(f);
+      expect((await get(f)).json().canChoose).toBe(true);
+      const person = f.manager.personId;
+      if (condition === 'UNDER_14') {
+        await setUnder14(f);
+      } else {
+        const conditions: Record<string, string> = {
+          missing: 'DELETE FROM person_compliance_profiles WHERE person_id=$1',
+          UNKNOWN: "UPDATE person_compliance_profiles SET age_band='UNKNOWN' WHERE person_id=$1",
+          MINOR_14_17: "UPDATE person_compliance_profiles SET age_band='MINOR_14_17',minor_mode=true WHERE person_id=$1",
+          future: "UPDATE person_compliance_profiles SET effective_at=now()+interval '1 day' WHERE person_id=$1",
+        };
+        const sql = conditions[condition];
+        const result = sql ? await admin.query(sql, [person]) :
+          await admin.query('UPDATE person_compliance_profiles SET verified_source=$2 WHERE person_id=$1', [person, condition]);
+        expect(result.rowCount).toBe(1);
+      }
+      const before = await facts(f.caseId, f.manager.accountId);
+      const denied = await get(f);
+      expect(denied.statusCode).toBe(404);
+      expect(denied.json()).toEqual({ code: 'CONSENT_NOT_FOUND', message: 'Consent unavailable' });
+      expect(await facts(f.caseId, f.manager.accountId)).toEqual(before);
+    });
+  }
+
+  it('D4 excludes adult minor mode, null provenance and conflicting current profiles by constraint', async () => {
+    const f = await realFixture('d4-check');
+    const args = [f.manager.personId];
+    await expect(admin.query('UPDATE person_compliance_profiles SET minor_mode=true WHERE person_id=$1', args))
+      .rejects.toMatchObject({ code: '23514', constraint: 'pcp_minor_mode_matches_band' });
+    await expect(admin.query('UPDATE person_compliance_profiles SET verified_source=NULL WHERE person_id=$1', args))
+      .rejects.toMatchObject({ code: '23502', column: 'verified_source' });
+    await expect(admin.query(`INSERT INTO person_compliance_profiles(person_id,age_band,minor_mode,verified_source,effective_at)
+      VALUES ($1,'MINOR_14_17',true,'SELF_STATEMENT',now())`, args))
+      .rejects.toMatchObject({ code: '23505', constraint: 'person_compliance_profiles_pkey' });
+  });
+
+  for (const decision of ['unselected', 'DECLINED']) {
+    it('D4 saves one ordinary answer without dispatch when ' + decision, async () => {
+      const f = await realFixture('d4-save');
+      await seed(f);
+      const view = (await get(f)).json();
+      expect(view.canChoose).toBe(true);
+      if (decision === 'DECLINED') expect((await post(f, choice(view, decision))).statusCode).toBe(201);
+      const answer = await firstAnswer(f);
+      const key = crypto.randomUUID();
+      const before = await writes(f);
+      const result = await submit(f, answer, key);
+      expect(result.statusCode).toBe(201);
+      expect(result.json()).toMatchObject({ persisted: true, state: 'FAILED', error_code: 'DIALOGUE_RUNTIME_UNAVAILABLE' });
+      const after = await writes(f);
+      for (const field of ['messages', 'audits', 'links', 'runs', 'receipts'] as const)
+        expect(after[field] - before[field]).toBe(1);
+      const replay = await submit(f, answer, key);
+      expect(replay.statusCode).toBe(201);
+      expect(replay.body === result.body).toBe(true);
+      expect((await submit(f, answer)).statusCode).toBe(409);
+      expect(await writes(f)).toEqual(after);
+      const run = await admin.query(`SELECT task_name,task_binding,claim_token,attempt_count,
+        reserved_at,started_at,reserved_estimated_cost,send_state FROM ai_runs WHERE id=$1 AND case_id=$2`,
+        [result.json().run_id, f.caseId]);
+      expect(run.rowCount).toBe(1);
+      expect(Object.values(run.rows[0]).every(value => value === null)).toBe(true);
+      expect((await facts(f.caseId, f.manager.accountId)).tasks).toBe(0);
+    });
   }
 
   it('MD1 strictly separates discovery and returns no-store even on denial or unavailable storage', async () => {

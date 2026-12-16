@@ -15,6 +15,7 @@
         "apps/server/api/src/services/digital-use-assessment.ts",
         "db/migrations/107_a2001_model_purpose_enum.sql",
         "db/migrations/110_a2001_model_purpose.sql",
+        "db/migrations/115_a2001_adult_age_authority.sql",
         "packages/contracts/src/schemas.ts",
         "packages/domain/src/repository.ts",
         "packages/generated/openapi.d.ts",
