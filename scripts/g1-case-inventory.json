@@ -1102,7 +1102,7 @@
     ["A2001 exact dispatch seam unit checks","serializes A01 with zero network calls, exact frozen SHA-256 and max_completion_tokens=502"],
     ["A2001 exact dispatch seam unit checks","verifies exact measurements, conservative 512-output reservation and cap/format rejections"]
   ] },
-  "tests/ai/task-runtime-budget-candidate.test.ts": { "sourceSha256": "08a72475cb48f984bf4d4db0a3bd895f2443666ddae92e7619af707cf87432a4", "cases": [
+  "tests/ai/task-runtime-budget-candidate.test.ts": { "sourceSha256": "d08767c01d146515823132341b30a3af5e9ad5681eb2ae394bdc90edb0ddf741", "cases": [
     ["bounded task mechanics","compares decimal spend 0 plus -0 against cap 1"],
     ["bounded task mechanics","compares decimal spend 0 plus Infinity against cap 1"],
     ["bounded task mechanics","compares decimal spend 0 plus NaN against cap 1"],
@@ -1112,7 +1112,8 @@
     ["bounded task mechanics","compares decimal spend 5e-324 plus 0 against cap 5e-324"],
     ["bounded task mechanics","intersects limits and clamps timeout to the absolute deadline"],
     ["bounded task mechanics","only retries a proven no-send transient failure, once"],
-    ["bounded task mechanics","validates a closed candidate and compares exact source versions"]
+    ["bounded task mechanics","validates a closed candidate and compares exact source versions"],
+    ["requires a prior call for every retry, including the proposed retry"]
   ] },
   "tests/ai/task-runtime-contracts.test.ts": { "sourceSha256": "1773fd8974b37b9d597758f36d160595e6c70bebd0d737419fadefb4e51677c4", "cases": [
     ["internal AI task binding","discards any unknown or sensitive fields without returning their values"],
@@ -4020,7 +4021,7 @@
     ["persistent task run transitions","rolls back a claim and recovers a reserved attempt as unknown after connection loss"],
     ["rejects stage assignment and limits the dormant shape to an exact first reservation"]
   ] },
-  "tests/integration/ai-task-runtime-sdk.test.ts": { "sourceSha256": "ae86b67497f65db56cad35187d1976c0d0de2be1db29e88000cebd4d875b8c88", "cases": [
+  "tests/integration/ai-task-runtime-sdk.test.ts": { "sourceSha256": "37003386d769f07c753ea4847a26a2ca68cc7fbe0c108b030c0211cb643f4c35", "cases": [
     ["A2 SDK + PostgreSQL E2E lifecycle","admits an exact decimal cost boundary and refuses one decimal step above it"],
     ["A2 SDK + PostgreSQL E2E lifecycle","bounds a slow call with the per-call timeout and never fabricates a response"],
     ["A2 SDK + PostgreSQL E2E lifecycle","cancels a real in-flight dispatch and records INTERRUPTED without retry"],
@@ -4046,7 +4047,12 @@
     ["A2 SDK + PostgreSQL E2E lifecycle","retains persisted provenance when the proposed and current bindings have drifted together"],
     ["A2 SDK + PostgreSQL E2E lifecycle","settles a disconnected reservation on redelivery without reading sources or sending again"],
     ["A2 SDK + PostgreSQL E2E lifecycle","settles overdue runs without touching live claims and propagates expiry failures"],
-    ["A2 SDK + PostgreSQL E2E lifecycle","uses the PostgreSQL acceptance clock when the application wall clock is behind"]
+    ["A2 SDK + PostgreSQL E2E lifecycle","uses the PostgreSQL acceptance clock when the application wall clock is behind"],
+    ["checks retry history before reservation (calls 1, retries 1, route 1, chain 1)"],
+    ["checks retry history before reservation (calls 2, retries 1, route 0, chain 1)"],
+    ["checks retry history before reservation (calls 2, retries 1, route 1, chain 0)"],
+    ["checks retry history before reservation (calls 2, retries 1, route 1, chain 1)"],
+    ["checks retry history before reservation (calls 2, retries 2, route 1, chain 1)"]
   ] },
   "tests/integration/app-runtime-consent-isolation.test.ts": { "sourceSha256": "ea24772397a50585232ae20f641b1492341657d80b1258a5b711b1aa211fd9f8", "cases": [
     ["Finding #40: per-instance consent runtime injection","App A hashes consent evidence with pepper A only"],

@@ -655,3 +655,35 @@ describe('A2 SDK + PostgreSQL E2E lifecycle', () => {
     });
   });
 });
+
+it.each([
+  [1, 1, 1, 1, false],
+  [2, 2, 1, 1, false],
+  [2, 1, 0, 1, false],
+  [2, 1, 1, 0, false],
+  [2, 1, 1, 1, true],
+] as const)('checks retry history before reservation (calls %i, retries %i, route %i, chain %i)',
+  async (calls, retries, routeRetries, chainRetries, allowed) => {
+    const seeded = await h.seedRun();
+    const model = makeModel(async () => textResult(validCandidateText()));
+    const result = await executeBoundedTaskCandidate(options(seeded, model, {
+      impact: 'highest',
+      route: makeRoute({ operationalBudget: makeChain({ max_foreground_calls: 3, max_retries: routeRetries }) }),
+      chain: makeChain({ max_foreground_calls: 3, max_retries: chainRetries }),
+      budget: { ...budget, priorChainCalls: calls, priorChainRetries: retries,
+        priorChainInputTokens: calls * 20, priorChainOutputTokens: calls * 10 },
+      spent: { amount: calls * 0.25, currency: 'CNY', unit: 'MICRO' },
+    }));
+    if (allowed) expect(result.status).toBe('SUCCESS');
+    else expect(result).toEqual({ status: 'FAILED', reason: 'BUDGET_EXHAUSTED' });
+    expect(model.doGenerateCalls).toHaveLength(allowed ? 1 : 0);
+    const { rows } = await h.admin.query(`
+      SELECT attempt_count, reserved_input_tokens, reserved_output_tokens,
+        reserved_estimated_cost::float8 AS reserved_cost, measured_input_tokens, measured_output_tokens
+      FROM public.ai_runs WHERE id = $1
+    `, [seeded.run.runId]);
+    expect(rows[0]).toMatchObject(allowed
+      ? { attempt_count: 1, reserved_input_tokens: 20, reserved_output_tokens: 10, reserved_cost: 0.25 }
+      : { attempt_count: 0, reserved_input_tokens: 0, reserved_output_tokens: 0, reserved_cost: 0,
+          measured_input_tokens: null, measured_output_tokens: null });
+  });
