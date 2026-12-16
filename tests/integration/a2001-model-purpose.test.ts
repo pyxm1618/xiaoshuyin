@@ -138,6 +138,7 @@ describe('MP-T2 TCP and single ledger', () => {
     method: string;
     url: string;
     headers?: Record<string, string>;
+    signal?: AbortSignal;
     payload?: unknown;
   }): Promise<HttpResult> {
     return new Promise((resolve, reject) => {
@@ -146,6 +147,7 @@ describe('MP-T2 TCP and single ledger', () => {
         new URL(input.url, origin),
         {
           method: input.method,
+          signal: input.signal,
           headers: {
             ...input.headers,
             ...(body === undefined
@@ -312,8 +314,10 @@ describe('MP-T2 TCP and single ledger', () => {
     payload: unknown,
     key = crypto.randomUUID(),
     id?: string,
+    signal?: AbortSignal,
   ) =>
     http({
+      ...(signal && { signal }),
       method: 'POST',
       url: '/api/v1/consents' + (id ? '/' + id + '/revoke' : ''),
       headers: { ...auth(f.manager.token), 'idempotency-key': key },
@@ -715,6 +719,23 @@ describe('MP-T2 TCP and single ledger', () => {
     ).rows[0];
   }
 
+  // Compare complete persisted rows without returning raw answers, audit details or receipt bodies.
+  async function ledgerDigest(f: Fixture) {
+    const result = await admin.query(
+      `SELECT encode(sha256(convert_to(jsonb_build_array(
+        (SELECT jsonb_agg(c ORDER BY c.id) FROM consent_records c WHERE c.case_id=$1),
+        (SELECT jsonb_agg(l ORDER BY l.message_id) FROM a2001_first_answer_links l WHERE l.case_id=$1),
+        (SELECT jsonb_agg(a ORDER BY a.id) FROM business_audit_events a WHERE a.family_id=$2 OR a.actor_account_id=$3),
+        (SELECT jsonb_agg(k ORDER BY k.id) FROM idempotency_keys k
+          WHERE k.actor_account_id=$3 OR k.response_body->>'caseId'=$1::uuid::text)
+      )::text, 'UTF8')), 'hex') AS digest`,
+      [f.caseId, f.familyId, f.manager.accountId],
+    );
+    const digest = result.rows[0].digest;
+    expect(digest).toMatch(/^[a-f0-9]{64}$/);
+    return digest as string;
+  }
+
   async function loseAgeSource(f: Fixture) {
     const changed = await admin.query(
       `UPDATE person_compliance_profiles SET verified_source='AI_HYPOTHESIS'
@@ -728,9 +749,11 @@ describe('MP-T2 TCP and single ledger', () => {
 
   async function expectSourceDenial(f: Fixture, request: () => Promise<HttpResult>, original?: HttpResult) {
     const before = await facts(f.caseId, f.manager.accountId);
+    const originalRows = await ledgerDigest(f);
     await loseAgeSource(f);
     const reply = await request();
     const after = await facts(f.caseId, f.manager.accountId);
+    expect(await ledgerDigest(f)).toBe(originalRows);
     const status = reply.statusCode;
     const fields = Object.keys(reply.json()).sort();
     const sameBody = original && reply.body === original.body;
@@ -808,6 +831,7 @@ describe('MP-T2 TCP and single ledger', () => {
       expect(reference).not.toBeNull();
       expect(await recheckA2001ModelPurpose(tx, reference!)).toBe(true);
     });
+    const originalRows = await ledgerDigest(f);
     await loseAgeSource(f);
     await locked(f, async (tx, scope) => {
       const reference = await lockA2001ModelPurpose(tx, scope);
@@ -816,6 +840,7 @@ describe('MP-T2 TCP and single ledger', () => {
       const observed = { issued: reference !== null, usable, after };
       expect(observed, JSON.stringify({ ...observed, before })).toEqual({ issued: false, usable: false, after: before });
     });
+    expect(await ledgerDigest(f)).toBe(originalRows);
   });
 
   const invalidateSource = "UPDATE person_compliance_profiles SET verified_source='AI_HYPOTHESIS' WHERE person_id=$1";
@@ -845,31 +870,33 @@ describe('MP-T2 TCP and single ledger', () => {
     expect((await post(f, choice((await get(f)).json()))).statusCode).toBe(201);
     const before = await facts(f.caseId, f.manager.accountId);
     const changer = await admin.connect();
+    let change: Promise<[PromiseSettledResult<pg.QueryResult>]> | undefined;
     try {
-      await changer.query("BEGIN; SET LOCAL lock_timeout='8s'");
+      await changer.query("BEGIN; SET LOCAL lock_timeout='8s'; SET LOCAL statement_timeout='10s'");
       const pid = (await changer.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
-      let change: Promise<pg.QueryResult> | undefined;
       await locked(f, async (tx, scope) => {
+        await tx.query("SET LOCAL statement_timeout='3s'");
         const reference = await lockA2001ModelPurpose(tx, scope);
         expect(reference).not.toBeNull();
         expect(await recheckA2001ModelPurpose(tx, reference!)).toBe(true);
-        change = changer.query(invalidateSource, [f.manager.personId]);
-        // Attach the rejection handler immediately while the update waits for this transaction.
-        const blocked = async () => {
-          const deadline = Date.now() + 4000;
-          while (Date.now() < deadline) {
-            const check = await tx.query('SELECT pg_backend_pid()=ANY(pg_blocking_pids($1)) AS waiting', [pid]);
-            if (check.rows[0].waiting) return;
-            await new Promise(resolve => setTimeout(resolve, 10));
-          }
-          throw new Error('Profile writer did not block behind MP5');
-        };
-        await Promise.race([blocked(), change.then(() => { throw new Error('Profile changed before commit'); })]);
+        // Observe rejection immediately. Keep the polling loop inside the locking transaction.
+        change = Promise.allSettled([changer.query(invalidateSource, [f.manager.personId])]);
+        const deadline = Date.now() + 4000;
+        while (true) {
+          const check = await tx.query('SELECT pg_backend_pid()=ANY(pg_blocking_pids($1)) AS waiting', [pid]);
+          if (check.rows[0].waiting) break;
+          if (Date.now() >= deadline) throw new Error('Profile writer did not block behind MP5');
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
         expect(await recheckA2001ModelPurpose(tx, reference!)).toBe(true);
       });
-      expect((await change)?.rowCount).toBe(1);
+      if (!change) throw new Error('Missing Profile update');
+      const [outcome] = await change;
+      if (outcome.status === 'rejected') throw outcome.reason;
+      expect(outcome.value.rowCount).toBe(1);
       await changer.query('COMMIT');
     } catch (error) {
+      await change;
       await changer.query('ROLLBACK');
       throw error;
     } finally {
@@ -890,11 +917,11 @@ describe('MP-T2 TCP and single ledger', () => {
     const before = await facts(f.caseId, f.manager.accountId);
     const changer = await admin.connect();
     try {
-      await changer.query('BEGIN');
+      await changer.query("BEGIN; SET LOCAL statement_timeout='5s'");
       expect((await changer.query(invalidateSource, [f.manager.personId])).rowCount).toBe(1);
       const tx = await writer.connect();
       try {
-        await tx.query('BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL ROLE xsy_mp_consent');
+        await tx.query("BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL ROLE xsy_mp_consent; SET LOCAL statement_timeout='3s'");
         await tx.query("SELECT app.set_identity_context($1,'FAMILY_MANAGEMENT')", [f.manager.accountId]);
         await setFamilyContext(tx, f.familyId, f.manager.personId, 'FAMILY_MANAGEMENT');
         await expect(tx.query('SELECT app.mp_actor($1)', [f.caseId])).rejects.toMatchObject({ code: '55P03' });
@@ -903,7 +930,7 @@ describe('MP-T2 TCP and single ledger', () => {
         await tx.query('ROLLBACK');
         tx.release();
       }
-      const busy = await post(f, payload, key);
+      const busy = await post(f, payload, key, undefined, AbortSignal.timeout(5000));
       expect(busy.statusCode).toBe(409);
       expect(busy.json().code).toBe('MODEL_CONSENT_STALE');
       expect(await facts(f.caseId, f.manager.accountId)).toEqual(before);
@@ -918,6 +945,12 @@ describe('MP-T2 TCP and single ledger', () => {
     expect(await facts(f.caseId, f.manager.accountId)).toEqual(before);
   });
 
+  async function expectNoChoiceReference(f: Fixture) {
+    await locked(f, async (tx, scope) => {
+      expect(await lockA2001ModelPurpose(tx, scope)).toBeNull();
+    });
+  }
+
   for (const source of ['SELF_STATEMENT', 'OTHER_MEMBER_RELAY', 'GUARDIAN_RELAY', 'GUARDIAN_OBSERVATION']) {
     it('D4 accepts only the age condition for ' + source, async () => {
       const f = await realFixture('d4-age');
@@ -925,7 +958,30 @@ describe('MP-T2 TCP and single ledger', () => {
         [f.manager.personId, source])).rowCount).toBe(1);
       expect((await get(f)).json()).toMatchObject({ canChoose: false, record: null, effective: false });
       await seed(f);
-      expect((await get(f)).json()).toMatchObject({ canChoose: true, record: null, effective: false });
+      const view = (await get(f)).json();
+      expect(view).toMatchObject({ canChoose: true, record: null, effective: false });
+      await expectNoChoiceReference(f);
+      expect((await post(f, choice(view, 'DECLINED'))).statusCode).toBe(201);
+      await expectNoChoiceReference(f);
+      const grant = await post(f, choice((await get(f)).json()));
+      expect(grant.statusCode).toBe(201);
+      const receipt = grant.json();
+      expect(receipt).toMatchObject({ ...view.scope, purpose, decision: 'GRANTED', version: 2 });
+      await locked(f, async (tx, scope) => {
+        // Only synthetic controlled material is eligible. Ordinary free text remains unknown.
+        expect(await lockA2001ModelPurpose(tx, { ...scope, source: 'UNKNOWN', sourceDigest: null,
+          processor: null, destination: null })).toBeNull();
+        const reference = await lockA2001ModelPurpose(tx, scope);
+        expect(reference).not.toBeNull();
+        const bound = await tx.query(
+          `SELECT id, version, policy_version FROM app.lock_a2001_choice($1,$2,$3,$4,$5,$6,$7,$8,$9)
+            WHERE app_account_id()=$10 AND app_person_id()=$11 AND app_family_id()=$12`,
+          [f.caseId, receipt.nodeId, receipt.visitId, receipt.caseVersion, scope.processor, scope.destination,
+            scope.sourceDigest, scope.requestHash, scope.keyDigest, f.manager.accountId, f.manager.personId, f.familyId],
+        );
+        expect(bound.rows).toEqual([{ id: receipt.decisionId, version: receipt.version, policy_version: receipt.policyVersion }]);
+        expect(await recheckA2001ModelPurpose(tx, reference!)).toBe(true);
+      });
     });
   }
 
@@ -1023,6 +1079,7 @@ describe('MP-T2 TCP and single ledger', () => {
       const view = (await get(f)).json();
       expect(view.canChoose).toBe(true);
       if (decision === 'DECLINED') expect((await post(f, choice(view, decision))).statusCode).toBe(201);
+      await expectNoChoiceReference(f);
       const answer = await firstAnswer(f);
       const key = crypto.randomUUID();
       const before = await writes(f);

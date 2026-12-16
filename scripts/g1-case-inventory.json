@@ -3864,7 +3864,7 @@
     ["rejects missing files and committed symlinks without exposing content"],
     ["rejects symbolic, short, missing and wrong-type objects and unsafe versions"]
   ] },
-  "tests/integration/a2001-model-purpose.test.ts": { "sourceSha256": "80be340c5f86b2205f0bba94d7de2508432069aae420023e0afb724a023f1fe3", "cases": [
+  "tests/integration/a2001-model-purpose.test.ts": { "sourceSha256": "72e347875927e5f5f39322561b1c25c387eee35efb2371f51ce7467b5cae9b81", "cases": [
     ["MP-T2 TCP and single ledger","D4 aborts on NOWAIT contention and rechecks the same command after source commit"],
     ["MP-T2 TCP and single ledger","D4 accepts only the age condition for GUARDIAN_OBSERVATION"],
     ["MP-T2 TCP and single ledger","D4 accepts only the age condition for GUARDIAN_RELAY"],
