@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "changeId": "a4003-created-reminders",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "a4003-continuous-usage",
+      "specPath": "specs/a4003-continuous-usage",
+      "implementationPaths": [
+        "apps/server/api/src/services/a4003-usage-storage.ts"
+      ]
+    }
+  ]
+}

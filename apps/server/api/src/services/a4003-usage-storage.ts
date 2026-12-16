@@ -231,3 +231,49 @@ export async function recordCertifiedA4003Observation(
   );
   return { ...usage, pendingMilestones: await readPendingMilestones(tx, key) };
 }
+
+type CreatedReminder = Readonly<{
+  episodeId: string;
+  milestone: number;
+  createdAt: string;
+  episodeState: 'OPEN' | 'ENDED' | 'UNVERIFIED';
+}>;
+
+/** Internal creation facts only. Neither delivery nor display can be inferred.
+ * Iterate within one authenticated transaction. Never export the cursor. */
+export async function* readCreatedA4003ReminderBatches(
+  tx: PoolClient, actor: UsageActor, policyApplicabilityContext: string,
+): AsyncGenerator<readonly CreatedReminder[]> {
+  const identity = { accountId: actor.accountId, personId: actor.personId };
+  const key = await lockUsageScope(tx, identity, policyApplicabilityContext);
+  const { rows: [scope] } = await tx.query<{ xid: string }>('SELECT pg_current_xact_id()::text AS xid');
+  if (!scope) throw new Error('A4003_REMINDER_TRANSACTION_REQUIRED');
+  let cursor: CreatedReminder | undefined;
+  for (;;) {
+    if (cursor) await assertIdentityContextMatches(tx, { ...identity, purpose: 'FAMILY_MANAGEMENT' });
+    const { rows: [current] } = await tx.query<{ valid: boolean }>(
+      'SELECT pg_current_xact_id() = $1::xid8 AS valid', [scope.xid],
+    );
+    if (!current?.valid) throw new Error('A4003_REMINDER_TRANSACTION_CHANGED');
+    const result: { rows: CreatedReminder[] } = await tx.query<CreatedReminder>(
+      `SELECT r.episode_id AS "episodeId", r.milestone,
+              to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt",
+              CASE WHEN e.episode_id IS NULL THEN 'UNVERIFIED'
+                   WHEN e.ended_at IS NULL THEN 'OPEN' ELSE 'ENDED' END AS "episodeState"
+         FROM app.a4003_usage_reminders r
+         LEFT JOIN app.a4003_usage_episodes e
+           USING (person_id, policy_applicability_context, episode_id)
+        WHERE r.person_id=$1 AND r.policy_applicability_context=$2
+          AND ($3::timestamptz IS NULL OR (r.created_at,r.episode_id,r.milestone) >
+               ($3::timestamptz,$4::uuid,$5::integer))
+        ORDER BY r.created_at,r.episode_id,r.milestone LIMIT 20`,
+      [...key, cursor?.createdAt ?? null, cursor?.episodeId ?? null, cursor?.milestone ?? null],
+    );
+    if (!result.rows.length) return;
+    // Copy before yielding so mutation of a returned item cannot skip a page.
+    cursor = { ...result.rows[result.rows.length - 1]! };
+    const lastBatch = result.rows.length < 20;
+    yield result.rows;
+    if (lastBatch) return;
+  }
+}
