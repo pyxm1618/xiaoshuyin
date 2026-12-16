@@ -4645,6 +4645,28 @@
     ["rolls back the request, protected audit and key together when settlement fails, and permits a valid retry"],
     ["uses an accurate account-scoped pagination cursor and never queries receipts on default identity reads"]
   ] },
+  "tests/integration/deletion-replay.test.ts": { "sourceSha256": "f77343d10694f0013ac7f632032b1cc914cdff8cb44ffcd07b62e01a83dd2e01", "cases": [
+    ["blocks missing or damaged witness objects and never resets a lost witness"],
+    ["checks the entire set in both directions including changes during the read"],
+    ["detects missing pages, corruption, truncation and a complete older replica"],
+    ["does not promote a torn staging file or overwrite a partially published page"],
+    ["does not reconstruct a damaged committed prefix to help a confirmation"],
+    ["durably reads a pending scope before matching a commit and converges on retry"],
+    ["fails closed on absent keys, same storage, switched identities or witness loss"],
+    ["keeps unknown commits pending on both sides of a business interruption"],
+    ["lets another registered confirmation finish only the exact pending intent before its business read"],
+    ["preserves a witnessed intent and refuses recovery until interrupted publication converges"],
+    ["recovers the exact missing publication from the independent intent only"],
+    ["refuses a failed witness write before appending any replica page"],
+    ["refuses key reuse, second owners, altered objects and mismatched business versions"],
+    ["rejects another authenticated branch of identical length even with the same key and identity"],
+    ["rejects incomplete or extraneous inputs without disclosing the payload"],
+    ["rejects nested stores in either direction even on explicit initialization"],
+    ["reserves one binding page per obligation regardless of how many are pending"],
+    ["resumes an authenticated binding intent on direct same-key confirmation at both publication cuts"],
+    ["retains the independent obligation across all three isolated restore points"],
+    ["serializes duplicate and distinct submissions across independent runtimes"]
+  ] },
   "tests/integration/dense-sparse-hybrid-retrieval.test.ts": { "sourceSha256": "41877e728cce593c6d211c88fe4caae226b0748bf2a1afccd42dde2fad2dccfe", "cases": [
     ["Slice 26 actual owner seam and processing","uses current permission and hard filters for a paired round, exact rerank and later revocation"],
     ["Slice 26 transaction-local paired ranking","rejects malformed or mismatched normalized provider items before ranking"],

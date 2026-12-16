@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "changeId": "038-deletion-replay",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "038-data-rights-request-intake",
+      "specPath": "specs/038-data-rights-request-intake",
+      "implementationPaths": [
+        "apps/server/api/src/services/deletion-replay-ledger.ts",
+        "apps/server/api/src/worker/deletion-replay.ts"
+      ]
+    }
+  ]
+}
