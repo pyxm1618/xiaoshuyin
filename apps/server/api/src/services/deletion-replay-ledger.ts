@@ -220,7 +220,11 @@ export function canAdmitDeletion(obligations: number): boolean {
   return Number.isSafeInteger(obligations) && obligations >= 0 && 2 * (obligations + 1) <= maxEvents;
 }
 
-function snapshot(store: ReplayStore, write?: Obligation) {
+// A confirmation may finish an authenticated tail for an existing exact
+// request, but cannot originate a new event before reading the business fact.
+type Writer = Obligation | (Command & { state: 'CHECK' });
+
+function snapshot(store: ReplayStore, write?: Writer) {
   // Re-read the winner after every collision. The trusted object set is
   // append-only, so there are at most two advancements per event.
   for (let attempt = 0; attempt <= 2 * maxEvents + 1; attempt++) {
@@ -228,6 +232,10 @@ function snapshot(store: ReplayStore, write?: Obligation) {
     const { entries, digest, pending } = verify(store, count);
     const pages = publishedCount(store.ledger);
     if (publishedCount(store.witness) !== count) continue;
+    if (write?.state === 'CHECK') {
+      const registered = entries.get(write.scope.requestId);
+      requireInput(registered && corresponds(registered, write));
+    }
     if (pending) {
       requireInput(write && (pages === pending.index - 1 || pages === pending.index));
       finishIntent(store, pending.index, pending.bytes, pending.intent, pages);
@@ -235,7 +243,7 @@ function snapshot(store: ReplayStore, write?: Obligation) {
     }
     requireInput(pages === (count - 1) / 2);
     syncDirectory(store.witness);
-    if (!write) return entries;
+    if (!write || write.state === 'CHECK') return entries;
     const previous = entries.get(write.scope.requestId);
     if (previous && corresponds(previous, write)
       && (write.state === 'PENDING' || previous.state === 'BOUND')) return entries;
@@ -250,7 +258,7 @@ function snapshot(store: ReplayStore, write?: Obligation) {
   throw new Error('Replay: busy');
 }
 
-function access(config: ReplayStore, initialize: boolean, write?: Obligation) {
+function access(config: ReplayStore, initialize: boolean, write?: Writer) {
   try {
     const { key, ledgerId } = config;
     requireInput(key instanceof Uint8Array && key.length === 32);
@@ -298,7 +306,7 @@ export function confirmDeletion(store: ReplayStore, input: unknown, readCommitte
   const expected = command(input);
   requireInput(store?.key instanceof Uint8Array && store.key.length === 32);
   const pinned = { ...store, key: Buffer.from(store.key) };
-  const previous = readDeletion(pinned, expected.scope.requestId, expected.scope.scopeVersion);
+  const previous = access(pinned, false, { ...expected, state: 'CHECK' }).get(expected.scope.requestId);
   requireInput(previous && corresponds(previous, expected));
   let row: unknown;
   try {

@@ -354,3 +354,71 @@ it('reserves one binding page per obligation regardless of how many are pending'
   expect(canAdmitDeletion(2048)).toBe(false);
   expect(canAdmitDeletion(2049)).toBe(false);
 });
+
+it('resumes an authenticated binding intent on direct same-key confirmation at both publication cuts', () => {
+  for (const pageWritten of [false, true]) {
+    const db = fixture();
+    const input = command();
+    prepareDeletion(db, input);
+    confirmDeletion(db, input, () => fact(input));
+    unlinkSync(join(db.witness, '4'));
+    if (!pageWritten) unlinkSync(join(db.ledger, '2'));
+
+    expect(() => readDeletion(db, input.scope.requestId, 1)).toThrow();
+    expect(reconcileDeletionReplay(db, () => [fact(input)]).result).toBe('BLOCKED');
+    expect(readdirSync(db.witness)).toHaveLength(4);
+    expect(readdirSync(db.ledger)).toHaveLength(pageWritten ? 2 : 1);
+    let reads = 0;
+    const result = confirmDeletion(db, input, () => {
+      reads++;
+      return fact(input);
+    });
+    expect(reads).toBe(1);
+    expect(result.state).toBe('BOUND');
+    expect(readdirSync(db.witness)).toHaveLength(5);
+    expect(readdirSync(db.ledger)).toHaveLength(2);
+  }
+});
+
+it('lets another registered confirmation finish only the exact pending intent before its business read', () => {
+  const db = fixture();
+  const first = command();
+  const second = command();
+  prepareDeletion(db, first);
+  prepareDeletion(db, second);
+  unlinkSync(join(db.witness, '4'));
+  unlinkSync(join(db.ledger, '2'));
+
+  const changed = structuredClone(first);
+  changed.scope.items[1]!.referenceId = randomUUID();
+  for (const invalid of [command(), changed, { ...first, scope: { ...first.scope, scopeVersion: 2 } }]) {
+    expect(() => confirmDeletion(db, invalid, () => fact(first))).toThrow();
+    expect(readdirSync(db.witness)).toHaveLength(4);
+    expect(readdirSync(db.ledger)).toHaveLength(1);
+  }
+  expect(confirmDeletion(db, first, () => {
+    expect(readDeletion(db, second.scope.requestId, 1)?.state).toBe('PENDING');
+    return fact(first);
+  }).state).toBe('BOUND');
+  expect(() => confirmDeletion(db, second, () => undefined)).toThrow();
+  expect(readDeletion(db, second.scope.requestId, 1)?.state).toBe('PENDING');
+  expect(readdirSync(db.ledger)).toHaveLength(3);
+  expect(confirmDeletion(db, second, () => fact(second)).state).toBe('BOUND');
+});
+
+it('does not reconstruct a damaged committed prefix to help a confirmation', () => {
+  const db = fixture();
+  const input = command();
+  prepareDeletion(db, input);
+  confirmDeletion(db, input, () => fact(input));
+  unlinkSync(join(db.witness, '4'));
+  truncateSync(join(db.ledger, '1'), 3);
+  let reads = 0;
+  expect(() => confirmDeletion(db, input, () => {
+    reads++;
+    return fact(input);
+  })).toThrow();
+  expect(reads).toBe(0);
+  expect(statSync(join(db.ledger, '1')).size).toBe(3);
+  expect(readdirSync(db.witness)).toHaveLength(4);
+});
