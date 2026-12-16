@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "changeId": "001-a2001-adult-age-authority",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "001-family-identity-core",
+      "specPath": "specs/001-family-identity-core",
+      "implementationPaths": [
+        "db/migrations/115_a2001_adult_age_authority.sql"
+      ]
+    }
+  ]
+}
