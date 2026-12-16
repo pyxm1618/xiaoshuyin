@@ -37,6 +37,7 @@ import {
   startOrResumeDigitalUseAssessment,
   type A2001FirstAnswerAuthority,
   type IntakeQuestionConsumer,
+  type A1000ProfessionalContentSource,
 } from '../services/digital-use-assessment.js';
 import { completeDigitalUseNodeResponse } from '../services/digital-use-node-response.js';
 import type { ProfessionalReviewContentProvider } from '../services/digital-use-review-professional-content.js';
@@ -137,6 +138,7 @@ export function registerDigitalUseAssessmentRoutes(
     readonly firstAnswerAuthority?: A2001FirstAnswerAuthority;
     readonly intakePublication?: IntakeQuestionConsumer;
     readonly professionalReviewContent?: ProfessionalReviewContentProvider;
+    readonly a1000Source?: A1000ProfessionalContentSource;
   }
 ): void {
   app.post(
@@ -261,8 +263,8 @@ export function registerDigitalUseAssessmentRoutes(
               req.headers.authorization, actor.accountId, options.firstAnswerAuthority
             ) }
           : {}),
-      }, options.intakePublication, options.firstAnswerAuthority);
-      if (result.content.firstAnswerChallenge !== undefined || result.content.intakePublicationRef !== undefined) reply.header('Cache-Control', 'private, no-store');
+      }, options.intakePublication, options.firstAnswerAuthority, options.a1000Source);
+      if (params.nodeCode === 'A1000' || result.content.firstAnswerChallenge !== undefined || result.content.intakePublicationRef !== undefined) reply.header('Cache-Control', 'private, no-store');
       return reply.status(200).send(result);
     }
   );

@@ -8,6 +8,7 @@
 import type pg from 'pg';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import {
   CURRENT_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE,
@@ -48,6 +49,22 @@ import {
   lockFamilyForPrimaryDecision,
   lockSceneCase,
   hashProfessionalKnowledgeContent,
+  hashProfessionalKnowledgeSourceSet,
+  hashProfessionalKnowledgeApprovalBinding,
+  getProfessionalKnowledgeVersion,
+  matchesCurrentProfessionalApprovalProof,
+  validateProfessionalApproval,
+  evaluateProfessionalKnowledgeEligibility,
+  validateProfessionalKnowledgeVersionContract,
+  type ProfessionalApprovalProof,
+  type ProfessionalApprovalProvider,
+  type ProfessionalApprovalProviderResult,
+  type ProfessionalQualificationProvider,
+  type ProfessionalQualificationResult,
+  type ProfessionalContentPackageRef,
+  type ProfessionalKnowledgeVersionSnapshot,
+  type ScenePackageKnowledgeBindingResult,
+  type ScenePackageProfessionalKnowledgeRef,
   type EvidenceRef,
   ensureSceneNodeAvailable,
   type SceneArtifactRow,
@@ -93,7 +110,12 @@ import { withAuthorizedCaseRead, type AuthorizedCaseReadContext, type Authorized
 import { verifyToken, type TokenPayload } from '../auth/session-token.js';
 import { requireCurrentFamily } from '../family-context.js';
 import { runIdempotentCommandInTransaction } from '../idempotency.js';
-import { withIntakeQuestionPublicationTransaction } from './professional-knowledge.js';
+import { withIntakeQuestionPublicationTransaction, withInternalPublicationUse } from './professional-knowledge.js';
+import {
+  assertProfessionalKnowledgeConsumptionInTransaction,
+  withVerifiedProfessionalKnowledgeConsumption,
+  type VerifiedKnowledgeEligibilityFacts,
+} from './professional-knowledge-consumption.js';
 import { toHttpError } from '../plugins/error-handler.js';
 import {
   assertAssessmentCaseTargetCompliance,
@@ -237,6 +259,1043 @@ function hasErrorCode(error: unknown, ...codes: string[]): boolean {
   return typeof error === 'object' && error !== null && 'code' in error &&
     typeof error.code === 'string' && codes.includes(error.code);
 }
+
+const A1000_NODE_CODE = 'A1000';
+const A1000_PURPOSE = 'GENERAL_ADVICE';
+const A1000_SOURCE_REF = 'Docs/V1产品需求.md';
+const A1000_SOURCE_VERSION = 'v3.9';
+const A1000_SOURCE_BLOB = '41a04a12db3d3a6ce59141e136de968f8a4944ee';
+const A1000_SECTION_HEADING = '使用手机的建议';
+const A1000_SOURCE_LOCATOR = '1889–1935';
+const A1000_BODY_SHA256 =
+  'ba2c4d0c55a54e070f207fff2582a6fc7df632e276a73b1ce6e822cbbf86e1c7';
+const A1000_AUTHORITY_TIMESTAMP =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+const A1000_SEMANTIC_VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
+const A1000_SHA256_HEX = /^[0-9a-f]{64}$/;
+
+export interface A1000PolicySelector {
+  readonly product: 'V1';
+  readonly sceneCode: 'DIGITAL_USE';
+  readonly scenePackageVersion: string;
+  readonly nodeCode: 'A1000';
+  readonly purpose: 'GENERAL_ADVICE';
+}
+
+export interface A1000ApprovedPolicy {
+  readonly product: 'V1';
+  readonly sceneCode: 'DIGITAL_USE';
+  readonly scenePackageVersion: string;
+  readonly nodeCode: 'A1000';
+  readonly purpose: 'GENERAL_ADVICE';
+  readonly policyVersion: number;
+  readonly status: 'CURRENT' | 'SUPERSEDED' | 'REVOKED' | 'WITHDRAWN';
+  readonly effectiveFrom: string;
+  readonly effectiveTo: string | null;
+  readonly professionalContentPackageRef: ProfessionalContentPackageRef;
+  readonly versionId: string;
+  readonly revision: number;
+  readonly sceneRef: ScenePackageProfessionalKnowledgeRef;
+}
+
+
+export class A1000LocalUnavailable extends Error {
+  constructor(message = 'A1000 local protection unavailable') {
+    super(message);
+    this.name = 'A1000LocalUnavailable';
+  }
+}
+
+export interface A1000UseScope {
+  readonly familyId: string;
+  readonly caseId: string;
+  readonly actorPersonId: string;
+  readonly targetPersonId: string;
+  readonly versionId: string;
+  readonly revision: number;
+}
+
+export interface A1000ProtectedValue {
+  readonly policy: unknown;
+  readonly sceneBinding: unknown;
+  readonly facts: unknown;
+  readonly proof: unknown;
+  readonly qualification: unknown;
+}
+
+export interface A1000LocalAcquisition<V> {
+  readonly status: 'ACQUIRED';
+  readonly scope: A1000UseScope;
+  readonly value: V;
+  readonly validFrom: Date;
+  readonly validUntil: Date | null;
+  stillCurrent(): boolean;
+  release(): void;
+}
+
+export type A1000LocalAuthorityResult<V> =
+  | { readonly status: 'UNAVAILABLE' }
+  | A1000LocalAcquisition<V>;
+
+export interface A1000LocalAuthority<V> {
+  acquire(scope: A1000UseScope): A1000LocalAuthorityResult<V>;
+}
+
+const REQUIRED_VALUE_KEYS = [
+  'policy',
+  'sceneBinding',
+  'facts',
+  'proof',
+  'qualification',
+] as const;
+
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+function unavailable(message: string): never {
+  throw new A1000LocalUnavailable(message);
+}
+
+function isPlainJsonObject(value: unknown): boolean {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (Object.prototype.toString.call(value) !== '[object Object]') return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype !== null && Object.getPrototypeOf(prototype) === null;
+}
+
+function assertJsonValue(value: unknown, visiting: Set<object>): void {
+  if (value === null) return;
+  if (typeof value === 'string' || typeof value === 'boolean') return;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) unavailable('A1000 protected value contains a non-JSON number');
+    return;
+  }
+  if (typeof value !== 'object') {
+    unavailable('A1000 protected value contains a non-JSON value');
+  }
+  if (visiting.has(value)) unavailable('A1000 protected value contains a cycle');
+  if (Object.getOwnPropertySymbols(value).length > 0) {
+    unavailable('A1000 protected value contains symbol keys');
+  }
+
+  visiting.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const keys = Object.keys(value);
+      if (keys.length !== value.length) {
+        unavailable('A1000 protected value contains a sparse or malformed array');
+      }
+      for (let index = 0; index < value.length; index += 1) {
+        if (!Object.prototype.hasOwnProperty.call(value, index)) {
+          unavailable('A1000 protected value contains a sparse array');
+        }
+        assertJsonValue(value[index], visiting);
+      }
+      return;
+    }
+    if (!isPlainJsonObject(value)) {
+      unavailable('A1000 protected value contains a non-JSON object');
+    }
+    const record = value as Record<string, unknown>;
+    for (const key of Object.keys(record)) {
+      assertJsonValue(record[key], visiting);
+    }
+  } finally {
+    visiting.delete(value);
+  }
+}
+
+function assertValidProtectedValue(value: unknown): void {
+  if (!isPlainJsonObject(value)) {
+    unavailable('A1000 protected value must be a JSON object pack');
+  }
+  const record = value as Record<string, unknown>;
+  if (Object.getOwnPropertySymbols(record).length > 0) {
+    unavailable('A1000 protected value contains symbol keys');
+  }
+  if (Object.keys(record).length !== REQUIRED_VALUE_KEYS.length) {
+    unavailable('A1000 protected value pack has missing or unexpected fields');
+  }
+
+  const visiting = new Set<object>([record]);
+  try {
+    for (const key of REQUIRED_VALUE_KEYS) {
+      if (!Object.prototype.hasOwnProperty.call(record, key)) {
+        unavailable(`A1000 protected value is missing ${key}`);
+      }
+      const field = record[key];
+      if (!isPlainJsonObject(field)) {
+        unavailable(`A1000 protected value field ${key} must be a JSON object`);
+      }
+      assertJsonValue(field, visiting);
+    }
+  } finally {
+    visiting.delete(record);
+  }
+}
+
+function snapshotProtectedValue<V>(value: V): V {
+  assertValidProtectedValue(value);
+  return structuredClone(value);
+}
+
+function matchesProtectedValue(actual: unknown, expectedSnapshot: unknown): boolean {
+  assertValidProtectedValue(actual);
+  return isDeepStrictEqual(structuredClone(actual), expectedSnapshot);
+}
+
+function isNonBlankIdentifier(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && value === value.trim();
+}
+
+function snapshotScope(scope: A1000UseScope): A1000UseScope {
+  if (scope === null || typeof scope !== 'object') {
+    unavailable('A1000 use scope is missing');
+  }
+  const {
+    familyId,
+    caseId,
+    actorPersonId,
+    targetPersonId,
+    versionId,
+    revision,
+  } = scope;
+  if (
+    !isNonBlankIdentifier(familyId) ||
+    !isNonBlankIdentifier(caseId) ||
+    !isNonBlankIdentifier(actorPersonId) ||
+    !isNonBlankIdentifier(targetPersonId) ||
+    !isNonBlankIdentifier(versionId) ||
+    !Number.isSafeInteger(revision) ||
+    revision <= 0
+  ) {
+    unavailable('A1000 use scope is invalid');
+  }
+  return Object.freeze({
+    familyId,
+    caseId,
+    actorPersonId,
+    targetPersonId,
+    versionId,
+    revision,
+  });
+}
+
+function matchesScope(actual: unknown, expected: A1000UseScope): boolean {
+  if (actual === null || typeof actual !== 'object' || Array.isArray(actual)) return false;
+  return isDeepStrictEqual({ ...(actual as Record<string, unknown>) }, expected);
+}
+
+function readDateMs(value: unknown, label: string): number {
+  if (!(value instanceof Date)) unavailable(`${label} is not a valid date`);
+  const ms = value.getTime();
+  if (!Number.isFinite(ms)) unavailable(`${label} is not a valid date`);
+  return ms;
+}
+
+function readOptionalDateMs(value: unknown, label: string): number | null {
+  if (value === null) return null;
+  return readDateMs(value, label);
+}
+
+function captureRequiredUntil(value: unknown): { readonly valid: boolean; readonly ms: number | null } {
+  if (value === null) return { valid: true, ms: null };
+  if (!(value instanceof Date)) return { valid: false, ms: null };
+  const ms = value.getTime();
+  return Number.isFinite(ms) ? { valid: true, ms } : { valid: false, ms: null };
+}
+
+type ProtectionWindow = {
+  readonly validFromMs: number;
+  readonly validUntilMs: number | null;
+};
+
+type CheckedProtectionWindow = ProtectionWindow & {
+  readonly checkedAtMs: number;
+};
+
+type ProtectionGuard<V> = {
+  readonly acquired: A1000LocalAcquisition<V>;
+  readonly expectedScope: A1000UseScope;
+  readonly expectedValue: V;
+  readonly requiredUntilMs: number | null;
+  readonly fixedWindow: ProtectionWindow;
+};
+
+function readAcquiredWindow(acquired: A1000LocalAcquisition<unknown>): ProtectionWindow {
+  return {
+    validFromMs: readDateMs(acquired.validFrom, 'A1000 local protection start'),
+    validUntilMs: readOptionalDateMs(acquired.validUntil, 'A1000 local protection end'),
+  };
+}
+
+function sameWindow(left: ProtectionWindow, right: ProtectionWindow): boolean {
+  return (
+    left.validFromMs === right.validFromMs &&
+    left.validUntilMs === right.validUntilMs
+  );
+}
+
+function checkProtection<V>(
+  guard: ProtectionGuard<V>,
+  now: unknown,
+  previous: CheckedProtectionWindow | null,
+): CheckedProtectionWindow {
+  const nowMs = readDateMs(now, 'A1000 decision clock');
+  const acquired = guard.acquired;
+
+  if (acquired.status !== 'ACQUIRED') {
+    unavailable('A1000 local protection status is not ACQUIRED');
+  }
+  if (!matchesScope(acquired.scope, guard.expectedScope)) {
+    unavailable('A1000 local protection scope mismatch');
+  }
+  if (!matchesProtectedValue(acquired.value, guard.expectedValue)) {
+    unavailable('A1000 local protection value mismatch');
+  }
+
+  const before = readAcquiredWindow(acquired);
+  if (!sameWindow(before, guard.fixedWindow)) {
+    unavailable('A1000 local protection window changed');
+  }
+
+  const stillCurrent = acquired.stillCurrent;
+  if (typeof stillCurrent !== 'function') {
+    unavailable('A1000 local protection binding status unavailable');
+  }
+  if (stillCurrent.call(acquired) !== true) {
+    unavailable('A1000 local protection is no longer current');
+  }
+
+  // Compare against independent snapshots after stillCurrent may have run.
+  if (acquired.status !== 'ACQUIRED') {
+    unavailable('A1000 local protection status changed');
+  }
+  if (!matchesScope(acquired.scope, guard.expectedScope)) {
+    unavailable('A1000 local protection scope changed');
+  }
+  if (!matchesProtectedValue(acquired.value, guard.expectedValue)) {
+    unavailable('A1000 local protection value changed');
+  }
+  const after = readAcquiredWindow(acquired);
+  if (!sameWindow(after, guard.fixedWindow)) {
+    unavailable('A1000 local protection window changed during check');
+  }
+
+  if (previous !== null && nowMs < previous.checkedAtMs) {
+    unavailable('A1000 decision clock moved backwards');
+  }
+  if (nowMs < after.validFromMs) {
+    unavailable('A1000 local protection is not yet valid');
+  }
+  if (after.validUntilMs !== null && nowMs >= after.validUntilMs) {
+    unavailable('A1000 local protection expired');
+  }
+  if (guard.requiredUntilMs !== null && nowMs >= guard.requiredUntilMs) {
+    unavailable('A1000 decision validity bound expired');
+  }
+
+  return { ...after, checkedAtMs: nowMs };
+}
+
+export async function withA1000LocalProtection<V, T>(
+  source: A1000LocalAuthority<V> | undefined,
+  scope: A1000UseScope,
+  expected: V,
+  validUntil: Date | null,
+  clock: () => Promise<Date>,
+  decide: () => Promise<T>,
+): Promise<T> {
+  if (source === undefined || source === null) {
+    unavailable('A1000 local authority is not configured');
+  }
+
+  // Freeze independent baselines before acquire or stillCurrent can mutate inputs.
+  const expectedScope = snapshotScope(scope);
+  const expectedValue = snapshotProtectedValue(expected);
+  const requiredUntil = captureRequiredUntil(validUntil);
+  const acquired = source.acquire({ ...expectedScope });
+
+  if (
+    acquired === null ||
+    typeof acquired !== 'object' ||
+    acquired.status !== 'ACQUIRED'
+  ) {
+    unavailable('A1000 local protection unavailable');
+  }
+  const release = acquired.release;
+  if (typeof release !== 'function') {
+    unavailable('A1000 local protection release unavailable');
+  }
+
+  let failed = false;
+  let failure: unknown;
+  let result: T | undefined;
+  try {
+    if (!requiredUntil.valid) {
+      unavailable('A1000 use validity bound is not a valid date');
+    }
+    // Fix binding and window before the first await; release is already guarded.
+    if (acquired.status !== 'ACQUIRED') {
+      unavailable('A1000 local protection status is not ACQUIRED');
+    }
+    if (!matchesScope(acquired.scope, expectedScope)) {
+      unavailable('A1000 local protection scope mismatch');
+    }
+    if (!matchesProtectedValue(acquired.value, expectedValue)) {
+      unavailable('A1000 local protection value mismatch');
+    }
+    const fixedWindow = readAcquiredWindow(acquired);
+    const guard: ProtectionGuard<V> = {
+      acquired,
+      expectedScope,
+      expectedValue,
+      requiredUntilMs: requiredUntil.ms,
+      fixedWindow,
+    };
+
+    const enteredWindow = checkProtection(guard, await clock(), null);
+    result = await decide();
+    checkProtection(guard, await clock(), enteredWindow);
+  } catch (error) {
+    failed = true;
+    failure = error;
+  } finally {
+    try {
+      release.call(acquired);
+    } catch (releaseError) {
+      if (failed) {
+        throw new AggregateError(
+          [failure, releaseError],
+          'A1000 protected decision and release both failed',
+        );
+      }
+      throw releaseError;
+    }
+  }
+
+  if (failed) throw failure;
+  return result as T;
+}
+
+/**
+ * Bound only a pure detached proof or local snapshot request. Pure calls may
+ * occur from inside a database transaction callback, but must never perform
+ * or retain database operations or accept a database client. Never race an
+ * open transaction query here.
+ */
+export async function boundedA1000Proof<T>(
+  resolve: () => Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  if (
+    !Number.isSafeInteger(timeoutMs) ||
+    timeoutMs < 1 ||
+    timeoutMs > MAX_TIMEOUT_MS
+  ) {
+    unavailable('A1000 proof timeout must be a valid integer millisecond delay');
+  }
+
+  const proof = resolve();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new A1000LocalUnavailable('A1000 proof request timed out'));
+    }, timeoutMs);
+  });
+
+  try {
+    return await Promise.race([proof, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+export interface A1000ProfessionalContentSource {
+  readonly localAuthority?: A1000LocalAuthority<Pick<A1000AdmittedUse, 'policy' | 'sceneBinding' | 'facts' | 'proof' | 'qualification'>>;
+  readonly loadApprovedPolicies: (
+    selector: A1000PolicySelector
+  ) => Promise<readonly A1000ApprovedPolicy[]>;
+  readonly resolveEligibilityFacts: (
+    input: {
+      readonly familyId: string;
+      readonly caseId: string;
+      readonly actorPersonId: string;
+      readonly targetPersonId: string;
+      readonly versionId: string;
+      readonly revision: number;
+    }
+  ) => Promise<VerifiedKnowledgeEligibilityFacts>;
+  readonly approvalProvider: ProfessionalApprovalProvider;
+  readonly qualificationProvider: ProfessionalQualificationProvider;
+  readonly resolveSceneBinding: (scenePackageVersion: string) => ScenePackageKnowledgeBindingResult;
+}
+
+interface A1000AdmittedUse {
+  readonly version: ProfessionalKnowledgeVersionSnapshot;
+  readonly body: string;
+  readonly policy: A1000ApprovedPolicy;
+  readonly proof: ProfessionalApprovalProof;
+  readonly qualification: Extract<ProfessionalQualificationResult, { status: 'RESOLVED' }>;
+  readonly facts: VerifiedKnowledgeEligibilityFacts;
+  readonly sceneBinding: ScenePackageKnowledgeBindingResult;
+  readonly validUntil: Date | null;
+}
+
+interface A1000ExpectedOriginal {
+  readonly targetPersonId: string;
+  readonly caseVersion: number;
+  readonly nodeRevision: number;
+  readonly targetSelectionRevision: number;
+}
+
+class A1000ProfessionalUnavailableError extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+    this.name = 'A1000ProfessionalUnavailableError';
+  }
+}
+
+function a1000Fail(reason: string): never {
+  throw new A1000ProfessionalUnavailableError(reason);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseA1000Timestamp(value: unknown): number | null {
+  if (typeof value !== 'string' || value.trim().length === 0 || value !== value.trim()) return null;
+  if (!A1000_AUTHORITY_TIMESTAMP.test(value)) return null;
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const day = Number(value.slice(8, 10));
+  const hour = Number(value.slice(11, 13));
+  const minute = Number(value.slice(14, 16));
+  const second = Number(value.slice(17, 19));
+  if (month < 1 || month > 12) return null;
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!;
+  if (day < 1 || day > daysInMonth) return null;
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  if (!value.endsWith('Z')) {
+    const offsetSign = value[value.length - 6];
+    const offsetHour = Number(value.slice(-5, -3));
+    const offsetMinute = Number(value.slice(-2));
+    if ((offsetSign !== '+' && offsetSign !== '-') || offsetHour > 23 || offsetMinute > 59) return null;
+  }
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function isA1000WindowOpen(effectiveFrom: unknown, effectiveTo: unknown, nowMs: number): boolean {
+  const from = parseA1000Timestamp(effectiveFrom);
+  if (from === null || from > nowMs) return false;
+  if (effectiveTo === null) return true;
+  const to = parseA1000Timestamp(effectiveTo);
+  return to !== null && nowMs < to;
+}
+
+function isValidA1000PackageRef(value: unknown): value is ProfessionalContentPackageRef {
+  return isRecord(value) &&
+    typeof value.packageId === 'string' && value.packageId.length > 0 && value.packageId === value.packageId.trim() &&
+    typeof value.packageVersion === 'string' && value.packageVersion.length > 0 &&
+    value.packageVersion === value.packageVersion.trim() &&
+    typeof value.contentHash === 'string' && A1000_SHA256_HEX.test(value.contentHash);
+}
+
+function sameA1000PackageRef(left: unknown, right: unknown): boolean {
+  return isValidA1000PackageRef(left) && isValidA1000PackageRef(right) &&
+    left.packageId === right.packageId &&
+    left.packageVersion === right.packageVersion &&
+    left.contentHash === right.contentHash;
+}
+
+function isValidA1000SceneRef(value: unknown): value is ScenePackageProfessionalKnowledgeRef {
+  return isRecord(value) &&
+    typeof value.knowledgeId === 'string' && value.knowledgeId.length > 0 &&
+    value.knowledgeId === value.knowledgeId.trim() &&
+    typeof value.semanticVersion === 'string' && A1000_SEMANTIC_VERSION.test(value.semanticVersion) &&
+    typeof value.contentHash === 'string' && A1000_SHA256_HEX.test(value.contentHash) &&
+    typeof value.sourceSetHash === 'string' && A1000_SHA256_HEX.test(value.sourceSetHash);
+}
+
+function sameA1000SceneRef(ref: unknown, expected: ScenePackageProfessionalKnowledgeRef): boolean {
+  return isRecord(ref) &&
+    ref.knowledgeId === expected.knowledgeId &&
+    ref.semanticVersion === expected.semanticVersion &&
+    ref.contentHash === expected.contentHash &&
+    ref.sourceSetHash === expected.sourceSetHash;
+}
+
+function isCurrentA1000PolicyCandidate(
+  value: unknown,
+  selector: A1000PolicySelector,
+  nowMs: number
+): value is A1000ApprovedPolicy {
+  return isRecord(value) &&
+    value.product === selector.product &&
+    value.sceneCode === selector.sceneCode &&
+    value.scenePackageVersion === selector.scenePackageVersion &&
+    value.nodeCode === selector.nodeCode &&
+    value.purpose === selector.purpose &&
+    value.status === 'CURRENT' &&
+    isA1000WindowOpen(value.effectiveFrom, value.effectiveTo, nowMs);
+}
+
+function validateA1000Policy(value: unknown): A1000ApprovedPolicy {
+  if (!isRecord(value) || value.status !== 'CURRENT') a1000Fail('A1000_POLICY_INVALID');
+  if (!Number.isSafeInteger(value.policyVersion) || (value.policyVersion as number) < 1) {
+    a1000Fail('A1000_POLICY_VERSION_INVALID');
+  }
+  if (typeof value.versionId !== 'string' || value.versionId.length === 0 ||
+      value.versionId !== value.versionId.trim()) {
+    a1000Fail('A1000_POLICY_VERSION_ID_INVALID');
+  }
+  if (!Number.isSafeInteger(value.revision) || (value.revision as number) < 1) {
+    a1000Fail('A1000_POLICY_REVISION_INVALID');
+  }
+  if (!isValidA1000PackageRef(value.professionalContentPackageRef)) {
+    a1000Fail('A1000_POLICY_PACKAGE_INVALID');
+  }
+  if (!isValidA1000SceneRef(value.sceneRef)) {
+    a1000Fail('A1000_POLICY_SCENE_REF_INVALID');
+  }
+  if (parseA1000Timestamp(value.effectiveFrom) === null ||
+      (value.effectiveTo !== null && parseA1000Timestamp(value.effectiveTo) === null)) {
+    a1000Fail('A1000_POLICY_WINDOW_INVALID');
+  }
+  return value as unknown as A1000ApprovedPolicy;
+}
+
+async function readA1000DatabaseNow(tx: pg.PoolClient): Promise<Date> {
+  const { rows: [clock] } = await tx.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+  if (!clock || !(clock.now instanceof Date) || !Number.isFinite(clock.now.getTime())) {
+    throw new Error('A1000 policy authority clock unavailable');
+  }
+  return clock.now;
+}
+
+async function readA1000CurrentPolicy(
+  tx: pg.PoolClient,
+  source: A1000ProfessionalContentSource,
+  selector: A1000PolicySelector,
+  resolveSceneBinding: (scenePackageVersion: string) => ScenePackageKnowledgeBindingResult
+): Promise<{
+  readonly policy: A1000ApprovedPolicy;
+  readonly binding: ScenePackageKnowledgeBindingResult;
+  readonly now: Date;
+}> {
+  const detachedSelector = Object.freeze<A1000PolicySelector>({
+    product: selector.product,
+    sceneCode: selector.sceneCode,
+    scenePackageVersion: selector.scenePackageVersion,
+    nodeCode: selector.nodeCode,
+    purpose: selector.purpose,
+  });
+  const records = await boundedA1000Proof(
+    () => source.loadApprovedPolicies(detachedSelector),
+    2000
+  );
+  const now = await readA1000DatabaseNow(tx);
+  if (!Array.isArray(records)) a1000Fail('A1000_POLICY_INVALID');
+  const nowMs = now.getTime();
+  const selected = records.filter((record) =>
+    isCurrentA1000PolicyCandidate(record, selector, nowMs)
+  );
+  if (selected.length !== 1) {
+    a1000Fail(selected.length === 0 ? 'A1000_POLICY_MISSING' : 'A1000_POLICY_AMBIGUOUS');
+  }
+  const policy = validateA1000Policy(selected[0]);
+  const binding = resolveSceneBinding(selector.scenePackageVersion);
+  if (!binding || binding.status !== 'RESOLVED' ||
+      binding.sceneCode !== selector.sceneCode ||
+      binding.scenePackageVersion !== selector.scenePackageVersion ||
+      !Array.isArray(binding.refs)) {
+    a1000Fail('A1000_SCENE_BINDING_INVALID');
+  }
+  const matches = binding.refs.filter((ref) => sameA1000SceneRef(ref, policy.sceneRef)).length;
+  if (matches !== 1) a1000Fail('A1000_SCENE_BINDING_UNIQUE_MISMATCH');
+  return { policy, binding, now };
+}
+
+function validateA1000Sources(version: ProfessionalKnowledgeVersionSnapshot): void {
+  if (version.sources.length !== 1) a1000Fail('A1000_SOURCE_SET_INVALID');
+  const source = version.sources[0]!;
+  if (source.sourceRef !== A1000_SOURCE_REF ||
+      source.sourceVersion !== A1000_SOURCE_VERSION ||
+      source.sourceHash !== A1000_BODY_SHA256 ||
+      source.locator !== A1000_SOURCE_LOCATOR) {
+    a1000Fail('A1000_SOURCE_BINDING_INVALID');
+  }
+  const metadata = source.metadata as unknown;
+  if (!isRecord(metadata) ||
+      metadata.sourceBlob !== A1000_SOURCE_BLOB ||
+      metadata.sectionHeading !== A1000_SECTION_HEADING) {
+    a1000Fail('A1000_SOURCE_METADATA_INVALID');
+  }
+  if (version.sourceSetHash !== hashProfessionalKnowledgeSourceSet(version.sources)) {
+    a1000Fail('A1000_SOURCE_SET_HASH_INVALID');
+  }
+}
+
+function validateA1000VersionContent(
+  version: ProfessionalKnowledgeVersionSnapshot,
+  policy: A1000ApprovedPolicy
+): { readonly body: string } {
+  const content = version.content;
+  if (!isRecord(content)) a1000Fail('A1000_CONTENT_INVALID');
+  const keys = Object.keys(content).sort();
+  if (keys.length !== 3 || keys[0] !== 'body' || keys[1] !== 'nodeCode' || keys[2] !== 'policyVersion') {
+    a1000Fail('A1000_CONTENT_SHAPE_INVALID');
+  }
+  if (content.nodeCode !== A1000_NODE_CODE ||
+      !Number.isSafeInteger(content.policyVersion) ||
+      content.policyVersion !== policy.policyVersion) {
+    a1000Fail('A1000_CONTENT_PAYLOAD_INVALID');
+  }
+  const rawBody = content.body;
+  if (typeof rawBody !== 'string' || rawBody.length === 0) {
+    a1000Fail('A1000_CONTENT_PAYLOAD_INVALID');
+  }
+  const body = rawBody;
+  const bodyHash = createHash('sha256').update(body, 'utf8').digest('hex');
+  if (bodyHash !== A1000_BODY_SHA256) a1000Fail('A1000_BODY_HASH_INVALID');
+  if (version.contentHash !== hashProfessionalKnowledgeContent(content)) {
+    a1000Fail('A1000_CONTENT_HASH_INVALID');
+  }
+  if (version.contentHash !== policy.sceneRef.contentHash) {
+    a1000Fail('A1000_POLICY_CONTENT_HASH_MISMATCH');
+  }
+  return { body };
+}
+
+function isSameA1000SceneBinding(
+  binding: ScenePackageKnowledgeBindingResult,
+  selector: A1000PolicySelector,
+  policy: A1000ApprovedPolicy
+): boolean {
+  return binding.status === 'RESOLVED' &&
+    binding.sceneCode === selector.sceneCode &&
+    binding.scenePackageVersion === selector.scenePackageVersion &&
+    Array.isArray(binding.refs) &&
+    binding.refs.filter((ref) => sameA1000SceneRef(ref, policy.sceneRef)).length === 1;
+}
+
+function validateA1000ProfessionalUse(input: {
+  readonly version: ProfessionalKnowledgeVersionSnapshot;
+  readonly policy: A1000ApprovedPolicy;
+  readonly proof: ProfessionalApprovalProof;
+  readonly qualification: ProfessionalQualificationResult;
+  readonly facts: VerifiedKnowledgeEligibilityFacts;
+  readonly sceneBinding: ScenePackageKnowledgeBindingResult;
+  readonly selector: A1000PolicySelector;
+  readonly now: Date;
+}): { readonly body: string } {
+  const { version, policy, proof, qualification, facts, sceneBinding, selector, now } = input;
+  if (policy.status !== 'CURRENT' ||
+      !isA1000WindowOpen(policy.effectiveFrom, policy.effectiveTo, now.getTime())) {
+    a1000Fail('A1000_POLICY_NOT_CURRENT');
+  }
+  if (validateProfessionalKnowledgeVersionContract(version).length > 0) {
+    a1000Fail('A1000_VERSION_CONTRACT_INVALID');
+  }
+  if (version.id !== policy.versionId || version.revision !== policy.revision) {
+    a1000Fail('A1000_POLICY_VERSION_MISMATCH');
+  }
+  if (version.scope.product !== 'V1' ||
+      version.scope.sceneCode !== selector.sceneCode ||
+      version.scope.scenePackageVersion !== selector.scenePackageVersion ||
+      (version.scope.interventionDefinitionRef ?? null) !== null) {
+    a1000Fail('A1000_VERSION_SCOPE_MISMATCH');
+  }
+  if (version.knowledgeId !== policy.sceneRef.knowledgeId ||
+      version.semanticVersion !== policy.sceneRef.semanticVersion ||
+      version.contentHash !== policy.sceneRef.contentHash ||
+      version.sourceSetHash !== policy.sceneRef.sourceSetHash) {
+    a1000Fail('A1000_VERSION_IDENTITY_MISMATCH');
+  }
+  if (!sameA1000PackageRef(version.scope.professionalContentPackageRef, policy.professionalContentPackageRef) ||
+      !sameA1000PackageRef(proof.professionalContentPackageRef, policy.professionalContentPackageRef) ||
+      policy.professionalContentPackageRef.contentHash !== version.contentHash) {
+    a1000Fail('A1000_PACKAGE_BINDING_MISMATCH');
+  }
+  const { body } = validateA1000VersionContent(version, policy);
+  validateA1000Sources(version);
+  if (version.sourceSetHash !== policy.sceneRef.sourceSetHash) {
+    a1000Fail('A1000_POLICY_SOURCE_SET_HASH_MISMATCH');
+  }
+  if (!isSameA1000SceneBinding(sceneBinding, selector, policy)) {
+    a1000Fail('A1000_SCENE_BINDING_MISMATCH');
+  }
+  if (!matchesCurrentProfessionalApprovalProof(version, proof, now)) {
+    a1000Fail('A1000_APPROVAL_PROOF_INVALID');
+  }
+  if (qualification.status !== 'RESOLVED') a1000Fail('A1000_QUALIFICATION_INVALID');
+  const approval = validateProfessionalApproval({
+    version,
+    provider: { status: 'RESOLVED', proof },
+    staffAuthority: {
+      status: 'RESOLVED',
+      assignmentRef: proof.staffAssignmentRef,
+      accountId: proof.reviewerAccountId,
+      personId: proof.reviewerPersonId,
+      capability: 'PROFESSIONAL_REVIEW',
+      scope: 'GLOBAL',
+    },
+    qualification,
+    now,
+  });
+  if (approval.status !== 'VALID') a1000Fail('A1000_APPROVAL_INVALID');
+  const eligibility = evaluateProfessionalKnowledgeEligibility({
+    version,
+    approval,
+    sceneBinding,
+    ...facts,
+    intervention: { status: 'NOT_REQUIRED' },
+    now,
+  });
+  if (eligibility.status !== 'ELIGIBLE') a1000Fail('A1000_ELIGIBILITY_INVALID');
+  return { body };
+}
+
+function projectA1000ProfessionalContent(
+  version: ProfessionalKnowledgeVersionSnapshot,
+  body: string
+): DigitalUseNodeContentResponseType {
+  return {
+    nodeCode: A1000_NODE_CODE,
+    contentVersion: version.semanticVersion,
+    availability: 'AVAILABLE',
+    authorityKind: 'PROFESSIONAL_PUBLISHED',
+    provenance: {
+      authorityDocument: A1000_SOURCE_REF,
+      authorityDocumentVersion: A1000_SOURCE_VERSION,
+      sourceBlob: A1000_SOURCE_BLOB,
+      sectionHeading: A1000_SECTION_HEADING,
+      contentVersion: version.semanticVersion,
+    },
+    body,
+    question: null,
+    missing: [],
+  };
+}
+
+function assertA1000ProfessionalOutput(
+  actual: DigitalUseNodeContentResponseType,
+  expected: DigitalUseNodeContentResponseType
+): void {
+  if (!isDeepStrictEqual(actual, expected)) a1000Fail('A1000_OUTPUT_MISMATCH');
+}
+
+function a1000PublicationProof(proof: ProfessionalApprovalProof) {
+  return {
+    proofId: proof.proofId,
+    knowledgeId: proof.knowledgeId,
+    semanticVersion: proof.semanticVersion,
+    contentHash: proof.contentHash,
+    sourceSetHash: proof.sourceSetHash,
+    ...(proof.semanticBindingHash === undefined
+      ? {}
+      : { semanticBindingHash: proof.semanticBindingHash }),
+    scope: proof.scope,
+    reviewerIdentity: proof.reviewerIdentity,
+    reviewerAccountId: proof.reviewerAccountId,
+    reviewerPersonId: proof.reviewerPersonId,
+    staffAssignmentRef: proof.staffAssignmentRef,
+    qualificationRef: proof.qualificationRef,
+    qualificationScope: proof.qualificationScope,
+    reviewedAt: proof.reviewedAt,
+    effectiveFrom: proof.effectiveFrom,
+    effectiveTo: proof.effectiveTo,
+    ...(proof.professionalContentPackageRef === undefined
+      ? {}
+      : { professionalContentPackageRef: proof.professionalContentPackageRef }),
+  };
+}
+
+function isA1000ProfessionalFallbackError(error: unknown): boolean {
+  if (error instanceof A1000ProfessionalUnavailableError || error instanceof A1000LocalUnavailable) return true;
+  if (typeof error !== 'object' || error === null) return false;
+  const candidate = error as { code?: unknown; statusCode?: unknown; message?: unknown };
+  if (candidate.statusCode === 404 && candidate.code === 'RESOURCE_NOT_FOUND') return true;
+  if (candidate.statusCode === 503 && candidate.code === 'DEPENDENCY_UNAVAILABLE') return true;
+  return candidate.message === 'PROFESSIONAL_PUBLICATION_USE_DENIED' ||
+    candidate.message === 'PROFESSIONAL_PUBLICATION_USE_EXPIRED';
+}
+
+async function assertA1000ProfessionalConsumption(
+  pool: pg.Pool,
+  input: ReadDigitalUseSceneInput,
+  targetPersonId: string
+): Promise<void> {
+  await withRlsTransaction(pool, {
+    familyId: input.familyId,
+    accountId: input.actor.accountId,
+    personId: input.actor.personId,
+    purpose: 'PROFESSIONAL_KNOWLEDGE_CONSUMPTION',
+  }, async (tx) => {
+    await assertProfessionalKnowledgeConsumptionInTransaction(tx, {
+      actor: input.actor,
+      familyId: input.familyId,
+      caseId: input.caseId,
+      targetPersonId,
+    });
+  });
+}
+
+async function readA1000WithVerifiedConsumption(
+  pool: pg.Pool,
+  input: ReadDigitalUseSceneInput,
+  source: A1000ProfessionalContentSource,
+  selector: A1000PolicySelector,
+  targetPersonId: string
+): Promise<A1000AdmittedUse> {
+  let capturedPolicy: A1000ApprovedPolicy | undefined;
+  let capturedFacts: VerifiedKnowledgeEligibilityFacts | undefined;
+  let capturedSceneBinding: ScenePackageKnowledgeBindingResult | undefined;
+  let capturedProof: ProfessionalApprovalProof | undefined;
+  let capturedQualification: Extract<ProfessionalQualificationResult, { status: 'RESOLVED' }> | undefined;
+
+  const observePolicy = (policy: A1000ApprovedPolicy) => {
+    if (capturedPolicy !== undefined && !isDeepStrictEqual(capturedPolicy, policy)) {
+      a1000Fail('A1000_POLICY_CHANGED');
+    }
+    capturedPolicy ??= structuredClone(policy);
+  };
+  const observeSceneBinding = (scenePackageVersion: string): ScenePackageKnowledgeBindingResult => {
+    const binding = source.resolveSceneBinding(scenePackageVersion);
+    if (capturedSceneBinding !== undefined && !isDeepStrictEqual(capturedSceneBinding, binding)) {
+      a1000Fail('A1000_SCENE_BINDING_CHANGED');
+    }
+    capturedSceneBinding ??= structuredClone(binding);
+    return binding;
+  };
+  const readCurrentPolicy = async (tx: pg.PoolClient) => {
+    const result = await readA1000CurrentPolicy(tx, source, selector, observeSceneBinding);
+    observePolicy(result.policy);
+    return result;
+  };
+  const observeFacts = async (
+    version: ProfessionalKnowledgeVersionSnapshot
+  ): Promise<VerifiedKnowledgeEligibilityFacts> => {
+    const detachedInput = Object.freeze({
+      familyId: input.familyId,
+      caseId: input.caseId,
+      actorPersonId: input.actor.personId,
+      targetPersonId,
+      versionId: version.id,
+      revision: version.revision,
+    });
+    const facts = await boundedA1000Proof(
+      () => source.resolveEligibilityFacts(detachedInput),
+      2000
+    );
+    if (capturedFacts !== undefined && !isDeepStrictEqual(capturedFacts, facts)) {
+      a1000Fail('A1000_ELIGIBILITY_CHANGED');
+    }
+    capturedFacts ??= structuredClone(facts);
+    return facts;
+  };
+  const observeProof = (proof: ProfessionalApprovalProof) => {
+    if (capturedProof !== undefined && !isDeepStrictEqual(capturedProof, proof)) {
+      a1000Fail('A1000_APPROVAL_CHANGED');
+    }
+    capturedProof ??= structuredClone(proof);
+  };
+  const observeQualification = (
+    qualification: Extract<ProfessionalQualificationResult, { status: 'RESOLVED' }>
+  ) => {
+    if (capturedQualification !== undefined &&
+        !isDeepStrictEqual(capturedQualification, qualification)) {
+      a1000Fail('A1000_QUALIFICATION_CHANGED');
+    }
+    capturedQualification ??= structuredClone(qualification);
+  };
+  const approvalProvider: ProfessionalApprovalProvider = {
+    async resolve(request): Promise<ProfessionalApprovalProviderResult> {
+      const result = await boundedA1000Proof(() => source.approvalProvider.resolve(request), 2000);
+      if (result.status === 'RESOLVED') observeProof(result.proof);
+      return result;
+    },
+    async revalidate(request): Promise<ProfessionalApprovalProviderResult> {
+      const result = await boundedA1000Proof(() => source.approvalProvider.revalidate(request), 2000);
+      if (result.status === 'RESOLVED') observeProof(result.proof);
+      return result;
+    },
+  };
+  const qualificationProvider: ProfessionalQualificationProvider = {
+    async resolve(request): Promise<ProfessionalQualificationResult> {
+      const result = await boundedA1000Proof(() => source.qualificationProvider.resolve(request), 2000);
+      if (result.status === 'RESOLVED') observeQualification(result);
+      return result;
+    },
+  };
+
+  const admitted = await withVerifiedProfessionalKnowledgeConsumption({
+    pool,
+    actor: input.actor,
+    familyId: input.familyId,
+    caseId: input.caseId,
+    targetPersonId,
+    loadCandidates: async (tx) => {
+      const { policy } = await readCurrentPolicy(tx);
+      return {
+        targetPersonId,
+        sceneCode: selector.sceneCode,
+        scenePackageVersion: selector.scenePackageVersion,
+        versionIds: [policy.versionId],
+      };
+    },
+    dependencies: {
+      approvalProvider,
+      qualificationProvider,
+      resolveEligibilityFacts: (_tx, dependencyInput) => observeFacts(dependencyInput.version),
+      resolveSceneBinding: observeSceneBinding,
+    },
+  }, async (tx, admission) => {
+    if (admission.versions.length !== 1) a1000Fail('A1000_ADMISSION_NOT_UNIQUE');
+    const admittedVersion = admission.versions[0]!;
+    const { policy } = await readCurrentPolicy(tx);
+    if (policy.versionId !== admittedVersion.id) a1000Fail('A1000_POLICY_VERSION_MISMATCH');
+    const version = await getProfessionalKnowledgeVersion(tx, admittedVersion.id);
+    if (!version || !isDeepStrictEqual(version, admittedVersion)) {
+      a1000Fail('A1000_VERSION_CHANGED');
+    }
+    const proof = capturedProof;
+    const qualification = capturedQualification;
+    const facts = capturedFacts;
+    const sceneBinding = capturedSceneBinding;
+    if (!proof || !qualification || !facts || !sceneBinding) {
+      a1000Fail('A1000_AUTHORITY_MISSING');
+    }
+    const now = await readA1000DatabaseNow(tx);
+    const validated = validateA1000ProfessionalUse({
+      version, policy, proof, qualification, facts, sceneBinding, selector, now,
+    });
+    if (admission.validUntil !== null && now.getTime() >= admission.validUntil.getTime()) {
+      a1000Fail('A1000_AUTHORITY_EXPIRED');
+    }
+    return {
+      version: structuredClone(version),
+      body: validated.body,
+      policy: structuredClone(policy),
+      proof: structuredClone(proof),
+      qualification: structuredClone(qualification),
+      facts: structuredClone(facts),
+      sceneBinding: structuredClone(sceneBinding),
+      validUntil: admission.validUntil,
+    };
+  });
+  return admitted;
+}
+
+const A1000_POLICY_SELECTOR: A1000PolicySelector = Object.freeze({
+  product: 'V1' as const,
+  sceneCode: 'DIGITAL_USE' as const,
+  scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+  nodeCode: 'A1000' as const,
+  purpose: A1000_PURPOSE,
+});
 
 function assessmentNameKey(name: string): string {
   // Keep the recorded spelling for display. Comparison ignores characters that
@@ -1588,14 +2647,24 @@ export async function getDigitalUseNode(
     readonly firstAnswerSession?: A2001FirstAnswerSession;
   },
   publication?: IntakeQuestionConsumer,
-  referenceAuthority?: A2001FirstAnswerAuthority
+  referenceAuthority?: A2001FirstAnswerAuthority,
+  a1000Source?: A1000ProfessionalContentSource
 ): Promise<DigitalUseNodeResponseType> {
   const scope = {
     familyId: input.familyId,
     accountId: input.actor.accountId,
     personId: input.actor.personId,
   };
-  const read = async (tx: pg.PoolClient, use?: UseIntakeQuestion): Promise<DigitalUseNodeResponseType> => {
+  const read = async (
+    tx: pg.PoolClient,
+    use?: UseIntakeQuestion,
+    protectedA1000?: {
+      readonly source: A1000ProfessionalContentSource;
+      readonly admitted: A1000AdmittedUse;
+      readonly expected: A1000ExpectedOriginal;
+      readonly selector: A1000PolicySelector;
+    }
+  ): Promise<DigitalUseNodeResponseType> => {
     const authorizedCase = await authorizeSceneRead(tx, input);
     const manifestNode = resolveRequestedDigitalUseNode(input.nodeCode);
     const intakeQuestion = isIntakeQuestionNode(manifestNode.nodeCode);
@@ -1606,6 +2675,29 @@ export async function getDigitalUseNode(
       await authorizeSceneRead(tx, input);
       await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
       await assertBoundAssessmentCompliance(tx, input);
+    }
+    let complianceUntil: Date | null = null;
+    if (protectedA1000) {
+      if (manifestNode.nodeCode !== A1000_NODE_CODE) a1000Fail('A1000_NODE_MISMATCH');
+      if (!await lockFamilyForPrimaryDecision(tx, input.familyId) || !await lockSceneCase(tx, input.caseId)) {
+        throw sceneError('CASE_NOT_FOUND');
+      }
+      const lockedNode = await getSceneNodeState(tx, input.caseId, manifestNode.nodeCode, true);
+      if (!lockedNode) throw sceneError('SCENE_NODE_UNREACHABLE');
+      if (lockedNode.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION) {
+        throw sceneError('STALE_SCENE_PACKAGE');
+      }
+      if (lockedNode.node_code !== A1000_NODE_CODE ||
+          lockedNode.revision !== protectedA1000.expected.nodeRevision) {
+        a1000Fail('A1000_NODE_VERSION_CHANGED');
+      }
+      const lockedCase = await authorizeSceneRead(tx, input);
+      if (lockedCase.id !== input.caseId ||
+          lockedCase.version !== protectedA1000.expected.caseVersion) {
+        a1000Fail('A1000_CASE_VERSION_CHANGED');
+      }
+      await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
+      complianceUntil = await assertBoundAssessmentCompliance(tx, input);
     }
     const project = async (publishedContent?: DigitalUseNodeContentResponseType): Promise<DigitalUseNodeResponseType> => {
       const snapshot = intakeQuestion ? await readIntakeQuestionSceneSnapshot(tx, input.caseId) : null;
@@ -1696,16 +2788,105 @@ export async function getDigitalUseNode(
         return result;
       });
     }
+    if (protectedA1000) {
+      const { source, admitted, expected, selector } = protectedA1000;
+      return withInternalPublicationUse(tx, {
+        accountId: input.actor.accountId,
+        personId: input.actor.personId,
+        familyId: input.familyId,
+        caseId: input.caseId,
+        purpose: 'FAMILY_MANAGEMENT',
+        versionId: admitted.version.id,
+        revision: admitted.version.revision,
+        proof: a1000PublicationProof(admitted.proof),
+      }, async (protectedTx) => {
+        const { policy, sceneBinding, facts, proof, qualification, version, validUntil, body } = admitted;
+        return withA1000LocalProtection(source.localAuthority, {
+          familyId: input.familyId, caseId: input.caseId, actorPersonId: input.actor.personId,
+          targetPersonId: expected.targetPersonId, versionId: version.id, revision: version.revision,
+        }, { policy, sceneBinding, facts, proof, qualification }, validUntil,
+        () => readA1000DatabaseNow(protectedTx), async () => {
+        const expectedContent = projectA1000ProfessionalContent(admitted.version, body);
+        const result = await project(expectedContent);
+        if (result.caseId !== input.caseId ||
+            result.targetPersonId !== expected.targetPersonId ||
+            result.caseVersion !== expected.caseVersion ||
+            result.scenePackageVersion !== DIGITAL_USE_PACKAGE_VERSION ||
+            result.targetSelectionRevision !== expected.targetSelectionRevision ||
+            result.node.nodeCode !== A1000_NODE_CODE ||
+            result.node.revision !== expected.nodeRevision) {
+          a1000Fail('A1000_OUTPUT_BINDING_MISMATCH');
+        }
+        assertA1000ProfessionalOutput(result.content, expectedContent);
+        const decisionNow = await readA1000DatabaseNow(protectedTx);
+        if (admitted.validUntil !== null && decisionNow.getTime() >= admitted.validUntil.getTime()) {
+          a1000Fail('A1000_AUTHORITY_EXPIRED');
+        }
+        if (complianceUntil !== null && decisionNow.getTime() >= complianceUntil.getTime()) {
+          a1000Fail('A1000_COMPLIANCE_EXPIRED');
+        }
+        validateA1000ProfessionalUse({
+          version: admitted.version,
+          policy: admitted.policy,
+          proof: admitted.proof,
+          qualification: admitted.qualification,
+          facts: admitted.facts,
+          sceneBinding: admitted.sceneBinding,
+          selector,
+          now: decisionNow,
+        });
+          return result;
+        });
+      });
+    }
     return project();
   };
   if (publication && referenceAuthority && isIntakeQuestionNode(input.nodeCode)) {
     return runIntakePublicationTransaction(pool, scope, read, publication.authority);
   }
-  return withRlsTransaction(pool, {
-    ...scope,
-    purpose: 'FAMILY_MANAGEMENT',
-    isolationLevel: 'REPEATABLE READ',
-  }, read);
+  const readOriginalNode = (): Promise<DigitalUseNodeResponseType> =>
+    withRlsTransaction(pool, {
+      ...scope,
+      purpose: 'FAMILY_MANAGEMENT',
+      isolationLevel: 'REPEATABLE READ',
+    }, (tx) => read(tx));
+  const original = await readOriginalNode();
+  if (a1000Source === undefined || original.node.nodeCode !== A1000_NODE_CODE) return original;
+  const selector = A1000_POLICY_SELECTOR;
+  const expected: A1000ExpectedOriginal = {
+    targetPersonId: original.targetPersonId,
+    caseVersion: original.caseVersion,
+    nodeRevision: original.node.revision,
+    targetSelectionRevision: original.targetSelectionRevision,
+  };
+  await assertA1000ProfessionalConsumption(pool, input, expected.targetPersonId);
+  let admitted: A1000AdmittedUse;
+  try {
+    admitted = await readA1000WithVerifiedConsumption(
+      pool, input, a1000Source, selector, expected.targetPersonId
+    );
+  } catch (error) {
+    if (!isA1000ProfessionalFallbackError(error)) throw error;
+    const fresh = await readOriginalNode();
+    await assertA1000ProfessionalConsumption(pool, input, fresh.targetPersonId);
+    return fresh;
+  }
+  try {
+    return await withRlsTransaction(pool, {
+      ...scope,
+      purpose: 'FAMILY_MANAGEMENT',
+    }, (tx) => read(tx, undefined, {
+      source: a1000Source,
+      admitted,
+      expected,
+      selector,
+    }));
+  } catch (error) {
+    if (!isA1000ProfessionalFallbackError(error)) throw error;
+    const fresh = await readOriginalNode();
+    await assertA1000ProfessionalConsumption(pool, input, fresh.targetPersonId);
+    return fresh;
+  }
 }
 
 /**
