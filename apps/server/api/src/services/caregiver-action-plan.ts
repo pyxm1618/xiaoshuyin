@@ -1,8 +1,9 @@
+import * as observations from './review-protection-observation.js';
 import { createHash, createHmac } from 'node:crypto';
 import type pg from 'pg';
 import { z } from 'zod';
 import { sql } from 'drizzle-orm';
-import { getComplianceProfileForUpdate, getConsentRecordForGate } from '@xiaoshuyin/compliance';
+import { getComplianceProfileForCaseAuthorization, getComplianceProfileForUpdate, getConsentRecordForGate, hasKnownAgeAuthority } from '@xiaoshuyin/compliance';
 import {
   type CaregiverDraftVersion, CaregiverDraftVersionResponse, type CaregiverInterventionOptions,
   type CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, type CaregiverPlanProposalRequest,
@@ -12,14 +13,14 @@ import {
   CaregiverExecutionTaskCollection, CaregiverCurrentPlanTasks, CaregiverExecutionFollowupCollection, type CaregiverCurrentConfirmedReturn, type CaregiverConfirmedReturnReviewEntry,
   CaregiverOpenReviewRequest, CaregiverReviewOpenView, CaregiverReviewCollection, CaregiverReviewSourceIndexEntry,
   CaregiverReviewPlanSnapshot, type CaregiverReviewSnapshot,
-  CaregiverCompleteReviewRequest, CaregiverReviewCompletedView, CaregiverReviewVersionView,
-  CaregiverReviewFullHistoryCollection, type CaregiverReviewCompletionRequest, type CaregiverCompletedReview,
+  CaregiverMaintenanceRequest, CaregiverMaintenanceView, CaregiverCompleteReviewRequest, CaregiverReviewCompletedView,
+  CaregiverStoredReviewCollection, CaregiverReviewFullHistoryCollection, type CaregiverReviewCompletionRequest, type CaregiverCompletedReview,
   CaregiverVoluntaryPlanHistory, CaregiverVoluntaryPlanView, CaregiverVoluntaryPlanMutation, CaregiverVoluntaryPlanReceipt,
   CaregiverReviewWaitView, CaregiverReviewWaitRequest, CaregiverReviewWaitReceipt, CaregiverReviewWaitHistoryEntry,
 } from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   canonicalJson,
-  recordStatement,
+  recordStatement, insertAuditEvent,
   decideOrdinaryProgression,
   getCaseForUpdate,
   getSceneNodeState,
@@ -453,6 +454,9 @@ async function persistProtectedCommand(
   );
   if (rowCount !== 1) {
     if (!await draftDeadlineIsCurrent(client, sessionExpiresAt)) throwUnauthenticated();
+    if (command.commandType === 'CASE_ENTER_MAINTENANCE' && await draftDeadlineIsCurrent(client, new Date(deadline))) {
+      throw new Error('MAINTENANCE_RECEIPT_NOT_PERSISTED');
+    }
     draftConflict('ELIGIBILITY_UNVERIFIED');
   }
   return { action: 'EXECUTED', ...response };
@@ -640,7 +644,7 @@ function invalidDraftCommit(reason: 'REQUIRED' | 'INVALID'): never {
  */
 async function lockConfiguredCaregiverProtectedWriteKey(
   client: pg.PoolClient,
-  operation: Command['action'] | PlanCommand['action'] | 'CASE_RECORD_EXECUTION' | 'CASE_COMPLETE_REVIEW' | VoluntaryPlanAction | ReviewWaitAction,
+  operation: Command['action'] | PlanCommand['action'] | 'CASE_RECORD_EXECUTION' | 'CASE_COMPLETE_REVIEW' | 'CASE_ENTER_MAINTENANCE' | VoluntaryPlanAction | ReviewWaitAction,
   caseId: string,
   planId: string | null,
 ): Promise<number> {
@@ -1517,7 +1521,7 @@ const protectiveProof = z.strictObject({
 
 async function withCaregiverExecutionScope<T>(
   pool: pg.Pool, input: Pick<CaregiverCommandInput, 'actor' | 'session' | 'caseId'>,
-  action: 'CASE_READ' | 'CASE_RECORD_EXECUTION' | 'CASE_OPEN_REVIEW' | 'CASE_COMPLETE_REVIEW' | VoluntaryPlanAction | ReviewWaitAction,
+  action: 'CASE_READ' | 'CASE_RECORD_REVIEW_PROTECTION_OBSERVATION' | 'CASE_RECORD_EXECUTION' | 'CASE_OPEN_REVIEW' | 'CASE_COMPLETE_REVIEW' | 'CASE_ENTER_MAINTENANCE' | VoluntaryPlanAction | ReviewWaitAction,
   run: (client: pg.PoolClient, scope: DraftScope, kase: CaseRow, sessionExpiresAt: Date,
     protectedScope: CaregiverProtectedUseScope, tx: SafetyDrizzleTx) => Promise<T>,
   protectedUseLedger?: ProtectedInterventionUseLedger,
@@ -1950,7 +1954,7 @@ async function reviewSnapshotSources(client: pg.PoolClient, scope: DraftScope,
 }
 
 async function authorizeStoredReview(client: pg.PoolClient, scope: DraftScope,
-  snapshot: z.infer<typeof CaregiverReviewVersionView>) {
+  snapshot: z.infer<typeof CaregiverStoredReviewCollection>['items'][number]) {
   if (snapshot.caseId !== scope.caseId || snapshot.reviewerSource !== scope.personId) caseNotFound();
   const plan = await readExactCaregiverDraft(client, { id: snapshot.planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
   if (!plan || plan.case_id !== scope.caseId || plan.content_hash !== snapshot.planSnapshot.contentHash ||
@@ -1959,9 +1963,11 @@ async function authorizeStoredReview(client: pg.PoolClient, scope: DraftScope,
   const currentSources = await reviewSnapshotSources(client, scope, plan, snapshot.formulationSnapshot,
     snapshot.executionSnapshot, [...snapshot.sourceIndex.map(entry => entry.ref),
       ...snapshot.benefits, ...snapshot.adverseObservations, ...snapshot.protectiveConditionObservations]);
+  if (snapshot.nextAction === 'MAINTENANCE' && hashPayload(currentSources) !== hashPayload(snapshot.sourceIndex)) caseNotFound();
   const storedKeys = new Set(snapshot.sourceIndex.map(entry => `${entry.ref.type}:${entry.ref.id}`));
   // A later conflict peer must neither disappear nor silently enter old free text.
   if (currentSources.some(entry => !storedKeys.has(`${entry.ref.type}:${entry.ref.id}`))) caseNotFound();
+  return plan;
 }
 
 function translateReviewError(error: unknown): never {
@@ -1976,7 +1982,7 @@ function translateReviewError(error: unknown): never {
   throw error;
 }
 
-type ReviewReadInput = ExecutionReadInput & { view?: 'FULL_HISTORY'; review?: { id: string; version: number } };
+type ReviewReadInput = ExecutionReadInput & { view?: 'FULL_HISTORY' | undefined; review?: { id: string; version: number } };
 
 function reviewReadRequest(scope: DraftScope, input: ReviewReadInput) {
   return { familyId: scope.familyId, caseId: scope.caseId, operation: 'READ', planVersionId: input.planVersionId,
@@ -1988,15 +1994,58 @@ async function signedReviewRows(client: pg.PoolClient, scope: DraftScope, input:
 ) {
   const signed = await reviewEnvelope(client, scope, input, kase.version, sessionExpiresAt,
     'CASE_READ', reviewReadRequest(scope, input));
-  const collection = CaregiverReviewFullHistoryCollection.parse(await readCaregiverCaseReviews(client, signed.commit).catch(translateReviewError));
+  const collection = CaregiverStoredReviewCollection.parse(await readCaregiverCaseReviews(client, signed.commit).catch(translateReviewError));
   if (collection.planVersionId !== input.planVersionId) caseNotFound();
   if (!await draftDeadlineIsCurrent(client, signed.expiresAt)) draftConflict('REVIEW_BASIS_MISMATCH');
   return collection;
 }
 
+async function requireMaintenanceProfiles(client: pg.PoolClient, scope: DraftScope,
+  sources: Awaited<ReturnType<typeof resolveCaregiverFeedbackSources>>) {
+  // The execution scope locks the adult profile and feedback resolution locks
+  // guardian subjects. Legacy 003 observations need the same DB-clock check
+  // even when they have no protection binding.
+  const people = new Set([scope.personId]);
+  for (const source of sources) {
+    if (source.ref.type !== 'OBSERVATION') continue;
+    people.add(source.sourcePersonId);
+    if (source.subjectPersonId) people.add(source.subjectPersonId);
+  }
+  for (const personId of people) {
+    const profile = await getComplianceProfileForCaseAuthorization(client, personId);
+    if (!profile?.is_effective ||
+        !hasKnownAgeAuthority({ ageBand: profile.age_band, verifiedSource: profile.verified_source }) ||
+        (personId === scope.personId && (profile.age_band !== 'ADULT' || profile.minor_mode))) caseNotFound();
+  }
+}
+
 async function discloseReviewVersion(client: pg.PoolClient, scope: DraftScope,
-  snapshot: z.infer<typeof CaregiverReviewVersionView>) {
+  snapshot: z.infer<typeof CaregiverStoredReviewCollection>['items'][number]) {
   await authorizeStoredReview(client, scope, snapshot);
+  if (snapshot.nextAction === 'MAINTENANCE') {
+    const sources = await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: snapshot.planVersionId },
+      snapshot.protectiveConditionObservations, snapshot.executionSnapshot.checkins);
+    await requireMaintenanceProfiles(client, scope, sources);
+    const { rows: [row] } = await client.query<{ observation_clock: Date }>('SELECT clock_timestamp() AS observation_clock');
+    const now = row?.observation_clock.getTime();
+    const completed = Date.parse(snapshot.completedAt);
+    const refs = snapshot.protectiveConditionObservations;
+    if (now === undefined || !Number.isFinite(now) || !Number.isFinite(completed) || completed > now ||
+        !refs.length || new Set(refs.map(ref => ref.id)).size !== refs.length) caseNotFound();
+    let expired = false;
+    for (const ref of refs) {
+      const source = snapshot.sourceIndex.find(entry => entry.ref.type === ref.type && entry.ref.id === ref.id);
+      if (ref.type !== 'OBSERVATION' || !source || source.observationValueState !== 'KNOWN' ||
+          source.confirmationStatus === 'DISPUTED' || source.conflictGroupId !== null) caseNotFound();
+      if (source.validFrom !== null && !(Date.parse(source.validFrom) <= completed)) caseNotFound();
+      if (source.validUntil === null) continue;
+      const end = Date.parse(source.validUntil);
+      if (!(end > completed)) caseNotFound();
+      if (end <= now) expired = true;
+    }
+    if (expired) return { id: snapshot.id, version: 2, completedAt: snapshot.completedAt,
+      state: 'COMPLETED_BASIS_EXPIRED' } as const;
+  }
   if (snapshot.version === 1 || snapshot.completionBasis === null) return snapshot;
   // Only independently restricted completion text may be redacted. The base
   // and every public result/source-index field were authorized above.
@@ -2105,9 +2154,23 @@ export function readCurrentConfirmedCaregiverReturn(
 }
 
 async function signedReviewHistory(client: pg.PoolClient, scope: DraftScope, input: ReviewReadInput,
-  kase: CaseRow, sessionExpiresAt: Date,
+  kase: CaseRow, sessionExpiresAt: Date, discover: boolean, rules?: CaregiverReviewRulesResolver,
 ) {
   const collection = await signedReviewRows(client, scope, input, kase, sessionExpiresAt);
+  const maintenance = collection.items.filter(item => item.nextAction === 'MAINTENANCE');
+  if (discover && (maintenance.length !== 1 || maintenance[0]?.caseVersion !== kase.version)) caseNotFound();
+  if (maintenance.length && kase.status === 'SAFETY_HOLD') caseNotFound();
+  const disclosures = new Map<string, { grantUntil: number; observationUntil: number }>();
+  for (const completion of maintenance) {
+    const originals = collection.items.filter(item => item.version === 1 && item.id === completion.id);
+    if (input.view !== 'FULL_HISTORY' || completion.planVersionId !== input.planVersionId ||
+        originals.length !== 1 || originals[0]?.planVersionId !== input.planVersionId) caseNotFound();
+    const original = originals[0];
+    if (!original || original.version !== 1) caseNotFound();
+    const limits = await checkProtectionHistory(client, scope, input, kase, sessionExpiresAt, original,
+      completion.protectiveConditionObservations, rules);
+    if (limits) disclosures.set(original.id, limits);
+  }
   const items = [];
   for (const snapshot of collection.items) items.push(await discloseReviewVersion(client, scope, snapshot));
   // Even an empty history needs current access to the exact original basis.
@@ -2118,15 +2181,36 @@ async function signedReviewHistory(client: pg.PoolClient, scope: DraftScope, inp
       await readFeedbackCollection(client, scope, plan.id));
   }
   if (!await draftDeadlineIsCurrent(client, sessionExpiresAt)) throwUnauthenticated();
+  if (disclosures.size) {
+    // The original authorization may expire during any of the asynchronous
+    // disclosures above. Only natural observation expiry permits a thin row.
+    const { rows: [clock] } = await client.query('SELECT clock_timestamp() AS at');
+    const now = clock.at.getTime();
+    for (const [index, item] of items.entries()) {
+      if (item.version !== 2) continue;
+      const limits = disclosures.get(item.id);
+      if (!limits) continue;
+      if (now >= limits.grantUntil) caseNotFound();
+      if (now >= limits.observationUntil) items[index] = { id: item.id, version: 2, completedAt: item.completedAt,
+        state: 'COMPLETED_BASIS_EXPIRED' } as const;
+    }
+  }
   return input.view === 'FULL_HISTORY'
     ? CaregiverReviewFullHistoryCollection.parse({ ...collection, items })
     : CaregiverReviewCollection.parse({ ...collection, items });
 }
 
-export function listCaregiverPlanReviews(pool: pg.Pool, input: ReviewReadInput) {
-  return withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase, sessionExpiresAt) => ({
-    caseVersion: kase.version, collection: await signedReviewHistory(client, scope, input, kase, sessionExpiresAt),
-  }));
+export function listCaregiverPlanReviews(pool: pg.Pool, input: ReviewReadInput |
+  (Omit<ExecutionReadInput, 'planVersionId'> & { view: 'FULL_HISTORY' }), rules?: CaregiverReviewRulesResolver) {
+  return withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase, sessionExpiresAt) => {
+    const discover = !('planVersionId' in input);
+    if (discover && (input.view !== 'FULL_HISTORY' || kase.status !== 'OPEN' || !kase.is_primary ||
+        kase.phase !== 'MAINTENANCE')) caseNotFound();
+    const planVersionId = discover ? await readActiveCaregiverPlanId(client, scope) : input.planVersionId;
+    if (!planVersionId) caseNotFound();
+    const collection = await signedReviewHistory(client, scope, { ...input, planVersionId }, kase, sessionExpiresAt, discover, rules);
+    return { caseVersion: kase.version, collection };
+  });
 }
 
 export function openCaregiverPlanReview(pool: pg.Pool, input: CaregiverCommandInput,
@@ -2194,6 +2278,56 @@ export function openCaregiverPlanReview(pool: pg.Pool, input: CaregiverCommandIn
   });
 }
 
+type MaintenanceRequest = z.infer<typeof CaregiverMaintenanceRequest>;
+const maintenanceProtocol = 'xiaoshuyin.phase4.caregiver-case-review.maintenance.v1';
+
+async function currentMaintenance(client: pg.PoolClient, scope: DraftScope, input: ExecutionReadInput,
+  kase: CaseRow, sessionExpiresAt: Date, rules?: CaregiverReviewRulesResolver) {
+  if (kase.status !== 'OPEN' || !kase.is_primary || kase.phase !== 'MAINTENANCE') caseNotFound();
+  const read = { ...input, view: 'FULL_HISTORY' as const };
+  const signed = await reviewEnvelope(client, scope, read, kase.version, sessionExpiresAt,
+    'CASE_READ', reviewReadRequest(scope, read));
+  const { keyId, payload, mac } = signed.commit;
+  const { rows: [row] } = await client.query<{ entry: unknown }>(
+    'SELECT app.read_case_maintenance($1,$2,$3) AS entry', [keyId, payload, mac]
+  ).catch(translateReviewError);
+  if (!row?.entry) caseNotFound();
+  const { receipt, sourceRefs } = z.strictObject({
+    receipt: CaregiverMaintenanceView, sourceRefs: CaregiverMaintenanceRequest.shape.sourceRefs,
+  }).parse(row.entry);
+  const execution = await readFeedbackCollection(client, scope, input.planVersionId);
+  const sources = await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: input.planVersionId }, sourceRefs, execution.checkins);
+  await requireMaintenanceProfiles(client, scope, sources);
+  if (receipt.planVersionId !== input.planVersionId || receipt.caseVersion !== kase.version) caseNotFound();
+  const history = await signedReviewRows(client, scope, read, kase, sessionExpiresAt);
+  const original = history.items.find(item => item.id === receipt.review.id && item.version === 1);
+  if (!original || original.version !== 1) caseNotFound();
+  const plan = await authorizeStoredReview(client, scope, original);
+  // A correction can invalidate the exact Goal without advancing the Case.
+  // Gate current advice and replay here, leaving historical disclosure intact.
+  const formulation = await lockCurrentProblemFormulation(client, scope.caseId);
+  const goal = await lockActiveGoal(client, scope.caseId);
+  if (!goal || goal.goal_id !== plan.goal_id || goal.version !== plan.goal_version ||
+      goal.goal_id !== original.goal.goal.id || goal.version !== original.goal.goal.version ||
+      goal.confirmation_state !== 'CONFIRMED' || goal.review_state !== 'CURRENT' ||
+      !formulation || formulation.id !== plan.problem_formulation_id || formulation.version !== plan.problem_formulation_version ||
+      !isProblemFormulationAuthoritativeExecutionBasis(formulation) || plan.intervention_review_state !== 'CURRENT' ||
+      (await latestCaregiverDraftVersion(client, scope))?.id !== plan.id) caseNotFound();
+  const limits = await checkProtectionHistory(client, scope, input, kase, sessionExpiresAt, original, sourceRefs, rules);
+  if (!await draftDeadlineIsCurrent(client, signed.expiresAt)) draftConflict('REVIEW_EVIDENCE_UNVERIFIED');
+  if (limits) {
+    const cutoff = Math.min(limits.grantUntil, limits.observationUntil);
+    if (Number.isFinite(cutoff) && !await draftDeadlineIsCurrent(client, new Date(cutoff))) caseNotFound();
+  }
+  return receipt;
+}
+
+export function readCaregiverMaintenance(pool: pg.Pool, input: ExecutionReadInput, rules?: CaregiverReviewRulesResolver) {
+  return withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase, sessionExpiresAt) => ({
+    caseVersion: kase.version, collection: await currentMaintenance(client, scope, input, kase, sessionExpiresAt, rules),
+  }));
+}
+
 const REVIEW_COMPLETE_PROTOCOL = 'xiaoshuyin.phase4.caregiver-case-review.complete.v1';
 const ruleRefList = CaregiverReviewCompletedView.shape.benefits;
 const reviewRuleRelease = z.strictObject({
@@ -2213,13 +2347,23 @@ const reviewRuleDecision = z.strictObject({
   uncertainty: CaregiverReviewCompletedView.shape.uncertainty,
   validUntil: z.iso.datetime().nullable(),
 });
+const maintenanceDecision = reviewRuleDecision.extend({
+  state: z.literal('PASS'), action: z.literal('MAINTENANCE'), actionSupport: z.literal('PROTECTED_IMPROVEMENT'),
+  outcomeCandidate: z.literal('IMPROVED'), protectiveConditionObservations: ruleRefList.min(1),
+  validUntil: z.iso.datetime(),
+  protectionEvidence: z.array(z.strictObject({ conditionIndex: z.number().int().nonnegative(),
+    observation: z.strictObject({ type: z.literal('OBSERVATION'), id: z.string().uuid() }) })).min(1),
+  maintenance: CaregiverMaintenanceView.pick({ stableConditions: true, retainedPractices: true,
+    checkpoints: true, relapseSignals: true, reentryConditions: true }),
+});
 type ReviewCriteria = NonNullable<Awaited<ReturnType<typeof getExactInterventionDefinition>>>['semantic']['review_window_and_criteria'];
 
 export type CaregiverReviewRuleInput = Readonly<DraftScope & {
   purpose: 'FAMILY_MANAGEMENT'; transactionId: string; caseVersion: number;
   review: { id: string; version: 1 }; plan: { id: string; version: number; contentHash: string };
   release: z.infer<typeof reviewRuleRelease>; criteria: ReviewCriteria;
-  snapshot: CaregiverReviewSnapshot; request: CaregiverReviewCompletionRequest;
+  snapshot: CaregiverReviewSnapshot; request: CaregiverReviewCompletionRequest | MaintenanceRequest;
+  selectedProtections?: readonly observations.Selection[];
   currentSources: readonly z.infer<typeof CaregiverReviewSourceIndexEntry>[];
   currentValidity: { plan: string; intervention: string; goal: string; formulation: string };
 }>;
@@ -2229,19 +2373,40 @@ export type CaregiverReviewRuleInput = Readonly<DraftScope & {
  * approved rule/use/evidence protection through settlement. Missing composition
  * returns no grant. A free-text criterion, request or stored receipt is never a
  * default implementation. The isolated test source is explicitly TEST_ONLY. */
-export interface CaregiverReviewRulesResolver {
-  readProtected(tx: pg.PoolClient, input: CaregiverReviewRuleInput): Promise<z.infer<typeof reviewRuleDecision> | null>;
+export interface CaregiverReviewRulesResolver extends observations.ProtectionOwner {
+  readProtected(tx: pg.PoolClient, input: CaregiverReviewRuleInput): Promise<z.infer<typeof reviewRuleDecision> | z.infer<typeof maintenanceDecision> | null>;
 }
 
 async function requireSupportedReviewRule(client: pg.PoolClient, input: CaregiverReviewRuleInput,
   owner: CaregiverReviewRulesResolver, use: ProtectedUseContext) {
-  const parsed = reviewRuleDecision.safeParse(await owner.readProtected(client, input));
+  const rule = input.request.operation === 'ENTER_MAINTENANCE' ? maintenanceDecision : reviewRuleDecision;
+  const parsed = rule.safeParse(await owner.readProtected(client, input));
   if (!parsed.success) draftConflict('REVIEW_EVIDENCE_UNVERIFIED');
   const result = parsed.data;
   if (result.state !== 'PASS') draftConflict(result.state === 'BLOCK' ? 'REVIEW_EVIDENCE_BLOCKED' : 'REVIEW_EVIDENCE_UNVERIFIED');
   const support = { CONTINUE: 'UNCHANGED_PLAN', ADJUST_PLAN: 'MATERIAL_PLAN_ADJUSTMENT',
     REASSESS: 'MATERIAL_FORMULATION_CHANGE' } as const;
-  if (result.action !== input.request.requestedNextAction || result.actionSupport !== support[input.request.requestedNextAction]) {
+  if (input.request.operation === 'ENTER_MAINTENANCE') {
+    const observed = result.protectiveConditionObservations;
+    const conditions = input.snapshot.goal.protectiveConditions;
+    if (input.selectedProtections?.some((entry,index) => entry.observation.id !== observed[index]?.id ||
+        result.policy.key !== entry.policyKey || result.policy.version !== String(entry.policyVersion) ||
+        result.policy.contentHash !== entry.policyHash)) observations.invalidObservation();
+    if (result.action !== 'MAINTENANCE' || conditions.length === 0 || observed.length !== conditions.length ||
+        result.protectionEvidence.length !== conditions.length || new Set(observed.map(ref => ref.id)).size !== observed.length ||
+        result.protectionEvidence.some((pair, index) => pair.conditionIndex !== index || pair.observation.id !== observed[index]?.id) ||
+        observed.some(ref => ref.type !== 'OBSERVATION' ||
+          !input.request.sourceRefs.some(requested => requested.type === ref.type && requested.id === ref.id) ||
+          !input.currentSources.some(source =>
+          source.ref.type === ref.type && source.ref.id === ref.id && source.observationValueState === 'KNOWN' &&
+          source.confirmationStatus !== 'DISPUTED' && source.conflictGroupId === null))) {
+      draftConflict('REVIEW_EVIDENCE_UNVERIFIED');
+    }
+    for (const ref of observed) {
+      const source = input.currentSources.find(entry => entry.ref.type === ref.type && entry.ref.id === ref.id);
+      if (source?.validUntil) use.boundary.restrictTo(source.validUntil);
+    }
+  } else if (result.action !== input.request.requestedNextAction || result.actionSupport !== support[input.request.requestedNextAction]) {
     draftConflict('REVIEW_EVIDENCE_BLOCKED');
   }
   if (result.bindingDigest !== hashPayload(input) || result.criteriaDigest !== hashPayload(input.criteria) ||
@@ -2279,17 +2444,20 @@ function translateCompletionFailure(error: unknown): never {
 /** One Review command; SQL owns the Case transition and finite action effects,
  * while the existing Drizzle transaction owns its pg-boss INSERT and receipt. */
 export function completeCaregiverPlanReview(pool: pg.Pool, input: CaregiverCommandInput,
-  body: CaregiverReviewCompletionRequest, protectiveFacts?: CaregiverProtectiveFactsResolver,
+  body: CaregiverReviewCompletionRequest | MaintenanceRequest, protectiveFacts?: CaregiverProtectiveFactsResolver,
   protectedUseLedger?: ProtectedInterventionUseLedger, reviewRules?: CaregiverReviewRulesResolver,
 ) {
-  const requestBody = CaregiverCompleteReviewRequest.parse(body);
-  return recoverProtectedReceipt(recovering => withCaregiverExecutionScope(pool, input, 'CASE_COMPLETE_REVIEW',
+  const requestBody = body.operation === 'ENTER_MAINTENANCE'
+    ? CaregiverMaintenanceRequest.parse(body) : CaregiverCompleteReviewRequest.parse(body);
+  const action = requestBody.operation === 'ENTER_MAINTENANCE' ? 'CASE_ENTER_MAINTENANCE' : 'CASE_COMPLETE_REVIEW';
+  const protocol = requestBody.operation === 'ENTER_MAINTENANCE' ? maintenanceProtocol : REVIEW_COMPLETE_PROTOCOL;
+  return recoverProtectedReceipt(recovering => withCaregiverExecutionScope(pool, input, action,
     async (client, scope, kase, sessionExpiresAt, protectedScope, tx) => {
     const readInput: ReviewReadInput = { ...input, planVersionId: requestBody.planVersionId,
       view: 'FULL_HISTORY', review: requestBody.review };
     const request = { familyId: scope.familyId, caseId: scope.caseId, expectedCaseVersion: input.expectedCaseVersion,
-      command: { action: 'CASE_COMPLETE_REVIEW', body: requestBody } };
-    const idempotency = { ...input.actor, purpose: 'FAMILY_MANAGEMENT', commandType: 'CASE_COMPLETE_REVIEW' as const,
+      command: { action, body: requestBody } };
+    const idempotency = { ...input.actor, purpose: 'FAMILY_MANAGEMENT', commandType: action as typeof action,
       idempotencyKey: input.idempotencyKey, requestHash: hashPayload(request) };
     await lockIdempotentCommandInTransaction(client, idempotency);
     const prior = await peekIdempotentCommandInTransaction(client, idempotency);
@@ -2299,8 +2467,13 @@ export function completeCaregiverPlanReview(pool: pg.Pool, input: CaregiverComma
     const original = rows.items.find((row): row is CaregiverReviewSnapshot => row.id === requestBody.review.id && row.version === 1);
     if (!original || original.planVersionId !== requestBody.planVersionId) caseNotFound();
     await authorizeStoredReview(client, scope, original);
-    const completed = rows.items.find((row): row is CaregiverCompletedReview => row.id === original.id && row.version === 2);
+    const completed = rows.items.find((row): row is CaregiverCompletedReview => row.id === original.id && row.version === 2 && row.nextAction !== 'MAINTENANCE');
     if (prior?.action === 'REPLAY') {
+      if (requestBody.operation === 'ENTER_MAINTENANCE') {
+        const receipt = await currentMaintenance(client, scope, { ...input, planVersionId: requestBody.planVersionId }, kase, sessionExpiresAt, reviewRules);
+        if (receipt.review.id !== original.id || hashPayload(receipt) !== hashPayload(prior.body)) caseNotFound();
+        return { caseVersion: kase.version, receipt };
+      }
       const receipt = CaregiverReviewCompletedView.parse(prior.body);
       if (!completed || hashPayload(completed) !== hashPayload(receipt) || requestBody.review.version !== 1) caseNotFound();
       const disclosed = CaregiverReviewCompletedView.parse(await discloseReviewVersion(client, scope, completed));
@@ -2314,7 +2487,7 @@ export function completeCaregiverPlanReview(pool: pg.Pool, input: CaregiverComma
     if (kase.status !== 'OPEN' || !kase.is_primary || kase.phase !== 'REVIEW') draftConflict('CASE_NOT_CURRENT');
     if (input.expectedCaseVersion !== kase.version) draftConflict('STALE_CASE_VERSION');
     if (!reviewRules) draftConflict('REVIEW_EVIDENCE_UNVERIFIED');
-    const keyDeadline = await lockConfiguredCaregiverProtectedWriteKey(client, 'CASE_COMPLETE_REVIEW', scope.caseId, requestBody.planVersionId);
+    const keyDeadline = await lockConfiguredCaregiverProtectedWriteKey(client, action, scope.caseId, requestBody.planVersionId);
     // The read verifier binds the exact Review; every mutable dependent is
     // locked at its write strength before the professional interval is acquired.
     const lock = await reviewEnvelope(client, scope, readInput, kase.version, sessionExpiresAt,
@@ -2330,11 +2503,14 @@ export function completeCaregiverPlanReview(pool: pg.Pool, input: CaregiverComma
     const currentSources = await reviewSnapshotSources(client, scope, plan, original.formulationSnapshot,
       original.executionSnapshot, requestBody.sourceRefs);
     const sourceAuthority = await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: plan.id }, requestBody.sourceRefs, execution.checkins);
+    if (requestBody.operation === 'ENTER_MAINTENANCE') await requireMaintenanceProfiles(client, scope, sourceAuthority);
+    const selected = await selectedProtections(client, scope, readInput, kase, sessionExpiresAt,
+      original, requestBody.sourceRefs, reviewRules, requestBody.operation === 'ENTER_MAINTENANCE');
     return withProtectedUse(client, protectedScope, {
       actor: scope, familyId: scope.familyId, caseId: scope.caseId, sessionExpiresAt, definition: planRelease(plan),
     }, async use => {
       if (!use.witness.proof.scope.stages.includes('REVIEW') ||
-          (requestBody.requestedNextAction === 'CONTINUE' && !use.witness.proof.scope.stages.includes('EXECUTION'))) {
+          (requestBody.operation === 'COMPLETE' && requestBody.requestedNextAction === 'CONTINUE' && !use.witness.proof.scope.stages.includes('EXECUTION'))) {
         draftConflict('REVIEW_EVIDENCE_UNVERIFIED');
       }
       const criteria = use.witness.request.definitionSemantic.review_window_and_criteria;
@@ -2344,7 +2520,7 @@ export function completeCaregiverPlanReview(pool: pg.Pool, input: CaregiverComma
       const { rows: [physical] } = await client.query<{ id: string }>('SELECT pg_current_xact_id()::text AS id');
       if (!physical) throw new Error('REVIEW_TRANSACTION_UNAVAILABLE');
       let executionBasis: Awaited<ReturnType<typeof resolveCurrentPlanBasis>> | undefined;
-      if (requestBody.requestedNextAction === 'CONTINUE') {
+      if (requestBody.operation === 'COMPLETE' && requestBody.requestedNextAction === 'CONTINUE') {
         const latest = await latestCaregiverDraftVersion(client, scope);
         const validation = await readPlanValidation(client, plan.id);
         executionBasis = await resolveCurrentPlanBasis(client, scope, kase, plan, protectiveFacts, use);
@@ -2366,7 +2542,9 @@ export function completeCaregiverPlanReview(pool: pg.Pool, input: CaregiverComma
         if (node?.valid !== true) draftConflict('REVIEW_EVIDENCE_UNVERIFIED');
         use.boundary.restrictTo(Number.isFinite(executionBasis.proofDeadline) ? new Date(executionBasis.proofDeadline).toISOString() : null);
       }
-      const ruleInput: CaregiverReviewRuleInput = { ...scope, purpose: 'FAMILY_MANAGEMENT', transactionId: physical.id,
+      if (selected) await selected.verify(use);
+      const ruleInput: CaregiverReviewRuleInput = { ...scope,
+        ...(selected ? { selectedProtections: selected.mapping } : {}), purpose: 'FAMILY_MANAGEMENT', transactionId: physical.id,
         caseVersion: kase.version, review: { id: original.id, version: 1 },
         plan: { id: plan.id, version: plan.version, contentHash: plan.content_hash },
         release: { ...original.planSnapshot.release, scenePackageVersion: use.witness.request.scenePackageVersion,
@@ -2375,15 +2553,20 @@ export function completeCaregiverPlanReview(pool: pg.Pool, input: CaregiverComma
         currentValidity: { plan: plan.review_state, intervention: plan.intervention_review_state,
           goal: goal.review_state, formulation: formulation.reviewState } };
       const decision = await requireSupportedReviewRule(client, ruleInput, reviewRules, use);
-      const allowed = decideCaregiverReviewCompletion({
-        case: { id: kase.id, phase: kase.phase, status: kase.status, isPrimary: kase.is_primary },
-        plan: { ref: ruleInput.plan, caseId: plan.case_id, goal: { id: plan.goal_id, version: plan.goal_version },
-          format: 'ACTION_PLAN', status: plan.status, reviewState: plan.review_state },
-        review: { ref: ruleInput.review, scope: 'CASE_OVERALL', caseId: original.caseId,
-          plan: { id: original.planSnapshot.id, version: original.planSnapshot.version, contentHash: original.planSnapshot.contentHash }, goal: original.goal.goal },
-        requestedReview: requestBody.review, action: requestBody.requestedNextAction, ownerEvidence: decision.state,
-      });
-      if (!allowed.allowed) draftConflict(allowed.code);
+      if (requestBody.operation === 'ENTER_MAINTENANCE') {
+        if (plan.status !== 'ACTIVE' || Object.values(ruleInput.currentValidity).some(state => state !== 'CURRENT') ||
+            (await latestCaregiverDraftVersion(client, scope))?.id !== plan.id) draftConflict('PLAN_NOT_CURRENT');
+      } else {
+        const allowed = decideCaregiverReviewCompletion({
+          case: { id: kase.id, phase: kase.phase, status: kase.status, isPrimary: kase.is_primary },
+          plan: { ref: ruleInput.plan, caseId: plan.case_id, goal: { id: plan.goal_id, version: plan.goal_version },
+            format: 'ACTION_PLAN', status: plan.status, reviewState: plan.review_state },
+          review: { ref: ruleInput.review, scope: 'CASE_OVERALL', caseId: original.caseId,
+            plan: { id: original.planSnapshot.id, version: original.planSnapshot.version, contentHash: original.planSnapshot.contentHash }, goal: original.goal.goal },
+          requestedReview: requestBody.review, action: requestBody.requestedNextAction, ownerEvidence: decision.state,
+        });
+        if (!allowed.allowed) draftConflict(allowed.code);
+      }
       // Re-read all permission-dependent input after the rule await; neither an
       // old candidate nor a changed source scope can survive into the signer.
       const repeatedSources = await reviewSnapshotSources(client, scope, plan, original.formulationSnapshot,
@@ -2394,6 +2577,7 @@ export function completeCaregiverPlanReview(pool: pg.Pool, input: CaregiverComma
         draftConflict('REVIEW_EVIDENCE_UNVERIFIED');
       }
       await use.boundary();
+      if (selected) await selected.verify(use);
       const publicRefs = new Set([...decision.benefits, ...decision.adverseObservations, ...decision.protectiveConditionObservations]
         .map(ref => `${ref.type}:${ref.id}`));
       const oldEntries = new Map(original.sourceIndex.map(entry => [`${entry.ref.type}:${entry.ref.id}`, entry]));
@@ -2413,13 +2597,31 @@ export function completeCaregiverPlanReview(pool: pg.Pool, input: CaregiverComma
       const completionInput = canonicalJson({ requestCanonical: canonicalJson(request),
         decision: { bindingCanonical: canonicalJson(ruleInput), result: decision, targets, publicSourceIndex,
           publication: use.witness.publication, executionBasis: executionBasis?.basis ?? null }, sourceAuthority });
-      const payload = canonicalJson({ protocol: REVIEW_COMPLETE_PROTOCOL, operation: 'CASE_COMPLETE_REVIEW',
+      const payload = canonicalJson({ protocol, operation: action,
         transactionId: physical.id, ...scope, purpose: 'FAMILY_MANAGEMENT', sessionEpoch: input.session.epoch,
         sessionExpiresAt: sessionExpiresAt.toISOString(), expectedCaseVersion: kase.version, planVersionId: plan.id,
         requestHash: idempotency.requestHash,
         idempotencyKeyHash: hashPayload(input.idempotencyKey), issuedAt: clock.issued_at.toISOString(),
         expiresAt: expiresAt.toISOString(), resultId: clock.result_id, snapshot: clock.snapshot_digest,
         inputDigest: createHash('sha256').update(completionInput).digest('hex') });
+      if (requestBody.operation === 'ENTER_MAINTENANCE') {
+        const { keyId, mac } = signCaregiverDraftCommit(payload, protocol);
+        const { rows: [row] } = await client.query<{ result: unknown }>(
+          'SELECT app.enter_case_maintenance($1,$2,$3,$4) AS result', [keyId, payload, mac, completionInput]
+        ).catch(translateCompletionFailure);
+        const receipt = CaregiverMaintenanceView.parse(row?.result);
+        if (decision.action !== 'MAINTENANCE' || receipt.review.id !== original.id ||
+            receipt.planVersionId !== plan.id || receipt.caseVersion !== kase.version + 1 ||
+            hashPayload(receipt) !== hashPayload({ ...receipt, ...decision.maintenance })) {
+          throw new Error('MAINTENANCE_RESULT_MISMATCH');
+        }
+        await use.boundary();
+        const outcome = await persistProtectedCommand(client, idempotency, null, sessionExpiresAt,
+          () => Math.min(expiresAt.getTime(), use.deadline), async () => ({ status: 200, body: receipt }));
+        if (outcome.action !== 'EXECUTED') throw new Error('MAINTENANCE_RECEIPT_NOT_PERSISTED');
+        await use.boundary();
+        return { caseVersion: receipt.caseVersion, receipt };
+      }
       const written = z.strictObject({ snapshot: CaregiverReviewCompletedView,
         schedule: z.strictObject({ id: z.string().uuid(), revision: z.number().int().positive(), dueAt: z.iso.datetime() }).nullable(),
         effects: z.array(z.unknown()) }).parse(await writeCaregiverReviewCompletion(client,
@@ -2429,7 +2631,7 @@ export function completeCaregiverPlanReview(pool: pg.Pool, input: CaregiverComma
           hashPayload(written.snapshot.completionBasis) !== hashPayload({ rationale: requestBody.rationale, sourceRefs: requestBody.sourceRefs })) {
         throw new Error('REVIEW_COMPLETION_RESULT_MISMATCH');
       }
-      if (requestBody.requestedNextAction === 'CONTINUE') {
+      if (requestBody.operation === 'COMPLETE' && requestBody.requestedNextAction === 'CONTINUE') {
         if (!written.schedule) throw new Error('REVIEW_CONTINUE_NODE_MISSING');
         // Compare the exact persisted PostgreSQL instant, including microseconds
         // and the confirmed offset, without passing either time through Date.
@@ -2898,4 +3100,182 @@ export function mutateCaregiverReviewWait(pool: pg.Pool, input: CaregiverCommand
         return result;
       });
     }, protectedUseLedger).catch(translateCompletionFailure));
+}
+
+async function protectionBindings(client: pg.PoolClient, scope: DraftScope, input: ExecutionReadInput,
+  caseVersion: number, sessionExpiresAt: Date, query: observations.BindingQuery,
+  write?: { request: unknown; key: string; deadline: number }) {
+  const observationIds = query.operation === 'RESOLVE' ? query.observationIds : [];
+  const request = write?.request ?? { familyId: scope.familyId, caseId: scope.caseId, expectedCaseVersion: caseVersion,
+    operation: query.operation, planVersionId: input.planVersionId, observationIds };
+  const signed = await reviewEnvelope(client, scope, input, caseVersion, sessionExpiresAt,
+    'CASE_READ', request, null, write?.key);
+  const envelope = JSON.parse(signed.commit.payload);
+  const binding = query.operation === 'BIND' ? query.binding : null;
+  const expiresAt = new Date(Math.min(signed.expiresAt.getTime(), write?.deadline ?? Infinity));
+  const payload = canonicalJson({ ...envelope, protocol: observations.protectionProtocol, operation: query.operation,
+    observationIds, binding, expiresAt: expiresAt.toISOString(), resultId: binding?.observationId ?? envelope.resultId });
+  const { keyId, mac } = signCaregiverDraftCommit(payload, observations.protectionProtocol);
+  const { rows: [row] } = await client.query(
+    'SELECT app.review_protection_observations($1,$2,$3) AS result', [keyId, payload, mac]).catch(translateReviewError);
+  if (!await draftDeadlineIsCurrent(client, expiresAt)) observations.invalidObservation();
+  if (binding && hashPayload(row.result) !== hashPayload(binding)) throw new Error('REVIEW_BINDING_MISMATCH');
+  return observations.bindings.parse(binding ? [row.result] : row.result);
+}
+
+const noObservations = { view: 'REVIEW_PROTECTION_OBSERVATIONS', state: 'UNAVAILABLE' } as const;
+type ObservationWrite = { input: CaregiverCommandInput; body: observations.ObservationCommand };
+
+export function reviewProtectionObservations(pool: pg.Pool, input: ReviewWaitInput, write: ObservationWrite | null,
+  facts?: CaregiverProtectiveFactsResolver, ledger?: ProtectedInterventionUseLedger, rules?: CaregiverReviewRulesResolver) {
+  const action = 'CASE_RECORD_REVIEW_PROTECTION_OBSERVATION' as const;
+  return recoverProtectedReceipt(recovering => withCaregiverExecutionScope(pool, input, write ? action : 'CASE_READ',
+    async (client, scope, kase, sessionExpiresAt, protectedScope) => {
+      const unavailable = () => {
+        if (write) caseNotFound();
+        return { caseVersion: kase.version, collection: noObservations, receipt: undefined };
+      };
+      const request = write && { familyId: scope.familyId, caseId: scope.caseId,
+        expectedCaseVersion: write.input.expectedCaseVersion, command: { action, body: write.body } };
+      const command = write && { ...input.actor, purpose: 'FAMILY_MANAGEMENT', commandType: action,
+        idempotencyKey: write.input.idempotencyKey, requestHash: hashPayload(request) };
+      if (command) await lockIdempotentCommandInTransaction(client, command);
+      const prior = command && await peekIdempotentCommandInTransaction(client, command);
+      requireRecoveryReceipt(recovering, prior);
+      if (prior?.action === 'MISMATCH') draftConflict('IDEMPOTENCY_CONFLICT');
+      if (write && write.input.expectedCaseVersion !== kase.version) draftConflict('STALE_CASE_VERSION');
+      const progression = decideOrdinaryProgression(kase.status);
+      if (!progression.allowed && progression.code === 'SAFETY_HOLD_BLOCKED') draftConflict(progression.code);
+      if (!progression.allowed || !kase.is_primary || kase.status !== 'OPEN' || kase.phase !== 'REVIEW' ||
+          !rules?.readProtectionDefinitions) return unavailable();
+      const planVersionId = await readActiveCaregiverPlanId(client, scope);
+      if (!planVersionId || (await latestCaregiverDraftVersion(client, scope))?.id !== planVersionId) return unavailable();
+      const exact = { ...input, planVersionId };
+      const proof = await waitReadProof(client, scope, input, kase, sessionExpiresAt, planVersionId);
+      const pending = await readPendingCaregiverCaseReview(client, proof.commit).catch(translateReviewError);
+      if (!pending) return unavailable();
+      const snapshot = CaregiverReviewOpenView.parse(pending);
+      if (snapshot.planVersionId !== planVersionId || snapshot.reviewerSource !== scope.personId ||
+          snapshot.caseId !== scope.caseId) return unavailable();
+      const read = { ...exact, view: 'FULL_HISTORY' as const, review: { id: snapshot.id, version: 1 } };
+      const history = await signedReviewRows(client, scope, read, kase, sessionExpiresAt);
+      if (history.items.length !== 1 || hashPayload(history.items[0]) !== hashPayload(snapshot)) return unavailable();
+      const lock = await reviewEnvelope(client, scope, read, kase.version, sessionExpiresAt,
+        'CASE_READ', reviewReadRequest(scope, read));
+      await lockCaregiverReviewCompletion(client, lock.commit).catch(translateCompletionFailure);
+      const plan = await readExactCaregiverDraft(client, { id: planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
+      if (!plan || plan.status !== 'ACTIVE' || plan.review_state !== 'CURRENT' || plan.intervention_review_state !== 'CURRENT' ||
+          plan.content_hash !== snapshot.planSnapshot.contentHash || plan.version !== snapshot.planSnapshot.version) return unavailable();
+      await authorizeStoredReview(client, scope, snapshot);
+      const validation = await readPlanValidation(client, plan.id);
+      if (validation?.parent_confirmation?.actorPersonId !== scope.personId) return unavailable();
+      const ctx = { ...scope, caseVersion: kase.version, snapshot };
+      const entries = await protectionBindings(client, scope, exact, kase.version, sessionExpiresAt, { operation: 'LIST' });
+      const allowed = await observations.lockObservations(client, ctx, entries);
+      const purpose = write ? 'COLLECT' : 'READ';
+      const initial = await observations.protections(client, ctx, purpose, rules);
+      if (!initial.size) return unavailable();
+      return withProtectedUse(client, protectedScope, { actor: scope, familyId: scope.familyId, caseId: scope.caseId,
+        sessionExpiresAt, definition: planRelease(plan) }, async use => {
+        if (!use.witness.proof.scope.stages.includes('REVIEW')) observations.invalidObservation();
+        const basis = await resolveCurrentPlanBasis(client, scope, kase, plan, facts, use);
+        if (!basis.states.length || basis.states.some(state => state !== 'PASS') ||
+            basis.basis.digest !== validation.validation_basis.digest ||
+            hashPayload(basis.goal.protective_conditions) !== hashPayload(snapshot.goal.protectiveConditions) ||
+            basis.goal.observation_method !== snapshot.goal.observationMethod) observations.invalidObservation();
+        use.boundary.restrictTo(Number.isFinite(basis.proofDeadline) ? new Date(basis.proofDeadline).toISOString() : null);
+        const verify = async () => {
+          const current = await observations.protections(client, ctx, purpose, rules);
+          if (hashPayload([...current]) !== hashPayload([...initial])) caseNotFound();
+          for (const access of current.values()) {
+            if (Number.isFinite(access.deadline)) use.boundary.restrictTo(new Date(access.deadline).toISOString());
+          }
+          await use.boundary();
+        };
+        await verify();
+        if (!write || !command) {
+          const collection = observations.observationView(ctx, initial, entries, allowed);
+          await verify();
+          return { caseVersion: kase.version, collection, receipt: undefined };
+        }
+        const access = await observations.validateInput(client, ctx, write.body, initial);
+        if (prior?.action === 'REPLAY') {
+          const entry = entries.find(e => e.requestHash === command.requestHash &&
+            hashPayload(observations.observationReceipt(e)) === hashPayload(prior.body));
+          if (!entry || !allowed.has(entry.observationId) || !observations.accessFor(ctx, entry, initial)) caseNotFound();
+          await verify();
+          return { caseVersion: kase.version, receipt: observations.observationReceipt(entry), collection: undefined };
+        }
+        const binding = await observations.appendObservation(client, ctx, write.body, access, command.requestHash);
+        await protectionBindings(client, scope, exact, kase.version, sessionExpiresAt, { operation: 'BIND', binding },
+          { request, key: command.idempotencyKey, deadline: use.deadline });
+        const receipt = observations.observationReceipt(binding);
+        await insertAuditEvent(client, scope.familyId, scope.accountId, 'CAREGIVER_REVIEW_PROTECTION_OBSERVATION_RECORDED',
+          'CASE', scope.caseId, { reviewId: snapshot.id, reviewVersion: 1, planVersionId,
+            caseVersion: kase.version, conditionIndex: binding.conditionIndex, observationId: binding.observationId });
+        await verify();
+        const result = await persistProtectedCommand(client, command, null, sessionExpiresAt, () => use.deadline,
+          async () => ({ status: 200, body: receipt }));
+        if (result.action !== 'EXECUTED') throw new Error('OBSERVATION_RECEIPT_NOT_PERSISTED');
+        await verify();
+        return { caseVersion: kase.version, receipt, collection: undefined };
+      });
+    }, ledger).catch(translateCompletionFailure));
+}
+
+async function resolveBindings(client: pg.PoolClient, scope: DraftScope, input: ExecutionReadInput, kase: CaseRow,
+  sessionExpiresAt: Date, refs: readonly CaregiverFeedbackSourceRef[]) {
+  const observationIds = refs.filter(ref => ref.type === 'OBSERVATION').map(ref => ref.id).sort();
+  if (!observationIds.length) return [];
+  return protectionBindings(client, scope, input, kase.version, sessionExpiresAt, { operation: 'RESOLVE', observationIds });
+}
+
+async function checkProtectionHistory(client: pg.PoolClient, scope: DraftScope, input: ExecutionReadInput, kase: CaseRow,
+  sessionExpiresAt: Date, snapshot: CaregiverReviewSnapshot, refs: readonly CaregiverFeedbackSourceRef[],
+  rules?: CaregiverReviewRulesResolver) {
+  const entries = await resolveBindings(client, scope, input, kase, sessionExpiresAt, refs);
+  if (!entries.length) return;
+  const ctx = { ...scope, snapshot, caseVersion: kase.version };
+  // A new 003 successor does not modify its predecessor. Recheck the live
+  // relation as well as the unchanged source index on every historical path.
+  const authorized = await observations.lockObservations(client, ctx, entries, true);
+  const access = await observations.protections(client, ctx, 'HISTORY', rules);
+  let grantUntil = Infinity;
+  let observationUntil = Infinity;
+  for (const entry of entries) {
+    const grant = observations.accessFor(ctx, entry, access);
+    if (!grant || !authorized.has(entry.observationId)) caseNotFound();
+    grantUntil = Math.min(grantUntil, grant.deadline);
+    const end = entry.observation['valid_until'];
+    if (end !== null) {
+      const until = Date.parse(String(end));
+      if (!Number.isFinite(until)) caseNotFound();
+      observationUntil = Math.min(observationUntil, until);
+    }
+  }
+  return { grantUntil, observationUntil };
+}
+
+async function selectedProtections(client: pg.PoolClient, scope: DraftScope, input: ExecutionReadInput, kase: CaseRow,
+  sessionExpiresAt: Date, snapshot: CaregiverReviewSnapshot, refs: readonly CaregiverFeedbackSourceRef[],
+  rules: CaregiverReviewRulesResolver, maintenance: boolean) {
+  const selected = await resolveBindings(client, scope, input, kase, sessionExpiresAt, refs);
+  if (!selected.length) return;
+  if (!maintenance) observations.invalidObservation();
+  const entries = await protectionBindings(client, scope, input, kase.version, sessionExpiresAt, { operation: 'LIST' });
+  const ctx = { ...scope, snapshot, caseVersion: kase.version };
+  const allowed = await observations.lockObservations(client, ctx, entries);
+  const resolve = async () => {
+    const visible = observations.selection(ctx, selected, entries, allowed,
+      await observations.protections(client, ctx, 'READ', rules));
+    const permitted = observations.selection(ctx, selected, entries, allowed,
+      await observations.protections(client, ctx, 'REVIEW', rules));
+    return { ...permitted, visibility: visible.grants, deadline: Math.min(visible.deadline, permitted.deadline) };
+  };
+  const selection = await resolve();
+  return { mapping: selection.mapping, verify: async (use: ProtectedUseContext) => {
+    if (hashPayload(await resolve()) !== hashPayload(selection)) observations.invalidObservation();
+    if (Number.isFinite(selection.deadline)) use.boundary.restrictTo(new Date(selection.deadline).toISOString());
+    await use.boundary();
+  } };
 }

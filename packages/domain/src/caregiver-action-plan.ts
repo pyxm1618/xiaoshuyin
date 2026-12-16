@@ -4,7 +4,7 @@ import { hashPayload } from './idempotency.js';
 import { getAssertionSupersedeTarget, getDialogueMessageById, getObservationSupersedeTarget, isFamilyMember } from './repository.js';
 import {
   assertMinorProcessingAllowed, CURRENT_GUARDIAN_CONSENT_POLICY_VERSION,
-  getComplianceProfileForUpdate, getConsentRecordForGate, getCurrentNoticeHash,
+  getComplianceProfileForCaseAuthorization, getComplianceProfileForUpdate, getConsentRecordForGate, getCurrentNoticeHash,
   getCurrentNoticeVersion, type AgeBand,
 } from '@xiaoshuyin/compliance';
 import type { CasePhaseValue, CaseStatusValue } from './cases.js';
@@ -708,4 +708,23 @@ export async function commitCaregiverReviewWait(tx: PoolClient, read: ReviewWait
 export async function finishCaregiverReviewWaitResume(tx: PoolClient, read: ReviewWaitCredential, intent: ReviewWaitIntent) {
   await tx.query('SELECT app.finish_caregiver_review_wait_resume($1,$2,$3,$4,$5)',
     [read.keyId, read.payload, read.mac, intent.payload, intent.mac]);
+}
+
+/** CASE processing is necessary but does not grant collection or disclosure. */
+export async function canProcessReviewObservation(tx: PoolClient,
+  scope: { familyId: string; personId: string }, subjectPersonId: string) {
+  if (scope.personId === subjectPersonId || !await isFamilyMember(tx, scope.familyId, scope.personId)) return false;
+  const source = await getComplianceProfileForUpdate(tx, scope.personId);
+  if (!source || source.age_band !== 'ADULT' || source.minor_mode ||
+    assertMinorProcessingAllowed(scope.personId, 'CASE', {
+      getProfile: () => ({ ageBand: 'ADULT', minorMode: source.minor_mode, verifiedSource: source.verified_source,
+        guardianPersonId: source.guardian_person_id, guardianConsentRecordId: source.guardian_consent_record_id,
+        guardianConsentVersion: source.guardian_consent_version }),
+      getConsentRecord: () => null, getCurrentNoticeHash, getCurrentNoticeVersion,
+      getCurrentPolicyVersion: () => CURRENT_GUARDIAN_CONSENT_POLICY_VERSION,
+    }).decision !== 'ALLOW') return false;
+  if (!await mayUseGuardianBaseline(tx, scope, subjectPersonId)) return false;
+  const effectiveSource = await getComplianceProfileForCaseAuthorization(tx, scope.personId);
+  const subject = await getComplianceProfileForCaseAuthorization(tx, subjectPersonId);
+  return effectiveSource?.is_effective === true && subject?.is_effective === true && subject.minor_mode;
 }

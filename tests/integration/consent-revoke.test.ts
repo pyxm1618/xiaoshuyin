@@ -96,6 +96,11 @@ describe('Consent Revoke Integration (T058)', () => {
     expect(rows[0].version).toBe(2);
     expect(rows[0].onboarding_request_id).toBeNull();
     expect(rows[0].supersedes_id).toBe(consent.id);
+    const modelDecisions = await queryDb(
+      "SELECT id FROM consent_records WHERE family_id = $1 AND purpose = 'A2001_MODEL_PROCESSING'",
+      [actor.familyId]
+    );
+    expect(modelDecisions.rows).toEqual([]);
 
     const { rows: profileRows } = await queryDb(
       `SELECT guardian_consent_record_id, guardian_consent_version

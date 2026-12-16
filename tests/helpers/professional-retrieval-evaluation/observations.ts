@@ -267,6 +267,15 @@ function inspectTrace(
   const allBranches = routeBranches[observation.route].every(branch => branches.has(branch));
   if (complete && (!allBranches || stageNames.some(stage => !stages.has(stage)))) unresolved.add('MISSING_STAGE');
 
+  const denseWindow = branches.get('dense');
+  if (complete && observation.route === 'C' && validBranchInventory && denseWindow
+    && observation.eligibilityCoverage === 'VERIFIED' && !failures.has('ADMITTED_COHORT')
+    && !tracesWithUnknownIdentities.has('admitted') && !tracesWithUnknownIdentities.has('dense')
+    && validRanks(denseWindow.rows)
+    && denseWindow.rows.length < Math.min(denseWindow.admitted.length, config.branches.dense!)) {
+    failures.add('INCOMPLETE_NATIVE_WINDOW');
+  }
+
   const pre = stages.get('pre');
   const submitted = stages.get('submitted');
   const returned = stages.get('returned');

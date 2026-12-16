@@ -1,0 +1,164 @@
+openapi: 3.1.0
+info: {title: 001 A2001 model-purpose branches only, version: '1'}
+# MP1–3 extension of identity-family-api.openapi.yaml. Original guardian branches remain mandatory.
+paths:
+  /api/v1/consents:
+    get:
+      operationId: listConsents
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: purpose, in: query, schema: {type: string, enum: [A2001_MODEL_PROCESSING]}}
+        - {name: caseId, in: query, schema: {type: string, format: uuid}}
+        - {name: decisionId, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: 本人模型用途, content: {application/json: {schema: {$ref: '#/components/schemas/View'}}}}
+        '400': &invalid {description: VALIDATION_ERROR, content: &error {application/json: {schema: {$ref: './identity-family-api.openapi.yaml#/components/schemas/Error'}}}}
+        '404': &missing {description: CONSENT_NOT_FOUND, content: *error}
+    post:
+      tags: [consent]
+      operationId: chooseA2001ModelProcessing
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: './identity-family-api.openapi.yaml#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              anyOf:
+                - {$ref: '#/components/schemas/Initial'}
+                - {$ref: '#/components/schemas/Successor'}
+      responses:
+        '201': {description: 本人授权或拒绝事实，不表示当前有效性, content: &receipt {application/json: {schema: {$ref: '#/components/schemas/Receipt'}}}}
+        '400': *invalid
+        '401': {description: UNAUTHENTICATED, content: *error}
+        '404': *missing
+        '409': {description: MODEL_CONSENT_STALE / IDEMPOTENCY_PAYLOAD_MISMATCH, content: *error}
+        '422': *invalid
+        '500': {description: INTERNAL_ERROR, content: *error}
+  /api/v1/consents/{id}/revoke:
+    post:
+      operationId: revokeConsent
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {$ref: './identity-family-api.openapi.yaml#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Withdrawal'}
+      responses:
+        '200': {description: 本人撤回事实, content: *receipt}
+        '400': *invalid
+        '404': *missing
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer}
+  schemas:
+    Scope:
+      type: object
+      additionalProperties: false
+      required: [purpose, caseId, caseVersion, nodeId, visitId, questionVersion, scenePackageVersion]
+      properties:
+        purpose: {type: string, const: A2001_MODEL_PROCESSING}
+        caseId: {type: string, format: uuid}
+        caseVersion: {type: integer, exclusiveMinimum: 0, maximum: 2147483647}
+        nodeId: {type: string, format: uuid}
+        visitId: {type: string, format: uuid}
+        questionVersion: {type: string, minLength: 1}
+        scenePackageVersion: {type: string, minLength: 1}
+    Notice:
+      type: object
+      additionalProperties: false
+      required: [noticeVersion, noticeHash, policyVersion, noticeText, purposeText, category, processor, destination, withdrawalPath, withdrawalEffect, validFrom, validUntil]
+      properties:
+        noticeVersion: {type: string, minLength: 1}
+        noticeHash: {type: string, pattern: '^[0-9a-f]{64}$'}
+        policyVersion: {type: string, minLength: 1}
+        noticeText: {type: string, minLength: 1}
+        purposeText: {type: string, minLength: 1}
+        category: {type: string, const: OWN_SINGLE_FIRST_ANSWER}
+        processor: {type: string, minLength: 1}
+        destination: {type: string, minLength: 1}
+        withdrawalPath: {type: string, minLength: 1}
+        withdrawalEffect: {type: string, minLength: 1}
+        validFrom: {type: string, format: date-time}
+        validUntil: {type: string, format: date-time}
+    Receipt:
+      type: object
+      additionalProperties: false
+      required: [purpose, caseId, caseVersion, nodeId, visitId, questionVersion, scenePackageVersion, noticeVersion, noticeHash, policyVersion, decisionId, version, decision, decidedAt]
+      properties:
+        purpose: {type: string, const: A2001_MODEL_PROCESSING}
+        caseId: {type: string, format: uuid}
+        caseVersion: {type: integer, exclusiveMinimum: 0, maximum: 2147483647}
+        nodeId: {type: string, format: uuid}
+        visitId: {type: string, format: uuid}
+        questionVersion: {type: string, minLength: 1}
+        scenePackageVersion: {type: string, minLength: 1}
+        noticeVersion: {type: string, minLength: 1}
+        noticeHash: {type: string, pattern: '^[0-9a-f]{64}$'}
+        policyVersion: {type: string, minLength: 1}
+        decisionId: {type: string, format: uuid}
+        version: {type: integer, exclusiveMinimum: 0, maximum: 2147483647}
+        decision: {type: string, enum: [GRANTED, DECLINED, REVOKED]}
+        decidedAt: {type: string, format: date-time}
+    Initial:
+      type: object
+      additionalProperties: false
+      required: [purpose, caseId, caseVersion, nodeId, visitId, questionVersion, scenePackageVersion, noticeVersion, noticeHash, policyVersion, decision, expectedDecisionId, expectedVersion]
+      properties:
+        purpose: {type: string, const: A2001_MODEL_PROCESSING}
+        caseId: {type: string, format: uuid}
+        caseVersion: {type: integer, exclusiveMinimum: 0, maximum: 2147483647}
+        nodeId: {type: string, format: uuid}
+        visitId: {type: string, format: uuid}
+        questionVersion: {type: string, minLength: 1}
+        scenePackageVersion: {type: string, minLength: 1}
+        noticeVersion: {type: string, minLength: 1}
+        noticeHash: {type: string, pattern: '^[0-9a-f]{64}$'}
+        policyVersion: {type: string, minLength: 1}
+        decision: {type: string, enum: [GRANTED, DECLINED]}
+        expectedDecisionId: {type: 'null'}
+        expectedVersion: {type: 'null'}
+    Successor:
+      type: object
+      additionalProperties: false
+      required: [purpose, caseId, caseVersion, nodeId, visitId, questionVersion, scenePackageVersion, noticeVersion, noticeHash, policyVersion, decision, expectedDecisionId, expectedVersion]
+      properties:
+        purpose: {type: string, const: A2001_MODEL_PROCESSING}
+        caseId: {type: string, format: uuid}
+        caseVersion: {type: integer, exclusiveMinimum: 0, maximum: 2147483647}
+        nodeId: {type: string, format: uuid}
+        visitId: {type: string, format: uuid}
+        questionVersion: {type: string, minLength: 1}
+        scenePackageVersion: {type: string, minLength: 1}
+        noticeVersion: {type: string, minLength: 1}
+        noticeHash: {type: string, pattern: '^[0-9a-f]{64}$'}
+        policyVersion: {type: string, minLength: 1}
+        decision: {type: string, enum: [GRANTED, DECLINED]}
+        expectedDecisionId: {type: string, format: uuid}
+        expectedVersion: {type: integer, exclusiveMinimum: 0, maximum: 2147483647}
+    Withdrawal:
+      type: object
+      additionalProperties: false
+      required: [purpose, caseId, expectedVersion]
+      properties:
+        purpose: {type: string, const: A2001_MODEL_PROCESSING}
+        caseId: {type: string, format: uuid}
+        expectedVersion: {type: integer, exclusiveMinimum: 0, maximum: 2147483647}
+    View:
+      type: object
+      additionalProperties: false
+      required: [scope, familyId, accountId, personId, notice, record, canChoose, canRevoke, revoked, effective]
+      properties:
+        scope: {$ref: '#/components/schemas/Scope'}
+        familyId: {type: string, format: uuid}
+        accountId: {type: string, format: uuid}
+        personId: {type: string, format: uuid}
+        notice: {anyOf: [{$ref: '#/components/schemas/Notice'}, {type: 'null'}]}
+        record: {anyOf: [{$ref: '#/components/schemas/Receipt'}, {type: 'null'}]}
+        canChoose: {type: boolean}
+        canRevoke: {type: boolean}
+        revoked: {type: boolean}
+        effective: {type: boolean}

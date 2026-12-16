@@ -1,0 +1,48 @@
+openapi: 3.1.0
+info: {title: 001 A2001 own decisions after sign-in, version: '1'}
+paths:
+  /api/v1/consents:
+    get:
+      operationId: listConsents
+      description: 无参数读取监护记录。模型用途须同时指定 purpose 和 caseId。省略 view 和 decisionId 读取当前题位。view=OWN_A2001_DECISIONS 仅发现本人本案历史，和 decisionId 互斥。明选后按 decisionId 精读。拒绝额外或重复参数。
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: purpose, in: query, schema: {type: string, enum: [A2001_MODEL_PROCESSING]}}
+        - {name: caseId, in: query, schema: {type: string, format: uuid}}
+        - {name: view, in: query, schema: {type: string, enum: [OWN_A2001_DECISIONS]}}
+      responses:
+        '200':
+          description: 本人本案决定，逐链逐版；链头不表示有效或已使用。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/OwnDecision'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer}
+  schemas:
+    OwnDecision:
+      type: object
+      additionalProperties: false
+      required: [caseId, caseVersion, nodeId, visitId, questionVersion, scenePackageVersion, decisionId, version, decision, decidedAt, noticeVersion, policyVersion, isChainHead, revokedBySuccessor]
+      properties:
+        caseId: &id {type: string, format: uuid}
+        caseVersion: &version {type: integer, exclusiveMinimum: 0, maximum: 2147483647}
+        nodeId: *id
+        visitId: *id
+        questionVersion: &text {type: string, minLength: 1}
+        scenePackageVersion: *text
+        decisionId: *id
+        version: *version
+        decision: {type: string, enum: [GRANTED, DECLINED, REVOKED]}
+        decidedAt: {type: string, format: date-time, x-utc-precision: 6}
+        noticeVersion: *text
+        policyVersion: *text
+        isChainHead: {type: boolean}
+        revokedBySuccessor: {type: boolean}

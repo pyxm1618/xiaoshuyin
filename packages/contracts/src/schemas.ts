@@ -1068,3 +1068,59 @@ export const CaseReturnCurrentAssessmentStartChoicesResponse = CaseReturnSummary
   assessmentTargetChoices: AvailableAssessmentTargetChoices,
   initialStatementId: z.string().uuid(),
 });
+
+// MP1–3. No default decision and no caller-supplied identity or expiry.
+const mpPurpose = z.literal('A2001_MODEL_PROCESSING');
+const mpId = z.string().uuid();
+const mpVersion = z.number().int().positive().max(2147483647);
+const mpText = z.string().min(1);
+const mpBasis = {
+  noticeVersion: mpText, noticeHash: z.string().regex(/^[0-9a-f]{64}$/), policyVersion: mpText,
+};
+export const ModelConsentQuery = z.strictObject({
+  purpose: mpPurpose, caseId: mpId, decisionId: mpId.optional(),
+});
+const mpScope = z.strictObject({
+  purpose: mpPurpose, caseId: mpId, caseVersion: mpVersion, nodeId: mpId, visitId: mpId,
+  questionVersion: mpText, scenePackageVersion: mpText,
+});
+const mpChoice = mpScope.extend({ ...mpBasis, decision: z.enum(['GRANTED','DECLINED']) });
+export const ModelConsentChoice = z.union([
+  mpChoice.extend({ expectedDecisionId: z.null(), expectedVersion: z.null() }),
+  mpChoice.extend({ expectedDecisionId: mpId, expectedVersion: mpVersion }),
+]);
+export const ModelConsentWithdrawal = z.strictObject({
+  purpose: mpPurpose, caseId: mpId, expectedVersion: mpVersion,
+});
+export const ModelConsentReceipt = mpScope.extend({
+  ...mpBasis, decisionId: mpId, version: mpVersion, decision: z.enum(['GRANTED','DECLINED','REVOKED']),
+  decidedAt: z.iso.datetime({offset:true}),
+});
+export const ModelConsentView = z.strictObject({
+  scope: mpScope, familyId: mpId, accountId: mpId, personId: mpId,
+  notice: z.strictObject({
+    ...mpBasis, noticeText: mpText, purposeText: mpText, category: z.literal('OWN_SINGLE_FIRST_ANSWER'),
+    processor: mpText, destination: mpText, withdrawalPath: mpText, withdrawalEffect: mpText,
+    validFrom: z.iso.datetime({offset:true}), validUntil: z.iso.datetime({offset:true}),
+  }).nullable(),
+  record: ModelConsentReceipt.nullable(), canChoose: z.boolean(), canRevoke: z.boolean(),
+  revoked: z.boolean(), effective: z.boolean(),
+});
+
+export const OwnModelDecisionsQuery = z.strictObject({
+  purpose: mpPurpose,
+  caseId: mpId,
+  view: z.literal('OWN_A2001_DECISIONS'),
+});
+export const OwnModelDecisions = z.strictObject({
+  items: z.array(mpScope.omit({ purpose: true }).extend({
+    decisionId: mpId,
+    version: mpVersion,
+    decision: z.enum(['GRANTED', 'DECLINED', 'REVOKED']),
+    decidedAt: z.iso.datetime({ precision: 6 }),
+    noticeVersion: mpText,
+    policyVersion: mpText,
+    isChainHead: z.boolean(),
+    revokedBySuccessor: z.boolean(),
+  })),
+});
