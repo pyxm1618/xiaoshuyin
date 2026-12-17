@@ -3142,10 +3142,47 @@ export async function evaluateA2001AfterAdviceEligibility(
   }
 
   const nodeStates = await listSceneNodeStates(tx, input.caseId);
+  const manifestEntries = digitalUseNodeManifest as readonly DigitalUseNodeManifestEntry[];
+  const requiredCompletedNodeCodes = new Set([
+    'A1001',
+    '01002',
+    '01003',
+    'A2001',
+    'A1000',
+  ]);
+  const completedRequiredNodeCodes = new Set<string>();
   for (const state of nodeStates) {
-    if (state.status === 'AVAILABLE' || state.status === 'IN_PROGRESS') return unavailable;
-    if (state.node_code === 'A2003' && state.status !== 'LOCKED') return unavailable;
+    const manifestEntry = manifestEntries.find((entry) => entry.nodeCode === state.node_code);
+    if (
+      !manifestEntry ||
+      state.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION ||
+      state.source_node_code !== manifestEntry.sourceNodeCode
+    ) {
+      return unavailable;
+    }
+    if (state.node_code === 'A2003') return unavailable;
+    if (requiredCompletedNodeCodes.has(state.node_code)) {
+      if (state.status !== 'COMPLETED') return unavailable;
+      completedRequiredNodeCodes.add(state.node_code);
+      continue;
+    }
+    if (state.status === 'LOCKED') {
+      if (state.completed_at !== null || state.output_refs.length !== 0) return unavailable;
+      continue;
+    }
+    if (
+      state.status === 'SKIPPED' &&
+      state.branch_reason_codes.length === 1 &&
+      state.branch_reason_codes[0] === 'UPSTREAM_ROUTE_SUPERSEDED' &&
+      state.output_refs.length === 0 &&
+      state.revision >= 2 &&
+      state.completed_at !== null
+    ) {
+      continue;
+    }
+    return unavailable;
   }
+  if (completedRequiredNodeCodes.size !== requiredCompletedNodeCodes.size) return unavailable;
 
   const initialStatement = await readAfterAdviceInitialStatement(tx, input);
   if (!initialStatement) return unavailable;

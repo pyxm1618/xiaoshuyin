@@ -1455,6 +1455,72 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         },
       );
 
+      async function insertProjection(
+        familyId: string, caseId: string, nodeCode: string, status: string,
+        branchReasons?: string[], revision?: number,
+      ) {
+        const existing = await admin.query(
+          `SELECT node_code FROM scene_node_states WHERE family_id=$1 AND case_id=$2 AND node_code=$3`,
+          [familyId, caseId, nodeCode],
+        );
+        expect(existing.rows).toHaveLength(0);
+        const completedAt = status === 'LOCKED' ? null : new Date().toISOString();
+        const inserted = await admin.query(
+          branchReasons
+            ? `INSERT INTO scene_node_states
+                 (family_id, case_id, scene_package_version, node_code, source_node_code, status,
+                  branch_reason_codes, completed_at, revision)
+               VALUES ($1, $2, 'v1', $3, $3, $4::scene_node_status, $5, $6, $7) RETURNING *`
+            : `INSERT INTO scene_node_states
+                 (family_id, case_id, scene_package_version, node_code, source_node_code, status, completed_at)
+               VALUES ($1, $2, 'v1', $3, $3, $4::scene_node_status, $5) RETURNING *`,
+          branchReasons
+            ? [familyId, caseId, nodeCode, status, branchReasons, completedAt, revision ?? 0]
+            : [familyId, caseId, nodeCode, status, completedAt],
+        );
+        expect(inserted.rowCount).toBe(1);
+        expect(inserted.rows).toHaveLength(1);
+        const row = inserted.rows[0]!;
+        expect(row).toMatchObject({
+          family_id: familyId, case_id: caseId, scene_package_version: 'v1',
+          node_code: nodeCode, source_node_code: nodeCode, status,
+        });
+        expect(row.completed_at === null).toBe(status === 'LOCKED');
+        if (branchReasons === undefined && status === 'SKIPPED') {
+          expect(row.branch_reason_codes ?? []).not.toContain('UPSTREAM_ROUTE_SUPERSEDED');
+        }
+        return row;
+      }
+      it.each([
+        ['completed follow-up work', 'A2004', 'COMPLETED'],
+        ['blocked pending work', 'A3000', 'BLOCKED'],
+        ['locked residual understanding node', 'A2003', 'LOCKED'],
+        ['skipped without supersession reason', 'A2002', 'SKIPPED'],
+      ])('R10 after advice: projection %s keeps the offer unreachable', async (_label, nodeCode, status) => {
+        const { f, snapshot, post, unavailable, rejected } = await prepareContinuation();
+        await insertProjection(f.familyId, f.caseId, nodeCode, status);
+        const before = await snapshot();
+        await unavailable();
+        expect(await snapshot()).toEqual(before);
+        rejected(await post(), 409, 'SCENE_NODE_UNREACHABLE');
+        expect(await snapshot()).toEqual(before);
+      });
+      it('R10 after advice: projection superseded skipped branch remains reachable', async () => {
+        const { f, view, read, snapshot, post } = await prepareContinuation();
+        const row = await insertProjection(
+          f.familyId, f.caseId, 'A2002', 'SKIPPED', ['UPSTREAM_ROUTE_SUPERSEDED'], 2,
+        );
+        expect(row).toMatchObject({
+          branch_reason_codes: ['UPSTREAM_ROUTE_SUPERSEDED'], output_refs: [], revision: 2,
+        });
+        const before = await snapshot();
+        expect(await read(adviceView, 'AVAILABLE')).toEqual(view);
+        expect(await snapshot()).toEqual(before);
+        const result = await post();
+        expect(result.statusCode).toBe(200);
+        expectCurrent(result.json(), 'A2003');
+      });
+
       it.each([false, true])('R9/R11 after advice: competing windows converge on one decision (saved: %s)', async saved => {
         const check = () => raceContinuation(saved);
         await (saved ? check() : asConfigured(check));
