@@ -454,6 +454,27 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     ['cleanup_sleep', 'assertions', 'SELECT'],
     ['cleanup_sleep_lock', 'assertions', 'UPDATE'],
   ] as const;
+  const attemptMigration = '104_family_memory_a1001_attempt.sql';
+  const attemptPolicies = [
+    ['attempt_profile', 'person_compliance_profiles', 'SELECT'],
+    ['attempt_family', 'families', 'SELECT'],
+    ['attempt_member', 'family_members', 'SELECT'],
+    ['attempt_reporter', 'persons', 'SELECT'],
+    ['attempt_case', 'cases', 'SELECT'],
+    ['attempt_context', 'digital_use_assessment_context', 'SELECT'],
+    ['attempt_event', 'case_events', 'SELECT'],
+    ['attempt_node', 'scene_node_states', 'SELECT'],
+    ['attempt_sleep', 'assertions', 'SELECT'],
+    ['attempt_sleep_lock', 'assertions', 'UPDATE'],
+    ['attempt_profile_lock', 'person_compliance_profiles', 'UPDATE'],
+    ['attempt_family_lock', 'families', 'UPDATE'],
+    ['attempt_member_lock', 'family_members', 'UPDATE'],
+    ['attempt_reporter_lock', 'persons', 'UPDATE'],
+    ['attempt_case_lock', 'cases', 'UPDATE'],
+    ['attempt_context_lock', 'digital_use_assessment_context', 'UPDATE'],
+    ['attempt_event_lock', 'case_events', 'UPDATE'],
+    ['attempt_node_lock', 'scene_node_states', 'UPDATE'],
+  ] as const;
   const expectedFamilyMemoryPolicies = [
     ['derived_memories_migrator_all', 'derived_memories', 'ALL', 'PERMISSIVE', 'xiaoshuyin_migrator'],
     ['memory_source_links_migrator_all', 'memory_source_links', 'ALL', 'PERMISSIVE', 'xiaoshuyin_migrator'],
@@ -462,7 +483,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     `SELECT filename FROM schema_migrations WHERE filename = ANY($1::text[])`,
     [[...expectedAuditPolicies.map(([filename]) => filename), projectionMigration, consumptionMigration,
       goalResponsibilityMigration, candidateInsertMigration, aiTaskLifecycleMigration, expiryMigration, ownMessageScopeMigration, publicationUseMigration,
-      referralMigration, familyMemoryMigration, cleanupMigration, exportMigration]]
+      referralMigration, familyMemoryMigration, cleanupMigration, attemptMigration, exportMigration]]
   );
   const { rows: policies } = await client.query(
     `SELECT policyname, tablename, permissive, roles::text[] AS roles, cmd
@@ -527,6 +548,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const referralApplied = appliedMigrations.some(({ filename }) => filename === referralMigration);
   const exportApplied = appliedMigrations.some(({ filename }) => filename === exportMigration);
   const cleanupApplied = appliedMigrations.some(({ filename }) => filename === cleanupMigration);
+  const attemptApplied = appliedMigrations.some(({ filename }) => filename === attemptMigration);
   const familyMemoryApplied = appliedMigrations.some(({ filename }) => filename === familyMemoryMigration);
   const expectedAuditCount = expectedAuditPolicies.filter(([filename]) =>
     appliedMigrations.some((migration) => migration.filename === filename)).length;
@@ -548,6 +570,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     (stopApplied ? stopPolicies.length : 0) +
     (exportApplied ? exportPolicies.length : 0) +
     (cleanupApplied ? cleanupPolicies.length : 0) +
+    (attemptApplied ? attemptPolicies.length : 0) +
     (dataRequestApplied ? expectedDataRequestPolicies.length : 0) + (claimApplied ? expectedStaffClaimPolicies.length : 0)
   );
   for (const [policyname, tablename, permissive, cmd, role] of exportPolicies) {
@@ -556,6 +579,11 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   }
   for (const [policyname, tablename, cmd] of cleanupPolicies) {
     expect(policies.filter(policy => policy.policyname === policyname)).toEqual(cleanupApplied ? [{
+      policyname, tablename, permissive: 'PERMISSIVE', roles: ['xiaoshuyin_migrator'], cmd,
+    }] : []);
+  }
+  for (const [policyname, tablename, cmd] of attemptPolicies) {
+    expect(policies.filter(policy => policy.policyname === policyname)).toEqual(attemptApplied ? [{
       policyname, tablename, permissive: 'PERMISSIVE', roles: ['xiaoshuyin_migrator'], cmd,
     }] : []);
   }

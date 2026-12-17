@@ -88,3 +88,13 @@ it('keeps the dedicated cleanup authority and command private', async () => {
       'app.cleanup_family_memory_a1001(uuid,integer)','EXECUTE') AS execute`);
   expect(rows).toEqual([{ access: false, execute: false }]);
 });
+
+it('leaves the synthetic attempt boundary unseeded and unavailable to app and expiry', async () => {
+  expect((await admin.query(`
+    SELECT count(*)::int AS grants,
+      has_table_privilege('xiaoshuyin_app','app.family_memory_attempt_grants','SELECT') AS readable,
+      has_function_privilege('xiaoshuyin_app','app.install_family_memory_attempt_worker(regrole)','EXECUTE') AS install,
+      EXISTS (SELECT FROM pg_roles WHERE rolname='xiaoshuyin_task_expiry' AND
+        has_function_privilege(oid,'app.reserve_family_memory_attempt()','EXECUTE')) AS expiry
+    FROM app.family_memory_attempt_grants`)).rows).toEqual([{ grants: 0, readable: false, install: false, expiry: false }]);
+});

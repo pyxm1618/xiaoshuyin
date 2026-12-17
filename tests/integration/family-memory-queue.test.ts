@@ -1174,3 +1174,249 @@ describe('A1001 cleanup exact evidence and final release', () => {
     });
   });
 });
+
+async function withAttemptLogin(verify: (pool: pg.Pool, role: string) => Promise<void>) {
+  const role = 'attempt_' + randomUUID().replaceAll('-', '');
+  const url = new URL(process.env['TEST_ADMIN_DATABASE_URL']!);
+  url.username = role;
+  url.password = randomUUID();
+  await admin.query(`CREATE ROLE "${role}" LOGIN NOINHERIT NOBYPASSRLS PASSWORD '${url.password}'`);
+  const service = new pg.Pool({ connectionString: url.toString() });
+  try {
+    await verify(service, role);
+  } finally {
+    await service.end();
+    await admin.query(`DROP OWNED BY "${role}"; DROP ROLE "${role}"`);
+  }
+}
+
+async function bindAttempt(role: string, id: string) {
+  const result = await admin.query(`
+    INSERT INTO app.family_memory_attempt_grants
+    (job_id,job_key,login_oid,kind,family_id,case_id,actor_account_id,reporter_person_id,target_person_id,expires_at)
+    SELECT j.id,j.singleton_key,$1::regrole,j.data->>'kind',t.*,clock_timestamp()+interval '1 minute'
+    FROM pgboss.job j JOIN case_events e ON e.id::text=j.data->>'eventId'
+    JOIN app.family_memory_a1001_technical_scopes t ON t.case_id=e.case_id
+    WHERE j.name='family-memory-a1001' AND j.id=$2`, [role, id]);
+  expect(result.rowCount).toBe(1);
+}
+
+async function prepareAttempt(path: string) {
+  const fixture = await prepareScene('attempt-' + path, true);
+  await authorizeProducer(fixture);
+  const first = await makeA1001Command(fixture, sleepKnownWithStudyUnknown());
+  await completeDigitalUseNodeResponse(appPool, first, producerOptions);
+  const [original] = await memoryJobs(fixture.caseId);
+  expect(original?.data.kind).toBe('EXTRACT');
+  return { fixture, first, job: original! };
+}
+
+async function observeAttempt(
+  pool: pg.Pool,
+  inspect: (client: pg.Client) => Promise<void>,
+  phase: 'verify' | 'rollback' = 'verify',
+) {
+  const { runFamilyMemoryAttempt } = await import('../../apps/server/api/src/worker/family-memory-a1001-attempt.js');
+  const query = pg.Client.prototype.query;
+  let observations = 0;
+  const probe = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (
+    this: pg.Client, ...args: Parameters<typeof query>
+  ) {
+    const statement = args[0];
+    const text = typeof statement === 'string' ? statement : (statement as { text?: string })?.text;
+    const boundary = phase === 'verify'
+      ? text?.includes('SELECT app.verify_family_memory_attempt(')
+      : text?.trim().toUpperCase() === 'ROLLBACK';
+    if (boundary && observations === 0) {
+      observations++;
+      return inspect(this).then(() => Reflect.apply(query, this, args)) as never;
+    }
+    return Reflect.apply(query, this, args);
+  } as typeof query);
+  try {
+    return await runFamilyMemoryAttempt(pool);
+  } finally {
+    probe.mockRestore();
+    expect(observations).toBe(1);
+  }
+}
+
+describe('A1001 rollback-only native attempts', () => {
+  it.each(['initial', 'correction', 'rebuild'])('claims only the exact %s job and preserves the obligation', async (path) => {
+    const { fixture, first, job } = await prepareAttempt(path);
+    const { runFamilyMemoryAttempt: run } = await import('../../apps/server/api/src/worker/family-memory-a1001-attempt.js');
+    await withAttemptLogin(async (pool, role) => {
+      await admin.query('SELECT app.install_family_memory_attempt_worker($1::regrole)', [role]);
+      expect(await run(pool)).toBe('IDLE');
+      await bindAttempt(role, job.id);
+      let current = job;
+      if (path !== 'initial') {
+        await holdTriageForCorrection(fixture);
+        if (path === 'rebuild') await admitFamilyMemoryFromA1001(memoryRequest(fixture));
+        const correction = await makeA1001Command(fixture, a1001ResponseForTest(true));
+        await completeDigitalUseNodeResponse(appPool, correction, producerOptions);
+        expect(await run(pool)).toBe('IDLE');
+        await admin.query('DELETE FROM app.family_memory_attempt_grants WHERE job_id=$1', [job.id]);
+        current = (await memoryJobs(fixture.caseId)).find(row => row.id !== job.id)!;
+        await bindAttempt(role, current.id);
+      }
+      expect(current.data.kind).toBe(path === 'rebuild' ? 'REBUILD' : 'EXTRACT');
+      expect(Object.keys(current.data).sort()).toEqual(['assertionId', 'eventId', 'kind']);
+      const part = (await admin.query("SELECT table_name FROM pgboss.queue WHERE name='family-memory-a1001'")).rows[0].table_name;
+      const jobs = await memoryJobs(fixture.caseId);
+      const persistence = await readCommandPersistence(fixture, first.idempotencyKey);
+      const snapshot = async () => (await admin.query(`
+        SELECT
+          (SELECT count(*)::int FROM ai_runs WHERE case_id=$1) AS runs,
+          (SELECT jsonb_agg(jsonb_build_array(m.memory_id,m.version,m.state,m.invalidated_at,m.xmin)
+            ORDER BY m.version) FROM derived_memories m WHERE m.case_id=$1) AS generations,
+          (SELECT jsonb_agg(jsonb_build_array(l.memory_id,l.version,l.source_id,l.xmin)
+            ORDER BY l.version) FROM memory_source_links l WHERE l.case_id=$1) AS links,
+          (SELECT jsonb_agg(jsonb_build_array(a.id,a.xmin) ORDER BY a.id) FROM assertions a WHERE a.case_id=$1) AS sources,
+          (SELECT jsonb_agg(jsonb_build_array(j.id,j.singleton_key,j.retry_count,j.started_on,j.xmin) ORDER BY j.id)
+             FROM pgboss.job j JOIN case_events e ON j.data->>'eventId'=e.id::text
+            WHERE j.name='family-memory-a1001' AND e.case_id=$1) AS queue`, [fixture.caseId])).rows[0];
+      const before = await snapshot();
+      if (path === 'rebuild') {
+        expect(before.generations).toHaveLength(1);
+        expect(before.generations[0][2]).toBe('INVALIDATED');
+        expect(before.links[0].slice(0, 3)).toEqual([...before.generations[0].slice(0, 2), job.data.assertionId]);
+      } else {
+        expect(before.generations).toBeNull();
+        expect(before.links).toBeNull();
+      }
+      const active = async (client: pg.Client) => {
+        expect((await client.query(`SELECT id,state,data,retry_count FROM pgboss.${part}`)).rows)
+          .toEqual([{ id: current.id, state: 'active', data: current.data, retry_count: 0 }]);
+        expect(await memoryJobs(fixture.caseId)).toEqual(jobs);
+        await expect(run(pool)).rejects.toMatchObject({ cause: { code: '55P03' } });
+        await client.query('SAVEPOINT late');
+        await expect(client.query('SELECT app.verify_family_memory_attempt($1,1)', [current.id])).rejects.toThrow();
+        await client.query('ROLLBACK TO late');
+        await expect(client.query(`UPDATE pgboss.${part} SET state='completed' WHERE id=$1`, [current.id]))
+          .rejects.toThrow(/INVALID_ATTEMPT/);
+        await client.query('ROLLBACK TO late');
+      };
+      expect(await observeAttempt(pool, active)).toBe('BLOCKED');
+      expect(await observeAttempt(pool, active)).toBe('BLOCKED');
+      await expect(pool.query('SELECT app.verify_family_memory_attempt($1,0)', [current.id]))
+        .rejects.toThrow(/ATTEMPT_DENIED/);
+      await expect(pool.query('SELECT content FROM public.assertions')).rejects.toMatchObject({ code: '42501' });
+      await expect(pool.query('SELECT * FROM public.derived_memories')).rejects.toThrow();
+      await expect(pool.query('SELECT * FROM app.family_memory_attempt_grants')).rejects.toMatchObject({ code: '42501' });
+      await expect(pool.query('SELECT app.install_family_memory_attempt_worker(session_user::regrole)'))
+        .rejects.toMatchObject({ code: '42501' });
+      await expect(pool.query(`UPDATE pgboss.${part} SET data=data WHERE id=$1`, [current.id]))
+        .rejects.toMatchObject({ code: '42501' });
+      await expect(pool.query(`UPDATE pgboss.${part} SET state='active',started_on=now(),heartbeat_on=now(),
+        retry_count=retry_count+1 WHERE id=$1`, [current.id])).rejects.toThrow(/INVALID_ATTEMPT/);
+      await expect(pool.query(`UPDATE pgboss.${part} SET state='completed' WHERE id=$1`, [current.id])).rejects.toThrow();
+      await expect(pool.query(`UPDATE pgboss.${part} SET state='failed' WHERE id=$1`, [current.id]))
+        .rejects.toMatchObject({ code: '42501' });
+      await expect(pool.query(`UPDATE pgboss.${part} SET state='active',started_on=now(),heartbeat_on=now() WHERE id=$1`,
+        [current.id])).rejects.toThrow(/ROLLBACK_REQUIRED/);
+      expect(await memoryJobs(fixture.caseId)).toEqual(jobs);
+      expect(await readCommandPersistence(fixture, first.idempotencyKey)).toEqual(persistence);
+      expect(await snapshot()).toEqual(before);
+      if (path === 'rebuild') {
+        expect((await admin.query('UPDATE memory_source_links SET source_event_id=uuidv7() WHERE case_id=$1',
+          [fixture.caseId])).rowCount).toBe(1);
+        expect(await run(pool)).toBe('IDLE');
+      }
+    });
+  });
+
+  it('isolates CLEANUP and rejects dual service identities', async () => {
+    const { fixture, job } = await prepareCleanupJob('attempt-cleanup');
+    await withAttemptLogin(async (pool, role) => {
+      await admin.query('SELECT app.install_family_memory_attempt_worker($1::regrole)', [role]);
+      await expect(bindAttempt(role, job.id)).rejects.toThrow();
+      const { runFamilyMemoryAttempt } = await import('../../apps/server/api/src/worker/family-memory-a1001-attempt.js');
+      expect(await runFamilyMemoryAttempt(pool)).toBe('IDLE');
+    });
+    await withCleanupWorker(fixture, async (pool, run) => {
+      const role = (await pool.query('SELECT session_user')).rows[0].session_user;
+      await expect(admin.query('SELECT app.install_family_memory_attempt_worker($1::regrole)', [role])).rejects.toThrow();
+      expect(await run(pool)).toBe('COMPLETED');
+    });
+  });
+});
+
+describe('A1001 attempt authority and rollback races', () => {
+  it.each(['revoke', 'stop', 'correction', 'scope', 'expire', 'expired-source', 'future', 'safety', 'retry', 'policy', 'disconnect', 'expiry-in-flight'] as const)(
+    'preserves the original queue across %s', async (fault) => {
+      const { fixture, job } = await prepareAttempt(fault);
+      const { runFamilyMemoryAttempt: run } = await import('../../apps/server/api/src/worker/family-memory-a1001-attempt.js');
+      await withAttemptLogin(async (pool, role) => {
+        await admin.query('SELECT app.install_family_memory_attempt_worker($1::regrole)', [role]);
+        await bindAttempt(role, job.id);
+        const mutations = {
+          revoke: ['UPDATE app.family_memory_attempt_grants SET revoked_at=clock_timestamp() WHERE job_id=$1', job.id],
+          stop: ['UPDATE assertions SET rights_stopped=true WHERE id=$1', job.data.assertionId],
+          correction: ["UPDATE scene_node_states SET revision=revision+1 WHERE case_id=$1 AND node_code='A1001'", fixture.caseId],
+          scope: ['UPDATE app.family_memory_attempt_grants SET target_person_id=uuidv7() WHERE job_id=$1', job.id],
+          safety: ["UPDATE cases SET status='SAFETY_HOLD' WHERE id=$1", fixture.caseId],
+          'expired-source': ["UPDATE assertions SET valid_until=clock_timestamp() WHERE id=$1", job.data.assertionId],
+          expire: ["UPDATE app.family_memory_attempt_grants SET expires_at=clock_timestamp()-interval '1 second' WHERE job_id=$1", job.id],
+        } as const;
+        if (fault === 'disconnect') {
+          await expect(observeAttempt(pool, async client => {
+            await client.end();
+          }, 'rollback')).rejects.toThrow(/closed|not queryable|terminated|rollback/i);
+          expect(await run(pool)).toBe('BLOCKED');
+        } else if (fault === 'expiry-in-flight') {
+          await admin.query("UPDATE app.family_memory_attempt_grants SET expires_at=clock_timestamp()+interval '1 second' WHERE job_id=$1", [job.id]);
+          await expect(observeAttempt(pool, async () => {
+            await admin.query('SELECT pg_sleep(1.05)');
+          })).rejects.toMatchObject({ cause: { code: '42501' } });
+          expect(await run(pool)).toBe('IDLE');
+        } else if (fault === 'retry') {
+          const part = (await admin.query("SELECT table_name FROM pgboss.queue WHERE name='family-memory-a1001'")).rows[0].table_name;
+          await admin.query(`UPDATE pgboss.job SET state='retry', started_on=now()-interval '1 minute', retry_count=1
+            WHERE id=$1 AND name='family-memory-a1001'`, [job.id]);
+          const previous = await memoryJobs(fixture.caseId);
+          expect(await observeAttempt(pool, async client => {
+            expect((await client.query(`SELECT state,retry_count FROM pgboss.${part} WHERE id=$1`, [job.id])).rows)
+              .toEqual([{ state: 'active', retry_count: 2 }]);
+            await client.query('SAVEPOINT previous_attempt');
+            await expect(client.query('SELECT app.verify_family_memory_attempt($1,1)', [job.id]))
+              .rejects.toMatchObject({ code: '42501' });
+            await client.query('ROLLBACK TO previous_attempt');
+          })).toBe('BLOCKED');
+          expect(await memoryJobs(fixture.caseId)).toEqual(previous);
+          return;
+        } else if (fault === 'future') {
+          await admin.query("UPDATE pgboss.job SET start_after=now()+interval '1 hour' WHERE id=$1 AND name='family-memory-a1001'", [job.id]);
+          const delayed = await memoryJobs(fixture.caseId);
+          expect(await run(pool)).toBe('IDLE');
+          expect(await memoryJobs(fixture.caseId)).toEqual(delayed);
+          return;
+        } else if (fault === 'policy') {
+          await publishFamilyMemoryTechnicalPolicy(migrator);
+          expect(await run(pool)).toBe('IDLE');
+        } else {
+          const [statement, id] = mutations[fault];
+          expect(await observeAttempt(pool, async () => {
+            const writer = await admin.connect();
+            try {
+              await writer.query('BEGIN');
+              await writer.query("SET LOCAL lock_timeout='100ms'");
+              await expect(writer.query(statement, [id])).rejects.toMatchObject({ code: '55P03' });
+            } finally {
+              await writer.query('ROLLBACK');
+              writer.release();
+            }
+          })).toBe('BLOCKED');
+          if (fault === 'correction') {
+            await holdTriageForCorrection(fixture);
+            const correction = await makeA1001Command(fixture, a1001ResponseForTest(true));
+            await completeDigitalUseNodeResponse(appPool, correction, producerOptions);
+          } else {
+            expect((await admin.query(statement, [id])).rowCount).toBe(1);
+          }
+          expect(await run(pool)).toBe('IDLE');
+        }
+        expect((await memoryJobs(fixture.caseId)).find(row => row.id === job.id)).toEqual(job);
+      });
+    });
+});
