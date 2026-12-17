@@ -27,7 +27,7 @@ import {
   CreateReferralRequest, ReferralCommandRequest, ReferralListResponse, ReferralReceiptResponse,
   StaffReferralWorkItemsResponse, StaffReferralConnectedRequest, StaffReferralContactedRequest, StaffReferralUnreachableRequest,
 } from '../../../../packages/contracts/src/referral-schemas.js';
-import { A4011FeedbackRequest, A4011FeedbackView, A1001Response, Assessment01002Answer, Assessment01003Answer, CompleteDigitalUseNodeRequest } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
+import { A4011FeedbackRequest, A4011FeedbackView, A1001Response, Assessment01002Answer, Assessment01003Answer, CompleteDigitalUseNodeRequest, CompleteDigitalUseNodeAfterAdviceRequest, DigitalUseAssessmentAfterAdviceAvailableResponse, DigitalUseAssessmentAfterAdviceUnavailableResponse } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
 import {
   CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
@@ -1471,9 +1471,27 @@ export function buildOpenApiDocument() {
         tags: ['digital-use-assessment'],
         operationId: 'getDigitalUseScene',
         security: [{ bearerAuth: [] }],
-        parameters: [paramRef('CaseId')],
+        parameters: [
+          paramRef('CaseId'),
+          { name: 'view', in: 'query', required: false, schema: { type: 'string', const: 'A2001_AFTER_ADVICE' },
+            description: 'Explicit, authorized A2001_AFTER_ADVICE view only. Empty view, wrong-case or unknown view values, duplicate view, or any other query field alongside view are rejected; omitting view returns the original response unchanged.' },
+        ],
         responses: {
-          '200': jsonResponse('Authorized current Digital Use Scene projection', toJsonSchema(DigitalUseSceneResponse)),
+          '200': {
+            ...jsonResponse('Authorized current Digital Use Scene projection; only an explicit, authorized A2001_AFTER_ADVICE view returns the AVAILABLE or UNAVAILABLE two-state result, while without view the default body is returned unchanged.', {
+              anyOf: [
+                toJsonSchema(DigitalUseSceneResponse),
+                toJsonSchema(DigitalUseAssessmentAfterAdviceAvailableResponse),
+                toJsonSchema(DigitalUseAssessmentAfterAdviceUnavailableResponse),
+              ],
+            }),
+            headers: {
+              'Cache-Control': {
+                description: 'Present as private, no-store on the explicit, authorized A2001_AFTER_ADVICE view, including its error responses.',
+                schema: toJsonSchema(z.literal('private, no-store')),
+              },
+            },
+          },
           '401': jsonResponse('`UNAUTHENTICATED`', toJsonSchema(DigitalUseApiError)),
           '404': jsonResponse('`CURRENT_FAMILY_NOT_FOUND` / `CASE_NOT_FOUND`', toJsonSchema(DigitalUseApiError)),
           '409': jsonResponse('Scene state/package conflict', toJsonSchema(DigitalUseApiError)),
@@ -1526,12 +1544,13 @@ export function buildOpenApiDocument() {
           paramRef('NodeCode'),
           paramRef('IdempotencyKeyHeader'),
         ],
-        description: 'A4011 EXECUTION_FEEDBACK uses the strict A4011FeedbackRequest as response. The receipt contains no private feedback.',
+        description: 'A4011 EXECUTION_FEEDBACK uses the strict A4011FeedbackRequest as response; the receipt contains no private feedback. A2001 CONTINUE_AFTER_ADVICE is accepted only for an A2001 node and uses the strict CompleteDigitalUseNodeAfterAdviceRequest outer envelope with explicit choice CONTINUE_DIGITAL_USE and expectedAdviceRevision. Every new caller choice requires a new Idempotency-Key and must not reuse any key from an earlier A2001 or A1000 request; replay is allowed only for the same subject, same key and same request when the prior result is unknown. Unauthorized or forbidden callers and any invalid new intent (wrong action, choice, revision or package version, missing or extra outer/response fields) are blocked and never fall back to the legacy submission; legacy actions such as EXIT and RETURN_MAIN remain on the first branch. Actual HTTP node routing and wrong-case action rejection are verified by service tests, not by cross-path OpenAPI parameter validation; success and error responses are unchanged.',
         requestBody: jsonBody({ anyOf: [
           { ...toJsonSchema(CompleteDigitalUseNodeRequest), not: {
-            properties: { response: { required: ['action'], properties: { action: { const: 'EXECUTION_FEEDBACK' } } } },
+            properties: { response: { required: ['action'], properties: { action: { enum: ['EXECUTION_FEEDBACK', 'CONTINUE_AFTER_ADVICE'] } } } },
           } },
           toJsonSchema(CompleteDigitalUseNodeRequest.extend({ response: A4011FeedbackRequest }), undefined, 'input'),
+          toJsonSchema(CompleteDigitalUseNodeAfterAdviceRequest, undefined, 'input'),
         ] }),
         responses: {
           '200': jsonResponse('Node response committed or idempotently replayed', toJsonSchema(DigitalUseSceneResponse)),
