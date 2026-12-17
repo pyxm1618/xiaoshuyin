@@ -1389,6 +1389,72 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         return { ...state, view, payload, post, rejected, unavailable, snapshot, before, originalId: rows[0]!.id };
       }
 
+      type CompletionEventRow = { id: string; actor_account_id: string; metadata: Record<string, unknown> };
+      it.each([
+        ['missing A1000 completion', 'A1000', 'metadata', 'nodeCode', 'A2003'],
+        ['another account actor', 'A2001', 'actor', 'actor_account_id', null],
+        ['wrong package version', 'A2001', 'metadata', 'scenePackageVersion', 'v2'],
+        ['wrong route reason', 'A1000', 'metadata', 'routeReasonCode', 'USER_WANTS_GENERAL_ADVICE'],
+        ['wrong terminal code', 'A1000', 'metadata', 'terminalCode', 'GENERAL_ADVICE'],
+        ['missing A1000 input', 'A1000', 'metadata', 'inputRefs', []],
+        ['missing A2001 choice output', 'A2001', 'metadata', 'outputRefs', []],
+      ] as Array<[string, string, 'actor' | 'metadata', string, unknown]>)(
+        'R10 after advice: %s synthetic completion invalidates a cached offer',
+        async (_label, nodeCode, scope, field, nextValue) => {
+          const { f, manager, snapshot, post, unavailable, rejected } = await prepareContinuation();
+          const { rows } = await admin.query<CompletionEventRow>(
+            `SELECT * FROM case_events
+              WHERE family_id=$1 AND case_id=$2 AND event_type='CASE_DIGITAL_USE_NODE_COMPLETED'
+                AND metadata->>'nodeCode'=$3`,
+            [f.familyId, f.caseId, nodeCode],
+          );
+          expect(rows).toHaveLength(1);
+          const event = rows[0]!;
+          expect(event).toMatchObject({
+            id: expect.any(String), actor_account_id: manager.accountId, family_id: f.familyId,
+            case_id: f.caseId, event_type: 'CASE_DIGITAL_USE_NODE_COMPLETED', metadata: { nodeCode },
+          });
+          let value = nextValue;
+          if (scope === 'actor') {
+            const outsider = await login(httpClient, 'continuation-' + crypto.randomUUID());
+            expect(outsider.accountId).not.toBe(manager.accountId);
+            value = outsider.accountId;
+          } else {
+            expect(event.metadata[field]).not.toEqual(value);
+          }
+          const changedResult = scope === 'actor'
+            ? await admin.query<CompletionEventRow>(
+                `UPDATE case_events SET actor_account_id=$4
+                  WHERE id=$1 AND family_id=$2 AND case_id=$3 AND event_type='CASE_DIGITAL_USE_NODE_COMPLETED'
+                    AND metadata->>'nodeCode'=$5 AND actor_account_id=$6 RETURNING *`,
+                [event.id, f.familyId, f.caseId, value, nodeCode, event.actor_account_id],
+              )
+            : await admin.query<CompletionEventRow>(
+                `UPDATE case_events SET metadata=jsonb_set(metadata, ARRAY[$4::text], $5::jsonb, false)
+                  WHERE id=$1 AND family_id=$2 AND case_id=$3 AND event_type='CASE_DIGITAL_USE_NODE_COMPLETED'
+                    AND metadata->>'nodeCode'=$6 AND metadata->$4::text=$7::jsonb RETURNING *`,
+                [event.id, f.familyId, f.caseId, field, JSON.stringify(value), nodeCode,
+                  JSON.stringify(event.metadata[field])],
+              );
+          expect(changedResult.rowCount).toBe(1);
+          expect(changedResult.rows).toHaveLength(1);
+          const changed = changedResult.rows[0]!;
+          expect(changed.id).toBe(event.id);
+          expect(changed.actor_account_id).toBe(scope === 'actor' ? value : manager.accountId);
+          if (scope === 'actor') {
+            expect(changed.metadata).toEqual(event.metadata);
+          } else {
+            expect(changed.metadata[field]).toEqual(value);
+            expect({ ...changed.metadata, [field]: event.metadata[field] }).toEqual(event.metadata);
+          }
+          const before = await snapshot();
+          await unavailable();
+          expect(await snapshot()).toEqual(before);
+          rejected(await post(), 409, 'SCENE_NODE_UNREACHABLE');
+          expect(await snapshot()).toEqual(before);
+        },
+      );
+
       it.each([false, true])('R9/R11 after advice: competing windows converge on one decision (saved: %s)', async saved => {
         const check = () => raceContinuation(saved);
         await (saved ? check() : asConfigured(check));

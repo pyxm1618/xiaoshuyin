@@ -58,13 +58,43 @@ describe('Runtime route status == generated OpenAPI status (MEDIUM-01)', () => {
     });
     const body = (current.paths as any)['/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses']
       .post.requestBody.content['application/json'].schema;
-    expect(body.anyOf).toHaveLength(2);
-    expect(body.anyOf[0].not.properties.response).toEqual({
-      required: ['action'], properties: { action: { const: 'EXECUTION_FEEDBACK' } },
+    const published = spec.paths['/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses']
+      .post.requestBody.content['application/json'].schema;
+    expect(body).toEqual(published);
+    expect(body.anyOf).toHaveLength(3);
+    expect(body.anyOf[0].not).toEqual({
+      properties: {
+        response: {
+          required: ['action'],
+          properties: { action: { enum: ['EXECUTION_FEEDBACK', 'CONTINUE_AFTER_ADVICE'] } },
+        },
+      },
     });
     expect(body.anyOf[1].properties.response).toEqual(spec.components.schemas.A4011FeedbackRequest);
     const generic = body.anyOf[0].properties.response;
     expect(generic).toEqual({ type: 'object', propertyNames: { type: 'string' }, additionalProperties: {} });
+    const afterAdvice = body.anyOf[2];
+    expect(afterAdvice.type).toBe('object');
+    expect(afterAdvice.required).toEqual([
+      'targetPersonId', 'expectedCaseVersion', 'expectedNodeRevision',
+      'expectedScenePackageVersion', 'response',
+    ]);
+    expect(afterAdvice.additionalProperties).toBe(false);
+    expect(Object.keys(afterAdvice.properties).sort()).toEqual([
+      'expectedCaseVersion', 'expectedNodeRevision', 'expectedScenePackageVersion',
+      'response', 'targetPersonId',
+    ]);
+    expect(afterAdvice.properties.expectedScenePackageVersion).toEqual({ type: 'string', const: 'v1' });
+    expect(afterAdvice.properties.response).toEqual({
+      type: 'object',
+      properties: {
+        action: { type: 'string', const: 'CONTINUE_AFTER_ADVICE' },
+        choice: { type: 'string', const: 'CONTINUE_DIGITAL_USE' },
+        expectedAdviceRevision: { type: 'integer', minimum: 0, maximum: 2147483647 },
+      },
+      required: ['action', 'choice', 'expectedAdviceRevision'],
+      additionalProperties: false,
+    });
   });
   it('aligns the child confirmation query and optional Case version with the live route schema', async () => {
     let versionsSchema: { querystring: { safeParse: (value: unknown) => { success: boolean } },
