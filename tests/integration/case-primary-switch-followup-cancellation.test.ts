@@ -1,9 +1,10 @@
 import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/intake-publication.js';
-import { execFile } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { setImmediate as nextPoll, setTimeout as waitForClock } from 'node:timers/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -842,7 +843,10 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     }
   }
 
-  async function withFollowupWorker(run: (service: pg.Pool) => Promise<void>) {
+  async function withFollowupWorker(
+    run: (service: pg.Pool, worker: { url: string; role: string }) => Promise<void>,
+    beforeRegister?: (worker: { url: string; role: string }) => Promise<void>,
+  ) {
     const role = 'followup_' + randomUUID().replaceAll('-', '');
     const url = new URL(process.env['TEST_ADMIN_DATABASE_URL']!);
     const database = (await admin.query('SELECT current_database() AS name')).rows[0].name;
@@ -851,18 +855,20 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     url.username = role;
     url.password = randomUUID();
     await admin.query(`CREATE ROLE "${role}" LOGIN NOINHERIT NOBYPASSRLS PASSWORD '${url.password}'`);
-    const service = new pg.Pool({ connectionString: url.toString(), connectionTimeoutMillis: 4000 });
+    const workerUrl = url.toString();
+    const service = new pg.Pool({ connectionString: workerUrl, connectionTimeoutMillis: 4000 });
     try {
       await admin.query(`GRANT USAGE ON SCHEMA caregiver_dispatch TO "${role}";
         GRANT EXECUTE ON FUNCTION caregiver_dispatch.claim(), caregiver_dispatch.settle() TO "${role}"`);
       await expect(consumeCaregiverFollowup(service)).rejects.toMatchObject({ cause: { code: '42501' } });
+      if (beforeRegister) await beforeRegister({ url: workerUrl, role });
       await admin.query('INSERT INTO caregiver_dispatch.workers VALUES ($1::regrole)', [role]);
       for (const sql of ['SELECT * FROM pgboss.job', 'SELECT * FROM caregiver_dispatch.intents',
         'SELECT * FROM caregiver_dispatch.attempts', 'SELECT caregiver_dispatch.require_worker()']) {
         await expect(service.query(sql)).rejects.toMatchObject({ code: '42501' });
       }
       await expect(consumeCaregiverFollowup(pool)).rejects.toMatchObject({ cause: { code: '42501' } });
-      await run(service);
+      await run(service, { url: workerUrl, role });
     } finally {
       await service.end();
       await admin.query(`DROP OWNED BY "${role}"; DROP ROLE "${role}"`);
@@ -925,40 +931,45 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     }
   }
 
+  async function prepareContinueReview(newFeedback: boolean) {
+    const f = await activeFixture(true, undefined, true);
+    owners.cases.get(f.caseId)!.feedbackPlan = { id: f.plan.id, contentHash: f.plan.contentHash };
+    const report = async (version: number) => {
+      const response = await request({ method: 'POST', url: `/api/v1/cases/${f.caseId}/checkins`,
+        headers: versionHeaders(f, version), payload: { clientSubmissionId: randomUUID(), planVersionId: f.plan.id,
+          executionState: 'UNKNOWN', barriers: [], observedChanges: [], newConcerns: [], sourceRefs: [] } });
+      expect(response.statusCode, response.body).toBe(201);
+      return response.json().id;
+    };
+    const previous = await report(f.caseVersion);
+    const reviews = `/api/v1/cases/${f.caseId}/reviews`;
+    const opened = await request({ method: 'POST', url: reviews, headers: versionHeaders(f, f.caseVersion),
+      payload: { operation: 'OPEN', planVersionId: f.plan.id } });
+    expect(opened.statusCode, opened.body).toBe(200);
+    const review = opened.json();
+    expect(review.checkinRefs).toEqual([{ type: 'CHECKIN', id: previous }]);
+    const dueAt = new Date(Date.now() + 2500).toISOString();
+    const completed = await request({ method: 'POST', url: reviews, headers: versionHeaders(f, review.caseVersion),
+      payload: { operation: 'COMPLETE', planVersionId: f.plan.id, review: { id: review.id, version: 1 },
+        requestedNextAction: 'CONTINUE', rationale: '本人按原计划继续，效果未知。',
+        sourceRefs: [{ type: 'DIALOGUE_MESSAGE', id: f.messageId }], nextReview: { dueAt, timezone: 'Asia/Shanghai' } } });
+    expect(completed.statusCode, completed.body).toBe(200);
+    const receipt = completed.json();
+    expect(receipt.checkinRefs).toEqual(review.checkinRefs);
+    if (newFeedback) expect(await report(receipt.caseVersion)).not.toBe(previous);
+    const before = await snapshot(f);
+    const schedule = before.schedules.find((s: {schedule_revision: number}) => s.schedule_revision === 2);
+    expect(schedule).toMatchObject({ review_id: review.id, review_version: 2, status: 'SCHEDULED' });
+    const job = before.jobs.find((j: {data: {scheduleId: string}}) => j.data.scheduleId === schedule.id);
+    await admin.query('SELECT pg_sleep_until($1::timestamptz)', [dueAt]);
+    return { f, before, schedule, job };
+  }
+
   it.each([false, true])('binds CONTINUE feedback to its exact review checkpoint (new feedback %s)', async newFeedback => {
     await withPredecessor(async runScript => {
       await runScript('scripts/db-migrate.mjs');
       await withFollowupWorker(async service => {
-        const f = await activeFixture(true, undefined, true);
-        owners.cases.get(f.caseId)!.feedbackPlan = { id: f.plan.id, contentHash: f.plan.contentHash };
-        const report = async (version: number) => {
-          const response = await request({ method: 'POST', url: `/api/v1/cases/${f.caseId}/checkins`,
-            headers: versionHeaders(f, version), payload: { clientSubmissionId: randomUUID(), planVersionId: f.plan.id,
-              executionState: 'UNKNOWN', barriers: [], observedChanges: [], newConcerns: [], sourceRefs: [] } });
-          expect(response.statusCode, response.body).toBe(201);
-          return response.json().id;
-        };
-        const previous = await report(f.caseVersion);
-        const reviews = `/api/v1/cases/${f.caseId}/reviews`;
-        const opened = await request({ method: 'POST', url: reviews, headers: versionHeaders(f, f.caseVersion),
-          payload: { operation: 'OPEN', planVersionId: f.plan.id } });
-        expect(opened.statusCode, opened.body).toBe(200);
-        const review = opened.json();
-        expect(review.checkinRefs).toEqual([{ type: 'CHECKIN', id: previous }]);
-        const dueAt = new Date(Date.now() + 2500).toISOString();
-        const completed = await request({ method: 'POST', url: reviews, headers: versionHeaders(f, review.caseVersion),
-          payload: { operation: 'COMPLETE', planVersionId: f.plan.id, review: { id: review.id, version: 1 },
-            requestedNextAction: 'CONTINUE', rationale: '本人按原计划继续，效果未知。',
-            sourceRefs: [{ type: 'DIALOGUE_MESSAGE', id: f.messageId }], nextReview: { dueAt, timezone: 'Asia/Shanghai' } } });
-        expect(completed.statusCode, completed.body).toBe(200);
-        const receipt = completed.json();
-        expect(receipt.checkinRefs).toEqual(review.checkinRefs);
-        if (newFeedback) expect(await report(receipt.caseVersion)).not.toBe(previous);
-        const before = await snapshot(f);
-        const schedule = before.schedules.find((s: {schedule_revision: number}) => s.schedule_revision === 2);
-        expect(schedule).toMatchObject({ review_id: review.id, review_version: 2, status: 'SCHEDULED' });
-        const job = before.jobs.find((j: {data: {scheduleId: string}}) => j.data.scheduleId === schedule.id);
-        await admin.query('SELECT pg_sleep_until($1::timestamptz)', [dueAt]);
+        const { f, before, schedule, job } = await prepareContinueReview(newFeedback);
         expect(await consumeCaregiverFollowup(service)).toBe(newFeedback ? 'CANCELLED' : 'BLOCKED');
         const { rows } = await admin.query(`SELECT a.reason, j.state FROM caregiver_dispatch.attempts a
           JOIN caregiver_dispatch.intents i ON i.id=a.intent_id
@@ -1103,6 +1114,743 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
         }
       });
     },dispatchMigration);
+  }, 90_000);
+
+  const WORKER_ENTRY_URL = new URL('../../apps/server/api/src/worker/caregiver-followup.ts', import.meta.url);
+  const WORKER_ENTRY_PATH = fileURLToPath(WORKER_ENTRY_URL);
+  const WORKER_APP_PREFIX = 'followup-worker-';
+
+  type ProcessOutcome = { code: number | null; signal: NodeJS.Signals | null };
+
+  interface WorkerProcessHandle {
+    child: ChildProcess;
+    pid: number;
+    appName: string;
+    stdout: () => string;
+    stderr: () => string;
+    waitExit: (timeoutMs?: number) => Promise<ProcessOutcome>;
+    waitForLog: (pattern: RegExp, timeoutMs?: number) => Promise<void>;
+    stop: (signal: 'SIGINT' | 'SIGTERM', timeoutMs?: number) => Promise<ProcessOutcome>;
+    killAndWait: (timeoutMs?: number) => Promise<ProcessOutcome>;
+    cleanup: () => Promise<void>;
+  }
+
+  function summarizeWorkerOutput(out: string, err: string): string {
+    const lines = `${out}\n${err}`.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const safe = lines.filter(line => /^followup-worker [a-z-]+(?: [A-Z0-9_]+)?$/.test(line)).slice(-6);
+    return `events=[${safe.join('; ')}] redactedLines=${lines.length - safe.length}`;
+  }
+
+  async function withCleanups<T>(body: (defer: (fn: () => Promise<void>) => void) => Promise<T>): Promise<T> {
+    const cleanups: Array<() => Promise<void>> = [];
+    const defer = (fn: () => Promise<void>) => { cleanups.push(fn); };
+    let primaryError: unknown;
+    let hasPrimary = false;
+    let result!: T;
+    try {
+      result = await body(defer);
+    } catch (err) {
+      primaryError = err;
+      hasPrimary = true;
+    }
+    const cleanupErrors: unknown[] = [];
+    for (let i = cleanups.length - 1; i >= 0; i -= 1) {
+      try {
+        await cleanups[i]!();
+      } catch (err) {
+        cleanupErrors.push(err);
+      }
+    }
+    if (hasPrimary) {
+      if (cleanupErrors.length > 0) {
+        throw new AggregateError([primaryError, ...cleanupErrors], 'Test failed with cleanup errors');
+      }
+      throw primaryError;
+    }
+    if (cleanupErrors.length === 1) throw cleanupErrors[0];
+    if (cleanupErrors.length > 1) throw new AggregateError(cleanupErrors, 'Multiple cleanup errors');
+    return result;
+  }
+
+  function spawnNodeProcess(args: string[], env: Record<string, string | undefined>): WorkerProcessHandle {
+    const cleanEnv: NodeJS.ProcessEnv = {};
+    for (const [key, value] of Object.entries(env)) {
+      if (value !== undefined) cleanEnv[key] = value;
+    }
+    const child = spawn(process.execPath, args, {
+      env: cleanEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (!child.pid) throw new Error('Failed to spawn Node child process');
+    const pid = child.pid;
+    const appName = `${WORKER_APP_PREFIX}${pid}`;
+    let out = '';
+    let err = '';
+    let exited = false;
+    let closed = false;
+    const waiters: Array<() => void> = [];
+    const notify = () => {
+      for (const fn of waiters.splice(0, waiters.length)) fn();
+    };
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      out += chunk;
+      notify();
+    });
+    child.stderr?.on('data', (chunk: string) => {
+      err += chunk;
+      notify();
+    });
+    child.once('exit', () => {
+      exited = true;
+      notify();
+    });
+    const closedPromise = new Promise<ProcessOutcome>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (code, signal) => {
+        exited = true;
+        closed = true;
+        notify();
+        resolve({ code, signal });
+      });
+    });
+
+    const waitExit = async (timeoutMs = 8_000) => {
+      const ac = new AbortController();
+      try {
+        return await Promise.race([
+          closedPromise,
+          waitForClock(timeoutMs, undefined, { signal: ac.signal }).then(() => {
+            throw new Error(`Node child PID ${pid} did not close within ${timeoutMs}ms (${summarizeWorkerOutput(out, err)})`);
+          }),
+        ]);
+      } finally {
+        ac.abort();
+      }
+    };
+
+    const waitForLog = async (pattern: RegExp, timeoutMs = 8_000) => {
+      const deadline = performance.now() + timeoutMs;
+      while (!pattern.test(out) && !pattern.test(err)) {
+        if (closed) {
+          throw new Error(`Worker closed before matching ${pattern} (${summarizeWorkerOutput(out, err)})`);
+        }
+        const remaining = Math.floor(deadline - performance.now());
+        if (remaining <= 0) {
+          throw new Error(`Timed out waiting for ${pattern} (${summarizeWorkerOutput(out, err)})`);
+        }
+        await Promise.race([
+          new Promise<void>(resolve => { waiters.push(resolve); }),
+          waitForClock(Math.min(100, remaining)),
+        ]);
+      }
+    };
+
+    const stop = async (signal: 'SIGINT' | 'SIGTERM', timeoutMs = 8_000) => {
+      if (!exited) child.kill(signal);
+      return waitExit(timeoutMs);
+    };
+
+    const killAndWait = async (timeoutMs = 8_000) => {
+      if (!exited) child.kill('SIGKILL');
+      return waitExit(timeoutMs);
+    };
+
+    const cleanup = async () => {
+      if (!closed) {
+        if (!exited) child.kill('SIGKILL');
+        await waitExit(5_000);
+      }
+    };
+
+    return {
+      child,
+      pid,
+      appName,
+      stdout: () => out,
+      stderr: () => err,
+      waitExit,
+      waitForLog,
+      stop,
+      killAndWait,
+      cleanup,
+    };
+  }
+
+  function spawnWorkerProcess(env: Record<string, string | undefined>): WorkerProcessHandle {
+    return spawnNodeProcess([WORKER_ENTRY_PATH], env);
+  }
+
+  async function waitForWorkerConnections(role: string, expectedCount: number, appName?: string, timeoutMs = 8_000) {
+    const deadline = performance.now() + timeoutMs;
+    do {
+      const { rows } = appName
+        ? await admin.query(
+          `SELECT count(*)::int AS active FROM pg_stat_activity
+           WHERE datname=current_database() AND usename=$1 AND application_name=$2`,
+          [role, appName],
+        )
+        : await admin.query(
+          `SELECT count(*)::int AS active FROM pg_stat_activity
+           WHERE datname=current_database() AND usename=$1`,
+          [role],
+        );
+      if (rows[0]?.active === expectedCount) return;
+      await nextPoll();
+    } while (performance.now() < deadline);
+    throw new Error(`Worker connection count (${appName ?? 'role-total'}) did not reach ${expectedCount} within ${timeoutMs}ms`);
+  }
+
+  function spawnTrackedWorker(
+    defer: (fn: () => Promise<void>) => void,
+    worker: { url: string; role: string },
+  ) {
+    const proc = spawnWorkerProcess({ DATABASE_URL: worker.url });
+    defer(() => waitForWorkerConnections(worker.role, 0, proc.appName));
+    defer(() => proc.cleanup());
+    return proc;
+  }
+
+  async function waitForBlockedWorkersByChain(blockerPid: number, role: string, appNames: string[], timeoutMs = 8_000) {
+    const deadline = performance.now() + timeoutMs;
+    do {
+      const { rows } = await admin.query(
+        `WITH RECURSIVE chain(pid) AS (
+           SELECT $1::int
+           UNION
+           SELECT a.pid FROM pg_stat_activity a
+           JOIN chain c ON c.pid = ANY(pg_blocking_pids(a.pid))
+           WHERE a.datname = current_database()
+         )
+         SELECT a.pid, a.application_name
+         FROM pg_stat_activity a
+         JOIN chain c ON c.pid = a.pid
+         WHERE a.datname = current_database()
+           AND a.usename = $2
+           AND a.application_name = ANY($3::text[])
+         ORDER BY a.application_name`,
+        [blockerPid, role, appNames],
+      );
+      const matched = new Set(rows.map(r => r.application_name as string));
+      if (appNames.every(name => matched.has(name))) {
+        return rows as Array<{ pid: number; application_name: string }>;
+      }
+      await nextPoll();
+    } while (performance.now() < deadline);
+    throw new Error(`Workers [${appNames.join(', ')}] were not all blocked on chain from PID ${blockerPid}`);
+  }
+
+  async function queryFollowupRecord(jobId: string) {
+    return (await admin.query(
+      `SELECT j.state AS job_state, i.id AS intent_id, a.id AS attempt_id, a.state, a.reason, a.settled_at
+       FROM pgboss.job j
+       LEFT JOIN caregiver_dispatch.intents i ON i.job_id = j.id
+       LEFT JOIN caregiver_dispatch.attempts a ON a.intent_id = i.id
+       WHERE j.name = 'caregiver-followup' AND j.id = $1`,
+      [jobId],
+    )).rows as Array<{
+      job_state: string;
+      intent_id: string | null;
+      attempt_id: string | null;
+      state: string | null;
+      reason: string | null;
+      settled_at: Date | null;
+    }>;
+  }
+
+  async function waitForFollowupSettled(jobId: string, timeoutMs = 8_000) {
+    const deadline = performance.now() + timeoutMs;
+    do {
+      const rows = await queryFollowupRecord(jobId);
+      if (rows.length === 1 && rows[0]?.settled_at !== null && rows[0]?.state !== null) {
+        return rows[0];
+      }
+      await nextPoll();
+    } while (performance.now() < deadline);
+    throw new Error(`Followup job ${jobId} did not settle within ${timeoutMs}ms`);
+  }
+
+  async function ageFollowupDue(scheduleId: string, scheduleRevision: number, jobId: string) {
+    const changed = await admin.query(
+      `WITH due AS (
+         UPDATE public.case_followup_schedules s SET due_at=clock_timestamp()-interval '1 second'
+         WHERE s.id=$1 AND s.status='SCHEDULED' AND s.schedule_revision=$2
+         RETURNING s.due_at, to_jsonb(s) AS schedule)
+       UPDATE pgboss.job SET start_after=due.due_at FROM due
+       WHERE name='caregiver-followup' AND id=$3 AND state='created'
+       RETURNING due.schedule`,
+      [scheduleId, scheduleRevision, jobId],
+    );
+    expect(changed.rowCount).toBe(1);
+    expect(changed.rows).toHaveLength(1);
+    return changed.rows[0].schedule;
+  }
+
+  async function lockCaseRow(caseId: string) {
+    const client = await admin.connect();
+    let released = false;
+    const release = async () => {
+      if (released) return;
+      released = true;
+      let rollbackErr: unknown;
+      try {
+        await client.query('ROLLBACK');
+      } catch (err) {
+        rollbackErr = err;
+      } finally {
+        client.release(rollbackErr !== undefined);
+      }
+      if (rollbackErr !== undefined) throw rollbackErr;
+    };
+    try {
+      await client.query('BEGIN');
+      const pidRow = await client.query('SELECT pg_backend_pid() AS pid');
+      const locked = await client.query('SELECT id FROM public.cases WHERE id=$1 FOR UPDATE', [caseId]);
+      expect(locked.rowCount).toBe(1);
+      return { pid: pidRow.rows[0].pid as number, release };
+    } catch (err) {
+      try {
+        await release();
+      } catch (rollbackErr) {
+        throw new AggregateError([err, rollbackErr], 'Failed to lock case row and rollback');
+      }
+      throw err;
+    }
+  }
+
+  async function acquireTrackedBarrier(defer: (fn: () => Promise<void>) => void, caseId: string) {
+    const barrier = await lockCaseRow(caseId);
+    defer(() => barrier.release());
+    return barrier;
+  }
+
+  async function withIsolatedWorker(
+    run: (service: pg.Pool, worker: { url: string; role: string }) => Promise<void>,
+    beforeRegister?: (worker: { url: string; role: string }) => Promise<void>,
+  ) {
+    await withPredecessor(async runScript => {
+      await runScript('scripts/db-migrate.mjs');
+      let workerRole: string | undefined;
+      await withCleanups(async defer => {
+        defer(async () => {
+          if (workerRole) await waitForWorkerConnections(workerRole, 0);
+        });
+        await withFollowupWorker(async (service, worker) => {
+          workerRole = worker.role;
+          await run(service, worker);
+        }, beforeRegister ? async worker => {
+          workerRole = worker.role;
+          await beforeRegister(worker);
+        } : undefined);
+      });
+    }, dispatchMigration);
+  }
+
+  it('rejects invalid config, unauthorized worker, and handles empty/not-due/due isolated process lifecycle', async () => {
+    const validRole = `followup_${'a'.repeat(32)}`;
+    const validDb = `p4sw_${'b'.repeat(32)}`;
+    const invalidCases: Array<{ label: string; env: Record<string, string | undefined>; expected: string }> = [
+      { label: 'missing-url', env: {}, expected: 'CONFIG_MISSING_DATABASE_URL' },
+      { label: 'pg-env-override', env: { DATABASE_URL: `postgres://${validRole}:synthetic-pass@127.0.0.1:5432/${validDb}`, PGHOST: '127.0.0.1' }, expected: 'CONFIG_PG_ENV_FORBIDDEN' },
+      { label: 'non-loopback', env: { DATABASE_URL: `postgres://${validRole}:synthetic-pass@example.invalid:5432/${validDb}` }, expected: 'CONFIG_NON_LOOPBACK_HOST' },
+      { label: 'missing-port', env: { DATABASE_URL: `postgres://${validRole}:synthetic-pass@127.0.0.1/${validDb}` }, expected: 'CONFIG_PORT_REQUIRED' },
+      { label: 'with-options', env: { DATABASE_URL: `postgres://${validRole}:synthetic-pass@127.0.0.1:5432/${validDb}?sslmode=disable` }, expected: 'CONFIG_OPTIONS_FORBIDDEN' },
+      { label: 'with-fragment', env: { DATABASE_URL: `postgres://${validRole}:synthetic-pass@127.0.0.1:5432/${validDb}#frag` }, expected: 'CONFIG_OPTIONS_FORBIDDEN' },
+      { label: 'app-role-rejected', env: { DATABASE_URL: `postgres://xiaoshuyin_app:synthetic-pass@127.0.0.1:5432/${validDb}` }, expected: 'CONFIG_ROLE_NOT_ALLOWED' },
+      { label: 'migrator-role-rejected', env: { DATABASE_URL: `postgres://xiaoshuyin_migrator:synthetic-pass@127.0.0.1:5432/${validDb}` }, expected: 'CONFIG_ROLE_NOT_ALLOWED' },
+      { label: 'shared-db-rejected', env: { DATABASE_URL: `postgres://${validRole}:synthetic-pass@127.0.0.1:5432/postgres` }, expected: 'CONFIG_DATABASE_NOT_ALLOWED' },
+    ];
+
+    for (const item of invalidCases) {
+      await withCleanups(async defer => {
+        const proc = spawnWorkerProcess(item.env);
+        defer(() => proc.cleanup());
+        const exited = await proc.waitExit();
+        expect(exited.code, item.label).toBe(1);
+        expect(exited.signal, item.label).toBeNull();
+        const stderr = proc.stderr();
+        expect(stderr, item.label).toContain(`followup-worker error ${item.expected}`);
+        expect(stderr.includes('synthetic-pass'), item.label).toBe(false);
+        expect(stderr.includes('127.0.0.1'), item.label).toBe(false);
+        expect(stderr.includes('example.invalid'), item.label).toBe(false);
+        expect(stderr.includes(validRole), item.label).toBe(false);
+      });
+    }
+
+    // Both static import and dynamic argv[1] import must have zero side effects.
+    const importChecks: Array<{ label: string; args: string[] }> = [
+      {
+        label: 'static-import',
+        args: ['--input-type=module', '-e', `import { consumeCaregiverFollowup } from ${JSON.stringify(WORKER_ENTRY_URL.href)}; if (typeof consumeCaregiverFollowup !== 'function') process.exit(2);`],
+      },
+      {
+        label: 'dynamic-argv1-import',
+        args: ['--input-type=module', '-e', `const mod = await import(process.argv[1]); if (typeof mod.consumeCaregiverFollowup !== 'function') process.exit(2);`, WORKER_ENTRY_PATH],
+      },
+    ];
+    for (const check of importChecks) {
+      await withCleanups(async defer => {
+        const proc = spawnNodeProcess(check.args, {});
+        defer(() => proc.cleanup());
+        const exited = await proc.waitExit();
+        expect(exited, check.label).toEqual({ code: 0, signal: null });
+        expect(proc.stdout(), check.label).toBe('');
+        expect(proc.stderr(), check.label).toBe('');
+      });
+    }
+
+    await withIsolatedWorker(async (_service, worker) => {
+      // Empty queue + SIGINT stops cleanly with zero leaked connections.
+      await withCleanups(async defer => {
+        const emptyProc = spawnTrackedWorker(defer, worker);
+        await emptyProc.waitForLog(/followup-worker started/);
+        await waitForWorkerConnections(worker.role, 1, emptyProc.appName);
+        const exited = await emptyProc.stop('SIGINT');
+        expect(exited).toEqual({ code: 0, signal: null });
+        expect(emptyProc.stdout()).toContain('followup-worker signal SIGINT');
+        expect(emptyProc.stdout()).toContain('followup-worker stopped SIGINT');
+        recordObservation('process-empty-sigint', { code: exited.code, signal: 'SIGINT' });
+      });
+
+      // Not-due job must remain untouched while process runs and stops on SIGINT.
+      const notDueCase = await activeFixture();
+      const notDueBefore = await snapshot(notDueCase);
+      expect(notDueBefore.jobs).toHaveLength(1);
+      expect(notDueBefore.schedules).toHaveLength(1);
+      const notDueJobId = notDueBefore.jobs[0].id as string;
+      await withCleanups(async defer => {
+        const notDueProc = spawnTrackedWorker(defer, worker);
+        await notDueProc.waitForLog(/followup-worker started/);
+        await waitForWorkerConnections(worker.role, 1, notDueProc.appName);
+        const exited = await notDueProc.stop('SIGINT');
+        expect(exited).toEqual({ code: 0, signal: null });
+        expect(await queryFollowupRecord(notDueJobId)).toEqual([{
+          job_state: 'created',
+          intent_id: null,
+          attempt_id: null,
+          state: null,
+          reason: null,
+          settled_at: null,
+        }]);
+        expect((await snapshot(notDueCase)).schedules).toEqual(notDueBefore.schedules);
+        recordObservation('process-not-due', { code: exited.code, jobState: 'created', intents: 0 });
+      });
+
+      // Due job with no channel settles as BLOCKED/NO_CHANNEL without mutating its post-aging schedule.
+      const agedSchedule = await ageFollowupDue(
+        notDueBefore.schedules[0].id,
+        notDueBefore.schedules[0].schedule_revision,
+        notDueJobId,
+      );
+      await withCleanups(async defer => {
+        const dueProc = spawnTrackedWorker(defer, worker);
+        const settled = await waitForFollowupSettled(notDueJobId);
+        expect(settled).toMatchObject({ job_state: 'cancelled', state: 'BLOCKED', reason: 'NO_CHANNEL' });
+        expect((await snapshot(notDueCase)).schedules).toEqual([agedSchedule]);
+        const exited = await dueProc.stop('SIGTERM');
+        expect(exited).toEqual({ code: 0, signal: null });
+        recordObservation('process-due-blocked', { code: exited.code, state: settled.state, reason: settled.reason, jobState: settled.job_state });
+      });
+    }, async worker => {
+      // Reuse the fixture's unregistered temporary worker role before INSERT INTO workers to prove 42501 refusal.
+      const parsed = new URL(worker.url);
+      await withCleanups(async defer => {
+        const unregProc = spawnTrackedWorker(defer, worker);
+        const exited = await unregProc.waitExit();
+        expect(exited).toEqual({ code: 1, signal: null });
+        const stderr = unregProc.stderr();
+        expect(stderr).toContain('followup-worker error DB_NOT_AUTHORIZED');
+        expect(stderr.includes(worker.role)).toBe(false);
+        expect(stderr.includes(parsed.password)).toBe(false);
+        expect(stderr.includes(parsed.hostname)).toBe(false);
+        recordObservation('process-unregistered-42501', { code: exited.code, category: 'DB_NOT_AUTHORIZED' });
+      });
+    });
+  }, 90_000);
+
+  it('drains in-flight settlement on SIGTERM without claiming a second due job', async () => {
+    await withIsolatedWorker(async (_service, worker) => {
+      const first = await dueFollowup();
+      const second = await activeFixture();
+      const secondSnap = await snapshot(second);
+      const secondJobId = secondSnap.jobs[0].id as string;
+
+      await withCleanups(async defer => {
+        const barrier = await acquireTrackedBarrier(defer, first.f.caseId);
+        const proc = spawnTrackedWorker(defer, worker);
+        await waitForBlockedWorkersByChain(barrier.pid, worker.role, [proc.appName]);
+        const agedSecondSchedule = await ageFollowupDue(
+          secondSnap.schedules[0].id,
+          secondSnap.schedules[0].schedule_revision,
+          secondJobId,
+        );
+        proc.child.kill('SIGTERM');
+        await proc.waitForLog(/followup-worker signal SIGTERM/);
+        // Duplicate SIGTERM while draining must be ignored and not hijack shutdown.
+        proc.child.kill('SIGTERM');
+        await barrier.release();
+        const exited = await proc.waitExit();
+        expect(exited).toEqual({ code: 0, signal: null });
+        expect(proc.stdout().match(/followup-worker signal SIGTERM/g)).toHaveLength(1);
+        expect(proc.stdout()).toContain('followup-worker stopped SIGTERM');
+
+        const firstAfter = await queryFollowupRecord(first.id);
+        expect(firstAfter).toHaveLength(1);
+        expect(firstAfter[0]).toMatchObject({ job_state: 'cancelled', state: 'BLOCKED', reason: 'NO_CHANNEL' });
+        expect(firstAfter[0]?.settled_at).not.toBeNull();
+        expect(await queryFollowupRecord(secondJobId)).toEqual([{
+          job_state: 'created',
+          intent_id: null,
+          attempt_id: null,
+          state: null,
+          reason: null,
+          settled_at: null,
+        }]);
+        expect((await snapshot(first.f)).schedules).toEqual([first.schedule]);
+        expect((await snapshot(second)).schedules).toEqual([agedSecondSchedule]);
+        recordObservation('process-inflight-sigterm', { code: exited.code, firstState: firstAfter[0]?.state, secondJobState: 'created' });
+      });
+    });
+  }, 90_000);
+
+  it('recovers stranded CREATED attempt after real SIGKILL before claiming new due work', async () => {
+    await withIsolatedWorker(async (_service, worker) => {
+      const first = await dueFollowup();
+      const second = await activeFixture();
+      const secondSnap = await snapshot(second);
+      const secondJobId = secondSnap.jobs[0].id as string;
+
+      // Real SIGKILL while blocked in settlement; hold barrier until orphaned PG backend rolls back and disconnects.
+      await withCleanups(async defer => {
+        const crashBarrier = await acquireTrackedBarrier(defer, first.f.caseId);
+        const crashedProc = spawnTrackedWorker(defer, worker);
+        await waitForBlockedWorkersByChain(crashBarrier.pid, worker.role, [crashedProc.appName]);
+        const killed = await crashedProc.killAndWait();
+        expect(killed).toEqual({ code: null, signal: 'SIGKILL' });
+        await waitForWorkerConnections(worker.role, 0, crashedProc.appName);
+        await crashBarrier.release();
+      });
+
+      const strandedRows = await queryFollowupRecord(first.id);
+      expect(strandedRows).toHaveLength(1);
+      expect(strandedRows[0]).toMatchObject({ job_state: 'active', state: 'CREATED', reason: null, settled_at: null });
+      const strandedIntentId = strandedRows[0]!.intent_id;
+      const strandedAttemptId = strandedRows[0]!.attempt_id;
+
+      // Age second job and re-lock first case; fresh OS process must settle stranded first attempt before claiming second.
+      const agedSecondSchedule = await ageFollowupDue(
+        secondSnap.schedules[0].id,
+        secondSnap.schedules[0].schedule_revision,
+        secondJobId,
+      );
+      await withCleanups(async defer => {
+        const recoveryBarrier = await acquireTrackedBarrier(defer, first.f.caseId);
+        const recoveryProc = spawnTrackedWorker(defer, worker);
+        await waitForBlockedWorkersByChain(recoveryBarrier.pid, worker.role, [recoveryProc.appName]);
+        recoveryProc.child.kill('SIGTERM');
+        await recoveryProc.waitForLog(/followup-worker signal SIGTERM/);
+        await recoveryBarrier.release();
+        const exited = await recoveryProc.waitExit();
+        expect(exited).toEqual({ code: 0, signal: null });
+        const recovered = await queryFollowupRecord(first.id);
+        expect(recovered).toHaveLength(1);
+        expect(recovered[0]).toMatchObject({
+          job_state: 'cancelled',
+          intent_id: strandedIntentId,
+          attempt_id: strandedAttemptId,
+          state: 'BLOCKED',
+          reason: 'NO_CHANNEL',
+        });
+        expect(await queryFollowupRecord(secondJobId)).toEqual([{
+          job_state: 'created',
+          intent_id: null,
+          attempt_id: null,
+          state: null,
+          reason: null,
+          settled_at: null,
+        }]);
+        expect((await snapshot(first.f)).schedules).toEqual([first.schedule]);
+        expect((await snapshot(second)).schedules).toEqual([agedSecondSchedule]);
+        recordObservation('process-real-sigkill-recovery', {
+          killedSignal: 'SIGKILL',
+          recoveredState: recovered[0]?.state,
+          secondUntouched: true,
+        });
+      });
+    });
+  }, 90_000);
+
+  it('settles preset expired DISPATCHING to OUTCOME_UNKNOWN and does not replay across restart', async () => {
+    await withIsolatedWorker(async (service, worker) => {
+      const preset = await dueFollowup();
+      const control = await activeFixture();
+      const controlSnap = await snapshot(control);
+      const controlJobId = controlSnap.jobs[0].id as string;
+
+      // Only preset is due; claim must bind uniquely to preset.
+      const claimed = await service.query('SELECT caregiver_dispatch.claim() AS claimed');
+      expect(claimed.rows[0]?.claimed).toBe(true);
+      const totalAttempts = await admin.query('SELECT count(*)::int AS total FROM caregiver_dispatch.attempts');
+      expect(totalAttempts.rows[0]?.total).toBe(1);
+      const presetPendingRows = await queryFollowupRecord(preset.id);
+      expect(presetPendingRows).toHaveLength(1);
+      const presetPending = presetPendingRows[0]!;
+      expect(presetPending).toMatchObject({ job_state: 'active', state: 'CREATED', reason: null, settled_at: null });
+
+      const updated = await admin.query(
+        `UPDATE caregiver_dispatch.attempts SET state='DISPATCHING', expires_at=clock_timestamp() WHERE id=$1 AND state='CREATED'`,
+        [presetPending.attempt_id],
+      );
+      expect(updated.rowCount).toBe(1);
+
+      await withCleanups(async defer => {
+        const proc1 = spawnTrackedWorker(defer, worker);
+        const settled = await waitForFollowupSettled(preset.id);
+        expect(settled).toMatchObject({
+          job_state: 'cancelled',
+          intent_id: presetPending.intent_id,
+          attempt_id: presetPending.attempt_id,
+          state: 'OUTCOME_UNKNOWN',
+          reason: 'UNCONFIRMED_EXPOSURE',
+        });
+        const exited = await proc1.stop('SIGTERM');
+        expect(exited).toEqual({ code: 0, signal: null });
+      });
+
+      const beforeRestart = await queryFollowupRecord(preset.id);
+      // Age the unrelated control job only after the first worker has stopped and disconnected.
+      const agedControlSchedule = await ageFollowupDue(
+        controlSnap.schedules[0].id,
+        controlSnap.schedules[0].schedule_revision,
+        controlJobId,
+      );
+
+      await withCleanups(async defer => {
+        const proc2 = spawnTrackedWorker(defer, worker);
+        const controlSettled = await waitForFollowupSettled(controlJobId);
+        expect(controlSettled).toMatchObject({ job_state: 'cancelled', state: 'BLOCKED', reason: 'NO_CHANNEL' });
+        const exited = await proc2.stop('SIGTERM');
+        expect(exited).toEqual({ code: 0, signal: null });
+      });
+
+      expect(await queryFollowupRecord(preset.id)).toEqual(beforeRestart);
+      expect((await snapshot(preset.f)).schedules).toEqual([preset.schedule]);
+      expect((await snapshot(control)).schedules).toEqual([agedControlSchedule]);
+      recordObservation('process-preset-dispatching-unknown', {
+        state: beforeRestart[0]?.state,
+        reason: beforeRestart[0]?.reason,
+        replayedAfterRestart: false,
+      });
+    });
+  }, 90_000);
+
+  it('serializes two competing OS processes on one due job and prevents replay after stopping one', async () => {
+    await withIsolatedWorker(async (_service, worker) => {
+      const first = await activeFixture();
+      const second = await activeFixture();
+      const firstSnap = await snapshot(first);
+      const secondSnap = await snapshot(second);
+      const firstJobId = firstSnap.jobs[0].id as string;
+      const secondJobId = secondSnap.jobs[0].id as string;
+
+      await withCleanups(async defer => {
+        const barrier = await acquireTrackedBarrier(defer, first.caseId);
+        const procA = spawnTrackedWorker(defer, worker);
+        const procB = spawnTrackedWorker(defer, worker);
+        await Promise.all([
+          procA.waitForLog(/followup-worker started/),
+          procB.waitForLog(/followup-worker started/),
+        ]);
+        await Promise.all([
+          waitForWorkerConnections(worker.role, 1, procA.appName),
+          waitForWorkerConnections(worker.role, 1, procB.appName),
+        ]);
+        const agedFirstSchedule = await ageFollowupDue(
+          firstSnap.schedules[0].id,
+          firstSnap.schedules[0].schedule_revision,
+          firstJobId,
+        );
+        await waitForBlockedWorkersByChain(barrier.pid, worker.role, [procA.appName, procB.appName]);
+        await barrier.release();
+
+        const settledFirst = await waitForFollowupSettled(firstJobId);
+        expect(settledFirst).toMatchObject({ job_state: 'cancelled', state: 'BLOCKED', reason: 'NO_CHANNEL' });
+        const firstSnapshotAfter = await queryFollowupRecord(firstJobId);
+        expect(firstSnapshotAfter).toHaveLength(1);
+
+        // Stop procA cleanly; then age second job so procB proves a fresh pass without replaying job 1.
+        const exitA = await procA.stop('SIGTERM');
+        expect(exitA).toEqual({ code: 0, signal: null });
+        await waitForWorkerConnections(worker.role, 0, procA.appName);
+
+        const agedSecondSchedule = await ageFollowupDue(
+          secondSnap.schedules[0].id,
+          secondSnap.schedules[0].schedule_revision,
+          secondJobId,
+        );
+        const settledSecond = await waitForFollowupSettled(secondJobId);
+        expect(settledSecond).toMatchObject({ job_state: 'cancelled', state: 'BLOCKED', reason: 'NO_CHANNEL' });
+
+        const exitB = await procB.stop('SIGTERM');
+        expect(exitB).toEqual({ code: 0, signal: null });
+        expect(await queryFollowupRecord(firstJobId)).toEqual(firstSnapshotAfter);
+        expect((await snapshot(first)).schedules).toEqual([agedFirstSchedule]);
+        expect((await snapshot(second)).schedules).toEqual([agedSecondSchedule]);
+        recordObservation('process-dual-competition', {
+          exitA: exitA.code,
+          exitB: exitB.code,
+          firstState: settledFirst.state,
+          secondState: settledSecond.state,
+        });
+      });
+
+      // Natural unbarriered competition: wait for both processes to finish startup before stopping.
+      const natural = await dueFollowup();
+      await withCleanups(async defer => {
+        const natA = spawnTrackedWorker(defer, worker);
+        const natB = spawnTrackedWorker(defer, worker);
+        const [, , settledNatural] = await Promise.all([
+          natA.waitForLog(/followup-worker started/),
+          natB.waitForLog(/followup-worker started/),
+          waitForFollowupSettled(natural.id),
+        ]);
+        expect(settledNatural).toMatchObject({ job_state: 'cancelled', state: 'BLOCKED', reason: 'NO_CHANNEL' });
+        const [exitNatA, exitNatB] = await Promise.all([natA.stop('SIGTERM'), natB.stop('SIGTERM')]);
+        expect(exitNatA).toEqual({ code: 0, signal: null });
+        expect(exitNatB).toEqual({ code: 0, signal: null });
+        expect(await queryFollowupRecord(natural.id)).toHaveLength(1);
+        expect((await snapshot(natural.f)).schedules).toEqual([natural.schedule]);
+        recordObservation('process-dual-natural-competition', {
+          exitA: exitNatA.code,
+          exitB: exitNatB.code,
+          state: settledNatural.state,
+        });
+      });
+    });
+  }, 90_000);
+
+  it.each([false, true])('settles CONTINUE followup in a standalone OS process without altering schedules (new feedback %s)', async newFeedback => {
+    await withIsolatedWorker(async (_service, worker) => {
+      const { f, before, job } = await prepareContinueReview(newFeedback);
+      await withCleanups(async defer => {
+        const proc = spawnTrackedWorker(defer, worker);
+        const settled = await waitForFollowupSettled(job.id);
+        expect(settled).toMatchObject({
+          job_state: 'cancelled',
+          state: newFeedback ? 'CANCELLED' : 'BLOCKED',
+          reason: newFeedback ? 'FEEDBACK_RECORDED' : 'NO_CHANNEL',
+        });
+        expect((await snapshot(f)).schedules).toEqual(before.schedules);
+        const exited = await proc.stop('SIGTERM');
+        expect(exited).toEqual({ code: 0, signal: null });
+        recordObservation(`process-continue-${newFeedback ? 'feedback' : 'no-feedback'}`, {
+          code: exited.code,
+          state: settled.state,
+          reason: settled.reason,
+        });
+      });
+    });
   }, 90_000);
 
   it('classifies four owner-created historical states before mutation, rolls back corrupt and write-failed upgrades, and replays with zero changes', async () => {
