@@ -45,9 +45,11 @@ import {
   type DigitalUseNodeManifestEntry,
   type DigitalUseRoutingResult,
 } from '@xiaoshuyin/scenes/digital-use';
-import type {
-  CompleteDigitalUseNodeRequestType,
-  DigitalUseSceneResponseType,
+import {
+  CompleteDigitalUseNodeAfterAdviceRequest,
+  type CompleteDigitalUseNodeAfterAdviceRequestType,
+  type CompleteDigitalUseNodeRequestType,
+  type DigitalUseSceneResponseType,
 } from '@xiaoshuyin/contracts';
 import { withDrizzleRlsTransaction, type SafetyDrizzleTx } from '../db/drizzle-tx.js';
 import { withRlsTransaction } from '../db/tx.js';
@@ -59,6 +61,7 @@ import {
 import { toHttpError } from '../plugins/error-handler.js';
 import {
   assertBoundAssessmentCompliance,
+  evaluateA2001AfterAdviceEligibility,
   requireDigitalUseAssessmentTarget,
   currentSceneEnvelope,
   materializeRoutedSceneNode,
@@ -461,6 +464,52 @@ function nextInputRefs(
   return semantic.nextInputRefs ?? semantic.outputRefs;
 }
 
+function parseContinueAfterAdviceInstruction(
+  input: CompleteDigitalUseNodeInput
+): CompleteDigitalUseNodeAfterAdviceRequestType | undefined {
+  if (input.response['action'] !== 'CONTINUE_AFTER_ADVICE') return undefined;
+  if (input.nodeCode !== 'A2001') throw nodeError('SCENE_RESPONSE_INVALID');
+  const candidate = {
+    targetPersonId: input.targetPersonId,
+    expectedCaseVersion: input.expectedCaseVersion,
+    expectedNodeRevision: input.expectedNodeRevision,
+    ...(input.expectedScenePackageVersion === undefined
+      ? {}
+      : { expectedScenePackageVersion: input.expectedScenePackageVersion }),
+    ...(input.expectedSelectionRevision === undefined
+      ? {}
+      : { expectedSelectionRevision: input.expectedSelectionRevision }),
+    ...(input.expectedTargetRevision === undefined
+      ? {}
+      : { expectedTargetRevision: input.expectedTargetRevision }),
+    ...(input.expectedIntakePublicationRef === undefined
+      ? {}
+      : { expectedIntakePublicationRef: input.expectedIntakePublicationRef }),
+    response: input.response,
+  };
+  const parsed = CompleteDigitalUseNodeAfterAdviceRequest.safeParse(candidate);
+  if (!parsed.success) throw nodeError('SCENE_RESPONSE_INVALID');
+  return parsed.data;
+}
+
+async function assertAfterAdviceReplayAuthorization(
+  tx: pg.PoolClient,
+  input: CompleteDigitalUseNodeInput
+): Promise<void> {
+  const caseRow = await getCaseById(tx, input.caseId);
+  if (
+    !caseRow ||
+    caseRow.family_id !== input.familyId ||
+    caseRow.status !== 'OPEN' ||
+    !caseRow.is_primary
+  ) {
+    throw nodeError('CASE_NOT_FOUND', 'Case not found');
+  }
+  const binding = await getScenePackageBinding(tx, input.caseId);
+  if (binding !== DIGITAL_USE_PACKAGE_VERSION) throw nodeError('STALE_SCENE_PACKAGE');
+  await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
+  await assertBoundAssessmentCompliance(tx, input);
+}
 
 async function readHandoffPreconditions(
   tx: pg.PoolClient,
@@ -639,10 +688,68 @@ async function executeProblemFormulationHandoffPath(
   tx: pg.PoolClient,
   input: CompleteDigitalUseNodeInput,
   node: DigitalUseNodeManifestEntry,
-  prepared?: PreparedPresentProblemFormulation
+  prepared?: PreparedPresentProblemFormulation,
+  afterAdviceRequest?: CompleteDigitalUseNodeAfterAdviceRequestType
 ): Promise<DigitalUseSceneResponseType> {
-  const current = await readHandoffPreconditions(tx, input, node);
-  const semantic = await applySemanticForCurrentNode(tx, input, node, current);
+  let current: SceneNodeStateRow;
+  let semanticInput: CompleteDigitalUseNodeInput = input;
+  if (afterAdviceRequest) {
+    if (node.nodeCode !== 'A2001') throw nodeError('SCENE_RESPONSE_INVALID');
+    if (!(await lockFamilyForPrimaryDecision(tx, input.familyId))) {
+      throw nodeError('CASE_NOT_FOUND', 'Case not found');
+    }
+    const lockedCase = await lockSceneCase(tx, input.caseId);
+    if (!lockedCase) throw nodeError('CASE_NOT_FOUND', 'Case not found');
+    if (lockedCase.family_id !== input.familyId) {
+      throw nodeError('CASE_NOT_FOUND', 'Case not found');
+    }
+    if (lockedCase.version !== input.expectedCaseVersion) {
+      throw nodeError('STALE_CASE_VERSION');
+    }
+    const lockedA2001 = await getSceneNodeState(tx, input.caseId, node.nodeCode, true);
+    if (!lockedA2001) throw nodeError('SCENE_NODE_UNREACHABLE');
+    if (lockedA2001.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION) {
+      throw nodeError('STALE_SCENE_PACKAGE');
+    }
+    if (lockedA2001.revision !== input.expectedNodeRevision) {
+      throw nodeError('STALE_NODE_REVISION');
+    }
+    const lockedA1000 = await getSceneNodeState(tx, input.caseId, 'A1000', true);
+    if (!lockedA1000) throw nodeError('SCENE_NODE_UNREACHABLE');
+    if (lockedA1000.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION) {
+      throw nodeError('STALE_SCENE_PACKAGE');
+    }
+    if (lockedA1000.revision !== afterAdviceRequest.response.expectedAdviceRevision) {
+      throw nodeError('STALE_NODE_REVISION');
+    }
+    const eligibility = await evaluateA2001AfterAdviceEligibility(tx, {
+      actor: input.actor,
+      familyId: input.familyId,
+      caseId: input.caseId,
+      targetPersonId: input.targetPersonId,
+    });
+    if (eligibility.status !== 'AVAILABLE') throw nodeError('SCENE_NODE_UNREACHABLE');
+    if (eligibility.caseVersion !== lockedCase.version) {
+      throw nodeError('STALE_CASE_VERSION');
+    }
+    if (
+      eligibility.a2001NodeRevision !== input.expectedNodeRevision ||
+      lockedA2001.revision !== eligibility.a2001NodeRevision
+    ) {
+      throw nodeError('STALE_NODE_REVISION');
+    }
+    if (
+      eligibility.a1000NodeRevision !== afterAdviceRequest.response.expectedAdviceRevision ||
+      lockedA1000.revision !== eligibility.a1000NodeRevision
+    ) {
+      throw nodeError('STALE_NODE_REVISION');
+    }
+    current = lockedA2001;
+    semanticInput = { ...input, response: { choice: 'CONTINUE_DIGITAL_USE' } };
+  } else {
+    current = await readHandoffPreconditions(tx, input, node);
+  }
+  const semantic = await applySemanticForCurrentNode(tx, semanticInput, node, current);
   await assertSemanticRefs(tx, input, semantic);
 
   if (semantic.progression !== undefined && semantic.progression !== 'ROUTE') {
@@ -673,6 +780,7 @@ async function executeProblemFormulationHandoffPath(
   }, prepared);
 
   if (handoff.kind === 'UNAVAILABLE') {
+    if (afterAdviceRequest) throw nodeError('SCENE_NODE_UNREACHABLE');
     return recordBlockedHandoffCandidate(
       tx,
       input,
@@ -706,8 +814,25 @@ async function executeProblemFormulationHandoffPath(
   const binding = await getScenePackageBinding(tx, input.caseId);
   if (binding !== DIGITAL_USE_PACKAGE_VERSION) throw nodeError('STALE_SCENE_PACKAGE');
   const lockedNode = await getSceneNodeState(tx, input.caseId, node.nodeCode, true);
-  if (
-    !lockedNode ||
+  if (!lockedNode) throw nodeError('STALE_NODE_REVISION');
+  if (afterAdviceRequest) {
+    if (
+      lockedNode.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION ||
+      lockedNode.revision !== input.expectedNodeRevision ||
+      lockedNode.status !== 'COMPLETED'
+    ) {
+      throw nodeError('STALE_NODE_REVISION');
+    }
+    const lockedAdvice = await getSceneNodeState(tx, input.caseId, 'A1000', true);
+    if (
+      !lockedAdvice ||
+      lockedAdvice.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION ||
+      lockedAdvice.revision !== afterAdviceRequest.response.expectedAdviceRevision ||
+      lockedAdvice.status !== 'COMPLETED'
+    ) {
+      throw nodeError('STALE_NODE_REVISION');
+    }
+  } else if (
     lockedNode.revision !== input.expectedNodeRevision ||
     (lockedNode.status !== 'AVAILABLE' &&
       lockedNode.status !== 'IN_PROGRESS' &&
@@ -716,30 +841,40 @@ async function executeProblemFormulationHandoffPath(
     throw nodeError('STALE_NODE_REVISION');
   }
 
-  const completed = isRecoverableTriageProjection(node.nodeCode, lockedNode.status)
-    ? await casReevaluateSceneNodeState(tx, {
+  const completed = afterAdviceRequest
+    ? await casRecompleteSceneNodeState(tx, {
         caseId: input.caseId,
         nodeCode: node.nodeCode,
         scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
         expectedRevision: input.expectedNodeRevision,
-        status: 'COMPLETED',
         branchReasonCodes: [route.reasonCode],
         inputRefs: semantic.inputRefs,
         outputRefs: semantic.outputRefs,
       })
-    : await casCompleteSceneNodeState(tx, {
-    caseId: input.caseId,
-    nodeCode: node.nodeCode,
-    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
-    expectedRevision: input.expectedNodeRevision,
-    status: semantic.completionStatus ?? 'COMPLETED',
-    branchReasonCodes: [route.reasonCode],
-    inputRefs: semantic.inputRefs,
-    outputRefs: semantic.outputRefs,
-  });
+    : isRecoverableTriageProjection(node.nodeCode, lockedNode.status)
+      ? await casReevaluateSceneNodeState(tx, {
+          caseId: input.caseId,
+          nodeCode: node.nodeCode,
+          scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+          expectedRevision: input.expectedNodeRevision,
+          status: 'COMPLETED',
+          branchReasonCodes: [route.reasonCode],
+          inputRefs: semantic.inputRefs,
+          outputRefs: semantic.outputRefs,
+        })
+      : await casCompleteSceneNodeState(tx, {
+        caseId: input.caseId,
+        nodeCode: node.nodeCode,
+        scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+        expectedRevision: input.expectedNodeRevision,
+        status: semantic.completionStatus ?? 'COMPLETED',
+        branchReasonCodes: [route.reasonCode],
+        inputRefs: semantic.inputRefs,
+        outputRefs: semantic.outputRefs,
+      });
   if (!completed) throw nodeError('STALE_NODE_REVISION');
 
-  if (isRecoverableTriageProjection(node.nodeCode, lockedNode.status)) {
+  if (!afterAdviceRequest && isRecoverableTriageProjection(node.nodeCode, lockedNode.status)) {
     await convergeSupersededTriageRoute(tx, {
       caseId: input.caseId,
       sourceNodeCode: node.nodeCode,
@@ -1064,6 +1199,7 @@ export async function completeDigitalUseNodeResponse(
     ) => Promise<void>;
   } = {}
 ): Promise<DigitalUseSceneResponseType> {
+  const afterAdviceRequest = parseContinueAfterAdviceInstruction(input);
   const scope = {
     familyId: input.familyId,
     accountId: input.actor.accountId,
@@ -1218,22 +1354,35 @@ export async function completeDigitalUseNodeResponse(
       }
 
       const isFeedback = node.nodeCode === 'A4011' && input.response['action'] === 'EXECUTION_FEEDBACK';
-      const requestHash = hashPayload({
-        ...(isFeedback ? { targetPersonId, actorPersonId: input.actor.personId,
-          expectedIntakePublicationRef: input.expectedIntakePublicationRef ?? null } : {}),
-        familyId: input.familyId,
-        caseId: input.caseId,
-        nodeCode: node.nodeCode,
-        expectedCaseVersion: input.expectedCaseVersion,
-        expectedNodeRevision: input.expectedNodeRevision,
-        expectedScenePackageVersion: input.expectedScenePackageVersion ?? null,
-        expectedSelectionRevision: input.expectedSelectionRevision ?? null,
-        expectedTargetRevision: input.expectedTargetRevision ?? null,
-        response: input.response,
-        ...(isIntakeQuestionNode(node.nodeCode) && input.expectedIntakePublicationRef !== undefined
-          ? { expectedIntakePublicationRef: input.expectedIntakePublicationRef }
-          : {}),
-      });
+      const requestHash = afterAdviceRequest
+        ? hashPayload({
+            actorAccountId: input.actor.accountId,
+            actorPersonId: input.actor.personId,
+            familyId: input.familyId,
+            caseId: input.caseId,
+            nodeCode: node.nodeCode,
+            targetPersonId: afterAdviceRequest.targetPersonId,
+            expectedCaseVersion: afterAdviceRequest.expectedCaseVersion,
+            expectedNodeRevision: afterAdviceRequest.expectedNodeRevision,
+            expectedScenePackageVersion: afterAdviceRequest.expectedScenePackageVersion,
+            response: afterAdviceRequest.response,
+          })
+        : hashPayload({
+            ...(isFeedback ? { targetPersonId, actorPersonId: input.actor.personId,
+              expectedIntakePublicationRef: input.expectedIntakePublicationRef ?? null } : {}),
+            familyId: input.familyId,
+            caseId: input.caseId,
+            nodeCode: node.nodeCode,
+            expectedCaseVersion: input.expectedCaseVersion,
+            expectedNodeRevision: input.expectedNodeRevision,
+            expectedScenePackageVersion: input.expectedScenePackageVersion ?? null,
+            expectedSelectionRevision: input.expectedSelectionRevision ?? null,
+            expectedTargetRevision: input.expectedTargetRevision ?? null,
+            response: input.response,
+            ...(isIntakeQuestionNode(node.nodeCode) && input.expectedIntakePublicationRef !== undefined
+              ? { expectedIntakePublicationRef: input.expectedIntakePublicationRef }
+              : {}),
+          });
 
       const outcome = await runIdempotentCommandInTransaction(
         tx,
@@ -1251,28 +1400,35 @@ export async function completeDigitalUseNodeResponse(
 
           const previewCase = await getCaseById(tx, input.caseId);
           if (!previewCase) throw nodeError('CASE_NOT_FOUND', 'Case not found');
-          assertNodeCasePreconditions(previewCase, node, input.expectedCaseVersion);
-          const previewNode = await getSceneNodeState(tx, input.caseId, node.nodeCode);
+          if (!afterAdviceRequest) {
+            assertNodeCasePreconditions(previewCase, node, input.expectedCaseVersion);
+          }
+          const previewNode = afterAdviceRequest
+            ? null
+            : await getSceneNodeState(tx, input.caseId, node.nodeCode);
           const recoveringAfterFormulation =
+            !afterAdviceRequest &&
             previewCase.phase !== 'ASSESSMENT' &&
             previewNode !== null &&
             isRecoverableTriageProjection(node.nodeCode, previewNode.status);
           const a1001CorrectionHandoff =
+            !afterAdviceRequest &&
             !recoveringAfterFormulation &&
             (await shouldPrepareA1001CorrectionHandoff(tx, input, node));
           // 01003's preview reads decision Evidence before it knows whether
           // this command needs PRESENT. Establish the owner lock order using
           // only the already authorized command identity.
-          const prepared = node.nodeCode === '01003' && previewCase.phase === 'ASSESSMENT'
-            ? await prepareDigitalUseProblemFormulationHandoff(tx, {
-                actor: input.actor,
-                familyId: input.familyId,
-                caseId: input.caseId,
-                nodeCode: node.nodeCode,
-                expectedCaseVersion: input.expectedCaseVersion,
-                outerIdempotencyKey: input.idempotencyKey,
-              })
-            : undefined;
+          const prepared =
+            !afterAdviceRequest && node.nodeCode === '01003' && previewCase.phase === 'ASSESSMENT'
+              ? await prepareDigitalUseProblemFormulationHandoff(tx, {
+                  actor: input.actor,
+                  familyId: input.familyId,
+                  caseId: input.caseId,
+                  nodeCode: node.nodeCode,
+                  expectedCaseVersion: input.expectedCaseVersion,
+                  outerIdempotencyKey: input.idempotencyKey,
+                })
+              : undefined;
           if (prepared) await readHandoffPreconditions(tx, input, node, true);
 
           const executeResponse = async () => {
@@ -1286,8 +1442,13 @@ export async function completeDigitalUseNodeResponse(
                 familyId: input.familyId,
                 caseId: input.caseId,
                 nodeCode: node.nodeCode,
-                response: input.response,
+                response: afterAdviceRequest
+                  ? { choice: afterAdviceRequest.response.choice }
+                  : input.response,
               });
+            if (afterAdviceRequest && !handoffCandidate) {
+              throw nodeError('SCENE_NODE_UNREACHABLE');
+            }
             if (a1001CorrectionHandoff) {
               return {
                 status: 200,
@@ -1304,7 +1465,13 @@ export async function completeDigitalUseNodeResponse(
             if (handoffCandidate) {
               return {
                 status: 200,
-                body: await executeProblemFormulationHandoffPath(tx, input, node, prepared),
+                body: await executeProblemFormulationHandoffPath(
+                  tx,
+                  input,
+                  node,
+                  prepared,
+                  afterAdviceRequest
+                ),
               };
             }
 
@@ -1797,6 +1964,9 @@ export async function completeDigitalUseNodeResponse(
 
       if (outcome.action === 'MISMATCH') {
         throw nodeError('IDEMPOTENCY_PAYLOAD_MISMATCH');
+      }
+      if (afterAdviceRequest && outcome.action === 'REPLAY') {
+        await assertAfterAdviceReplayAuthorization(tx, input);
       }
       if (isFeedback) {
         await settleOwnFeedback(tx, input, options.feedbackSession, outcome.action === 'REPLAY');

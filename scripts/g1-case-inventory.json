@@ -4722,7 +4722,7 @@
     ["Slice 15 authority-reconciled A5001 runtime","subject drift and control-plane drift fail closed with zero A5001 truth"],
     ["Slice 15 authority-reconciled A5001 runtime","test-only exact package completes A5001 atomically and leaves A5002 untouched"]
   ] },
-  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "8d4cbf82f4d6d667a45277e4657ae12b4ab428aa8b3e055375a84ffc9e66c6e1", "cases": [
+  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "97b256855c6e4a85d9a2e50b74fc7eead4588f7b3e517ad382b6bac0f68cbb0f", "cases": [
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","A1000 bounds detached eligibility snapshot calls and recovers after fallback"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","A1000 bounds detached policy snapshot calls and recovers after fallback"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","A1000 configured returns full frozen body with stable facts, same-adult relogin and RETURN_MAIN"],
@@ -4733,6 +4733,45 @@
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","A1000 rejects mid-check policy, approval, qualification, Staff and final protection changes"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","A1000 rejects unreachable, cross-family and revoked authentication before any source call"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","A1000 validates strict policy timestamp windows without Date.parse rollover"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R1 after advice: ordinary resume and choice stay at home (saved: false)"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R1 after advice: ordinary resume and choice stay at home (saved: true)"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: a safety hold after the read prevents continuation"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: added evidence invalidates a cached offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: another account actor synthetic completion invalidates a cached offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: another adult in the same family cannot read or use the original offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: current compliance is required even with a cached valid offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: duplicate completion invalidates a cached offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: expired choice invalidates a cached offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: expired evidence closes both paths"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: invalid device closes both paths"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: invalid duration closes both paths"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: missing A1000 completion synthetic completion invalidates a cached offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: missing A1000 input synthetic completion invalidates a cached offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: missing A2001 choice output synthetic completion invalidates a cached offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: object device closes both paths"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: projection blocked pending work keeps the offer unreachable"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: projection completed follow-up work keeps the offer unreachable"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: projection locked residual understanding node keeps the offer unreachable"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: projection skipped without supersession reason keeps the offer unreachable"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: projection superseded skipped branch remains reachable"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: rebinding the assessment to another family member invalidates the old offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: repeated device closes both paths"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: strict command, both old receipts and stale revisions cannot authorize progress"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: strict view, default history and rejected reads leave no writes"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: unfinished advice invalidates a cached offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: unmatched revision invalidates a cached offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: wrong package version synthetic completion invalidates a cached offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: wrong phase invalidates a cached offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: wrong route reason synthetic completion invalidates a cached offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: wrong source invalidates a cached offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: wrong subject invalidates a cached offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: wrong terminal code synthetic completion invalidates a cached offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R11 after advice: late receipt failure rolls back the handoff and permits same-key retry"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R11 after advice: lost result, replay in a new session, then revoked authority"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R9 after advice: explicit new choice reaches understanding and goals (saved: false)"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R9 after advice: explicit new choice reaches understanding and goals (saved: true)"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R9/R11 after advice: competing windows converge on one decision (saved: false)"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R9/R11 after advice: competing windows converge on one decision (saved: true)"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A2001 explicit continuation from Case alone (saved answer and fresh login: false)"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A2001 explicit continuation from Case alone (saved answer and fresh login: true)"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M denies an expired token, a foreign case and an actually revoked session"],
@@ -5866,7 +5905,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "07712756612083c8a74996951d0fe21c18d82e2dd0684410e32acdd8c516af1e", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "9ea815f88be5cec18c606dfb884a73a40b8267d7b877e63f6f380df1fce070bc", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -5890,9 +5929,11 @@
     ["Generated OpenAPI — Case operations (T078)","publishes the exact approved Case transition operations and forbids unapproved transitions"],
     ["Generated OpenAPI — Case operations (T078)","requires the exact Plan binding for feasibility and confirmation and exposes only the current authorized result"],
     ["Generated OpenAPI — Case operations (T078)","每个 operation 声明 frozen operationId 与 bearerAuth"],
+    ["enforces the strict A2001 continue-after-advice write envelope and explicit choice"],
     ["publishes only the authenticated exact Case withdrawal receipt and canonical errors"],
     ["publishes opt-in return choices without changing the seven required fields"],
-    ["publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D11, T1304)"]
+    ["publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D11, T1304)"],
+    ["publishes the strict authorized A2001 after-advice Scene view and Zod validation"]
   ] },
   "tests/integration/openapi-evidence.test.ts": { "sourceSha256": "897340b62a868c2591f81580ff5975a666f774b3de25fc8f77e12c2d80929087", "cases": [
     ["Generated OpenAPI — Message operation (T028)","contains exactly the approved message path and operationId"],
@@ -5913,7 +5954,7 @@
     ["Generated OpenAPI — Slice 4 participation surface","keeps the frozen state enum"],
     ["Generated OpenAPI — Slice 4 participation surface","public invite projection excludes private identifiers"]
   ] },
-  "tests/integration/openapi-runtime-drift.test.ts": { "sourceSha256": "1981643bc5ce7ccf6cba20909340382b3648fd5d11b7d9f9eef4fec7e6b5b8db", "cases": [
+  "tests/integration/openapi-runtime-drift.test.ts": { "sourceSha256": "bd22ec42292603b833f8fc0a978bf40205d96a15241070e705b595fa6451e01b", "cases": [
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","B04-38-C publishes a non-any A1001 input component without narrowing generic responses"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Case operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
