@@ -4189,20 +4189,27 @@
     ["case primary switch conflicts (T726)","returns 404 for a missing target and a malformed uuid"],
     ["case primary switch conflicts (T726)","shape errors (422) win over a stale view (which would be 409)"]
   ] },
-  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "27f26289919326ba06075f488296599e5a8df1e7796a083c2889834ec32d78af", "cases": [
+  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "02a050303ea9208678925f228bbe2fc8bd914989d7b1b1c454952e98cd2e2cba", "cases": [
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","binds CONTINUE feedback to its exact review checkpoint (new feedback false)"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","binds CONTINUE feedback to its exact review checkpoint (new feedback true)"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels only exact live queue jobs and leaves all mismatched, terminal and other Family rows untouched"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels the old mainline future schedule and exact ordinary job atomically, without reactivation on return"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","classifies four owner-created historical states before mutation, rolls back corrupt and write-failed upgrades, and replays with zero changes"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","closes an owner-activated primary only after its exact claimed job can be cancelled, and rolls back queue failures"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","drains in-flight settlement on SIGTERM without claiming a second due job"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","preserves the already-installed 082 ledger row when applying and replaying 081"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","recovers stranded CREATED attempt after real SIGKILL before claiming new due work"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","rejects invalid config, unauthorized worker, and handles empty/not-due/due isolated process lifecycle"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","rolls back Schedule, job, promotion, events, audit and receipt failures and retries the same key once"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes activation and switch in both observed Case-lock orders"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes closure and activation in both observed write orders"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes closure and review in both observed write orders"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes closure and switch in both observed write orders"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes review and switch in both observed Case-lock orders"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","serializes two competing OS processes on one due job and prevents replay after stopping one"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","settles CONTINUE followup in a standalone OS process without altering schedules (new feedback false)"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","settles CONTINUE followup in a standalone OS process without altering schedules (new feedback true)"],
+    ["Phase 4 primary switch follow-up cancellation over TCP HTTP","settles preset expired DISPATCHING to OUTCOME_UNKNOWN and does not replay across restart"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","upgrades 099 and settles exact due follow-ups under a restricted login without sending"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","waits for the exact queue job while an identical switch waits for its receipt"]
   ] },
