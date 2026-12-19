@@ -3090,7 +3090,8 @@ async function hasValidAfterAdviceSources(
 
 export async function evaluateA2001AfterAdviceEligibility(
   tx: pg.PoolClient,
-  input: A2001AfterAdviceEligibilityInput
+  input: A2001AfterAdviceEligibilityInput,
+  mode: 'write-recheck' | 'read-only' = 'write-recheck'
 ): Promise<A2001AfterAdviceEligibility> {
   const unavailable: A2001AfterAdviceEligibility = { status: 'UNAVAILABLE' };
   let caseRow: SceneCaseRow;
@@ -3122,11 +3123,15 @@ export async function evaluateA2001AfterAdviceEligibility(
 
   try {
     await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
-    await assertBoundAssessmentCompliance(tx, {
-      actor: input.actor,
-      caseId: input.caseId,
-      targetPersonId,
-    });
+    if (mode === 'read-only') {
+      await assertAssessmentComplianceRead(tx, input.actor.personId, targetPersonId);
+    } else {
+      await assertBoundAssessmentCompliance(tx, {
+        actor: input.actor,
+        caseId: input.caseId,
+        targetPersonId,
+      });
+    }
   } catch (error) {
     if (isAfterAdviceQualificationDenial(error)) return unavailable;
     throw error;
@@ -3256,9 +3261,13 @@ export async function getDigitalUseAssessmentAfterAdviceView(
       accountId: input.actor.accountId,
       personId: input.actor.personId,
       purpose: 'FAMILY_MANAGEMENT',
+      isolationLevel: 'REPEATABLE READ',
     },
     async (tx) => {
-      const eligibility = await evaluateA2001AfterAdviceEligibility(tx, input);
+      // RLS setup above only reads identity and sets transaction-local context.
+      // Enforce read-only in PostgreSQL before examining any assessment rows.
+      await tx.query('SET TRANSACTION READ ONLY');
+      const eligibility = await evaluateA2001AfterAdviceEligibility(tx, input, 'read-only');
       if (eligibility.status === 'UNAVAILABLE') {
         const response: DigitalUseAssessmentAfterAdviceViewResponseType = { status: 'UNAVAILABLE' };
         return response;

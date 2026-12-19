@@ -1455,6 +1455,23 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         },
       );
 
+      it('R10 after advice: GET qualification runs in a PostgreSQL read-only transaction', async () => {
+        const { read, snapshot } = await prepareContinuation();
+        const before = await snapshot();
+        const trace = vi.spyOn(pg.Client.prototype, 'query');
+        try {
+          expect((await read(adviceView, 'AVAILABLE')).status).toBe('AVAILABLE');
+          const calls = trace.mock.calls.map(([q]) => typeof q === 'string' ? q : '');
+          const readonly = calls.indexOf('SET TRANSACTION READ ONLY');
+          const begin = calls.indexOf('BEGIN ISOLATION LEVEL REPEATABLE READ');
+          expect(begin).toBeGreaterThanOrEqual(0);
+          expect(readonly).toBeGreaterThan(begin);
+          expect(calls.slice(readonly + 1).indexOf('COMMIT')).toBeGreaterThanOrEqual(0);
+          expect(calls.slice(begin).some(q => /FOR (?:NO KEY )?UPDATE|pg_advisory/i.test(q))).toBe(false);
+        } finally { trace.mockRestore(); }
+        expect(await snapshot()).toEqual(before);
+      });
+
       it('R10 after advice: a missing original A1001 carrier cannot use another message', async () => {
         const { f, post, snapshot, unavailable, rejected } = await prepareContinuation();
         const changed = await admin.query(
