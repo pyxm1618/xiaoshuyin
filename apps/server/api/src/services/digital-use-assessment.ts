@@ -48,6 +48,7 @@ import {
   getSceneNodeState,
   hashPayload,
   isLegacyTextLookupSafe,
+  listFormulationAccessibleEvidenceRefs,
   listSceneArtifacts,
   listCurrentSceneEvidenceStatements,
   listSceneNodeStates,
@@ -2660,6 +2661,8 @@ export type A2001AfterAdviceEligibility =
       readonly status: 'AVAILABLE';
       readonly caseId: string;
       readonly targetPersonId: string;
+      readonly originalMessageId: string;
+      readonly originalInputRefs: readonly EvidenceRef[];
       readonly caseVersion: number;
       readonly scenePackageVersion: 'v1';
       readonly a2001NodeRevision: number;
@@ -3204,6 +3207,18 @@ export async function evaluateA2001AfterAdviceEligibility(
     return unavailable;
   }
 
+  // Qualify the same carrier that 008 would use, never its generic fallback.
+  const projected = nodeStates.find(state => state.node_code === 'A1001')?.input_refs
+    .filter(ref => ref.type === 'DIALOGUE_MESSAGE' || ref.type === 'ASSERTION');
+  if (projected?.[0]?.type !== 'DIALOGUE_MESSAGE' || projected[0].id !== initialStatement.id) return unavailable;
+  const originalInputRefs = completion.inputRefs.filter((ref): ref is EvidenceRef =>
+    ref.type === 'DIALOGUE_MESSAGE' || ref.type === 'ASSERTION');
+  const requiredEvidence = allRefs.filter((ref): ref is EvidenceRef =>
+    ref.type === 'DIALOGUE_MESSAGE' || ref.type === 'ASSERTION');
+  if (requiredEvidence.length !== allRefs.length ||
+      (await listFormulationAccessibleEvidenceRefs(tx, input.caseId, requiredEvidence)).length !== requiredEvidence.length) {
+    return unavailable;
+  }
   if (!(await hasCurrentOriginalAfterAdviceSelection(tx, input, completion.outputRefs))) {
     return unavailable;
   }
@@ -3220,6 +3235,8 @@ export async function evaluateA2001AfterAdviceEligibility(
   return {
     status: 'AVAILABLE',
     caseId: input.caseId,
+    originalMessageId: initialStatement.id,
+    originalInputRefs,
     targetPersonId,
     caseVersion: caseRow.version,
     scenePackageVersion: 'v1',

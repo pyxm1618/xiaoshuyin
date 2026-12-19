@@ -1455,6 +1455,56 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         },
       );
 
+      it('R10 after advice: a missing original A1001 carrier cannot use another message', async () => {
+        const { f, post, snapshot, unavailable, rejected } = await prepareContinuation();
+        const changed = await admin.query(
+          "UPDATE scene_node_states SET input_refs='[]'::jsonb,revision=revision+1 WHERE case_id=$1 AND node_code='A1001' RETURNING id",
+          [f.caseId]
+        );
+        expect(changed.rowCount).toBe(1);
+        const before = await snapshot();
+        await unavailable();
+        rejected(await post(), 409, 'SCENE_NODE_UNREACHABLE');
+        expect(await snapshot()).toEqual(before);
+      });
+
+      it('R10 after advice: the original assessment includes an item unavailable to this actor', async () => {
+        const { f, post, snapshot, unavailable, rejected } = await prepareContinuation();
+        const changed = await admin.query(
+          `UPDATE assertions SET source_kind='SELF_STATEMENT',source_person_id=$2,source_message_id=NULL
+            WHERE case_id=$1 AND id=(
+              SELECT (ref->>'id')::uuid FROM scene_node_states s CROSS JOIN LATERAL
+                jsonb_array_elements(s.input_refs) ref
+               WHERE s.case_id=$1 AND s.node_code='A2001' AND ref->>'type'='ASSERTION' LIMIT 1)
+            RETURNING id`, [f.caseId, f.targetPersonId]
+        );
+        expect(changed.rowCount).toBe(1);
+        const before = await snapshot();
+        await unavailable();
+        rejected(await post(), 409, 'SCENE_NODE_UNREACHABLE');
+        expect(await snapshot()).toEqual(before);
+      });
+
+      it('R11 after advice: PRESENT serialization precedes Family and Case locks', async () => {
+        const { f, post } = await prepareContinuation();
+        const trace = vi.spyOn(pg.Client.prototype, 'query');
+        try {
+          expect((await post()).statusCode).toBe(200);
+          const queries = trace.mock.calls.map(args => {
+            const [text, values] = args as unknown as [unknown, unknown];
+            return { text: typeof text === 'string' ? text : '', values: Array.isArray(values) ? values : [] };
+          });
+          const owner = queries.findIndex(q => q.text.includes('pg_advisory_xact_lock') &&
+            q.values.some(v => typeof v === 'string' && v.includes(':PROBLEM_FORMULATION_PRESENT:')));
+          const lock = (pattern: RegExp, id: string) => queries.findIndex(q => pattern.test(q.text) && q.values.includes(id));
+          const family = lock(/FROM families\b[\s\S]*FOR UPDATE/i, f.familyId);
+          const kase = lock(/FROM cases\b[\s\S]*FOR UPDATE/i, f.caseId);
+          expect(owner).toBeGreaterThanOrEqual(0);
+          expect(family).toBeGreaterThan(owner);
+          expect(kase).toBeGreaterThan(family);
+        } finally { trace.mockRestore(); }
+      });
+
       async function insertProjection(
         familyId: string, caseId: string, nodeCode: string, status: string,
         branchReasons?: string[], revision?: number,

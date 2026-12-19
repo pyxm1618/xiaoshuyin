@@ -695,9 +695,13 @@ async function executeProblemFormulationHandoffPath(
   let semanticInput: CompleteDigitalUseNodeInput = input;
   if (afterAdviceRequest) {
     if (node.nodeCode !== 'A2001') throw nodeError('SCENE_RESPONSE_INVALID');
-    if (!(await lockFamilyForPrimaryDecision(tx, input.familyId))) {
-      throw nodeError('CASE_NOT_FOUND', 'Case not found');
-    }
+    // 008 serializes PRESENT idempotency before locking Family, Case and current
+    // formulation. Preserve that order before taking any Scene node lock.
+    const owner = await prepareDigitalUseProblemFormulationHandoff(tx, {
+      actor: input.actor, familyId: input.familyId, caseId: input.caseId,
+      nodeCode: node.nodeCode, expectedCaseVersion: input.expectedCaseVersion,
+      outerIdempotencyKey: input.idempotencyKey,
+    });
     const lockedCase = await lockSceneCase(tx, input.caseId);
     if (!lockedCase) throw nodeError('CASE_NOT_FOUND', 'Case not found');
     if (lockedCase.family_id !== input.familyId) {
@@ -744,6 +748,18 @@ async function executeProblemFormulationHandoffPath(
     ) {
       throw nodeError('STALE_NODE_REVISION');
     }
+    // Pin the actual candidate supplied to the sole writer, not just its preview.
+    prepared = { present: content => {
+      const messages = content.evidenceRefs.filter(ref => ref.type === 'DIALOGUE_MESSAGE');
+      const has = (refs: typeof content.evidenceRefs, type: string, id: string) =>
+        refs.some(ref => ref.type === type && ref.id === id);
+      if (messages.length !== 1 || messages[0]?.id !== eligibility.originalMessageId ||
+          !has(content.primaryProblem.evidenceRefs, 'DIALOGUE_MESSAGE', eligibility.originalMessageId) ||
+          !eligibility.originalInputRefs.every(ref => has(content.evidenceRefs, ref.type, ref.id))) {
+        throw nodeError('SCENE_NODE_UNREACHABLE');
+      }
+      return owner.present(content);
+    } };
     current = lockedA2001;
     semanticInput = { ...input, response: { choice: 'CONTINUE_DIGITAL_USE' } };
   } else {
