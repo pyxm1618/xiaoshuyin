@@ -1680,6 +1680,57 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         expect(await snapshot()).toEqual(afterRevocation);
       });
 
+      it.each(['before handoff', 'after handoff'] as const)(
+        'R11 after advice: current non-target participant compliance %s',
+        async (when) => {
+          const { f, manager, read, view, post, payload, rejected, unavailable, snapshot } =
+            await prepareContinuation();
+          const result = await createMember(httpClient, manager.token, f.familyId, 'continuation participant', {
+            ageBand: 'MINOR_14_17', ageBandSource: 'OTHER_MEMBER_RELAY',
+          });
+          expect(result.statusCode, result.body).toBe(201);
+          const participantId = result.json().personId;
+          expect([manager.personId, f.targetPersonId]).not.toContain(participantId);
+          expect((await admin.query(`INSERT INTO case_participants
+              (family_id,case_id,person_id,state,invite_token_hash,invite_expires_at,created_by_person_id,accepted_at)
+            VALUES ($1,$2,$3,'ACTIVE',$4,now()+interval '1 day',$5,now())`,
+            [f.familyId, f.caseId, participantId, crypto.randomUUID().replaceAll('-', '').repeat(2), manager.personId]
+          )).rowCount).toBe(1);
+          expect(await read(adviceView, 'AVAILABLE')).toEqual(view);
+
+          const key = crypto.randomUUID();
+          let committedResponse;
+          if (when === 'after handoff') {
+            const committed = await post(payload, key);
+            expect(committed.statusCode, committed.body).toBe(200);
+            committedResponse = committed.json();
+            expectCurrent(committedResponse, 'A2003');
+          }
+          async function setParticipantCompliance(ageBand: 'UNKNOWN' | 'MINOR_14_17') {
+            expect((await admin.query(`UPDATE person_compliance_profiles
+                SET age_band=$2,minor_mode=$3 WHERE person_id=$1`,
+              [participantId, ageBand, ageBand === 'MINOR_14_17'])).rowCount).toBe(1);
+          }
+          await setParticipantCompliance('UNKNOWN');
+          const before = await snapshot();
+          if (when === 'before handoff') await unavailable();
+          const denied = await post(payload, key);
+          rejected(denied, 409, when === 'before handoff' ? 'SCENE_NODE_UNREACHABLE' : 'COMPLIANCE_BLOCKED');
+          expect(denied.body).not.toContain(participantId);
+          expect(await snapshot()).toEqual(before);
+
+          await setParticipantCompliance('MINOR_14_17');
+          if (when === 'before handoff') expect(await read(adviceView, 'AVAILABLE')).toEqual(view);
+          const restored = await post(payload, key);
+          expect(restored.statusCode, restored.body).toBe(200);
+          expectCurrent(restored.json(), 'A2003');
+          if (when === 'after handoff') {
+            expect(restored.json()).toEqual(committedResponse);
+            expect(await snapshot()).toEqual(before);
+          }
+        }
+      );
+
       it('R11 after advice: late receipt failure rolls back the handoff and permits same-key retry', async () => {
         const { f, manager, before, post, payload, rejected, snapshot, originalId, unavailable } = await prepareContinuation();
         const probe = 'continuation_' + crypto.randomUUID().replaceAll('-', '');

@@ -12,10 +12,15 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import {
+  CURRENT_GUARDIAN_CONSENT_POLICY_VERSION,
   CURRENT_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE,
+  assertMinorProcessingAllowed,
   createServerFeatureDescriptor,
   getComplianceProfileForUpdate,
+  getCurrentNoticeHash,
+  getCurrentNoticeVersion,
   loadComplianceEvaluationSnapshot,
+  loadCompliancePersonSnapshot,
   lockComplianceFeatureEvaluationBasis,
   evaluateCompliance,
   assertComplianceObligationsSupported,
@@ -33,11 +38,13 @@ import {
   hasA2001FirstAnswerLink,
   insertA2001FirstAnswerLink,
   isFamilyMember,
+  lockAssessmentCaseParticipantPersonIds,
   lockFamilyAssessmentCandidateIds,
   readCurrentAssessmentCandidateNames,
   sampleDatabaseReleaseClock,
   readDigitalUseAssessmentTarget,
   readIntakeQuestionSceneSnapshot,
+  resolveActiveCaseParticipantPersonIds,
   insertDigitalUseAssessmentTarget,
   getScenePackageBinding,
   coherentCurrentSelectionRevision,
@@ -3088,6 +3095,50 @@ async function hasValidAfterAdviceSources(
   return evaluateIntegratedTriage(evidence).outcome === 'A2001';
 }
 
+/**
+ * Recheck the present active CASE participants under the same processing rule
+ * as 008 PRESENT, in addition to (not instead of) 012's bound-target policy.
+ * This does not evaluate a formulation, or take ownership of its write.
+ */
+export async function assertAfterAdviceContinuingCompliance(
+  tx: pg.PoolClient,
+  input: A2001AfterAdviceEligibilityInput & { targetPersonId: string },
+  mode: 'write-recheck' | 'read-only'
+): Promise<void> {
+  if (mode === 'read-only') {
+    await assertAssessmentComplianceRead(tx, input.actor.personId, input.targetPersonId);
+  } else {
+    await assertBoundAssessmentCompliance(tx, input);
+  }
+  const participants = mode === 'read-only'
+    ? await resolveActiveCaseParticipantPersonIds(tx, input.caseId)
+    : await lockAssessmentCaseParticipantPersonIds(tx, input.caseId);
+  for (const personId of [...new Set(participants)].sort()) {
+    if (mode === 'read-only') {
+      // The caller's read-only MVCC snapshot supplies the same CASE age and
+      // consent decision as 008, without its mutation-path profile locks.
+      const snapshot = await loadCompliancePersonSnapshot(tx, personId);
+      const decision = assertMinorProcessingAllowed(personId, 'CASE', {
+        getProfile: () => snapshot,
+        getConsentRecord: id => snapshot?.guardianConsent?.id === id ? snapshot.guardianConsent : null,
+        getCurrentNoticeHash,
+        getCurrentNoticeVersion,
+        getCurrentPolicyVersion: () => CURRENT_GUARDIAN_CONSENT_POLICY_VERSION,
+      });
+      if (decision.decision === 'BLOCK') throw sceneError('COMPLIANCE_BLOCKED');
+    } else {
+      try {
+        // Reuse the same locked single-person 008 CASE decision without
+        // exposing its subject or denial reason at this 012 boundary.
+        await assertAssessmentCaseTargetCompliance(tx, personId);
+      } catch (error) {
+        if (!isAssessmentCaseComplianceDenial(error)) throw error;
+        throw sceneError('COMPLIANCE_BLOCKED');
+      }
+    }
+  }
+}
+
 export async function evaluateA2001AfterAdviceEligibility(
   tx: pg.PoolClient,
   input: A2001AfterAdviceEligibilityInput,
@@ -3123,15 +3174,7 @@ export async function evaluateA2001AfterAdviceEligibility(
 
   try {
     await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
-    if (mode === 'read-only') {
-      await assertAssessmentComplianceRead(tx, input.actor.personId, targetPersonId);
-    } else {
-      await assertBoundAssessmentCompliance(tx, {
-        actor: input.actor,
-        caseId: input.caseId,
-        targetPersonId,
-      });
-    }
+    await assertAfterAdviceContinuingCompliance(tx, { ...input, targetPersonId }, mode);
   } catch (error) {
     if (isAfterAdviceQualificationDenial(error)) return unavailable;
     throw error;

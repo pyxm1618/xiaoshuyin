@@ -60,6 +60,7 @@ import {
 } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
 import {
+  assertAfterAdviceContinuingCompliance,
   assertBoundAssessmentCompliance,
   evaluateA2001AfterAdviceEligibility,
   requireDigitalUseAssessmentTarget,
@@ -492,11 +493,37 @@ function parseContinueAfterAdviceInstruction(
   return parsed.data;
 }
 
-async function assertAfterAdviceReplayAuthorization(
+async function authorizeDigitalUseNodeResponse(
   tx: pg.PoolClient,
   input: CompleteDigitalUseNodeInput
 ): Promise<void> {
-  const caseRow = await getCaseById(tx, input.caseId);
+  try {
+    await requireFamilyAction(tx, {
+      accountId: input.actor.accountId,
+      personId: input.actor.personId,
+      familyId: input.familyId,
+      caseId: input.caseId,
+      action: 'CASE_RESPOND_ASSESSMENT_SCENE',
+      purpose: 'FAMILY_MANAGEMENT',
+      resource: { type: 'CASE', familyId: input.familyId, caseId: input.caseId },
+    });
+  } catch (error) {
+    if (!isKnownAuthorizationDenial(error)) throw error;
+    throw nodeError('CASE_NOT_FOUND', 'Case not found');
+  }
+}
+
+async function assertAfterAdviceReplayAuthorization(
+  tx: pg.PoolClient,
+  input: CompleteDigitalUseNodeInput,
+  targetPersonId: string
+): Promise<void> {
+  // The outer response key is already serialized. Replays do not enter 008
+  // PRESENT again; pin Family then Case before rechecking current disclosure.
+  if (!(await lockFamilyForPrimaryDecision(tx, input.familyId))) {
+    throw nodeError('CASE_NOT_FOUND', 'Case not found');
+  }
+  const caseRow = await lockSceneCase(tx, input.caseId);
   if (
     !caseRow ||
     caseRow.family_id !== input.familyId ||
@@ -507,8 +534,9 @@ async function assertAfterAdviceReplayAuthorization(
   }
   const binding = await getScenePackageBinding(tx, input.caseId);
   if (binding !== DIGITAL_USE_PACKAGE_VERSION) throw nodeError('STALE_SCENE_PACKAGE');
+  await authorizeDigitalUseNodeResponse(tx, input);
   await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
-  await assertBoundAssessmentCompliance(tx, input);
+  await assertAfterAdviceContinuingCompliance(tx, { ...input, targetPersonId }, 'write-recheck');
 }
 
 async function readHandoffPreconditions(
@@ -1241,20 +1269,7 @@ export async function completeDigitalUseNodeResponse(
 
   return inTransaction(
     async (tx, publishA1001Completion, useIntakeQuestion) => {
-      try {
-        await requireFamilyAction(tx, {
-          accountId: input.actor.accountId,
-          personId: input.actor.personId,
-          familyId: input.familyId,
-          caseId: input.caseId,
-          action: 'CASE_RESPOND_ASSESSMENT_SCENE',
-          purpose: 'FAMILY_MANAGEMENT',
-          resource: { type: 'CASE', familyId: input.familyId, caseId: input.caseId },
-        });
-      } catch (error) {
-        if (!isKnownAuthorizationDenial(error)) throw error;
-        throw nodeError('CASE_NOT_FOUND', 'Case not found');
-      }
+      await authorizeDigitalUseNodeResponse(tx, input);
 
       const visibleCase = await getCaseById(tx, input.caseId);
       if (!visibleCase || visibleCase.family_id !== input.familyId) {
@@ -1982,7 +1997,7 @@ export async function completeDigitalUseNodeResponse(
         throw nodeError('IDEMPOTENCY_PAYLOAD_MISMATCH');
       }
       if (afterAdviceRequest && outcome.action === 'REPLAY') {
-        await assertAfterAdviceReplayAuthorization(tx, input);
+        await assertAfterAdviceReplayAuthorization(tx, input, targetPersonId);
       }
       if (isFeedback) {
         await settleOwnFeedback(tx, input, options.feedbackSession, outcome.action === 'REPLAY');
