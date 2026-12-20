@@ -194,6 +194,38 @@ export const DigitalUseSceneResponse = z.strictObject({
 });
 export type DigitalUseSceneResponseType = z.infer<typeof DigitalUseSceneResponse>;
 
+export const DigitalUseAssessmentAfterAdviceAvailableResponse = z.strictObject({
+  status: z.literal('AVAILABLE'),
+  caseId: z.string().uuid(),
+  targetPersonId: z.string().uuid(),
+  caseVersion: z.number().int().min(1).max(PG_INTEGER_MAX),
+  scenePackageVersion: z.literal('v1'),
+  a2001NodeRevision: z.number().int().min(0).max(PG_INTEGER_MAX),
+  a1000NodeRevision: z.number().int().min(0).max(PG_INTEGER_MAX),
+  allowedChoices: z.array(z.literal('CONTINUE_DIGITAL_USE')).length(1),
+});
+export type DigitalUseAssessmentAfterAdviceAvailableResponseType =
+  z.infer<typeof DigitalUseAssessmentAfterAdviceAvailableResponse>;
+
+export const DigitalUseAssessmentAfterAdviceUnavailableResponse = z.strictObject({
+  status: z.literal('UNAVAILABLE'),
+});
+export type DigitalUseAssessmentAfterAdviceUnavailableResponseType =
+  z.infer<typeof DigitalUseAssessmentAfterAdviceUnavailableResponse>;
+
+export const DigitalUseAssessmentAfterAdviceViewResponse = z.discriminatedUnion('status', [
+  DigitalUseAssessmentAfterAdviceAvailableResponse,
+  DigitalUseAssessmentAfterAdviceUnavailableResponse,
+]);
+export type DigitalUseAssessmentAfterAdviceViewResponseType =
+  z.infer<typeof DigitalUseAssessmentAfterAdviceViewResponse>;
+
+export const DigitalUseAssessmentAfterAdviceViewQuery = z.strictObject({
+  view: z.literal('A2001_AFTER_ADVICE'),
+});
+export type DigitalUseAssessmentAfterAdviceViewQueryType =
+  z.infer<typeof DigitalUseAssessmentAfterAdviceViewQuery>;
+
 export const DigitalUseContentProvenance = z.strictObject({
   authorityDocument: z.string().min(1),
   authorityDocumentVersion: z.string().min(1),
@@ -385,6 +417,24 @@ export const CompleteDigitalUseNodeRequest = z.strictObject({
 });
 export type CompleteDigitalUseNodeRequestType =
   z.infer<typeof CompleteDigitalUseNodeRequest>;
+
+export const A2001ContinueAfterAdviceResponse = z.strictObject({
+  action: z.literal('CONTINUE_AFTER_ADVICE'),
+  choice: z.literal('CONTINUE_DIGITAL_USE'),
+  expectedAdviceRevision: z.number().int().min(0).max(PG_INTEGER_MAX),
+});
+export type A2001ContinueAfterAdviceResponseType =
+  z.infer<typeof A2001ContinueAfterAdviceResponse>;
+
+export const CompleteDigitalUseNodeAfterAdviceRequest = z.strictObject({
+  targetPersonId: z.string().uuid(),
+  expectedCaseVersion: z.number().int().min(1).max(PG_INTEGER_MAX),
+  expectedNodeRevision: z.number().int().min(0).max(PG_INTEGER_MAX),
+  expectedScenePackageVersion: z.literal('v1'),
+  response: A2001ContinueAfterAdviceResponse,
+});
+export type CompleteDigitalUseNodeAfterAdviceRequestType =
+  z.infer<typeof CompleteDigitalUseNodeAfterAdviceRequest>;
 
 export const CompleteDigitalUseNodeResponse = DigitalUseSceneResponse;
 export type CompleteDigitalUseNodeResponseType =

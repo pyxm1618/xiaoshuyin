@@ -9,12 +9,18 @@ import type pg from 'pg';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import {
+  CURRENT_GUARDIAN_CONSENT_POLICY_VERSION,
   CURRENT_SUPPLEMENTAL_ASSESSMENT_DISCLOSURE,
+  assertMinorProcessingAllowed,
   createServerFeatureDescriptor,
   getComplianceProfileForUpdate,
+  getCurrentNoticeHash,
+  getCurrentNoticeVersion,
   loadComplianceEvaluationSnapshot,
+  loadCompliancePersonSnapshot,
   lockComplianceFeatureEvaluationBasis,
   evaluateCompliance,
   assertComplianceObligationsSupported,
@@ -22,27 +28,34 @@ import {
 } from '@xiaoshuyin/compliance';
 import {
   assertOrdinaryProgressionAllowedRaw,
+  canonicalJson,
   caseIdempotencyKeyBytes,
   casReactivateCompletedSceneNodeForRoutedEntry,
   getAccountById,
+  getAssessmentInitialStatement,
   getCaseById,
   readCurrentA2001FirstAnswerReceipt,
   hasA2001FirstAnswerLink,
   insertA2001FirstAnswerLink,
   isFamilyMember,
+  lockAssessmentCaseParticipantPersonIds,
   lockFamilyAssessmentCandidateIds,
   readCurrentAssessmentCandidateNames,
   sampleDatabaseReleaseClock,
   readDigitalUseAssessmentTarget,
   readIntakeQuestionSceneSnapshot,
+  resolveActiveCaseParticipantPersonIds,
   insertDigitalUseAssessmentTarget,
   getScenePackageBinding,
   coherentCurrentSelectionRevision,
   listCurrentDigitalUseTargetItems,
+  listA2001AfterAdviceEvents,
+  listCurrentDigitalUseTargetStatements,
   getReservedIdempotency,
   getSceneNodeState,
   hashPayload,
   isLegacyTextLookupSafe,
+  listFormulationAccessibleEvidenceRefs,
   listSceneArtifacts,
   listCurrentSceneEvidenceStatements,
   listSceneNodeStates,
@@ -54,6 +67,7 @@ import {
   getProfessionalKnowledgeVersion,
   matchesCurrentProfessionalApprovalProof,
   validateProfessionalApproval,
+  validateSceneRefs,
   evaluateProfessionalKnowledgeEligibility,
   validateProfessionalKnowledgeVersionContract,
   type ProfessionalApprovalProof,
@@ -93,10 +107,17 @@ import {
   type DigitalUseNodeManifestEntry,
 } from '@xiaoshuyin/scenes/digital-use';
 import {
+  A1001Response,
   A2001ChoiceResponse,
+  Assessment01002Answer,
+  Assessment01003Answer,
   DigitalUseContentQuestion,
+  DurationAnswer,
+  SceneRef,
+  UnresolvedState,
   type CaseReturnActionsSummaryType,
   type CaseReturnAssessmentTargetChoicesType,
+  type DigitalUseAssessmentAfterAdviceViewResponseType,
   type DigitalUseNodeContentResponseType,
   type DigitalUseNodeResponseType,
   type DigitalUseRecoveryType,
@@ -2631,6 +2652,680 @@ export async function getDigitalUseScene(
     async (tx) => {
       await authorizeSceneRead(tx, input);
       return currentSceneEnvelope(tx, input.caseId);
+    }
+  );
+}
+
+export interface A2001AfterAdviceEligibilityInput {
+  readonly actor: DigitalUseActor;
+  readonly familyId: string;
+  readonly caseId: string;
+  readonly targetPersonId?: string;
+}
+
+export type A2001AfterAdviceEligibility =
+  | {
+      readonly status: 'AVAILABLE';
+      readonly caseId: string;
+      readonly targetPersonId: string;
+      readonly originalMessageId: string;
+      readonly originalInputRefs: readonly EvidenceRef[];
+      readonly caseVersion: number;
+      readonly scenePackageVersion: 'v1';
+      readonly a2001NodeRevision: number;
+      readonly a1000NodeRevision: number;
+    }
+  | { readonly status: 'UNAVAILABLE' };
+
+const AFTER_ADVICE_QUALIFICATION_DENIAL_CODES = new Set([
+  'CASE_NOT_OPEN',
+  'CASE_NOT_PRIMARY',
+  'CASE_CLOSED',
+  'CASE_PHASE_CONFLICT',
+  'SAFETY_HOLD_BLOCKED',
+  'CONSENT_BLOCKED',
+  'COMPLIANCE_BLOCKED',
+  'TARGET_SCOPE_INVALID',
+  'SUPPLEMENTAL_ASSESSMENT_CONSENT_REQUIRED',
+  'SUPPLEMENTAL_ASSESSMENT_CONSENT_DECLINED',
+]);
+
+function afterAdviceErrorCode(error: unknown): string | null {
+  if (typeof error !== 'object' || error === null) return null;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' ? code : null;
+}
+
+function isAfterAdviceQualificationDenial(error: unknown): boolean {
+  const code = afterAdviceErrorCode(error);
+  return code !== null && AFTER_ADVICE_QUALIFICATION_DENIAL_CODES.has(code);
+}
+
+function isAfterAdviceRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseAfterAdviceSceneRefs(value: unknown): StoredSceneRef[] | null {
+  if (!Array.isArray(value)) return null;
+  const refs: StoredSceneRef[] = [];
+  for (const rawRef of value) {
+    const parsed = SceneRef.safeParse(rawRef);
+    if (!parsed.success) return null;
+    refs.push(parsed.data);
+  }
+  return refs;
+}
+
+function afterAdviceSceneRefKey(ref: StoredSceneRef): string {
+  return ref.type === 'RECORD_MARKER'
+    ? `RECORD_MARKER:${ref.markerCode}:${ref.evidenceRefs.map((item) => item.id).join(',')}`
+    : `${ref.type}:${ref.id}`;
+}
+
+function dedupeAfterAdviceSceneRefs(refs: readonly StoredSceneRef[]): StoredSceneRef[] {
+  const seen = new Set<string>();
+  const result: StoredSceneRef[] = [];
+  for (const ref of refs) {
+    const key = afterAdviceSceneRefKey(ref);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(ref);
+  }
+  return result;
+}
+
+interface AfterAdviceStatementContent {
+  readonly code: string;
+  readonly payloadText: string;
+  readonly payload: unknown;
+}
+
+function parseAfterAdviceStatementContent(content: string): AfterAdviceStatementContent | null {
+  const root = 'DUA:v1:';
+  if (!content.startsWith(root)) return null;
+  const codeEnd = content.indexOf(':', root.length);
+  if (codeEnd <= root.length) return null;
+  const payloadText = content.slice(codeEnd + 1);
+  let payload: unknown;
+  try {
+    payload = JSON.parse(payloadText);
+  } catch {
+    return null;
+  }
+  return { code: content.slice(root.length, codeEnd), payloadText, payload };
+}
+
+const AFTER_ADVICE_DURATION_CODES = new Set([
+  'a1001.duration.learning_research_homework',
+  'a1001.duration.necessary_contact',
+  'a1001.duration.entertainment_gaming_video_social_non_learning',
+  'a1001.duration.total_auxiliary',
+]);
+
+const AFTER_ADVICE_IMPACT_CODES = new Set([
+  'a1001.impact.sleep',
+  'a1001.impact.study_or_necessary_affairs',
+  'a1001.impact.real_world_activity_displacement',
+]);
+
+const AfterAdviceOtherNeedsAnswer = z.union([
+  z.strictObject({ state: z.literal('KNOWN'), present: z.boolean() }),
+  z.strictObject({ state: UnresolvedState }),
+]);
+
+const AfterAdviceReportedAgeYearsAnswer = z.strictObject({
+  value: A1001Response.shape.reportedAgeYears.unwrap(),
+  authority: z.literal('USER_REPORTED_EVIDENCE_ONLY'),
+});
+
+const AfterAdviceHistoricalBandAnswer = z.strictObject({
+  state: z.literal('KNOWN'),
+  band: A1001Response.shape.historicalDurationBand.unwrap(),
+});
+
+function matchesCanonicalAfterAdvicePayload(
+  result: { readonly success: boolean; readonly data?: unknown },
+  payloadText: string
+): boolean {
+  return result.success && canonicalJson(result.data) === payloadText;
+}
+
+function hasCanonicalAfterAdviceStatementContent(content: string): boolean {
+  const parsed = parseAfterAdviceStatementContent(content);
+  if (!parsed) return false;
+  if (parsed.code === 'a1001.devices') {
+    return matchesCanonicalAfterAdvicePayload(
+      A1001Response.shape.devices.safeParse(parsed.payload),
+      parsed.payloadText
+    );
+  }
+  if (AFTER_ADVICE_DURATION_CODES.has(parsed.code)) {
+    return matchesCanonicalAfterAdvicePayload(
+      DurationAnswer.safeParse(parsed.payload),
+      parsed.payloadText
+    );
+  }
+  if (AFTER_ADVICE_IMPACT_CODES.has(parsed.code)) {
+    return matchesCanonicalAfterAdvicePayload(
+      A1001Response.shape.functionalImpact.shape.sleep.safeParse(parsed.payload),
+      parsed.payloadText
+    );
+  }
+  if (parsed.code === '01002.emotion') {
+    return matchesCanonicalAfterAdvicePayload(
+      Assessment01002Answer.safeParse(parsed.payload),
+      parsed.payloadText
+    );
+  }
+  if (parsed.code === '01003.family_relationship') {
+    return matchesCanonicalAfterAdvicePayload(
+      Assessment01003Answer.safeParse(parsed.payload),
+      parsed.payloadText
+    );
+  }
+  if (parsed.code === 'a1001.reported_age_years') {
+    return matchesCanonicalAfterAdvicePayload(
+      AfterAdviceReportedAgeYearsAnswer.safeParse(parsed.payload),
+      parsed.payloadText
+    );
+  }
+  if (parsed.code === 'a1001.duration.historical_band_auxiliary') {
+    return matchesCanonicalAfterAdvicePayload(
+      AfterAdviceHistoricalBandAnswer.safeParse(parsed.payload),
+      parsed.payloadText
+    );
+  }
+  if (parsed.code === 'triage.other_needs') {
+    return matchesCanonicalAfterAdvicePayload(
+      AfterAdviceOtherNeedsAnswer.safeParse(parsed.payload),
+      parsed.payloadText
+    );
+  }
+  return false;
+}
+
+function parseA2001AfterAdviceChoice(
+  content: string
+): 'GENERAL_ADVICE' | 'CONTINUE_DIGITAL_USE' | 'OTHER_CONTENT' | null {
+  const prefix = 'DUA:v1:a2001.user_choice:';
+  if (!content.startsWith(prefix)) return null;
+  const payloadText = content.slice(prefix.length);
+  let payload: unknown;
+  try {
+    payload = JSON.parse(payloadText);
+  } catch {
+    return null;
+  }
+  const parsed = A2001ChoiceResponse.safeParse(payload);
+  if (!parsed.success || canonicalJson(parsed.data) !== payloadText) return null;
+  return parsed.data.choice;
+}
+
+interface AfterAdviceCompletionRefs {
+  readonly inputRefs: readonly StoredSceneRef[];
+  readonly outputRefs: readonly StoredSceneRef[];
+}
+
+const AFTER_ADVICE_EVENT_METADATA_KEYS = [
+  'scenePackageVersion',
+  'nodeCode',
+  'nodeRevision',
+  'routeReasonCode',
+  'inputRefs',
+  'outputRefs',
+  'nextNodeCode',
+  'terminalCode',
+] as const;
+
+function readAfterAdviceEventMetadataRecord(raw: unknown): Record<string, unknown> | null {
+  let value = raw;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  if (!isAfterAdviceRecord(value)) return null;
+  const keys = Object.keys(value);
+  if (
+    keys.length !== AFTER_ADVICE_EVENT_METADATA_KEYS.length ||
+    !AFTER_ADVICE_EVENT_METADATA_KEYS.every((key) => Object.hasOwn(value, key))
+  ) {
+    return null;
+  }
+  return value;
+}
+
+function hasSingleAfterAdviceBranchReason(
+  reasons: readonly string[],
+  expected: string
+): boolean {
+  return reasons.length === 1 && reasons[0] === expected;
+}
+
+async function readAfterAdviceCompletionChain(
+  tx: pg.PoolClient,
+  input: A2001AfterAdviceEligibilityInput,
+  a2001: SceneNodeStateRow,
+  a1000: SceneNodeStateRow
+): Promise<AfterAdviceCompletionRefs | null> {
+  const a2001InputRefs = parseAfterAdviceSceneRefs(a2001.input_refs);
+  const a2001OutputRefs = parseAfterAdviceSceneRefs(a2001.output_refs);
+  const a1000InputRefs = parseAfterAdviceSceneRefs(a1000.input_refs);
+  const a1000OutputRefs = parseAfterAdviceSceneRefs(a1000.output_refs);
+  if (!a2001InputRefs || !a2001OutputRefs || !a1000InputRefs || !a1000OutputRefs) {
+    return null;
+  }
+  if (
+    a2001.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION ||
+    a1000.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION ||
+    !hasSingleAfterAdviceBranchReason(a2001.branch_reason_codes, 'USER_WANTS_GENERAL_ADVICE') ||
+    !hasSingleAfterAdviceBranchReason(a1000.branch_reason_codes, 'RETURN_MAIN') ||
+    a2001OutputRefs.length !== 1 ||
+    a2001OutputRefs[0]?.type !== 'ASSERTION' ||
+    a1000OutputRefs.length !== 0
+  ) {
+    return null;
+  }
+  const expectedA1000InputRefs = dedupeAfterAdviceSceneRefs([
+    ...a2001InputRefs,
+    ...a2001OutputRefs,
+  ]);
+  if (!isDeepStrictEqual(a1000InputRefs, expectedA1000InputRefs)) return null;
+
+  const expectedA2001Metadata = {
+    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+    nodeCode: 'A2001',
+    nodeRevision: a2001.revision,
+    routeReasonCode: 'USER_WANTS_GENERAL_ADVICE',
+    inputRefs: a2001InputRefs,
+    outputRefs: a2001OutputRefs,
+    nextNodeCode: 'A1000',
+    terminalCode: null,
+  };
+  const expectedA1000Metadata = {
+    scenePackageVersion: DIGITAL_USE_PACKAGE_VERSION,
+    nodeCode: 'A1000',
+    nodeRevision: a1000.revision,
+    routeReasonCode: 'RETURN_MAIN',
+    inputRefs: a1000InputRefs,
+    outputRefs: a1000OutputRefs,
+    nextNodeCode: null,
+    terminalCode: 'MAIN',
+  };
+
+  const rows = await listA2001AfterAdviceEvents(tx, input.familyId, input.caseId);
+  let a2001Count = 0;
+  let a1000Count = 0;
+  for (const row of rows) {
+    if (row.actor_account_id !== input.actor.accountId) return null;
+    const record = readAfterAdviceEventMetadataRecord(row.metadata);
+    if (!record) return null;
+    const nodeCode = record['nodeCode'];
+    if (nodeCode !== 'A2001' && nodeCode !== 'A1000') return null;
+    const inputRefs = parseAfterAdviceSceneRefs(record['inputRefs']);
+    const outputRefs = parseAfterAdviceSceneRefs(record['outputRefs']);
+    if (!inputRefs || !outputRefs) return null;
+    const metadata = {
+      scenePackageVersion: record['scenePackageVersion'],
+      nodeCode: record['nodeCode'],
+      nodeRevision: record['nodeRevision'],
+      routeReasonCode: record['routeReasonCode'],
+      inputRefs,
+      outputRefs,
+      nextNodeCode: record['nextNodeCode'],
+      terminalCode: record['terminalCode'],
+    };
+    if (nodeCode === 'A2001') {
+      a2001Count += 1;
+      if (a2001Count > 1 || !isDeepStrictEqual(metadata, expectedA2001Metadata)) {
+        return null;
+      }
+    } else {
+      a1000Count += 1;
+      if (a1000Count > 1 || !isDeepStrictEqual(metadata, expectedA1000Metadata)) {
+        return null;
+      }
+    }
+  }
+  if (a2001Count !== 1 || a1000Count !== 1) return null;
+  return { inputRefs: a2001InputRefs, outputRefs: a2001OutputRefs };
+}
+
+function matchesA2001AfterAdviceInputRefs(
+  inputRefs: readonly StoredSceneRef[],
+  initialStatementId: string,
+  currentTargetRows: readonly { readonly id: string }[]
+): boolean {
+  const currentTargetIds = new Set(currentTargetRows.map((row) => row.id));
+  if (currentTargetIds.size !== currentTargetRows.length) return false;
+  const seen = new Set<string>();
+  let dialogueMessageId: string | null = null;
+  const assertionIds = new Set<string>();
+  for (const ref of inputRefs) {
+    const key = afterAdviceSceneRefKey(ref);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    if (ref.type === 'DIALOGUE_MESSAGE') {
+      if (dialogueMessageId !== null || ref.id !== initialStatementId) return false;
+      dialogueMessageId = ref.id;
+      continue;
+    }
+    if (ref.type !== 'ASSERTION' || !currentTargetIds.has(ref.id)) return false;
+    assertionIds.add(ref.id);
+  }
+  return dialogueMessageId !== null && assertionIds.size === currentTargetIds.size;
+}
+
+async function hasCurrentOriginalAfterAdviceSelection(
+  tx: pg.PoolClient,
+  input: A2001AfterAdviceEligibilityInput,
+  outputRefs: readonly StoredSceneRef[]
+): Promise<boolean> {
+  const selectionRef = outputRefs[0];
+  if (!selectionRef || selectionRef.type !== 'ASSERTION') return false;
+  const rows = await listCurrentSceneEvidenceStatements(
+    tx,
+    input.caseId,
+    'DUA:v1:a2001.user_choice:'
+  );
+  if (rows.length !== 1) return false;
+  const originalChoice = rows[0]!;
+  return (
+    originalChoice.id === selectionRef.id &&
+    originalChoice.subject_person_id === input.actor.personId &&
+    originalChoice.source_person_id === input.actor.personId &&
+    originalChoice.conflict_group_id === null &&
+    originalChoice.confirmation_status !== 'DISPUTED' &&
+    parseA2001AfterAdviceChoice(originalChoice.content) === 'GENERAL_ADVICE'
+  );
+}
+
+async function readAfterAdviceInitialStatement(
+  tx: pg.PoolClient,
+  input: A2001AfterAdviceEligibilityInput
+) {
+  const initialStatement = await getAssessmentInitialStatement(
+    tx,
+    input.familyId,
+    input.caseId
+  );
+  if (!initialStatement) return null;
+  if (
+    initialStatement.actor_account_id !== input.actor.accountId ||
+    initialStatement.source_person_id !== input.actor.personId
+  ) {
+    return null;
+  }
+  return initialStatement;
+}
+
+async function hasValidAfterAdviceSources(
+  tx: pg.PoolClient,
+  input: A2001AfterAdviceEligibilityInput,
+  targetPersonId: string,
+  initialStatementId: string,
+  a2001InputRefs: readonly StoredSceneRef[]
+): Promise<boolean> {
+  const currentTargetRows = await listCurrentDigitalUseTargetStatements(
+    tx,
+    input.caseId,
+    targetPersonId
+  );
+  for (const row of currentTargetRows) {
+    if (
+      row.conflict_group_id !== null ||
+      row.confirmation_status === 'DISPUTED' ||
+      !hasCanonicalAfterAdviceStatementContent(row.content)
+    ) {
+      return false;
+    }
+  }
+  if (!matchesA2001AfterAdviceInputRefs(a2001InputRefs, initialStatementId, currentTargetRows)) {
+    return false;
+  }
+  let evidence: Awaited<ReturnType<typeof loadIntegratedTriageEvidence>>;
+  try {
+    evidence = await loadIntegratedTriageEvidence(tx, input.caseId);
+  } catch (error) {
+    if (afterAdviceErrorCode(error) === 'TARGET_SCOPE_INVALID') return false;
+    throw error;
+  }
+  return evaluateIntegratedTriage(evidence).outcome === 'A2001';
+}
+
+/**
+ * Recheck the present active CASE participants under the same processing rule
+ * as 008 PRESENT, in addition to (not instead of) 012's bound-target policy.
+ * This does not evaluate a formulation, or take ownership of its write.
+ */
+export async function assertAfterAdviceContinuingCompliance(
+  tx: pg.PoolClient,
+  input: A2001AfterAdviceEligibilityInput & { targetPersonId: string },
+  mode: 'write-recheck' | 'read-only'
+): Promise<void> {
+  if (mode === 'read-only') {
+    await assertAssessmentComplianceRead(tx, input.actor.personId, input.targetPersonId);
+  } else {
+    await assertBoundAssessmentCompliance(tx, input);
+  }
+  const participants = mode === 'read-only'
+    ? await resolveActiveCaseParticipantPersonIds(tx, input.caseId)
+    : await lockAssessmentCaseParticipantPersonIds(tx, input.caseId);
+  for (const personId of [...new Set(participants)].sort()) {
+    if (mode === 'read-only') {
+      // The caller's read-only MVCC snapshot supplies the same CASE age and
+      // consent decision as 008, without its mutation-path profile locks.
+      const snapshot = await loadCompliancePersonSnapshot(tx, personId);
+      const decision = assertMinorProcessingAllowed(personId, 'CASE', {
+        getProfile: () => snapshot,
+        getConsentRecord: id => snapshot?.guardianConsent?.id === id ? snapshot.guardianConsent : null,
+        getCurrentNoticeHash,
+        getCurrentNoticeVersion,
+        getCurrentPolicyVersion: () => CURRENT_GUARDIAN_CONSENT_POLICY_VERSION,
+      });
+      if (decision.decision === 'BLOCK') throw sceneError('COMPLIANCE_BLOCKED');
+    } else {
+      try {
+        // Reuse the same locked single-person 008 CASE decision without
+        // exposing its subject or denial reason at this 012 boundary.
+        await assertAssessmentCaseTargetCompliance(tx, personId);
+      } catch (error) {
+        if (!isAssessmentCaseComplianceDenial(error)) throw error;
+        throw sceneError('COMPLIANCE_BLOCKED');
+      }
+    }
+  }
+}
+
+export async function evaluateA2001AfterAdviceEligibility(
+  tx: pg.PoolClient,
+  input: A2001AfterAdviceEligibilityInput,
+  mode: 'write-recheck' | 'read-only' = 'write-recheck'
+): Promise<A2001AfterAdviceEligibility> {
+  const unavailable: A2001AfterAdviceEligibility = { status: 'UNAVAILABLE' };
+  let caseRow: SceneCaseRow;
+  try {
+    caseRow = await authorizeSceneRead(tx, input);
+  } catch (error) {
+    const code = afterAdviceErrorCode(error);
+    if (code === 'SCENE_NODE_UNREACHABLE' || code === 'STALE_SCENE_PACKAGE') {
+      return unavailable;
+    }
+    throw error;
+  }
+  if (caseRow.family_id !== input.familyId) {
+    throw sceneError('CASE_NOT_FOUND', 'Case not found');
+  }
+  if (
+    caseRow.status !== 'OPEN' ||
+    !caseRow.is_primary ||
+    caseRow.phase !== 'ASSESSMENT'
+  ) {
+    return unavailable;
+  }
+
+  const targetPersonId = await readDigitalUseAssessmentTarget(tx, input.caseId);
+  if (!targetPersonId) return unavailable;
+  if (input.targetPersonId !== undefined && input.targetPersonId !== targetPersonId) {
+    return unavailable;
+  }
+
+  try {
+    await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
+    await assertAfterAdviceContinuingCompliance(tx, { ...input, targetPersonId }, mode);
+  } catch (error) {
+    if (isAfterAdviceQualificationDenial(error)) return unavailable;
+    throw error;
+  }
+
+  const a2001 = await getSceneNodeState(tx, input.caseId, 'A2001');
+  const a1000 = await getSceneNodeState(tx, input.caseId, 'A1000');
+  if (!a2001 || !a1000) return unavailable;
+  if (
+    a2001.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION ||
+    a1000.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION ||
+    a2001.status !== 'COMPLETED' ||
+    a1000.status !== 'COMPLETED'
+  ) {
+    return unavailable;
+  }
+
+  const nodeStates = await listSceneNodeStates(tx, input.caseId);
+  const manifestEntries = digitalUseNodeManifest as readonly DigitalUseNodeManifestEntry[];
+  const requiredCompletedNodeCodes = new Set([
+    'A1001',
+    '01002',
+    '01003',
+    'A2001',
+    'A1000',
+  ]);
+  const completedRequiredNodeCodes = new Set<string>();
+  for (const state of nodeStates) {
+    const manifestEntry = manifestEntries.find((entry) => entry.nodeCode === state.node_code);
+    if (
+      !manifestEntry ||
+      state.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION ||
+      state.source_node_code !== manifestEntry.sourceNodeCode
+    ) {
+      return unavailable;
+    }
+    if (state.node_code === 'A2003') return unavailable;
+    if (requiredCompletedNodeCodes.has(state.node_code)) {
+      if (state.status !== 'COMPLETED') return unavailable;
+      completedRequiredNodeCodes.add(state.node_code);
+      continue;
+    }
+    if (state.status === 'LOCKED') {
+      if (state.completed_at !== null || state.output_refs.length !== 0) return unavailable;
+      continue;
+    }
+    if (
+      state.status === 'SKIPPED' &&
+      state.branch_reason_codes.length === 1 &&
+      state.branch_reason_codes[0] === 'UPSTREAM_ROUTE_SUPERSEDED' &&
+      state.output_refs.length === 0 &&
+      state.revision >= 2 &&
+      state.completed_at !== null
+    ) {
+      continue;
+    }
+    return unavailable;
+  }
+  if (completedRequiredNodeCodes.size !== requiredCompletedNodeCodes.size) return unavailable;
+
+  const initialStatement = await readAfterAdviceInitialStatement(tx, input);
+  if (!initialStatement) return unavailable;
+
+  const completion = await readAfterAdviceCompletionChain(tx, input, a2001, a1000);
+  if (!completion) return unavailable;
+
+  const allRefs = dedupeAfterAdviceSceneRefs([
+    ...completion.inputRefs,
+    ...completion.outputRefs,
+  ]);
+  if (
+    !(await validateSceneRefs(tx, {
+      familyId: input.familyId,
+      caseId: input.caseId,
+      refs: allRefs,
+    }))
+  ) {
+    return unavailable;
+  }
+
+  // Qualify the same carrier that 008 would use, never its generic fallback.
+  const projected = nodeStates.find(state => state.node_code === 'A1001')?.input_refs
+    .filter(ref => ref.type === 'DIALOGUE_MESSAGE' || ref.type === 'ASSERTION');
+  if (projected?.[0]?.type !== 'DIALOGUE_MESSAGE' || projected[0].id !== initialStatement.id) return unavailable;
+  const originalInputRefs = completion.inputRefs.filter((ref): ref is EvidenceRef =>
+    ref.type === 'DIALOGUE_MESSAGE' || ref.type === 'ASSERTION');
+  const requiredEvidence = allRefs.filter((ref): ref is EvidenceRef =>
+    ref.type === 'DIALOGUE_MESSAGE' || ref.type === 'ASSERTION');
+  if (requiredEvidence.length !== allRefs.length ||
+      (await listFormulationAccessibleEvidenceRefs(tx, input.caseId, requiredEvidence)).length !== requiredEvidence.length) {
+    return unavailable;
+  }
+  if (!(await hasCurrentOriginalAfterAdviceSelection(tx, input, completion.outputRefs))) {
+    return unavailable;
+  }
+  if (!(await hasValidAfterAdviceSources(
+    tx,
+    input,
+    targetPersonId,
+    initialStatement.id,
+    completion.inputRefs
+  ))) {
+    return unavailable;
+  }
+
+  return {
+    status: 'AVAILABLE',
+    caseId: input.caseId,
+    originalMessageId: initialStatement.id,
+    originalInputRefs,
+    targetPersonId,
+    caseVersion: caseRow.version,
+    scenePackageVersion: 'v1',
+    a2001NodeRevision: a2001.revision,
+    a1000NodeRevision: a1000.revision,
+  };
+}
+
+export async function getDigitalUseAssessmentAfterAdviceView(
+  pool: pg.Pool,
+  input: ReadDigitalUseSceneInput
+): Promise<DigitalUseAssessmentAfterAdviceViewResponseType> {
+  return withRlsTransaction(
+    pool,
+    {
+      familyId: input.familyId,
+      accountId: input.actor.accountId,
+      personId: input.actor.personId,
+      purpose: 'FAMILY_MANAGEMENT',
+      isolationLevel: 'REPEATABLE READ',
+    },
+    async (tx) => {
+      // RLS setup above only reads identity and sets transaction-local context.
+      // Enforce read-only in PostgreSQL before examining any assessment rows.
+      await tx.query('SET TRANSACTION READ ONLY');
+      const eligibility = await evaluateA2001AfterAdviceEligibility(tx, input, 'read-only');
+      if (eligibility.status === 'UNAVAILABLE') {
+        const response: DigitalUseAssessmentAfterAdviceViewResponseType = { status: 'UNAVAILABLE' };
+        return response;
+      }
+      const response: DigitalUseAssessmentAfterAdviceViewResponseType = {
+        status: 'AVAILABLE',
+        caseId: eligibility.caseId,
+        targetPersonId: eligibility.targetPersonId,
+        caseVersion: eligibility.caseVersion,
+        scenePackageVersion: eligibility.scenePackageVersion,
+        a2001NodeRevision: eligibility.a2001NodeRevision,
+        a1000NodeRevision: eligibility.a1000NodeRevision,
+        allowedChoices: ['CONTINUE_DIGITAL_USE'],
+      };
+      return response;
     }
   );
 }

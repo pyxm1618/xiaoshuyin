@@ -884,6 +884,24 @@ export async function validateSceneRefs(
 }
 
 
+/** Reads all A2001/A1000 completion events for the current Family and Case; never filter by account. */
+export async function listA2001AfterAdviceEvents(
+  tx: Tx,
+  familyId: string,
+  caseId: string
+): Promise<Array<{ actor_account_id: string; id: string; metadata: unknown }>> {
+  const { rows } = await tx.query<{ actor_account_id: string; id: string; metadata: unknown }>(
+    `SELECT id, actor_account_id, metadata
+       FROM case_events
+      WHERE family_id = $1
+        AND case_id = $2
+        AND event_type = 'CASE_DIGITAL_USE_NODE_COMPLETED'
+        AND metadata->>'nodeCode' IN ('A2001', 'A1000')`,
+    [familyId, caseId]
+  );
+  return rows;
+}
+
 export async function insertDigitalUseNodeCompletedEvent(
   tx: Tx,
   input: {

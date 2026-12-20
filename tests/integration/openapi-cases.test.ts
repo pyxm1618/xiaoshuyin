@@ -16,7 +16,17 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CaseReturnCurrentAssessmentStartChoicesResponse } from '../../packages/contracts/src/schemas.js';
-import { A4011FeedbackRequest, CompleteDigitalUseNodeRequest } from '../../packages/contracts/src/digital-use-assessment-schemas.js';
+import {
+  A2001ContinueAfterAdviceResponse,
+  A4011FeedbackRequest,
+  CompleteDigitalUseNodeAfterAdviceRequest,
+  CompleteDigitalUseNodeRequest,
+  DigitalUseAssessmentAfterAdviceAvailableResponse,
+  DigitalUseAssessmentAfterAdviceUnavailableResponse,
+  DigitalUseAssessmentAfterAdviceViewQuery,
+  DigitalUseAssessmentAfterAdviceViewResponse,
+  DigitalUseSceneResponse,
+} from '../../packages/contracts/src/digital-use-assessment-schemas.js';
 import { CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse } from '../../packages/contracts/src/caregiver-action-plan-schemas.js';
 
 const spec = JSON.parse(
@@ -105,17 +115,23 @@ it('publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D
   const { $schema: _feedbackDialect, ...feedback } = CompleteDigitalUseNodeRequest
     .extend({ response: A4011FeedbackRequest })
     .toJSONSchema({ io: 'input', target: 'draft-2020-12', unrepresentable: 'any' });
+  const { $schema: _afterAdviceDialect, ...afterAdvice } = CompleteDigitalUseNodeAfterAdviceRequest
+    .toJSONSchema({ io: 'input', target: 'draft-2020-12', unrepresentable: 'any' });
   expect(published).toEqual({
     anyOf: [
       {
         ...runtime,
         not: {
           properties: {
-            response: { required: ['action'], properties: { action: { const: 'EXECUTION_FEEDBACK' } } },
+            response: {
+              required: ['action'],
+              properties: { action: { enum: ['EXECUTION_FEEDBACK', 'CONTINUE_AFTER_ADVICE'] } },
+            },
           },
         },
       },
       feedback,
+      afterAdvice,
     ],
   });
 
@@ -140,6 +156,186 @@ it('publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D
     { extra: true },
   ]) {
     expect(CompleteDigitalUseNodeRequest.safeParse({ ...firstResponse, ...fields }).success).toBe(false);
+  }
+});
+
+it('publishes the strict authorized A2001 after-advice Scene view and Zod validation', () => {
+  const operation = spec.paths['/api/v1/cases/{id}/scene'].get;
+  expect(operation.parameters).toHaveLength(2);
+  expect(operation.parameters[0]).toEqual({ $ref: '#/components/parameters/CaseId' });
+  expect(operation.parameters[1]).toMatchObject({
+    name: 'view',
+    in: 'query',
+    required: false,
+    schema: { type: 'string', const: 'A2001_AFTER_ADVICE' },
+  });
+
+  expect(DigitalUseAssessmentAfterAdviceViewQuery.safeParse({ view: 'A2001_AFTER_ADVICE' }).success).toBe(true);
+  for (const query of [
+    { view: '' },
+    { view: 'a2001_after_advice' },
+    { view: 'A2001_AFTER_ADVICE_EXTRA' },
+    { view: 'A2001_AFTER_ADVICE', extra: true },
+    { view: ['A2001_AFTER_ADVICE', 'A2001_AFTER_ADVICE'] },
+  ]) {
+    expect(DigitalUseAssessmentAfterAdviceViewQuery.safeParse(query).success).toBe(false);
+  }
+
+  const success = operation.responses['200'];
+  const { $schema: _sceneDialect, ...scene } = DigitalUseSceneResponse.toJSONSchema({
+    io: 'output', target: 'draft-2020-12', unrepresentable: 'any',
+  });
+  const { $schema: _availableDialect, ...available } = DigitalUseAssessmentAfterAdviceAvailableResponse
+    .toJSONSchema({ io: 'output', target: 'draft-2020-12', unrepresentable: 'any' });
+  const { $schema: _unavailableDialect, ...unavailable } = DigitalUseAssessmentAfterAdviceUnavailableResponse
+    .toJSONSchema({ io: 'output', target: 'draft-2020-12', unrepresentable: 'any' });
+  expect(success.content['application/json'].schema).toEqual({ anyOf: [scene, available, unavailable] });
+  expect(Object.keys(success.headers)).toEqual(['Cache-Control']);
+  expect(success.headers['Cache-Control'].schema).toEqual({ type: 'string', const: 'private, no-store' });
+
+  const defaultSceneBody = {
+    targetPersonId: '45079d23-9719-4f44-a190-1edb935561a2',
+    caseId: '6f2b76e1-8ef1-4c1f-9a54-3f14b6c6f0a2',
+    caseVersion: 1,
+    sceneCode: 'DIGITAL_USE',
+    scenePackageVersion: 'v1',
+    currentNode: null,
+    activeNodes: [],
+    reachableNodes: [],
+    nodes: [],
+    artifacts: [],
+    targetSelectionRevision: 0,
+    targets: [],
+    routeReasonCode: null,
+    recovery: null,
+    downstream: { routeIntent: null, available: false, reasonCode: null },
+  };
+  expect(DigitalUseSceneResponse.safeParse(defaultSceneBody).success).toBe(true);
+  expect(DigitalUseSceneResponse.safeParse({ ...defaultSceneBody, status: 'AVAILABLE' }).success).toBe(false);
+  expect(DigitalUseSceneResponse.safeParse({ ...defaultSceneBody, view: 'A2001_AFTER_ADVICE' }).success).toBe(false);
+
+  const availableBody = {
+    status: 'AVAILABLE',
+    caseId: '6f2b76e1-8ef1-4c1f-9a54-3f14b6c6f0a2',
+    targetPersonId: '45079d23-9719-4f44-a190-1edb935561a2',
+    caseVersion: 1,
+    scenePackageVersion: 'v1',
+    a2001NodeRevision: 0,
+    a1000NodeRevision: 0,
+    allowedChoices: ['CONTINUE_DIGITAL_USE'],
+  };
+  expect(DigitalUseAssessmentAfterAdviceAvailableResponse.safeParse(availableBody).success).toBe(true);
+  expect(DigitalUseAssessmentAfterAdviceAvailableResponse.safeParse({
+    ...availableBody, caseVersion: 2147483647, a2001NodeRevision: 2147483647, a1000NodeRevision: 2147483647,
+  }).success).toBe(true);
+  const { caseId: _caseId, ...missingCaseId } = availableBody;
+  const { targetPersonId: _targetPersonId, ...missingTargetPersonId } = availableBody;
+  for (const bad of [
+    missingCaseId,
+    missingTargetPersonId,
+    { ...availableBody, extra: true },
+    { ...availableBody, caseId: 'not-a-uuid' },
+    { ...availableBody, targetPersonId: 'not-a-uuid' },
+    { ...availableBody, status: 'available' },
+    { ...availableBody, caseVersion: 0 },
+    { ...availableBody, caseVersion: 2147483648 },
+    { ...availableBody, caseVersion: 1.5 },
+    { ...availableBody, scenePackageVersion: 'v2' },
+    { ...availableBody, a2001NodeRevision: -1 },
+    { ...availableBody, a2001NodeRevision: 2147483648 },
+    { ...availableBody, a2001NodeRevision: 0.5 },
+    { ...availableBody, a1000NodeRevision: -1 },
+    { ...availableBody, a1000NodeRevision: 2147483648 },
+    { ...availableBody, a1000NodeRevision: 0.5 },
+    { ...availableBody, allowedChoices: [] },
+    { ...availableBody, allowedChoices: ['CONTINUE_DIGITAL_USE', 'CONTINUE_DIGITAL_USE'] },
+    { ...availableBody, allowedChoices: ['OTHER'] },
+  ]) {
+    expect(DigitalUseAssessmentAfterAdviceAvailableResponse.safeParse(bad).success).toBe(false);
+  }
+
+  expect(DigitalUseAssessmentAfterAdviceUnavailableResponse.safeParse({ status: 'UNAVAILABLE' }).success).toBe(true);
+  for (const bad of [
+    {},
+    { status: 'unavailable' },
+    { status: 'UNAVAILABLE', caseId: availableBody.caseId },
+    { status: 'UNAVAILABLE', extra: true },
+  ]) {
+    expect(DigitalUseAssessmentAfterAdviceUnavailableResponse.safeParse(bad).success).toBe(false);
+  }
+  expect(DigitalUseAssessmentAfterAdviceViewResponse.safeParse(availableBody).success).toBe(true);
+  expect(DigitalUseAssessmentAfterAdviceViewResponse.safeParse({ status: 'UNAVAILABLE' }).success).toBe(true);
+  expect(DigitalUseAssessmentAfterAdviceViewResponse.safeParse({
+    status: 'UNAVAILABLE', caseId: availableBody.caseId,
+  }).success).toBe(false);
+});
+
+it('enforces the strict A2001 continue-after-advice write envelope and explicit choice', () => {
+  const valid = {
+    targetPersonId: '45079d23-9719-4f44-a190-1edb935561a2',
+    expectedCaseVersion: 1,
+    expectedNodeRevision: 0,
+    expectedScenePackageVersion: 'v1',
+    response: {
+      action: 'CONTINUE_AFTER_ADVICE',
+      choice: 'CONTINUE_DIGITAL_USE',
+      expectedAdviceRevision: 0,
+    },
+  };
+  expect(CompleteDigitalUseNodeAfterAdviceRequest.safeParse(valid).success).toBe(true);
+  expect(CompleteDigitalUseNodeAfterAdviceRequest.safeParse({
+    ...valid,
+    expectedCaseVersion: 2147483647,
+    expectedNodeRevision: 2147483647,
+    response: { ...valid.response, expectedAdviceRevision: 2147483647 },
+  }).success).toBe(true);
+  expect(A2001ContinueAfterAdviceResponse.safeParse(valid.response).success).toBe(true);
+
+  const { expectedScenePackageVersion: _packageVersion, ...missingPackageVersion } = valid;
+  const { response: _response, ...missingResponse } = valid;
+  const { targetPersonId: _writeTargetPersonId, ...missingTargetPersonId } = valid;
+  const { expectedCaseVersion: _caseVersion, ...missingCaseVersion } = valid;
+  const { expectedNodeRevision: _nodeRevision, ...missingNodeRevision } = valid;
+  for (const bad of [
+    missingPackageVersion,
+    missingResponse,
+    missingTargetPersonId,
+    missingCaseVersion,
+    missingNodeRevision,
+    { ...valid, targetPersonId: 'not-a-uuid' },
+    { ...valid, expectedCaseVersion: 0 },
+    { ...valid, expectedCaseVersion: 2147483648 },
+    { ...valid, expectedCaseVersion: 1.5 },
+    { ...valid, expectedNodeRevision: -1 },
+    { ...valid, expectedNodeRevision: 2147483648 },
+    { ...valid, expectedNodeRevision: 0.5 },
+    { ...valid, expectedScenePackageVersion: 'v2' },
+    { ...valid, expectedSelectionRevision: 0 },
+    { ...valid, expectedTargetRevision: 1 },
+    { ...valid, expectedIntakePublicationRef: {} },
+    { ...valid, extra: true },
+    { ...valid, response: { ...valid.response, action: 'EXECUTION_FEEDBACK' } },
+    { ...valid, response: { ...valid.response, action: 'continue_after_advice' } },
+    { ...valid, response: { ...valid.response, action: 'EXIT' } },
+    { ...valid, response: { ...valid.response, choice: 'CONTINUE_AFTER_ADVICE' } },
+    { ...valid, response: { ...valid.response, choice: 'continue_digital_use' } },
+    { ...valid, response: { ...valid.response, expectedAdviceRevision: -1 } },
+    { ...valid, response: { ...valid.response, expectedAdviceRevision: 2147483648 } },
+    { ...valid, response: { ...valid.response, expectedAdviceRevision: 0.5 } },
+    { ...valid, response: { choice: 'CONTINUE_DIGITAL_USE', expectedAdviceRevision: 0 } },
+    { ...valid, response: { action: 'CONTINUE_AFTER_ADVICE', expectedAdviceRevision: 0 } },
+    { ...valid, response: { action: 'CONTINUE_AFTER_ADVICE', choice: 'CONTINUE_DIGITAL_USE' } },
+    { ...valid, response: { ...valid.response, extra: true } },
+  ]) {
+    expect(CompleteDigitalUseNodeAfterAdviceRequest.safeParse(bad).success).toBe(false);
+  }
+  for (const action of ['EXIT', 'RETURN_MAIN']) {
+    expect(CompleteDigitalUseNodeRequest.safeParse({
+      targetPersonId: valid.targetPersonId,
+      expectedCaseVersion: 1,
+      expectedNodeRevision: 0,
+      response: { action },
+    }).success).toBe(true);
   }
 });
 

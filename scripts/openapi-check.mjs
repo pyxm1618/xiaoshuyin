@@ -473,6 +473,11 @@ function compareSubset(frozen, generated, label, collidingSchemaNames, options =
 
     // Validate both bounded A4011 additions before applying the original comparison to the legacy projection.
     if (label === '012-digital-use-assessment-runtime') {
+      const feedbackSchemas = generated.components.schemas;
+      const feedbackUuid = feedbackSchemas.A4011FeedbackRequest?.properties?.contractVersionId;
+      if (feedbackUuid?.type !== 'string' || feedbackUuid.format !== 'uuid' || typeof feedbackUuid.pattern !== 'string') {
+        fail('A4011 UUID schema differs');
+      }
       const nodePath = '/api/v1/cases/{id}/scene/nodes/{nodeCode}';
       if (key === `GET ${nodePath}`) {
         const expectedQueries = [
@@ -489,14 +494,89 @@ function compareSubset(frozen, generated, label, collidingSchemaNames, options =
         }
         g = { ...g, parameters: g.parameters.slice(0, 2), responses: { ...g.responses,
           '200': { ...success, content: { 'application/json': { schema: choices[0] } } } } };
+      } else if (key === 'GET /api/v1/cases/{id}/scene') {
+        const queries = g.parameters.slice(1).map(({ description, ...param }) => param);
+        if (g.parameters.length !== 2
+            || !equal(g.parameters[0], { $ref: '#/components/parameters/CaseId' })
+            || !equal(queries, [{ name: 'view', in: 'query', required: false, schema: { type: 'string', const: 'A2001_AFTER_ADVICE' } }])) {
+          fail('A2001 after-advice scene query differs');
+        }
+        const success = g.responses['200'];
+        const responseSchema = success.content['application/json'].schema;
+        const choices = responseSchema.anyOf;
+        if (!equal(Object.keys(responseSchema), ['anyOf']) || !Array.isArray(choices) || choices.length !== 3) {
+          fail('A2001 after-advice scene response union differs');
+        }
+        const sceneKeys = ['targetPersonId', 'caseId', 'caseVersion', 'sceneCode', 'scenePackageVersion',
+          'currentNode', 'activeNodes', 'reachableNodes', 'nodes', 'artifacts', 'targetSelectionRevision',
+          'targets', 'routeReasonCode', 'recovery', 'downstream'];
+        const defaultScene = choices[0];
+        if (!equal(defaultScene?.type, 'object')
+            || defaultScene.additionalProperties !== false
+            || !equal(defaultScene.required, sceneKeys)
+            || !equal(Object.keys(defaultScene).sort(), ['additionalProperties', 'properties', 'required', 'type'])
+            || !equal(Object.keys(defaultScene.properties ?? {}).sort(), [...sceneKeys].sort())) {
+          fail('Default Digital Use Scene response body schema differs');
+        }
+        const integerRange = (minimum) => ({ type: 'integer', minimum, maximum: 2147483647 });
+        const available = strictResponseBranch({
+          status: { type: 'string', const: 'AVAILABLE' },
+          caseId: feedbackUuid,
+          targetPersonId: feedbackUuid,
+          caseVersion: integerRange(1),
+          scenePackageVersion: { type: 'string', const: 'v1' },
+          a2001NodeRevision: integerRange(0),
+          a1000NodeRevision: integerRange(0),
+          allowedChoices: { type: 'array', items: { type: 'string', const: 'CONTINUE_DIGITAL_USE' }, minItems: 1, maxItems: 1 },
+        });
+        const unavailable = strictResponseBranch({ status: { type: 'string', const: 'UNAVAILABLE' } });
+        if (!equal(choices[1], available)
+            || !equal(choices[2], unavailable)
+            || !equal(Object.keys(success.content ?? {}), ['application/json'])
+            || !equal(Object.keys(success.content['application/json'] ?? {}), ['schema'])
+            || !equal(Object.keys(success.headers ?? {}), ['Cache-Control'])
+            || !equal(Object.keys(success.headers?.['Cache-Control'] ?? {}).sort(), ['description', 'schema'])
+            || typeof success.headers['Cache-Control'].description !== 'string'
+            || !equal(success.headers?.['Cache-Control']?.schema, { type: 'string', const: 'private, no-store' })) {
+          fail('A2001 after-advice scene view contract differs');
+        }
+        const { headers: _headers, ...defaultSuccess } = success;
+        g = { ...g, parameters: g.parameters.slice(0, 1), responses: { ...g.responses,
+          '200': { ...defaultSuccess, content: { ...success.content,
+            'application/json': { ...success.content['application/json'], schema: choices[0] } } } } };
       } else if (key === `POST ${nodePath}/responses`) {
-        const choices = g.requestBody.content['application/json'].schema.anyOf;
-        if (choices?.length !== 2) fail('Missing A4011 write contract');
+        const requestContent = g.requestBody.content;
+        const media = requestContent?.['application/json'];
+        const writeSchema = media?.schema;
+        const choices = writeSchema?.anyOf;
+        if (!equal(Object.keys(writeSchema ?? {}), ['anyOf']) || !Array.isArray(choices) || choices.length !== 3) {
+          fail('Missing strict A4011/A2001 write branches');
+        }
         const { not, ...base } = choices[0];
         const expected = { ...base, properties: { ...base.properties, response: generated.components.schemas.A4011FeedbackRequest } };
-        if (!equal(not, { properties: { response: { required: ['action'], properties: { action: { const: 'EXECUTION_FEEDBACK' } } } } })
-            || !equal(choices[1], expected)) fail('A4011 write differs from strict action or original outer envelope');
-        g = { ...g, requestBody: { ...g.requestBody, content: { 'application/json': { schema: base } } } };
+        const afterAdvice = strictResponseBranch({
+          targetPersonId: feedbackUuid,
+          expectedCaseVersion: { type: 'integer', minimum: 1, maximum: 2147483647 },
+          expectedNodeRevision: { type: 'integer', minimum: 0, maximum: 2147483647 },
+          expectedScenePackageVersion: { type: 'string', const: 'v1' },
+          response: strictResponseBranch({
+            action: { type: 'string', const: 'CONTINUE_AFTER_ADVICE' },
+            choice: { type: 'string', const: 'CONTINUE_DIGITAL_USE' },
+            expectedAdviceRevision: { type: 'integer', minimum: 0, maximum: 2147483647 },
+          }),
+        });
+        if (!equal(not, { properties: { response: { required: ['action'],
+              properties: { action: { enum: ['EXECUTION_FEEDBACK', 'CONTINUE_AFTER_ADVICE'] } } } } })
+            || !equal(choices[1], expected)
+            || !equal(choices[2], afterAdvice)) {
+          fail('A4011/A2001 write differs from strict branches or original outer envelope');
+        }
+        if (!equal(Object.keys(requestContent ?? {}), ['application/json'])
+            || !equal(Object.keys(media ?? {}), ['schema'])) {
+          fail('A2001 write media shape differs');
+        }
+        g = { ...g, requestBody: { ...g.requestBody, content: { ...requestContent,
+          'application/json': { ...media, schema: base } } } };
       }
     }
 
