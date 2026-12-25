@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import {
-  checkoutIdentity, partitionTests, readCaseInventory, readShardReports, sha256, validateReport, validateIdentity, verifyInventoryBaseline,
+  checkoutIdentity, g1ShardTimeout, partitionTests, readCaseInventory, readShardReports, sha256, validateReport, validateIdentity, verifyInventoryBaseline,
 } from '../g1-evidence.mjs';
 import { runVerificationCommand } from '../verification-command.mjs';
 
@@ -202,7 +202,37 @@ for (const [name, source, dirtyBefore, error] of [
     const output = run.stdout + run.stderr;
     assert.equal(run.status, error ? 1 : 0, output);
     if (error) assert.match(output, error);
+    if (!error) assert.match(output, /timeout=1800000ms/);
     assert.equal(existsSync(join(directory, 'identity.json')), !error);
+    if (name === 'clean run') {
+      // Exercise the actual shard entry point, not just the budget selector,
+      // with an isolated two-parent PR checkout and checked Git refs.
+      const base = git('rev-parse', 'HEAD').toString().trim();
+      git('commit', '--allow-empty', '-qm', 'fixture head');
+      const head = git('rev-parse', 'HEAD').toString().trim();
+      const checkout = git('commit-tree', 'HEAD^{tree}', '-p', base, '-p', head, '-m', 'fixture PR merge').toString().trim();
+      git('checkout', '--detach', checkout);
+      git('update-ref', 'refs/remotes/origin/integration/dot-v1', base);
+      git('update-ref', 'refs/remotes/pull/9/merge', checkout);
+      const eventPath = join(fixture, '.git', 'event.json');
+      const repository = {full_name:'fixture/repo'};
+      for (const [target, timeout] of [['main', 1_800_000], ['integration/dot-v1', 3_600_000]]) {
+        writeFileSync(eventPath, JSON.stringify({repository,number:9,pull_request:{
+          base:{ref:target,repo:repository,sha:base},head:{repo:repository,sha:head},
+        }}));
+        const runDir = join(fixture, 'verified-' + timeout);
+        const actual = spawnSync(process.execPath, ['scripts/g1-shard.mjs', '1', '1', runDir], {
+          cwd:fixture, encoding:'utf8', timeout:30_000, env:{...env, GITHUB_ACTIONS:'true',
+            GITHUB_REPOSITORY:repository.full_name, GITHUB_RUN_ID:'42', GITHUB_RUN_ATTEMPT:'1',
+            GITHUB_EVENT_PATH:eventPath, GITHUB_REF:'refs/pull/9/merge', GITHUB_EVENT_NAME:'pull_request',
+            GITHUB_SHA:checkout, GOVERNANCE_TARGET:'integration/dot-v1'},
+        });
+        assert.ifError(actual.error);
+        assert.equal(actual.status,0,actual.stdout + actual.stderr);
+        assert.match(actual.stdout, new RegExp('timeout=' + timeout + 'ms'));
+        assert.equal(existsSync(join(runDir, 'identity.json')), true);
+      }
+    }
   });
 }
 
@@ -322,9 +352,13 @@ test('formal evidence binds both protected destinations and rejects stale or unr
   git('update-ref','refs/remotes/pull/9/merge',checkout);
   for (const branch of ['main', target]) {
     git('update-ref','refs/remotes/origin/'+branch,base);
-    assert.equal(identity(pr(branch)).target,branch);
+    const verified = identity(pr(branch));
+    assert.equal(verified.target,branch);
+    assert.equal(g1ShardTimeout(verified), branch === target ? 3_600_000 : 1_800_000);
   }
-  assert.throws(()=>identity(pr('unknown')));
+  assert.equal(g1ShardTimeout(identity(pr('main'), {GOVERNANCE_TARGET:target})), 1_800_000);
+  assert.throws(()=>identity(pr('unknown'), {GOVERNANCE_TARGET:target}));
+  assert.throws(()=>identity(pr(target), {GITHUB_EVENT_NAME:'workflow_dispatch', GOVERNANCE_TARGET:target}));
   assert.throws(()=>identity(pr(target,{head:{repo:{full_name:'other/repo'},sha:head}})));
   assert.throws(()=>identity(pr(target,{head:{repo,sha:intermediate}})));
   assert.throws(()=>identity(pr(target),{GITHUB_SHA:base}));
@@ -338,12 +372,18 @@ test('formal evidence binds both protected destinations and rejects stale or unr
   const push={repository:repo,before:base,after:head,ref};
   const pushed=(patch={},extra={})=>identity({...push,...patch},{GITHUB_REF:ref,GITHUB_EVENT_NAME:'push',GITHUB_SHA:head,...extra});
   assert.equal(pushed().base,base); // multi-commit fast forward
+  assert.equal(g1ShardTimeout(pushed()),3_600_000);
+  const mainRef='refs/heads/main';
+  assert.equal(g1ShardTimeout(identity({...push,ref:mainRef},{GITHUB_REF:mainRef,GITHUB_EVENT_NAME:'push',GITHUB_SHA:head,GOVERNANCE_TARGET:target})),1_800_000);
   assert.throws(()=>pushed({before:checkout})); // sibling graph
   assert.throws(()=>pushed({before:'0'.repeat(40)}));
   assert.throws(()=>pushed({after:rootCommit}));
   assert.throws(()=>pushed({ref:'refs/heads/main'}));
   const locally=checkoutIdentity(dir,{GOVERNANCE_TARGET:target});
   assert.equal(locally.base,head); assert.equal(locally.repository,'local');
+  assert.equal(g1ShardTimeout(locally),1_800_000);
+  assert.equal(g1ShardTimeout({target:'unknown', event:'pull_request'}),1_800_000);
+  assert.equal(g1ShardTimeout({target, event:'local'}),1_800_000);
   assert.equal(checkoutIdentity(dir,{}).base,base);
   assert.throws(()=>checkoutIdentity(dir,{GOVERNANCE_TARGET:'unknown'}));
 });

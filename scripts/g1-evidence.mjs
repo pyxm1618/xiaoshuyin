@@ -300,6 +300,14 @@ export function checkoutIdentity(root, env = process.env) {
     runId: GITHUB_RUN_ID, runAttempt: GITHUB_RUN_ATTEMPT};
 }
 
+// Select only from the checkoutIdentity result, after the shard preflight.
+// Local GOVERNANCE_TARGET (or another raw environment override) does not
+// qualify for the longer protected-integration budget.
+export function g1ShardTimeout(identity) {
+  return identity.target === 'integration/dot-v1' &&
+    (identity.event === 'pull_request' || identity.event === 'push') ? 3_600_000 : 1_800_000;
+}
+
 export function assertShardCheckout(root, identity, phase) {
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
   const status = git('status', '--porcelain', '--untracked-files=no', '--ignore-submodules=none');

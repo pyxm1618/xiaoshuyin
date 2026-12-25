@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  assertShardCheckout, checkoutIdentity, partitionTests, readCaseInventory, readConditionalSkips,
+  assertShardCheckout, checkoutIdentity, g1ShardTimeout, partitionTests, readCaseInventory, readConditionalSkips,
   sha256, trackedTestFiles, validateReport, verifyInventoryBaseline,
 } from './g1-evidence.mjs';
 import { runVerificationCommand } from './verification-command.mjs';
@@ -24,7 +24,8 @@ async function main() {
   const skips = readConditionalSkips();
   mkdirSync(directory);
   const reportPath = join(directory, 'vitest-results.json');
-  console.log(`G1 shard ${shard}/${count}, ${files.size} files, inventory baseline=${baseline}, identity=${JSON.stringify(identity)}`);
+  const timeout = g1ShardTimeout(identity);
+  console.log(`G1 shard ${shard}/${count}, ${files.size} files, inventory baseline=${baseline}, timeout=${timeout}ms, identity=${JSON.stringify(identity)}`);
   const code = await runVerificationCommand('bunx', [
     'vitest', 'run', '--allowOnly=false', '--retry=0', '--maxWorkers=1',
     '--reporter=verbose', '--reporter=json', `--outputFile.json=${reportPath}`, ...files,
@@ -32,7 +33,7 @@ async function main() {
     label: `G1 ${shard}/${count}`,
     cwd: root,
     env: { ...process.env, COVERAGE_EXECUTION_EVIDENCE: reportPath },
-    timeout: 1_800_000,
+    timeout,
   });
   if (code !== 0) {
     process.exitCode = code;
