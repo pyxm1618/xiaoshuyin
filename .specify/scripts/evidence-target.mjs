@@ -77,3 +77,108 @@ export function exactRunPrAssociation(remote, run, pr, frozenLegacy = false) {
     association.head?.repo?.id === id && association.head?.ref === pr.head.ref &&
     association.head?.sha === pr.head.sha && association.head.sha === run.headSha;
 }
+
+// The official checkout step prints the actual tested commit, not the PR
+// head reported by the workflow run endpoint. Only accept the exact checkout
+// command and its SHA within the platform-reported checkout step.
+export function checkoutFromJobLog(log, step) {
+  const start = Date.parse(step.started_at), end = Date.parse(step.completed_at);
+  if (typeof log !== "string" || !Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
+  const lines = log.split(/\r?\n/).map(line => {
+    const match = /^(\S+) (.*)$/.exec(line);
+    return match ? {time: Date.parse(match[1]), text: match[2]} : {};
+  });
+  // GitHub's job step times are only second-resolution.
+  const within = line => line && line.time >= start && line.time < end + 1000;
+  const groups = lines.flatMap((line, i) => within(line) && line.text === "##[group]Run actions/checkout@v4" ? [i] : []);
+  const commands = lines.flatMap((line, i) => within(line) && line.text === "[command]/usr/bin/git log -1 --format=%H" ? [i] : []);
+  if (groups.length !== 1 || commands.length !== 1 || groups[0] >= commands[0] ||
+      lines.slice(groups[0] + 1, commands[0]).some(line => line.text?.startsWith("##[group]Run "))) return null;
+  const result = lines[commands[0] + 1];
+  if (!within(result) || result.time < lines[commands[0]].time || !/^[0-9a-f]{40}$/.test(result.text ?? "")) return null;
+  return result.text;
+}
+
+// The run association's base SHA is not itself checkout evidence. Compare
+// the real Actions checkout commit (from the successful route/governance
+// job and every applicable successful checkout in that run) to GitHub's actual merged commit. Never use a moving branch tip or
+// the historical PR API base SHA as a substitute for the tested parent.
+export async function exactTestedMerge(remote, run, pr, github) {
+  const sha = value => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
+  const base = remote.pull_requests?.[0]?.base?.sha;
+  if (!sha(base) || !sha(pr?.merge_commit_sha) || !sha(pr?.head?.sha) ||
+      pr.merged !== true || !pr.merged_at || !Number.isSafeInteger(remote.run_attempt) || remote.run_attempt < 1) {
+    throw new Error("Missing exact CI base/merged PR/attempt identity.");
+  }
+  const workflow = remote.name === "CI" && remote.path === ".github/workflows/ci.yml"
+    ? {job: "CI route", checkout: "Run actions/checkout@v4", verify: "Classify with the exact protected base policy"}
+    : remote.name === "Spec Governance" && remote.path === ".github/workflows/spec-governance.yml"
+      ? {job: "Spec Governance", checkout: "Checkout", verify: "Validate implementation binding, authority convergence, and task evidence"}
+      : null;
+  if (!workflow) throw new Error("No supported official checkout evidence for this workflow.");
+  const jobList = await github("/actions/runs/" + run.runId + "/attempts/" + remote.run_attempt + "/jobs?per_page=100");
+  if (!Array.isArray(jobList.jobs) || jobList.total_count !== jobList.jobs.length || jobList.jobs.length > 100) {
+    throw new Error("Incomplete exact-attempt job metadata.");
+  }
+  const matching = jobList.jobs.filter(job => job.name === workflow.job);
+  if (matching.length !== 1) throw new Error("Missing unique exact-attempt route/governance job.");
+  const anchor = matching[0];
+  function successfulStep(job, name) {
+    const steps = job.steps.filter(step => step.name === name);
+    if (steps.length !== 1 || steps[0].status !== "completed" || steps[0].conclusion !== "success" ||
+        !Number.isSafeInteger(steps[0].number)) throw new Error("Missing successful official " + name + " step.");
+    return steps[0];
+  }
+  const applicable = jobList.jobs.filter(job => job === anchor || (job.conclusion === "success" &&
+    Array.isArray(job.steps) && job.steps.some(step => step.name === "Checkout" || step.name === "Run actions/checkout@v4")));
+  let testedSha;
+  for (const job of applicable) {
+    if (!Number.isSafeInteger(job.id) || job.id <= 0 || job.run_id !== run.runId ||
+        job.run_attempt !== remote.run_attempt || job.head_sha !== pr.head.sha ||
+        job.status !== "completed" || job.conclusion !== "success" || !Array.isArray(job.steps)) {
+      throw new Error("Missing successful exact-attempt checkout job.");
+    }
+    const checkoutSteps = job.steps.filter(step => step.name === "Checkout" || step.name === "Run actions/checkout@v4");
+    if (checkoutSteps.length !== 1) throw new Error("Missing or ambiguous official checkout step.");
+    const checkoutStep = successfulStep(job, checkoutSteps[0].name);
+    if (job === anchor) {
+      const verifyStep = successfulStep(job, workflow.verify);
+      if (checkoutStep.name !== workflow.checkout || checkoutStep.number >= verifyStep.number) {
+        throw new Error("Official checkout does not precede verification.");
+      }
+    }
+    const checkout = checkoutFromJobLog(await github("/actions/jobs/" + job.id + "/logs", "text"), checkoutStep);
+    if (!checkout) throw new Error("Exact checkout commit not proven by official job log.");
+    if (testedSha && testedSha !== checkout) throw new Error("Official run jobs checked out different candidates.");
+    testedSha = checkout;
+  }
+  async function commit(id) {
+    const object = await github("/git/commits/" + id);
+    if (object.sha !== id || !sha(object.tree?.sha) || !Array.isArray(object.parents) ||
+        object.parents.some(parent => !sha(parent.sha))) throw new Error("Missing exact Git commit/tree/parents.");
+    return {tree: object.tree.sha, parents: object.parents.map(parent => parent.sha)};
+  }
+  const tested = await commit(testedSha);
+  const merged = await commit(pr.merge_commit_sha);
+  if (tested.parents.length !== 2 || tested.parents[0] !== base || tested.parents[1] !== pr.head.sha) {
+    throw new Error("Tested merge parents do not match run base and PR head.");
+  }
+  if (tested.tree !== merged.tree) throw new Error("Tested merge tree differs from actual merged tree.");
+  if (merged.parents.length === 2 && merged.parents[0] === base && merged.parents[1] === pr.head.sha) return;
+  // Squash and single-commit rebase have an exact one-parent landing. For a
+  // multi-commit rebase, the complete bounded linear landing chain must be
+  // proven to end at the same tested base after the PR's actual commit count.
+  if (merged.parents.length !== 1) throw new Error("Actual merge parents do not match tested candidate.");
+  if (merged.parents[0] === base) return;
+  if (!Number.isSafeInteger(pr.commits) || pr.commits < 2 || pr.commits > 250) {
+    throw new Error("Actual linear landing base cannot be verified.");
+  }
+  let parent = merged.parents[0];
+  for (let i = 1; i < pr.commits; i++) {
+    if (parent === base) throw new Error("Actual linear landing chain is shorter than the PR.");
+    const prior = await commit(parent);
+    if (prior.parents.length !== 1) throw new Error("Actual linear landing chain is not single-parent.");
+    parent = prior.parents[0];
+  }
+  if (parent !== base) throw new Error("Actual linear landing base differs from tested base.");
+}

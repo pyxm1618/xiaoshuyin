@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import {evidencePolicy, exactRunPrAssociation, frozenLegacyTaskReceipt} from "./evidence-target.mjs";
+import {evidencePolicy, exactRunPrAssociation, frozenLegacyTaskReceipt, exactTestedMerge} from "./evidence-target.mjs";
 import fs from "node:fs";
 import { CASE_TASK_PATH, caseTaskEvidenceSuffix } from "./case-task-legacy-prefix.mjs";
 import { execFileSync } from "node:child_process";
@@ -31,7 +31,7 @@ if (!token) {
 }
 
 const cache = new Map();
-async function github(pathname) {
+async function github(pathname, format = "json") {
   if (cache.has(pathname)) return cache.get(pathname);
   const response = await fetch("https://api.github.com/repos/" + repository + pathname, {
     headers: {
@@ -45,7 +45,7 @@ async function github(pathname) {
     const body = await response.text();
     throw new Error("GitHub API " + response.status + " for " + pathname + ": " + body.slice(0, 500));
   }
-  const value = await response.json();
+  const value = format === "text" ? await response.text() : await response.json();
   cache.set(pathname, value);
   return value;
 }
@@ -390,6 +390,7 @@ async function validateRemoteCloseout(evidence, tasks, registry, rel, errors, ra
       if (remote.name !== run.name || remote.head_sha !== source.headSha || remote.head_sha !== run.headSha || remote.event !== "pull_request" || remote.status !== "completed" || remote.conclusion !== "success" || run.conclusion !== "success") errors.push(rel + ": CI run must be successful/completed pull_request at exact source head.");
       const pr = await github("/pulls/" + source.pr);
       if (!exactRunPrAssociation(remote, run, pr, legacy)) errors.push(rel + ": Actions run " + run.runId + " does not uniquely identify the source PR/target.");
+      else if (!legacy && remote.status === "completed" && remote.conclusion === "success") await exactTestedMerge(remote, run, pr, github);
     } catch (error) { errors.push(rel + ": cannot verify CI run: " + error.message); }
   }
 }
@@ -589,6 +590,7 @@ for (const name of files) {
     try {
       const remote = await github("/actions/runs/" + run.runId);
       if (!exactRunPrAssociation(remote, run, implementationPr, legacy)) errors.push(rel + ": Actions run " + run.runId + " does not uniquely identify the implementation PR/target.");
+      else if (!legacy && remote.status === "completed" && remote.conclusion === "success") await exactTestedMerge(remote, run, implementationPr, github);
       if (remote.name !== run.name) errors.push(rel + ": run " + run.runId + " name mismatch; GitHub=" + remote.name + " manifest=" + run.name);
       if (remote.head_sha !== evidence.implementationHeadSha || remote.head_sha !== run.headSha) {
         errors.push(rel + ": run " + run.runId + " head SHA mismatch.");

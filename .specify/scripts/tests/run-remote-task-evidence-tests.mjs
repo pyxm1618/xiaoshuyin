@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import {evidencePolicy, exactRunPrAssociation, frozenLegacyTaskReceipt} from "../evidence-target.mjs";
+import {evidencePolicy, exactRunPrAssociation, frozenLegacyTaskReceipt, exactTestedMerge} from "../evidence-target.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -75,7 +75,7 @@ globalThis.fetch = async input => {
   if (u.origin !== "https://api.github.com" || !u.pathname.startsWith(prefix + "/")) throw new Error("Unexpected fixture API origin");
   const endpoint = u.pathname.slice(prefix.length) + u.search;
   if (!Object.hasOwn(responses, endpoint)) throw new Error("Unexpected fixture API request " + endpoint);
-  return new Response(JSON.stringify(responses[endpoint]), {status: 200});
+  return new Response(typeof responses[endpoint] === "string" ? responses[endpoint] : JSON.stringify(responses[endpoint]), {status: 200});
 };`);
     env.NODE_OPTIONS = "";
     env.GITHUB_TOKEN = "synthetic-test-only";
@@ -252,12 +252,38 @@ const cases = [];
   });
 }
 
+const fixtureBase = "b".repeat(40), fixtureCheckout = "c".repeat(40), fixtureTree = "d".repeat(40);
+function testedMergeFixture(pr, run) {
+  const isCi = run.name === "CI";
+  const jobName = isCi ? "CI route" : "Spec Governance";
+  const checkName = isCi ? "Run actions/checkout@v4" : "Checkout";
+  const verifyName = isCi ? "Classify with the exact protected base policy" : "Validate implementation binding, authority convergence, and task evidence";
+  const job = {id: run.id, name: jobName, run_id: run.id, run_attempt: 1, head_sha: pr.head.sha, status: "completed", conclusion: "success",
+    steps: [{name: checkName, number: 2, status: "completed", conclusion: "success", started_at: "2026-01-01T00:00:01Z", completed_at: "2026-01-01T00:00:02Z"},
+      {name: verifyName, number: 3, status: "completed", conclusion: "success"}]};
+  const log = sha => "2026-01-01T00:00:01.1Z ##[group]Run actions/checkout@v4\n2026-01-01T00:00:02.1Z [command]/usr/bin/git log -1 --format=%H\n2026-01-01T00:00:02.2Z " + sha + "\n";
+  const gitCommit = (sha, parents, tree = fixtureTree) => ({sha, tree: {sha: tree}, parents: parents.map(sha => ({sha}))});
+  const responses = {
+    ["/actions/runs/" + run.id + "/attempts/1/jobs?per_page=100"]: {total_count: 1, jobs: [job]},
+    ["/actions/jobs/" + job.id + "/logs"]: log(fixtureCheckout),
+    ["/git/commits/" + fixtureCheckout]: gitCommit(fixtureCheckout, [fixtureBase, pr.head.sha]),
+    ["/git/commits/" + pr.merge_commit_sha]: gitCommit(pr.merge_commit_sha, [fixtureBase, pr.head.sha]),
+  };
+  return {responses, job, log, checkout: responses["/git/commits/" + fixtureCheckout], merged: responses["/git/commits/" + pr.merge_commit_sha],
+    jobs: responses["/actions/runs/" + run.id + "/attempts/1/jobs?per_page=100"]};
+}
+function addExactFixtureMetadata(run) {
+  run.path = run.name === "CI" ? ".github/workflows/ci.yml" : ".github/workflows/spec-governance.yml";
+  run.run_attempt = 1;
+  run.pull_requests[0].base.sha = fixtureBase;
+}
+
 // Exercise the actual v3 validator, not just the association helper: the
 // source PR, artifacts and CI have the same legitimate head in every variant.
 {
   const feature = canonical.featureId, file = feature + ".json";
   const repository = {id: 42, full_name: "fixture/repo"};
-  for (const [name, target, mutation, expected] of [
+  for (const [name, target, mutation, expected, diagnostic] of [
     ["Main exact PR/target", "main", null, 0],
     ["integration exact PR/target", "integration/dot-v1", null, 0],
     ["Main run borrowed by integration PR (same head)", "integration/dot-v1", r => {r.pull_requests[0].base.ref = "main";}, 1],
@@ -268,9 +294,22 @@ const cases = [];
     ["new receipt with missing metadata", "main", r => {delete r.pull_requests;}, 1],
     ["new receipt with unrelated repository", "main", r => {r.pull_requests[0].base.repo.id++;}, 1],
     ["new receipt with stale association head", "main", r => {r.pull_requests[0].head.sha = "f".repeat(40);}, 1],
+    ["same PR/head/target with stale run base", "main", r => {r.pull_requests[0].base.sha = "e".repeat(40);}, 1, "Tested merge parents"],
+    ["missing association base", "main", r => {delete r.pull_requests[0].base.sha;}, 1, "Missing exact CI base"],
+    ["actual merged parent differs", "integration/dot-v1", (r,f) => {f.merged.parents[0].sha = "e".repeat(40);}, 1, "Actual merge parents"],
+    ["actual merged tree differs", "main", (r,f) => {f.merged.tree.sha = "e".repeat(40);}, 1, "Tested merge tree differs"],
+    ["tested candidate wrong second parent", "main", (r,f) => {f.checkout.parents[1].sha = "e".repeat(40);}, 1, "Tested merge parents"],
+    ["missing checkout proof", "main", (r,f) => {f.responses["/actions/jobs/" + f.job.id + "/logs"] = "";}, 1, "Exact checkout commit not proven"],
+    ["checkout outside official step", "main", (r,f) => {f.job.steps[0].completed_at = "2026-01-01T00:00:01Z";}, 1, "Exact checkout commit not proven"],
+    ["checkout SHA printed during next step", "main", (r,f) => {const key = "/actions/jobs/" + f.job.id + "/logs"; f.responses[key] = f.responses[key].replace("2026-01-01T00:00:02.1Z [command]", "2026-01-01T00:00:02.0Z ##[group]Run arbitrary next step\n2026-01-01T00:00:02.1Z [command]");}, 1, "Exact checkout commit not proven"],
+    ["wrong attempt", "main", (r,f) => {f.job.run_attempt = 2;}, 1, "Missing successful exact-attempt checkout job"],
+    ["other successful checkout uses wrong candidate", "main", (r,f) => {const j = {...structuredClone(f.job), id: f.job.id + 1, name:"Other passed test"}; f.jobs.jobs.push(j); f.jobs.total_count++; f.responses["/actions/jobs/" + j.id + "/logs"] = f.log("e".repeat(40));}, 1, "different candidates"],
+    ["legitimate squash landing", "main", (r,f) => {f.merged.parents.pop();}, 0],
+    ["legitimate multi-commit rebase landing", "main", (r,f) => {const intermediate = "e".repeat(40); f.merged.parents = [{sha:intermediate}]; f.responses["/git/commits/" + intermediate] = {sha:intermediate, parents:[{sha:fixtureBase}], tree:{sha:fixtureTree}};}, 0],
+    ["wrong multi-commit rebase base", "main", (r,f) => {const intermediate = "e".repeat(40); f.merged.parents = [{sha:intermediate}]; f.responses["/git/commits/" + intermediate] = {sha:intermediate, parents:[{sha:"f".repeat(40)}], tree:{sha:fixtureTree}};}, 1, "Actual linear landing base differs"],
   ]) {
     const evidence = {...structuredClone(canonical), implementationPr: 50, mergedAt: "2026-01-01"};
-    const pr = {number: 50, id: 100, merged_at: evidence.mergedAt, base: {ref: target, repo: repository},
+    const pr = {number: 50, id: 100, merged: true, merged_at: evidence.mergedAt, commits: 2, base: {ref: target, repo: repository, sha: "9".repeat(40)},
       head: {ref: "feat/fixture", sha: evidence.implementationHeadSha, repo: repository}, merge_commit_sha: evidence.mergeCommitSha};
     const files = new Set([...evidence.artifactPaths, ...evidence.verificationPaths, "specs/" + feature + "/spec.md", evidence.taskFile]);
     pr.changed_files = files.size;
@@ -278,11 +317,14 @@ const cases = [];
     for (const run of evidence.ciRuns) {
       const result = {id: run.runId, name: run.name, event: "pull_request", head_sha: run.headSha, status: "completed", conclusion: "success",
         repository, head_repository: repository, pull_requests: [{number: pr.number, id: pr.id, base: structuredClone(pr.base), head: structuredClone(pr.head)}]};
-      mutation?.(result);
+      addExactFixtureMetadata(result);
+      const fixture = testedMergeFixture(pr, result);
+      mutation?.(result, fixture);
+      Object.assign(remote, fixture.responses);
       remote["/actions/runs/" + run.runId] = result;
     }
     cases.push({name: "v3 exact run association " + name, expected,
-      marker: expected ? "does not uniquely identify the implementation PR/target" : "provenance verified",
+      marker: expected ? (diagnostic ?? "does not uniquely identify the implementation PR/target") : "provenance verified",
       actual: runCase({[file]: evidence}, {target, remote, registry: {schemaVersion: 2, sharedRemediations: []}})});
   }
 }
@@ -381,6 +423,12 @@ const cases = [];
     ["same-head Main run borrowed by integration source", v => {v.target="integration/dot-v1"; for (const source of v.binding.sources) source.baseBranch=v.target; v.trusted.postMergeCloseouts=[structuredClone(v.binding)];}, 1, "does not uniquely identify the source PR/target"],
     ["missing association on new consumer", v => {v.run.pull_requests = [];}, 1, "does not uniquely identify the source PR/target"],
     ["ambiguous run", v => {v.run.pull_requests.push({...structuredClone(v.run.pull_requests[0]), number: 9});}, 1, "does not uniquely identify the source PR/target"],
+    ["same PR/head/target with stale CI base", v => {v.run.pull_requests[0].base.sha = "e".repeat(40);}, 1, "Tested merge parents"],
+    ["missing CI base", v => {delete v.run.pull_requests[0].base.sha;}, 1, "Missing exact CI base"],
+    ["unmatched merged parent", v => {v.fixture.merged.parents[0].sha = "e".repeat(40);}, 1, "Actual merge parents"],
+    ["unmatched merged tree", v => {v.fixture.merged.tree.sha = "e".repeat(40);}, 1, "Tested merge tree differs"],
+    ["no official checkout log", v => {delete v.fixture.responses["/actions/jobs/1/logs"];}, 1, "Unexpected fixture API request"],
+    ["wrong official job attempt", v => {v.fixture.job.run_attempt = 2;}, 1, "Missing successful exact-attempt checkout job"],
     ["wrong CI head", (v) => { v.run.head_sha = "f".repeat(40); }],
     ["wrong CI event", (v) => { v.run.event = "push"; }],
     ["failed CI", (v) => { v.run.conclusion = "failure"; }],
@@ -412,14 +460,17 @@ const cases = [];
       repository: repositoryId, head_repository: repositoryId, pull_requests: [{id: 103, number: 3,
         base: {ref: "main", repo: {...repositoryId}}, head: {ref: "feat/3", sha: "3".repeat(40), repo: {...repositoryId}}}]
     } };
+    addExactFixtureMetadata(state.run);
+    state.fixture = testedMergeFixture({head: {sha:"3".repeat(40)}, merge_commit_sha: "6".repeat(40)}, state.run);
     mutate?.(state);
     const api = async (endpoint) => {
+      if (Object.hasOwn(state.fixture.responses, endpoint)) return state.fixture.responses[endpoint];
       if (endpoint === "/actions/runs/1") return state.run;
       if (/^\/pulls\/\d+\/files/.test(endpoint)) return [{ filename: ".specify/implementation-ownership.json", patch: '+ "' + feature + '"' }, { filename: ".specify/change-bindings/" + feature + ".json", patch: '+ "' + feature + '"' }];
       const prNumber = Number(endpoint.match(/^\/pulls\/(\d+)$/)?.[1]);
       if (prNumber) {
         const source = binding.sources.find((s) => s.pr === prNumber);
-        return { id: prNumber + 100, number: prNumber, merged_at: state.unmerged ? null : "2026-01-01", base: { ref: state.wrongBase ? "other" : (state.target ?? "main"), repo: { id: 42, full_name: state.wrongRepo ? "other/repo" : "fixture/repo" } }, head: { ref: "feat/" + prNumber, sha: state.wrongHead ? "f".repeat(40) : source.headSha, repo: {...repositoryId} }, merge_commit_sha: state.wrongMerge ? "f".repeat(40) : source.mergeCommitSha };
+        return { id: prNumber + 100, number: prNumber, merged: !state.unmerged, commits: 1, merged_at: state.unmerged ? null : "2026-01-01", base: { ref: state.wrongBase ? "other" : (state.target ?? "main"), repo: { id: 42, full_name: state.wrongRepo ? "other/repo" : "fixture/repo" } }, head: { ref: "feat/" + prNumber, sha: state.wrongHead ? "f".repeat(40) : source.headSha, repo: {...repositoryId} }, merge_commit_sha: state.wrongMerge ? "f".repeat(40) : source.mergeCommitSha };
       }
       if (endpoint.startsWith("/contents/")) {
         const sha = (state.wrongBlob ? "b" : "a").repeat(40);
@@ -442,8 +493,8 @@ const cases = [];
       throw new Error("Unexpected fixture API request " + endpoint);
     };
     const delta = async (pr) => new Set(pr === 1 ? (state.missingPlanning ? [] : ["specs/" + feature + "/spec.md", "specs/" + feature + "/tasks.md"]) : pr === 2 ? [".specify/implementation-ownership.json"] : [".specify/change-bindings/" + feature + ".json", "apps/nested/fixture.ts", ...(state.missingDelta ? [] : ["tests/check.test.ts"])]);
-    const factory = new Function("policy", "exactRunPrAssociation", "frozenLegacyTaskReceipt", "checkedBase", "github", "prChangedFiles", "execFileSync", "repository", "root", "isAllowedVerificationPath", "globMatches", functions + "\nreturn {validateCloseoutRegistry,validateCloseoutGraph,validateRemoteCloseout};");
-    const functionsUnderTest = factory(evidencePolicy(root,state.target), exactRunPrAssociation, frozenLegacyTaskReceipt, "fixture-base", api, delta, () => JSON.stringify(state.trusted), "fixture/repo", root, (p) => /^(tests\/|scripts\/|\.github\/workflows\/|\.specify\/scripts\/)/.test(p), globMatches);
+    const factory = new Function("policy", "exactRunPrAssociation", "frozenLegacyTaskReceipt", "exactTestedMerge", "checkedBase", "github", "prChangedFiles", "execFileSync", "repository", "root", "isAllowedVerificationPath", "globMatches", functions + "\nreturn {validateCloseoutRegistry,validateCloseoutGraph,validateRemoteCloseout};");
+    const functionsUnderTest = factory(evidencePolicy(root,state.target), exactRunPrAssociation, frozenLegacyTaskReceipt, exactTestedMerge, "fixture-base", api, delta, () => JSON.stringify(state.trusted), "fixture/repo", root, (p) => /^(tests\/|scripts\/|\.github\/workflows\/|\.specify\/scripts\/)/.test(p), globMatches);
     const errors = [];
     functionsUnderTest.validateCloseoutRegistry(registry, errors);
     if (!errors.length) await functionsUnderTest.validateCloseoutGraph(binding, errors);
