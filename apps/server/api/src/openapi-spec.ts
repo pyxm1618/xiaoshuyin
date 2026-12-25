@@ -25,7 +25,7 @@ import {
 
 import {
   CreateReferralRequest, ReferralCommandRequest, ReferralListResponse, ReferralReceiptResponse,
-  StaffReferralWorkItemsResponse, StaffReferralConnectedRequest, StaffReferralContactedRequest, StaffReferralUnreachableRequest,
+  StaffReferralReadResponse, StaffReferralViewQuery, StaffReferralConnectedRequest, StaffReferralContactedRequest, StaffReferralUnreachableRequest,
 } from '../../../../packages/contracts/src/referral-schemas.js';
 import { A4011FeedbackRequest, A4011FeedbackView, A1001Response, Assessment01002Answer, Assessment01003Answer, CompleteDigitalUseNodeRequest, CompleteDigitalUseNodeAfterAdviceRequest, DigitalUseAssessmentAfterAdviceAvailableResponse, DigitalUseAssessmentAfterAdviceUnavailableResponse } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
 import {
@@ -479,9 +479,12 @@ export function buildOpenApiDocument() {
         tags: ['case'],
         operationId: 'listStaffCaseReferrals',
         security: [{ bearerAuth: [] }],
-        parameters: [paramRef('CaseId')],
+        parameters: [paramRef('CaseId'), {
+          name: 'view', in: 'query', required: false,
+          schema: toJsonSchema(StaffReferralViewQuery.shape.view.unwrap()),
+        }],
         responses: {
-          '200': jsonResponse('Assigned Staff Referral work items', toJsonSchema(StaffReferralWorkItemsResponse)),
+          '200': jsonResponse('Assigned Staff Referral work items', toJsonSchema(StaffReferralReadResponse)),
           '401': referralErrors['401'],
           '404': referralErrors['404'],
           '422': referralErrors['422'],

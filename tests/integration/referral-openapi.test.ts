@@ -8,6 +8,9 @@ import {
   StaffReferralContactedRequest,
   StaffReferralConnectedRequest,
   StaffReferralWorkItemsResponse,
+  StaffReferralContactSelectionResponse,
+  StaffReferralReadResponse,
+  StaffReferralViewQuery,
   StaffReferralUnreachableRequest,
 } from '../../packages/contracts/src/referral-schemas.js';
 
@@ -16,6 +19,7 @@ interface CapturedRoute {
   url: string;
   operationId?: string;
   body?: ZodTypeAny;
+  querystring?: ZodTypeAny;
   response: Record<string, unknown>;
 }
 
@@ -33,6 +37,7 @@ describe('Slice 35 Referral route surface', () => {
             | {
                 operationId?: string;
                 body?: ZodTypeAny;
+                querystring?: ZodTypeAny;
                 response?: Record<string, unknown>;
               }
             | undefined;
@@ -40,6 +45,7 @@ describe('Slice 35 Referral route surface', () => {
             method: String(method).toUpperCase(),
             url: String(route.url),
             ...(schema?.operationId ? { operationId: schema.operationId } : {}),
+            ...(schema?.querystring ? { querystring: schema.querystring } : {}),
             ...(schema?.body ? { body: schema.body } : {}),
             response: schema?.response ?? {},
           });
@@ -80,7 +86,14 @@ describe('Slice 35 Referral route surface', () => {
 
   it('validates the assigned Staff response as strict four-field work items', () => {
     const route = routes.get('GET /api/v1/staff/cases/:id/referrals');
-    expect(route?.response['200']).toBe(StaffReferralWorkItemsResponse);
+    expect(route?.response['200']).toBe(StaffReferralReadResponse);
+    expect(StaffReferralReadResponse.options[0]).toBe(StaffReferralWorkItemsResponse);
+    expect(StaffReferralReadResponse.options[1]).toBe(StaffReferralContactSelectionResponse);
+    expect(StaffReferralReadResponse.options).toHaveLength(2);
+    expect(route?.querystring).toBe(StaffReferralViewQuery);
+    expect(StaffReferralViewQuery.safeParse({}).success).toBe(true);
+    expect(StaffReferralViewQuery.safeParse({view:'CONTACT_SELECTION'}).success).toBe(true);
+    expect(StaffReferralViewQuery.safeParse({view:'CONTACT_SELECTION',staffId:'not-allowed'}).success).toBe(false);
     expect(Object.keys(route?.response ?? {}).sort()).toEqual(['200', '401', '404', '422', '500', '503']);
     const id = '11111111-1111-4111-8111-111111111111';
     const item = { referralId: id, status: 'ACCEPTED', version: 2, recordedAt: '2026-12-11T00:00:00.000Z' };

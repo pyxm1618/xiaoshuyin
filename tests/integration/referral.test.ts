@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp, createSafetyProductionService } from '../../apps/server/api/src/app.js';
 import { withAuthorizedCaseRead } from '../../apps/server/api/src/auth/case-read-release.js';
 import { signToken, verifyToken } from '../../apps/server/api/src/auth/session-token.js';
-import { readReferralFacts, recordStaffReferralDecision, verifyCurrentHandoff } from '../../apps/server/api/src/services/referrals.js';
+import { readReferralFacts, recordStaffReferralDecision, verifyCurrentHandoff, type ReferralServiceDeps } from '../../apps/server/api/src/services/referrals.js';
 import { auth, commandHeaders, createConsentRequest, createFamily, createMember, grantConsent, login, loginWithLabel, revokeConsent } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
 import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
@@ -18,6 +18,7 @@ import {
   publishReferralOfferPolicy,
   referralFixtureResource,
   referralTestEvidenceSource,
+  referralTestSelectionSource,
   referralTestResourceSource,
   seedReferralOccurrence,
   seedReferralResources,
@@ -197,6 +198,9 @@ it('authorizes the Staff Referral endpoint only with current C3 authority for it
   expect(empty.headers['cache-control']).toBe('no-store');
   expect(empty.json()).toEqual({ caseId: scenario.caseId, items: [] });
   expect(await readSnapshot()).toEqual(beforeEmpty);
+  const unavailableSelection = await fetch(`${productionOrigin}/api/v1/staff/cases/${scenario.caseId}/referrals?view=CONTACT_SELECTION`, { headers: auth(staff.token) });
+  expect(unavailableSelection.status).toBe(503);
+  expect(await unavailableSelection.json()).toMatchObject({code: 'DEPENDENCY_UNAVAILABLE'});
   const wrongCase = await readStaff(otherCase.caseId, staff.token);
   expect(wrongCase.statusCode).toBe(404);
   expect(wrongCase.json()).toEqual((await readStaff(randomUUID(), staff.token)).json());
@@ -1126,6 +1130,153 @@ function statusCounts(caseId: string) {
     [caseId]
   );
 }
+
+it('offers only independently disclosed actual attempts and records the selected one using the original command', async () => {
+  const scenario = await newScenario();
+  const other = await newScenario();
+  const staff = await loginWithLabel(app, '035-selection-staff-'+randomUUID());
+  const operator = await loginWithLabel(app, '035-selection-operator-'+randomUUID());
+  await adminPool.query(`INSERT INTO staff_assignments
+    (account_id,person_id,capability,scope_type,granted_by_account_id,valid_from)
+    VALUES ($1,$2,'SERVICE_CONTROL','GLOBAL',$1,clock_timestamp())`, [operator.accountId,operator.personId]);
+  const grant = (data: object) => app.inject({method:'POST',url:'/api/v1/staff/capability-grants',
+    headers:commandHeaders(operator.token),payload:{accountId:staff.accountId,personId:staff.personId,
+      capability:'EXCEPTION_SUPPORT',validFrom:new Date(Date.now()-60000).toISOString(),validUntil:null,...data}});
+  const global = await grant({scope:'GLOBAL'});
+  expect(global.statusCode,global.body).toBe(200);
+  const assigned = await grant({scope:'CASE',caseId:scenario.caseId,familyId:scenario.familyId,parentGrantId:global.json().id});
+  expect(assigned.statusCode,assigned.body).toBe(200);
+  if (!(await adminPool.query("SELECT 1 FROM compliance_feature_policies WHERE feature_code='REFERRAL_STAFF_EVIDENCE'")).rowCount) {
+    await publishReferralOfferPolicy(migrator,{featureCode:'REFERRAL_STAFF_EVIDENCE'});
+  }
+  await adminPool.query(`INSERT INTO person_compliance_profiles(person_id,age_band,minor_mode,verified_source)
+    VALUES ($1,'ADULT',false,'SELF_STATEMENT') ON CONFLICT(person_id) DO UPDATE SET age_band='ADULT',minor_mode=false`,[staff.personId]);
+  let reads=0;
+  let evidenceReads=0;
+  let fault: 'none'|'wrong-assignment'|'wrong-version'|'wrong-actor'|'wrong-resource'|'expired'|'expired-list'|'expires-in-flight'|'err'='none';
+  const selectionDeps: ReferralServiceDeps = {
+    evidenceSource:tx=>{
+      const evidence=referralTestEvidenceSource(tx);
+      return {...evidence, async resolve(request) { evidenceReads++; return evidence.resolve(request); }};
+    },
+    contactSelectionSource:tx=>{
+      const rows=referralTestSelectionSource(tx);
+      return {
+        async list(scope){
+          reads++;
+          if(fault==='err') throw new Error('synthetic fixture unavailable');
+          const result=await rows.list(scope);
+          if(result.status==='VERIFIED' && fault==='expired-list') return {...result,validUntil:new Date(0)};
+          if(result.status==='VERIFIED' && fault==='wrong-assignment') return {...result,scope:{...scope,assignmentId:randomUUID()}};
+          if(result.status==='VERIFIED' && fault==='wrong-resource') return {...result,scope:{...scope,resourceVersion:scope.resourceVersion+1}};
+          if(result.status==='VERIFIED' && fault==='wrong-actor') return {...result,scope:{...scope,actorAccountId:randomUUID()}};
+          if(result.status==='VERIFIED' && fault==='wrong-version') return {...result,references:result.references.map(r=>({...r,recordVersion:'2'}))};
+          return result;
+        },
+        async display(scope,reference) {
+          const result=await rows.display(scope,reference);
+          if (result.status === 'VERIFIED' && fault === 'expires-in-flight') {
+            const { rows: [clock] } = await tx.query<{ deadline: Date }>(
+              "SELECT clock_timestamp()+interval '20 milliseconds' AS deadline");
+            await tx.query('SELECT pg_sleep(0.05)');
+            return {...result,validUntil:clock!.deadline};
+          }
+          return result.status==='VERIFIED' && fault==='expired' ? {...result,validUntil:new Date(0)} : result;
+        },
+      };
+    },
+  };
+  const preview=await buildApp({referral:selectionDeps});
+  try {
+    const origin=await preview.listen({host:'127.0.0.1',port:0});
+    const get=(caseId=scenario.caseId,token=staff.token,query='?view=CONTACT_SELECTION')=>
+      fetch(`${origin}/api/v1/staff/cases/${caseId}/referrals${query}`,{headers:auth(token)});
+    const created=[];
+    for (const [key,label] of [['approved-current','服务甲'],['approved-current-alternative','服务乙']] as const) {
+      const createdRequest=await createReferral(scenario,key);
+      expect(createdRequest.statusCode,createdRequest.body).toBe(201);
+      const referralId=String(createdRequest.json().id);
+      const accepted=await app.inject({method:'POST',url:`/api/v1/cases/${scenario.caseId}/referrals/${referralId}/accept`,
+        headers:referralHeaders(scenario.token,1),payload:{}});
+      expect(accepted.statusCode,accepted.body).toBe(200);
+      const {resourceId,resourceVersion}=referralFixtureResource(key);
+      created.push({referralId,resourceId,resourceVersion,label});
+    }
+    const [first,second]=[created[0]!,created[1]!];
+    const stat=async()=>(await statusCounts(scenario.caseId)).rows;
+    const initial=await stat();
+    expect((await get(other.caseId)).status).toBe(404);
+    expect((await get(scenario.caseId,scenario.token)).status).toBe(404);
+    const summary=await get(scenario.caseId,staff.token,'');
+    expect(summary.status).toBe(200);
+    const summaryBody=await summary.json() as {items:object[]};
+    expect(summaryBody.items.map(i=>Object.keys(i).sort())).toEqual(Array(2).fill(['recordedAt','referralId','status','version']));
+    expect(reads).toBe(0);
+    expect(await(await get()).json()).toEqual({caseId:scenario.caseId,items:[]});
+    expect((await get(scenario.caseId,staff.token,'?view=FORGED')).status).toBe(422);
+    const seed=async (r:typeof first,kind:'CONTACT'|'SEND_ONLY',recorder=staff.accountId)=>{
+      const e=await seedReferralOccurrence(migrator,{caseId:scenario.caseId,familyId:scenario.familyId,
+        referralId:r.referralId,resourceId:r.resourceId,resourceVersion:r.resourceVersion,recordedBy:recorder,
+        processing:{kind:'NOT_REQUIRED'},kind,outcome:'UNKNOWN'});
+      await migrator.query(`INSERT INTO referral_fixture.staff_display_releases
+        (occurrence_id,actor_account_id,actor_person_id,assignment_id,case_id,family_id,referral_id,resource_id,resource_version,service_label,description)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [e.reference.recordId,staff.accountId,staff.personId,assigned.json().id,scenario.caseId,scenario.familyId,r.referralId,r.resourceId,r.resourceVersion,r.label,'已核实的联系尝试']);
+      return e;
+    };
+    await seed(first,'SEND_ONLY');
+    await seed(first,'CONTACT',operator.accountId);
+    expect(await(await get()).json()).toEqual({caseId:scenario.caseId,items:[]});
+    const a=await seed(first,'CONTACT'), b=await seed(second,'CONTACT');
+    const selected=await get();
+    expect(selected.status).toBe(200);
+    expect(selected.headers.get('cache-control')).toBe('no-store');
+    const body=await selected.json() as {caseId:string;items:{referralId:string;serviceLabel:string;version:number;contactEvents:{evidenceRef:typeof a.reference;occurredAt:string;description:string}[]}[]};
+    expect(body.caseId).toBe(scenario.caseId);
+    expect(body.items).toHaveLength(2);
+    for(const [i,r,e] of [[0,first,a],[1,second,b]] as const) {
+      const expected=(await migrator.query<{occurred_at:Date}>('SELECT occurred_at FROM referral_fixture.occurrences WHERE id=$1',[e.reference.recordId])).rows[0]!;
+      expect(body.items[i]).toEqual({referralId:r.referralId,status:'ACCEPTED',version:2,serviceLabel:r.label,
+        contactEvents:[{occurredAt:expected.occurred_at.toISOString(),description:'已核实的联系尝试',evidenceRef:e.reference}]});
+    }
+    for(const bad of ['wrong-assignment','wrong-resource','wrong-actor','wrong-version','expired','expires-in-flight','err'] as const) {
+      fault=bad;
+      const resp=await get(); expect(resp.status,bad).toBe(503);
+      expect(await resp.json()).toMatchObject({code:'DEPENDENCY_UNAVAILABLE'});
+    }
+    fault='expired-list';
+    const readsBeforeExpiry=evidenceReads;
+    expect((await get()).status).toBe(503);
+    expect(evidenceReads).toBe(readsBeforeExpiry);
+    fault='none';
+    expect(await stat()).toEqual(initial);
+    const submit=async (row:typeof body.items[number], key:string,version=row.version)=>{
+      const res=await fetch(`${origin}/api/v1/staff/cases/${scenario.caseId}/referrals/${row.referralId}/contacted`,{
+        method:'POST', headers:{...auth(staff.token),'content-type':'application/json',
+          'if-match':`"referral-v${version}"`,'idempotency-key':key},
+        body:JSON.stringify({evidenceRef:row.contactEvents[0]!.evidenceRef})});
+      const data=await res.text();
+      return {statusCode:res.status,body:data,json:()=>JSON.parse(data)};
+    };
+    const key=randomUUID();
+    const firstResult=await submit(body.items[1]!,key);
+    expect(firstResult.statusCode,firstResult.body).toBe(200);
+    expect(firstResult.json()).toMatchObject({id:second.referralId,status:'CONTACTED',version:3});
+    const afterWrite=await stat();
+    expect((await submit(body.items[1]!,key)).json()).toEqual(firstResult.json());
+    expect((await submit(body.items[1]!,randomUUID())).statusCode).toBe(409);
+    await migrator.query('UPDATE referral_fixture.occurrence_permissions SET use_revoked_at=clock_timestamp() WHERE id=$1',[a.permissionId]);
+    expect(await(await get()).json()).toEqual({caseId:scenario.caseId,items:[]});
+    expect((await submit(body.items[0]!,randomUUID())).statusCode).toBe(422);
+    const revoke=await app.inject({method:'POST',url:`/api/v1/staff/capability-grants/${assigned.json().id}/revoke`,headers:commandHeaders(operator.token)});
+    expect(revoke.statusCode,revoke.body).toBe(200);
+    const beforeDenied=reads;
+    expect((await get()).status).toBe(404);
+    expect((await submit(body.items[0]!,randomUUID())).statusCode).toBe(404);
+    expect(reads).toBe(beforeDenied);
+    expect(await stat()).toEqual(afterWrite);
+  } finally { await preview.close(); }
+}, 30000);
 
 describe('Slice 35 Group I user Referral HTTP', () => {
   it('creates, reads, accepts and declines with truthful receipts and ETags', async () => {

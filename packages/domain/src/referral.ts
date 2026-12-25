@@ -112,6 +112,33 @@ export interface ReferralEvidenceSource {
   resolve(request: ReferralEvidenceRequest): Promise<ReferralEvidenceResolution>;
 }
 
+/** Exact audience and immutable resource version for a Staff-only selection.
+ * These reads are injected into the existing identity transaction. An adapter
+ * must lock its source/permission against revocation to transaction end. It
+ * may return only references from a complete current query and separately
+ * approved display copy; never derive Staff disclosure from a family offer.
+ */
+export interface ReferralSelectionScope {
+  readonly caseId: string; readonly familyId: string; readonly referralId: string;
+  readonly resourceId: string; readonly resourceVersion: number;
+  readonly assignmentId: string; readonly actorAccountId: string; readonly actorPersonId: string;
+}
+export interface ReferralContactSelectionSource {
+  list(scope: ReferralSelectionScope): Promise<
+    | { status: 'VERIFIED'; scope: ReferralSelectionScope; validUntil: Date | null; references: readonly ReferralEvidenceRef[] }
+    | { status: 'UNAVAILABLE' }
+  >;
+  /** Called only after current lawful processing and an exact ATTEMPTED proof.
+   * Both strings must be specifically approved non-identifying summaries for
+   * this operator/use; never return free text or a contact path.
+   */
+  display(scope: ReferralSelectionScope, reference: ReferralEvidenceRef): Promise<
+    | { status: 'VERIFIED'; scope: ReferralSelectionScope; evidence: ReferralEvidenceRef; validUntil: Date | null;
+        serviceLabel: string; description: string }
+    | { status: 'UNAVAILABLE' }
+  >;
+}
+
 export interface ReferralRecord {
   readonly id: string;
   readonly caseId: string;
@@ -835,6 +862,18 @@ export async function listReferralsForCase(
       WHERE case_id = $1
       ORDER BY created_at ASC, id ASC`,
     [caseId]
+  );
+  return rows.map(toRecord);
+}
+
+/** Selection needs the resource version for the accepted rows only. Its caller
+ * has already pinned Staff assignment and Case; the full rows stay internal. */
+export async function listAcceptedStaffReferrals(tx: Tx, scope: { caseId: string; familyId: string }) {
+  const { rows } = await tx.query<ReferralDbRow>(
+    `SELECT ${REFERRAL_COLUMNS} FROM referrals
+      WHERE case_id = $1 AND family_id = $2 AND status = 'ACCEPTED'
+      ORDER BY created_at ASC, id ASC`,
+    [scope.caseId, scope.familyId],
   );
   return rows.map(toRecord);
 }

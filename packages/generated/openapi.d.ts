@@ -11047,7 +11047,9 @@ export interface operations {
     };
     listStaffCaseReferrals: {
         parameters: {
-            query?: never;
+            query?: {
+                view?: "CONTACT_SELECTION";
+            };
             header?: never;
             path: {
                 id: components["parameters"]["CaseId"];
@@ -11073,6 +11075,27 @@ export interface operations {
                             version: number;
                             /** Format: date-time */
                             recordedAt: string;
+                        }[];
+                    } | {
+                        /** Format: uuid */
+                        caseId: string;
+                        items: {
+                            /** Format: uuid */
+                            referralId: string;
+                            /** @constant */
+                            status: "ACCEPTED";
+                            version: number;
+                            serviceLabel: string;
+                            contactEvents: {
+                                /** Format: date-time */
+                                occurredAt: string;
+                                description: string;
+                                evidenceRef: {
+                                    sourceId: string;
+                                    recordId: string;
+                                    recordVersion: string;
+                                };
+                            }[];
                         }[];
                     };
                 };
