@@ -2217,8 +2217,9 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "4a71878e96ab3ebce76494eb0a11276f232e4c49e11051c82e179976d0576c90", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "901f88e3df90692385d6f283c04e7a677dc8a9b691dec92b4fb24b9f38d5dcf6", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
+    ["Migration Execution Atomicity (E1 Finding #16)","applies 116 once to the exact 115 predecessor ledger and rejects changed reader signature or access"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],
@@ -5979,7 +5980,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "f6136f7a8fbe0ca38b5be6a170edd9339485983f3f068a92c0042ee20cf73b1d", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "7b1209b201bf738e4cdbb9115f12f813ea182dfdbc1bcbab8bf98c2578ec12d6", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -6005,6 +6006,7 @@
     ["OpenAPI semantic normalizer (T097)","generated pairing request is a strict two-branch decision union"],
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"],
+    ["U18 checks four exact original export history timestamps and disjoint READY / UNAVAILABLE shapes"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
   "tests/integration/openapi.test.ts": { "sourceSha256": "7e82a28b2433ddbc3d1e83a9ca2e979421813c2095c466bd11acf86b1e7a6281", "cases": [
