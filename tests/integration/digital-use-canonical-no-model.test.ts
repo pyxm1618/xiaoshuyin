@@ -13,6 +13,7 @@ import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { signToken, verifyToken } from '../../apps/server/api/src/auth/session-token.js';
 import { selectCaregiverIntervention, type ReadProtectedCaregiverGoalFacts } from '../../apps/server/api/src/services/caregiver-action-plan.js';
+import { assertAfterAdviceCandidateSubjects } from '../../apps/server/api/src/services/problem-formulations.js';
 import { withRlsTransaction, withProfessionalKnowledgeAdminTransaction } from '../../apps/server/api/src/db/tx.js';
 import { createAdminPool } from '../setup/db.js';
 import {
@@ -1160,6 +1161,1193 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         } finally {
           if (configuredApp) await configuredApp.close();
         }
+      });
+
+      async function reopenAfterAdvice(saved: boolean) {
+        resetSource();
+        const f = await realFixture(saved ? 'saved-advice' : 'open-advice', true);
+        const entry = await visit(f);
+        scopes.set(f.caseId, f);
+        const before = await writes(f);
+        if (saved) {
+          const answer = await submit(f, await firstAnswer(f));
+          expect(answer.statusCode).toBe(201);
+          expect(answer.json().persisted).toBe(true);
+          expect(answer.json().state).toBe('FAILED');
+          expect(answer.json().error_code).toBe('DIALOGUE_RUNTIME_UNAVAILABLE');
+          expectOneWrite(before, await writes(f));
+        }
+        const committed = await writes(f);
+        expect(committed.links).toBe(saved ? 1 : 0);
+        expect(committed.runs).toBe(saved ? 1 : 0);
+        await realRespond(f, 'A2001', { choice: 'GENERAL_ADVICE' });
+        expectCurrent(f.scene, 'A1000');
+        const detail = await readA1000(f);
+        if (saved) expectA1000Unavailable(detail, f);
+        else {
+          const knowledge = baseKnowledge;
+          if (!knowledge) throw new Error('Missing configured A1000 knowledge fixture for after-advice test');
+          expectA1000Available(detail, f, knowledge);
+        }
+        await realRespond(f, 'A1000', { action: 'RETURN_MAIN' });
+        await expectA1000ReturnMainHandoff(f);
+        expect((await http({ method: 'POST', url: '/api/v1/auth/logout', headers: auth(f.manager.token) })).statusCode).toBe(204);
+        expect((await readScene(f)).statusCode).toBe(401);
+        const manager = await login(httpClient, sessionCodes.get(f)!);
+        expect(manager.personId).toBe(f.manager.personId);
+        expect(manager.accountId).toBe(f.manager.accountId);
+        const path = `/api/v1/cases/${f.caseId}`;
+        async function read(suffix: string, viewStatus?: 'AVAILABLE' | 'UNAVAILABLE') {
+          const result = await http({ method: 'GET', url: path + suffix, headers: auth(manager.token) });
+          expect(result.statusCode, suffix).toBe(200);
+          if (viewStatus) {
+            expect(result.json().status, suffix).toBe(viewStatus);
+            expect(result.headers['cache-control'] ?? '').toContain('no-store');
+          }
+          return result.json();
+        }
+        const scene = await read('/scene');
+        expect(scene.caseId).toBe(f.caseId);
+        expect(scene.targetPersonId).toBe(f.targetPersonId);
+        expect(scene.activeNodes).toEqual([]);
+        expect((await read('')).phase).toBe('ASSESSMENT');
+        expect((await read('/problem-formulations/current')).current).toBeNull();
+        const completed = (code: string) => {
+          const matches = scene.nodes.filter((node: { nodeCode: string }) => node.nodeCode === code);
+          expect(matches.length).toBe(1);
+          expect(matches[0].status).toBe('COMPLETED');
+          return matches[0];
+        };
+        const choice = completed('A2001');
+        const advice = completed('A1000');
+        const returned = await visit(f);
+        expect(returned.a2001_visit_id).toBe(entry.a2001_visit_id);
+        expect(returned.revision).toBe(choice.revision);
+        async function expectUnchanged() {
+          const latest = await read('/scene');
+          expect(latest.caseVersion).toBe(scene.caseVersion);
+          expect(latest.nodes).toEqual(scene.nodes);
+          expect(latest.activeNodes).toEqual([]);
+          expect((await read('')).phase).toBe('ASSESSMENT');
+          expect((await read('/problem-formulations/current')).current).toBeNull();
+          expect(await visit(f)).toEqual(returned);
+          expect(await writes(f)).toEqual(committed);
+        }
+        return { f, path, manager, read, scene, choice, advice, returned, committed, expectUnchanged };
+      }
+
+      it.each([false, true])('R1 after advice: ordinary resume and choice stay at home (saved: %s)', async saved => {
+        async function check() {
+          const { path, manager, scene, choice, expectUnchanged } = await reopenAfterAdvice(saved);
+          const payload = { targetPersonId: scene.targetPersonId, expectedCaseVersion: scene.caseVersion };
+          const resume = await http({ method: 'POST', url: path + '/assessments',
+            headers: commandHeaders(manager.token, 'resume-after-advice'), payload });
+          expect(resume.statusCode).toBe(200);
+          await expectUnchanged();
+          const ordinary = await http({ method: 'POST', url: path + '/scene/nodes/A2001/responses',
+            headers: commandHeaders(manager.token, 'ordinary-after-advice'),
+            payload: { ...payload, expectedNodeRevision: choice.revision, response: { choice: 'CONTINUE_DIGITAL_USE' } },
+          });
+          expect(ordinary.statusCode).toBe(409);
+          expect(ordinary.json().code).toBe('SCENE_NODE_UNREACHABLE');
+          await expectUnchanged();
+        }
+        await (saved ? check() : asConfigured(check));
+      });
+
+      it.each([false, true])('R9 after advice: explicit new choice reaches understanding and goals (saved: %s)', async saved => {
+        async function check() {
+          const networkBefore = networkRouteTruthCalls;
+          const { f, path, manager, read, scene, choice, advice, returned, committed, expectUnchanged } =
+            await reopenAfterAdvice(saved);
+          const view = '/scene?view=A2001_AFTER_ADVICE';
+          const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+          expect(scene.caseId).toMatch(uuid);
+          expect(scene.targetPersonId).toMatch(uuid);
+          for (const revision of [scene.caseVersion, choice.revision, advice.revision]) {
+            expect(Number.isInteger(revision) && revision >= 0 && revision <= 2147483647).toBe(true);
+          }
+          expect(scene.caseVersion).toBeGreaterThan(0);
+          const available = await read(view, 'AVAILABLE');
+          const expected = {
+            status: 'AVAILABLE', caseId: scene.caseId, targetPersonId: scene.targetPersonId,
+            caseVersion: scene.caseVersion, scenePackageVersion: 'v1', a2001NodeRevision: choice.revision,
+            a1000NodeRevision: advice.revision, allowedChoices: ['CONTINUE_DIGITAL_USE'],
+          };
+          for (const result of [available, await read(view, 'AVAILABLE')]) {
+            expect(Object.keys(result).sort()).toEqual(Object.keys(expected).sort());
+            expect(result).toStrictEqual(expected);
+          }
+          await expectUnchanged();
+          const { rows } = await admin.query(`SELECT metadata->>'nodeCode' AS code,
+            (metadata->>'nodeRevision')::integer AS revision FROM case_events
+            WHERE case_id=$1 AND event_type='CASE_DIGITAL_USE_NODE_COMPLETED'
+            AND metadata->>'nodeCode' IN ('A1000','A2001') ORDER BY code`, [f.caseId]);
+          expect(rows).toEqual([{ code: 'A1000', revision: advice.revision }, { code: 'A2001', revision: choice.revision }]);
+          const response = await http({ method: 'POST', url: path + '/scene/nodes/A2001/responses',
+            headers: { ...auth(manager.token), 'idempotency-key': crypto.randomUUID() },
+            payload: { targetPersonId: available.targetPersonId, expectedCaseVersion: available.caseVersion,
+              expectedNodeRevision: available.a2001NodeRevision, expectedScenePackageVersion: available.scenePackageVersion,
+              response: { action: 'CONTINUE_AFTER_ADVICE', choice: 'CONTINUE_DIGITAL_USE',
+                expectedAdviceRevision: available.a1000NodeRevision } },
+          });
+          expect(response.statusCode).toBe(200);
+          expectCurrent(response.json(), 'A2003');
+          const presented = await read('/scene');
+          expectCurrent(presented, 'A2003');
+          expect(presented.nodes.find((node: { nodeCode: string }) => node.nodeCode === 'A1000')).toEqual(advice);
+          expect(await visit(f)).toMatchObject({ id: returned.id, a2001_visit_id: returned.a2001_visit_id,
+            status: 'COMPLETED', revision: returned.revision + 1 });
+          expect((await read('')).phase).toBe('PROBLEM_FORMULATION');
+          const current = '/problem-formulations/current';
+          const formulation = (await read(current)).current;
+          expect(formulation.status).toBe('PRESENTED');
+          const original = { type: 'DIALOGUE_MESSAGE', id: f.initialId };
+          expect(formulation.primaryProblem.evidenceRefs).toEqual([original]);
+          expect(formulation.evidenceRefs.filter((ref: { type: string }) => ref.type === 'DIALOGUE_MESSAGE')).toEqual([original]);
+          const unavailable = await read(view, 'UNAVAILABLE');
+          expect(Object.keys(unavailable)).toEqual(['status']);
+          expect(unavailable.status).toBe('UNAVAILABLE');
+          const confirm = await http({ method: 'POST', url: path + `/problem-formulations/${formulation.version}/confirm`,
+            headers: { ...commandHeaders(manager.token, 'confirm-after-advice'), 'if-match': `"case-v${presented.caseVersion}"` },
+            payload: {},
+          });
+          expect(confirm.statusCode).toBe(200);
+          const confirmed = (await read(current)).current;
+          expect(confirmed.status).toBe('CONFIRMED');
+          expect(confirmed.version).toBe(formulation.version);
+          expect(confirmed.primaryProblem.evidenceRefs).toEqual([original]);
+          expect((await read('')).phase).toBe('GOALS');
+          expectCurrent(await read('/scene'), 'A2003');
+          expect((await read('/scene/nodes/A2003')).content.interview.fields).toHaveLength(5);
+          const { rows: [sideEffects] } = await admin.query(`SELECT
+            (SELECT count(*)::integer FROM ai_runs WHERE case_id=$1 AND
+              (task_name IS NOT NULL OR task_binding IS NOT NULL OR started_at IS NOT NULL OR send_state IS NOT NULL)) AS executions,
+            (SELECT count(*)::integer FROM tasks WHERE case_id=$1) AS tasks,
+            (SELECT count(*)::integer FROM case_followup_schedules WHERE case_id=$1) AS schedules`, [f.caseId]);
+          expect(sideEffects).toEqual({ executions: 0, tasks: 0, schedules: 0 });
+          expect(await writes(f)).toEqual(committed);
+          expect(networkRouteTruthCalls).toBe(networkBefore);
+        }
+        await (saved ? check() : asConfigured(check));
+      });
+
+      const adviceView = '/scene?view=A2001_AFTER_ADVICE';
+      const choicePrefix = 'DUA:v1:a2001.user_choice:';
+      const unchangedTables = [
+        'dialogue_messages', 'digital_use_assessment_context', 'a2001_first_answer_links',
+        'goals', 'plan_versions', 'intervention_instances', 'data_requests', 'case_followup_schedules',
+        'tasks', 'ai_runs',
+      ];
+
+      async function prepareContinuation(saved = true) {
+        const state = await reopenAfterAdvice(saved);
+        const { f, manager, path, read } = state;
+        const scopes = [
+          ...[...unchangedTables, 'scene_node_states', 'case_events', 'assertions', 'problem_formulations']
+            .map(table => [table, 'case_id', f.caseId] as const),
+          ['cases', 'id', f.caseId],
+          ['consent_records', 'family_id', f.familyId],
+          ['business_audit_events', 'family_id', f.familyId],
+          ['idempotency_keys', 'actor_account_id', manager.accountId],
+        ] as const;
+        async function snapshot() {
+          const hashes: Record<string, string[]> = {};
+          for (const [table, column, id] of scopes) {
+            const { rows } = await admin.query<{ digest: string }>(
+              `SELECT md5(to_jsonb(t)::text) AS digest FROM ${table} t WHERE ${column}=$1 ORDER BY digest`, [id]);
+            hashes[table] = rows.map(row => row.digest);
+          }
+          return hashes;
+        }
+        const before = await snapshot();
+        const view = await read(adviceView, 'AVAILABLE');
+        const payload = {
+          targetPersonId: view.targetPersonId, expectedCaseVersion: view.caseVersion,
+          expectedNodeRevision: view.a2001NodeRevision, expectedScenePackageVersion: view.scenePackageVersion,
+          response: { action: 'CONTINUE_AFTER_ADVICE', choice: 'CONTINUE_DIGITAL_USE',
+            expectedAdviceRevision: view.a1000NodeRevision },
+        };
+        function post(body: unknown = payload, key: string = crypto.randomUUID(), actor = manager, node = 'A2001') {
+          return http({ method: 'POST', url: path + `/scene/nodes/${node}/responses`,
+            headers: { ...auth(actor.token), 'idempotency-key': key }, payload: body });
+        }
+        function rejected(result: HttpResult, status: number, code: string) {
+          expect(result.statusCode).toBe(status);
+          expect(result.json().code).toBe(code);
+          expect(result.headers.location).toBeUndefined();
+          expect([f.caseId, f.targetPersonId, 'CONTINUE_DIGITAL_USE', 'DUA:v1', 'A2003', 'GENERAL_ADVICE',
+            'firstAnswerChallenge', 'routeReasonCode'].some(value => result.body.includes(value))).toBe(false);
+        }
+        async function unavailable() {
+          const result = await read(adviceView, 'UNAVAILABLE');
+          expect(Object.keys(result)).toEqual(['status']);
+        }
+        expect(await snapshot()).toEqual(before);
+        const { rows } = await admin.query<{ id: string }>(
+          `SELECT id FROM assertions WHERE case_id=$1 AND starts_with(content,$2)`, [f.caseId, choicePrefix]);
+        expect(rows.length).toBe(1);
+        return { ...state, view, payload, post, rejected, unavailable, snapshot, before, originalId: rows[0]!.id };
+      }
+
+      type CompletionEventRow = { id: string; actor_account_id: string; metadata: Record<string, unknown> };
+      it.each([
+        ['missing A1000 completion', 'A1000', 'metadata', 'nodeCode', 'A2003'],
+        ['another account actor', 'A2001', 'actor', 'actor_account_id', null],
+        ['wrong package version', 'A2001', 'metadata', 'scenePackageVersion', 'v2'],
+        ['wrong route reason', 'A1000', 'metadata', 'routeReasonCode', 'USER_WANTS_GENERAL_ADVICE'],
+        ['wrong terminal code', 'A1000', 'metadata', 'terminalCode', 'GENERAL_ADVICE'],
+        ['missing A1000 input', 'A1000', 'metadata', 'inputRefs', []],
+        ['missing A2001 choice output', 'A2001', 'metadata', 'outputRefs', []],
+      ] as Array<[string, string, 'actor' | 'metadata', string, unknown]>)(
+        'R10 after advice: %s synthetic completion invalidates a cached offer',
+        async (_label, nodeCode, scope, field, nextValue) => {
+          const { f, manager, snapshot, post, unavailable, rejected } = await prepareContinuation();
+          const { rows } = await admin.query<CompletionEventRow>(
+            `SELECT * FROM case_events
+              WHERE family_id=$1 AND case_id=$2 AND event_type='CASE_DIGITAL_USE_NODE_COMPLETED'
+                AND metadata->>'nodeCode'=$3`,
+            [f.familyId, f.caseId, nodeCode],
+          );
+          expect(rows).toHaveLength(1);
+          const event = rows[0]!;
+          expect(event).toMatchObject({
+            id: expect.any(String), actor_account_id: manager.accountId, family_id: f.familyId,
+            case_id: f.caseId, event_type: 'CASE_DIGITAL_USE_NODE_COMPLETED', metadata: { nodeCode },
+          });
+          let value = nextValue;
+          if (scope === 'actor') {
+            const outsider = await login(httpClient, 'continuation-' + crypto.randomUUID());
+            expect(outsider.accountId).not.toBe(manager.accountId);
+            value = outsider.accountId;
+          } else {
+            expect(event.metadata[field]).not.toEqual(value);
+          }
+          const changedResult = scope === 'actor'
+            ? await admin.query<CompletionEventRow>(
+                `UPDATE case_events SET actor_account_id=$4
+                  WHERE id=$1 AND family_id=$2 AND case_id=$3 AND event_type='CASE_DIGITAL_USE_NODE_COMPLETED'
+                    AND metadata->>'nodeCode'=$5 AND actor_account_id=$6 RETURNING *`,
+                [event.id, f.familyId, f.caseId, value, nodeCode, event.actor_account_id],
+              )
+            : await admin.query<CompletionEventRow>(
+                `UPDATE case_events SET metadata=jsonb_set(metadata, ARRAY[$4::text], $5::jsonb, false)
+                  WHERE id=$1 AND family_id=$2 AND case_id=$3 AND event_type='CASE_DIGITAL_USE_NODE_COMPLETED'
+                    AND metadata->>'nodeCode'=$6 AND metadata->$4::text=$7::jsonb RETURNING *`,
+                [event.id, f.familyId, f.caseId, field, JSON.stringify(value), nodeCode,
+                  JSON.stringify(event.metadata[field])],
+              );
+          expect(changedResult.rowCount).toBe(1);
+          expect(changedResult.rows).toHaveLength(1);
+          const changed = changedResult.rows[0]!;
+          expect(changed.id).toBe(event.id);
+          expect(changed.actor_account_id).toBe(scope === 'actor' ? value : manager.accountId);
+          if (scope === 'actor') {
+            expect(changed.metadata).toEqual(event.metadata);
+          } else {
+            expect(changed.metadata[field]).toEqual(value);
+            expect({ ...changed.metadata, [field]: event.metadata[field] }).toEqual(event.metadata);
+          }
+          const before = await snapshot();
+          await unavailable();
+          expect(await snapshot()).toEqual(before);
+          rejected(await post(), 409, 'SCENE_NODE_UNREACHABLE');
+          expect(await snapshot()).toEqual(before);
+        },
+      );
+
+      it('R10 after advice: GET qualification runs in a PostgreSQL read-only transaction', async () => {
+        const { read, snapshot } = await prepareContinuation();
+        const before = await snapshot();
+        const trace = vi.spyOn(pg.Client.prototype, 'query');
+        try {
+          expect((await read(adviceView, 'AVAILABLE')).status).toBe('AVAILABLE');
+          const calls = trace.mock.calls.map(([q]) => typeof q === 'string' ? q : '');
+          const readonly = calls.indexOf('SET TRANSACTION READ ONLY');
+          const begin = calls.indexOf('BEGIN ISOLATION LEVEL REPEATABLE READ');
+          expect(begin).toBeGreaterThanOrEqual(0);
+          expect(readonly).toBeGreaterThan(begin);
+          expect(calls.slice(readonly + 1).indexOf('COMMIT')).toBeGreaterThanOrEqual(0);
+          expect(calls.slice(begin).some(q => /FOR (?:NO KEY |KEY )?(?:UPDATE|SHARE)|pg_advisory/i.test(q))).toBe(false);
+        } finally { trace.mockRestore(); }
+        expect(await snapshot()).toEqual(before);
+      });
+
+      it('R10 after advice: a missing original A1001 carrier cannot use another message', async () => {
+        const { f, post, snapshot, unavailable, rejected } = await prepareContinuation();
+        const changed = await admin.query(
+          "UPDATE scene_node_states SET input_refs='[]'::jsonb,revision=revision+1 WHERE case_id=$1 AND node_code='A1001' RETURNING id",
+          [f.caseId]
+        );
+        expect(changed.rowCount).toBe(1);
+        const before = await snapshot();
+        await unavailable();
+        rejected(await post(), 409, 'SCENE_NODE_UNREACHABLE');
+        expect(await snapshot()).toEqual(before);
+      });
+
+      it('R10 after advice: the original assessment includes an item unavailable to this actor', async () => {
+        const { f, post, snapshot, unavailable, rejected } = await prepareContinuation();
+        const changed = await admin.query(
+          `UPDATE assertions SET source_kind='SELF_STATEMENT',source_person_id=$2,source_message_id=NULL
+            WHERE case_id=$1 AND id=(
+              SELECT (ref->>'id')::uuid FROM scene_node_states s CROSS JOIN LATERAL
+                jsonb_array_elements(s.input_refs) ref
+               WHERE s.case_id=$1 AND s.node_code='A2001' AND ref->>'type'='ASSERTION' LIMIT 1)
+            RETURNING id`, [f.caseId, f.targetPersonId]
+        );
+        expect(changed.rowCount).toBe(1);
+        const before = await snapshot();
+        await unavailable();
+        rejected(await post(), 409, 'SCENE_NODE_UNREACHABLE');
+        expect(await snapshot()).toEqual(before);
+      });
+
+      it('R11 after advice: PRESENT serialization precedes Family and Case locks', async () => {
+        const { f, post } = await prepareContinuation();
+        const trace = vi.spyOn(pg.Client.prototype, 'query');
+        try {
+          expect((await post()).statusCode).toBe(200);
+          const queries = trace.mock.calls.map(args => {
+            const [text, values] = args as unknown as [unknown, unknown];
+            return { text: typeof text === 'string' ? text : '', values: Array.isArray(values) ? values : [] };
+          });
+          const owner = queries.findIndex(q => q.text.includes('pg_advisory_xact_lock') &&
+            q.values.some(v => typeof v === 'string' && v.includes(':PROBLEM_FORMULATION_PRESENT:')));
+          const lock = (pattern: RegExp, id: string) => queries.findIndex(q => pattern.test(q.text) && q.values.includes(id));
+          const family = lock(/FROM families\b[\s\S]*FOR UPDATE/i, f.familyId);
+          const kase = lock(/FROM cases\b[\s\S]*FOR UPDATE/i, f.caseId);
+          expect(owner).toBeGreaterThanOrEqual(0);
+          expect(family).toBeGreaterThan(owner);
+          expect(kase).toBeGreaterThan(family);
+        } finally { trace.mockRestore(); }
+      });
+
+      async function insertProjection(
+        familyId: string, caseId: string, nodeCode: string, status: string,
+        branchReasons?: string[], revision?: number,
+      ) {
+        const existing = await admin.query(
+          `SELECT node_code FROM scene_node_states WHERE family_id=$1 AND case_id=$2 AND node_code=$3`,
+          [familyId, caseId, nodeCode],
+        );
+        expect(existing.rows).toHaveLength(0);
+        const completedAt = status === 'LOCKED' ? null : new Date().toISOString();
+        const inserted = await admin.query(
+          branchReasons
+            ? `INSERT INTO scene_node_states
+                 (family_id, case_id, scene_package_version, node_code, source_node_code, status,
+                  branch_reason_codes, completed_at, revision)
+               VALUES ($1, $2, 'v1', $3, $3, $4::scene_node_status, $5, $6, $7) RETURNING *`
+            : `INSERT INTO scene_node_states
+                 (family_id, case_id, scene_package_version, node_code, source_node_code, status, completed_at)
+               VALUES ($1, $2, 'v1', $3, $3, $4::scene_node_status, $5) RETURNING *`,
+          branchReasons
+            ? [familyId, caseId, nodeCode, status, branchReasons, completedAt, revision ?? 0]
+            : [familyId, caseId, nodeCode, status, completedAt],
+        );
+        expect(inserted.rowCount).toBe(1);
+        expect(inserted.rows).toHaveLength(1);
+        const row = inserted.rows[0]!;
+        expect(row).toMatchObject({
+          family_id: familyId, case_id: caseId, scene_package_version: 'v1',
+          node_code: nodeCode, source_node_code: nodeCode, status,
+        });
+        expect(row.completed_at === null).toBe(status === 'LOCKED');
+        if (branchReasons === undefined && status === 'SKIPPED') {
+          expect(row.branch_reason_codes ?? []).not.toContain('UPSTREAM_ROUTE_SUPERSEDED');
+        }
+        return row;
+      }
+      it.each([
+        ['completed follow-up work', 'A2004', 'COMPLETED'],
+        ['blocked pending work', 'A3000', 'BLOCKED'],
+        ['locked residual understanding node', 'A2003', 'LOCKED'],
+        ['skipped without supersession reason', 'A2002', 'SKIPPED'],
+      ])('R10 after advice: projection %s keeps the offer unreachable', async (_label, nodeCode, status) => {
+        const { f, snapshot, post, unavailable, rejected } = await prepareContinuation();
+        await insertProjection(f.familyId, f.caseId, nodeCode, status);
+        const before = await snapshot();
+        await unavailable();
+        expect(await snapshot()).toEqual(before);
+        rejected(await post(), 409, 'SCENE_NODE_UNREACHABLE');
+        expect(await snapshot()).toEqual(before);
+      });
+      it('R10 after advice: projection superseded skipped branch remains reachable', async () => {
+        const { f, view, read, snapshot, post } = await prepareContinuation();
+        const row = await insertProjection(
+          f.familyId, f.caseId, 'A2002', 'SKIPPED', ['UPSTREAM_ROUTE_SUPERSEDED'], 2,
+        );
+        expect(row).toMatchObject({
+          branch_reason_codes: ['UPSTREAM_ROUTE_SUPERSEDED'], output_refs: [], revision: 2,
+        });
+        const before = await snapshot();
+        expect(await read(adviceView, 'AVAILABLE')).toEqual(view);
+        expect(await snapshot()).toEqual(before);
+        const result = await post();
+        expect(result.statusCode).toBe(200);
+        expectCurrent(result.json(), 'A2003');
+      });
+
+      it.each([false, true])('R9/R11 after advice: competing windows converge on one decision (saved: %s)', async saved => {
+        const check = () => raceContinuation(saved);
+        await (saved ? check() : asConfigured(check));
+      });
+
+      async function raceContinuation(saved: boolean) {
+        const { f, manager, choice, advice, returned, scene, before, snapshot, post, read, unavailable,
+          originalId, rejected } = await prepareContinuation(saved);
+        const receipts = async () => (await admin.query(`SELECT
+          count(*) FILTER (WHERE command_type='DIGITAL_USE_NODE_RESPONSE')::int AS responses,
+          count(*) FILTER (WHERE command_type='PROBLEM_FORMULATION_PRESENT')::int AS presentations
+          FROM idempotency_keys WHERE actor_account_id=$1`, [manager.accountId])).rows[0];
+        const prior = await receipts();
+        const results = await Promise.all([post(), post()]);
+        expect(results.map(result => result.statusCode).sort()).toEqual([200, 409]);
+        rejected(results.find(result => result.statusCode === 409)!, 409, 'STALE_CASE_VERSION');
+        const success = results.find(result => result.statusCode === 200)!.json();
+        const reread = await read('/scene');
+        expect(reread.caseVersion).toBeGreaterThan(scene.caseVersion);
+        for (const result of [success, reread]) {
+          expect(result.caseVersion).toBe(reread.caseVersion);
+          expect(result.caseId === f.caseId && result.targetPersonId === f.targetPersonId).toBe(true);
+          expect(result.routeReasonCode).toBe('USER_CONTINUES_DIGITAL_USE');
+          expectCurrent(result, 'A2003');
+          expect(result.currentNode.status).toBe('AVAILABLE');
+          expect(result.activeNodes).toHaveLength(1);
+          expect(result.activeNodes[0]).toEqual(result.currentNode);
+          const nodes = (code: string) => result.nodes.filter((node: { nodeCode: string }) => node.nodeCode === code);
+          expect(nodes('A2003')).toEqual([result.currentNode]);
+          expect(nodes('A1000')).toEqual([advice]);
+          expect(advice.branchReasonCodes).toContain('RETURN_MAIN');
+          expect(nodes('A2001')).toHaveLength(1);
+          expect(nodes('A2001')[0]).toMatchObject({ status: 'COMPLETED', revision: choice.revision + 1 });
+        }
+        expect(await visit(f)).toMatchObject({ id: returned.id, a2001_visit_id: returned.a2001_visit_id,
+          revision: returned.revision + 1 });
+        await unavailable();
+        const after = await snapshot();
+        for (const table of [...unchangedTables, 'consent_records']) expect(after[table], table).toEqual(before[table]);
+        for (const table of ['assertions', 'case_events', 'idempotency_keys']) {
+          expect(after[table], table).toEqual(expect.arrayContaining(before[table]!));
+        }
+        const { rows } = await admin.query(`SELECT
+          (SELECT count(*)::int FROM assertions WHERE case_id=$1 AND starts_with(content,$2)) AS choices,
+          (SELECT count(*)::int FROM assertions WHERE case_id=$1 AND supersedes_id=$3
+            AND content=$4) AS replacements,
+          (SELECT count(*)::int FROM case_events WHERE case_id=$1 AND event_type='CASE_DIGITAL_USE_NODE_COMPLETED'
+            AND metadata->>'nodeCode'='A2001' AND (metadata->>'nodeRevision')::int=$5) AS completions,
+          (SELECT count(*)::int FROM scene_node_states WHERE case_id=$1 AND node_code='A2003') AS entries`,
+          [f.caseId, choicePrefix, originalId, choicePrefix + '{"choice":"CONTINUE_DIGITAL_USE"}', choice.revision + 1]);
+        expect(rows).toEqual([{ choices: 2, replacements: 1, completions: 1, entries: 1 }]);
+        expect(await receipts()).toEqual({ responses: prior.responses + 1, presentations: prior.presentations + 1 });
+      }
+
+      it('R11 after advice: lost result, replay in a new session, then revoked authority', async () => {
+        const { f, manager, post, read, snapshot, payload, rejected } = await prepareContinuation();
+        const key = crypto.randomUUID();
+        expect((await post(payload, key)).statusCode).toBe(200);
+        const committed = await snapshot();
+        const completionCount = await admin.query(`SELECT 1 FROM case_events WHERE case_id=$1
+          AND event_type='CASE_DIGITAL_USE_NODE_COMPLETED' AND metadata->>'nodeCode'='A2001'
+          AND (metadata->>'nodeRevision')::int=$2`, [f.caseId, payload.expectedNodeRevision + 1]);
+        expect(completionCount.rowCount).toBe(1);
+        const current = await read('/scene');
+        expectCurrent(current, 'A2003');
+        const replay = await post(payload, key);
+        expect(replay.statusCode).toBe(200);
+        expect(replay.json().caseVersion).toBe(current.caseVersion);
+        const changed = { ...payload.response, expectedAdviceRevision: payload.response.expectedAdviceRevision + 1 };
+        rejected(await post({ ...payload, response: changed }, key), 409, 'IDEMPOTENCY_PAYLOAD_MISMATCH');
+        rejected(await post(), 409, 'STALE_CASE_VERSION');
+        expect((await http({ method: 'POST', url: '/api/v1/auth/logout', headers: auth(manager.token) })).statusCode).toBe(204);
+        rejected(await post(payload, key), 401, 'UNAUTHENTICATED');
+        const reopened = await login(httpClient, sessionCodes.get(f)!);
+        const retried = await post(payload, key, reopened);
+        expect(retried.statusCode).toBe(200);
+        expectCurrent(retried.json(), 'A2003');
+        expect(retried.json().caseVersion).toBe(current.caseVersion);
+        expect(await snapshot()).toEqual(committed);
+
+        const profile = await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2',
+          [reopened.personId, f.targetPersonId]);
+        expect(profile.rowCount).toBe(1);
+        const grant = await bindUnder14ConsentForDraft({ ...f, manager: reopened });
+        const revoked = await revokeConsent(httpClient, reopened.token, crypto.randomUUID(), grant);
+        expect(revoked.statusCode).toBe(200);
+        expect(revoked.json().decision).toBe('REVOKED');
+        const afterRevocation = await snapshot();
+        rejected(await post(payload, key, reopened), 409, 'COMPLIANCE_BLOCKED');
+        expect(await snapshot()).toEqual(afterRevocation);
+      });
+
+      it.each(['before handoff', 'after handoff'] as const)(
+        'R11 after advice: current non-target participant compliance %s',
+        async (when) => {
+          const { f, manager, read, view, post, payload, rejected, unavailable, snapshot } =
+            await prepareContinuation();
+          const result = await createMember(httpClient, manager.token, f.familyId, 'continuation participant', {
+            ageBand: 'MINOR_14_17', ageBandSource: 'OTHER_MEMBER_RELAY',
+          });
+          expect(result.statusCode, result.body).toBe(201);
+          const participantId = result.json().personId;
+          expect([manager.personId, f.targetPersonId]).not.toContain(participantId);
+          expect((await admin.query(`INSERT INTO case_participants
+              (family_id,case_id,person_id,state,invite_token_hash,invite_expires_at,created_by_person_id,accepted_at)
+            VALUES ($1,$2,$3,'ACTIVE',$4,now()+interval '1 day',$5,now())`,
+            [f.familyId, f.caseId, participantId, crypto.randomUUID().replaceAll('-', '').repeat(2), manager.personId]
+          )).rowCount).toBe(1);
+          expect(await read(adviceView, 'AVAILABLE')).toEqual(view);
+
+          const key = crypto.randomUUID();
+          let committedResponse;
+          if (when === 'after handoff') {
+            const committed = await post(payload, key);
+            expect(committed.statusCode, committed.body).toBe(200);
+            committedResponse = committed.json();
+            expectCurrent(committedResponse, 'A2003');
+          }
+          async function setParticipantCompliance(ageBand: 'UNKNOWN' | 'MINOR_14_17') {
+            expect((await admin.query(`UPDATE person_compliance_profiles
+                SET age_band=$2,minor_mode=$3 WHERE person_id=$1`,
+              [participantId, ageBand, ageBand === 'MINOR_14_17'])).rowCount).toBe(1);
+          }
+          await setParticipantCompliance('UNKNOWN');
+          const before = await snapshot();
+          if (when === 'before handoff') await unavailable();
+          const denied = await post(payload, key);
+          rejected(denied, 409, when === 'before handoff' ? 'SCENE_NODE_UNREACHABLE' : 'COMPLIANCE_BLOCKED');
+          expect(denied.body).not.toContain(participantId);
+          expect(await snapshot()).toEqual(before);
+
+          await setParticipantCompliance('MINOR_14_17');
+          if (when === 'before handoff') expect(await read(adviceView, 'AVAILABLE')).toEqual(view);
+          const restored = await post(payload, key);
+          expect(restored.statusCode, restored.body).toBe(200);
+          expectCurrent(restored.json(), 'A2003');
+          if (when === 'after handoff') {
+            expect(restored.json()).toEqual(committedResponse);
+            expect(await snapshot()).toEqual(before);
+          }
+        }
+      );
+
+      // Actual owner processing subjects are not limited to ACTIVE participants
+      // or the 012 target. Each fixture uses real HTTP and ordinary DB roles.
+      async function extraAfterAdviceMember(state: Awaited<ReturnType<typeof prepareContinuation>>, label: string) {
+        const member = await createMember(httpClient, state.manager.token, state.f.familyId, label, {
+          ageBand: 'MINOR_14_17', ageBandSource: 'OTHER_MEMBER_RELAY',
+        });
+        expect(member.statusCode, member.body).toBe(201);
+        const id = member.json().personId as string;
+        const active = await admin.query("SELECT 1 FROM case_participants WHERE case_id=$1 AND person_id=$2 AND state='ACTIVE'",
+          [state.f.caseId, id]);
+        expect(active.rowCount).toBe(0);
+        return id;
+      }
+
+      async function selectEmotionSource(state: Awaited<ReturnType<typeof prepareContinuation>>) {
+        const rows = await admin.query<{ id: string; valid_until: Date | null }>(
+          "SELECT id,valid_until FROM assertions WHERE case_id=$1 AND content LIKE 'DUA:v1:01002.emotion:%'", [state.f.caseId]);
+        expect(rows.rowCount).toBe(1);
+        return rows.rows[0]!;
+      }
+
+      async function attachOtherSource(state: Awaited<ReturnType<typeof prepareContinuation>>, personId: string) {
+        const source = await selectEmotionSource(state);
+        expect((await admin.query("UPDATE assertions SET source_kind='OTHER_MEMBER_RELAY',source_person_id=$2,source_message_id=NULL WHERE id=$1",
+          [source.id, personId])).rowCount).toBe(1);
+        return source;
+      }
+
+      async function band(personId: string, ageBand: 'UNKNOWN' | 'ADULT' | 'MINOR_14_17') {
+        expect((await admin.query("UPDATE person_compliance_profiles SET age_band=$2,minor_mode=$3 WHERE person_id=$1",
+          [personId,ageBand,ageBand === 'MINOR_14_17'])).rowCount).toBe(1);
+      }
+
+      it.each(['actor', 'creator', 'evidence author'] as const)(
+        'After advice subject contract: nonparticipant %s controls availability, commit and original-key replay',
+        async (role) => {
+          const state = await prepareContinuation();
+          const { f, manager, read, view, payload, post, snapshot, rejected, unavailable } = state;
+          const unrelated = await extraAfterAdviceMember(state, 'unrelated');
+          await band(unrelated, 'UNKNOWN');
+          let subject = manager.personId;
+          let restoredBand: 'ADULT' | 'MINOR_14_17' = 'ADULT';
+          if (role !== 'actor') {
+            subject = await extraAfterAdviceMember(state, role);
+            restoredBand = 'MINOR_14_17';
+            if (role === 'creator') {
+              expect((await admin.query('UPDATE cases SET created_by_person_id=$2 WHERE id=$1', [f.caseId, subject])).rowCount).toBe(1);
+            } else {
+              await attachOtherSource(state, subject);
+            }
+          }
+          expect((await admin.query("SELECT 1 FROM case_participants WHERE case_id=$1 AND person_id=$2 AND state='ACTIVE'",
+            [f.caseId, subject])).rowCount).toBe(0);
+          expect(await read(adviceView, 'AVAILABLE')).toEqual(view);
+          const key = crypto.randomUUID();
+          await band(subject, 'UNKNOWN');
+          const before = await snapshot();
+          await unavailable();
+          rejected(await post(payload, key),409,'SCENE_NODE_UNREACHABLE');
+          expect(await snapshot()).toEqual(before);
+          await band(subject, restoredBand);
+          expect(await read(adviceView, 'AVAILABLE')).toEqual(view);
+          const first = await post(payload,key);
+          expect(first.statusCode,first.body).toBe(200);
+          expectCurrent(first.json(),'A2003');
+          await band(subject,'UNKNOWN');
+          const committed = await snapshot();
+          rejected(await post(payload,key),409,'COMPLIANCE_BLOCKED');
+          expect(await snapshot()).toEqual(committed);
+          await band(subject,restoredBand);
+          const replay = await post(payload,key);
+          expect(replay.statusCode,replay.body).toBe(200);
+          expect(replay.json()).toEqual(first.json());
+          expect(await snapshot()).toEqual(committed);
+        }
+      );
+
+      it('After advice conflict proof: a group-only source subject is checked under the read-only snapshot', async () => {
+        const state = await prepareContinuation();
+        const { f, manager } = state;
+        const subject = await extraAfterAdviceMember(state, 'group-only source');
+        const group = crypto.randomUUID();
+        const rows = await admin.query<{ id: string }>(
+          "INSERT INTO assertions(family_id,case_id,subject_person_id,source_kind,source_person_id,occurred_time_state,confirmation_status,kind,content,conflict_group_id) VALUES ($1,$2,$3,'OTHER_MEMBER_RELAY',$4,'UNKNOWN','DISPUTED','STATEMENT','Synthetic conflicting report A',$5),($1,$2,$3,'OTHER_MEMBER_RELAY',$6,'UNKNOWN','DISPUTED','STATEMENT','Synthetic conflicting report B',$5) RETURNING id",
+          [f.familyId,f.caseId,f.targetPersonId,manager.personId,group,subject]);
+        expect(rows.rows).toHaveLength(2);
+        // The production source predicate requires the recorder's existing audit
+        // proof for relayed Evidence. Both synthetic group peers have that proof.
+        for (const row of rows.rows) {
+          expect((await admin.query(
+            "INSERT INTO business_audit_events(family_id,actor_account_id,event_type,resource_type,resource_id) VALUES($1,$2,'ASSERTION_RECORDED','ASSERTION',$3)",
+            [f.familyId,manager.accountId,row.id])).rowCount).toBe(1);
+        }
+        const check = () => withRlsTransaction(appPool, {
+          familyId: f.familyId, accountId: manager.accountId, personId: manager.personId, purpose:'FAMILY_MANAGEMENT',
+          isolationLevel: 'REPEATABLE READ',
+        }, async tx => {
+          await tx.query('SET TRANSACTION READ ONLY');
+          return assertAfterAdviceCandidateSubjects(tx, {
+            actor:manager,familyId:f.familyId,caseId:f.caseId,targetPersonId:f.targetPersonId,
+          }, { evidenceRefs:[{type:'ASSERTION',id:rows.rows[0]!.id}], conflicts:[{topic:'Synthetic conflict',conflictGroupId:group}] },true);
+        });
+        await expect(check()).resolves.toBeUndefined();
+        await band(subject,'UNKNOWN');
+        await expect(check()).rejects.toMatchObject({code:'COMPLIANCE_BLOCKED'});
+        await band(subject,'MINOR_14_17');
+        await expect(check()).resolves.toBeUndefined();
+      });
+
+      it('After advice concurrent authorization: lock the actual evidence author, reread the committed change', async () => {
+        const state = await prepareContinuation();
+        const { post,payload,snapshot,rejected } = state;
+        const author = await extraAfterAdviceMember(state,'concurrent evidence author');
+        await attachOtherSource(state,author);
+        const before = await snapshot();
+        const blocker = await admin.connect();
+        const pid = (await blocker.query<{pid:number}>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+        const key = crypto.randomUUID();
+        let pending: ReturnType<typeof post> | undefined;
+        try {
+          await blocker.query('BEGIN');
+          await blocker.query("UPDATE person_compliance_profiles SET age_band='UNKNOWN',minor_mode=false WHERE person_id=$1",[author]);
+          pending=post(payload,key);
+          let waiting=false;
+          for (let attempt=0;attempt<100;attempt++) {
+            const observed=await admin.query(
+              "SELECT 1 FROM pg_stat_activity WHERE $1::int=ANY(pg_blocking_pids(pid)) AND query ILIKE '%person_compliance_profiles%'",[pid]);
+            if (observed.rowCount) { waiting=true; break; }
+            await new Promise(resolve=>setTimeout(resolve,30));
+          }
+          expect(waiting).toBe(true);
+          await blocker.query('COMMIT');
+          rejected(await pending,409,'SCENE_NODE_UNREACHABLE');
+          expect(await snapshot()).toEqual(before);
+        } finally { await blocker.query('ROLLBACK'); blocker.release(); if (pending) await pending.catch(()=>undefined); }
+        await band(author,'MINOR_14_17');
+        expect((await post(payload,key)).statusCode).toBe(200);
+      });
+
+      it('After advice settlement: actual late evidence expiry rolls back both receipts and business writes', async () => {
+        const state=await prepareContinuation();
+        const {post,payload,snapshot,rejected}=state;
+        const source=await selectEmotionSource(state);
+        const before=await snapshot();
+        const key=crypto.randomUUID();
+        let expired=false;
+        const real=pg.Client.prototype.query as (...args:unknown[])=>unknown;
+        const spy=vi.spyOn(pg.Client.prototype,'query').mockImplementation(function(this:pg.Client,...args:unknown[]) {
+          const [sql,values]=args;
+          if (!expired && typeof sql==='string' && /INSERT INTO idempotency_keys/i.test(sql) &&
+              Array.isArray(values) && values.includes('DIGITAL_USE_NODE_RESPONSE') && values.includes(key)) {
+            expired=true;
+            return Promise.resolve(real.apply(this,args)).then(async result=>{
+              expect((await admin.query('UPDATE assertions SET valid_until=clock_timestamp() WHERE id=$1',[source.id])).rowCount).toBe(1);
+              return result;
+            }) as never;
+          }
+          return real.apply(this,args) as never;
+        });
+        try {
+          rejected(await post(payload,key),409,'COMPLIANCE_BLOCKED');
+          expect(expired).toBe(true);
+        } finally {
+          spy.mockRestore();
+          await admin.query('UPDATE assertions SET valid_until=$2 WHERE id=$1',[source.id,source.valid_until]);
+        }
+        expect(await snapshot()).toEqual(before);
+        const first=await post(payload,key);
+        expect(first.statusCode,first.body).toBe(200);
+        const after=await snapshot();
+        const replay=await post(payload,key);
+        expect(replay.statusCode,replay.body).toBe(200);
+        expect(replay.json()).toEqual(first.json());
+        expect(await snapshot()).toEqual(after);
+      });
+
+      it.each([
+        ['evidence','execute'], ['evidence','replay'], ['policy','execute'], ['policy','replay'],
+      ] as const)('After advice final release clock: %s expires inside final evidence IO (%s)', async (kind, operation) => {
+        const state=await prepareContinuation();
+        const {f,manager,post,payload,snapshot,rejected}=state;
+        const source=await selectEmotionSource(state);
+        const key=crypto.randomUUID();
+        let original: HttpResult | undefined;
+        if (operation==='replay') {
+          original=await post(payload,key);
+          expect(original.statusCode,original.body).toBe(200);
+        }
+
+        // A real, initially valid finite bound. Expiration below is natural;
+        // the fault hook only delays finishing a real evidence query.
+        let cutoff: Date;
+        let policy: {id:string; policy_version:number} | undefined;
+        if (kind==='evidence') {
+          const changed=await admin.query<{valid_until:Date}>(
+            "UPDATE assertions SET valid_until=clock_timestamp()+interval '6 seconds' WHERE id=$1 AND case_id=$2 RETURNING valid_until",
+            [source.id,f.caseId]);
+          expect(changed.rowCount).toBe(1);
+          cutoff=changed.rows[0]!.valid_until;
+        } else {
+          const active=await admin.query<{id:string;policy_version:number}>(
+            "SELECT id,policy_version FROM compliance_feature_policies WHERE feature_code='DIGITAL_USE_ASSESSMENT_RUNTIME' AND feature_contract_revision='v1' AND effective_from<=clock_timestamp() AND (effective_until IS NULL OR effective_until>clock_timestamp())");
+          expect(active.rowCount).toBe(1);
+          policy=active.rows[0]!;
+          const changed=await admin.query<{effective_until:Date}>(
+            "UPDATE compliance_feature_policies SET effective_until=clock_timestamp()+interval '6 seconds' WHERE id=$1 RETURNING effective_until",
+            [policy.id]);
+          expect(changed.rowCount).toBe(1);
+          cutoff=changed.rows[0]!.effective_until;
+        }
+
+        const real=pg.Client.prototype.query as (...args:unknown[])=>unknown;
+        // Identify the actual caller's serialized outer receipt. The clock
+        // calls after this point belong to final settlement, not scene setup.
+        async function observeSettlement(delayFinalIO: boolean, path: 'execute'|'replay') {
+          let client:pg.Client|undefined;
+          let delayedAt: Date|undefined;
+          const samples: Date[]=[];
+          const afterFinalSample: string[]=[];
+          const spy=vi.spyOn(pg.Client.prototype,'query').mockImplementation(function(this:pg.Client,...args:unknown[]) {
+            const [sql,values]=args;
+            if (typeof sql==='string' && Array.isArray(values) &&
+                values.includes('DIGITAL_USE_NODE_RESPONSE') && values.includes(key) &&
+                (path==='execute' ? /INSERT INTO idempotency_keys/i.test(sql) : /FROM idempotency_keys/i.test(sql))) {
+              client=this;
+            }
+            if (this===client && typeof sql==='string') {
+              if (samples.length>=2) afterFinalSample.push(sql.trim());
+              if (/pg_current_xact_id\(\).*clock_timestamp\(\).*release_at/i.test(sql)) {
+                return Promise.resolve(real.apply(this,args)).then(answer=>{
+                  const result=answer as pg.QueryResult<{release_at:Date}>;
+                  samples.push(new Date(result.rows[0]!.release_at));
+                  return result;
+                }) as never;
+              }
+              if (delayFinalIO && samples.length===1 && !delayedAt &&
+                  /WITH accessor AS/i.test(sql) && Array.isArray(values) &&
+                  values.some(v=>Array.isArray(v) && v.includes(source.id))) {
+                return Promise.resolve(real.apply(this,args)).then(async answer=>{
+                  // The real accessibility query has executed. Let the finite
+                  // authority expire before allowing its result to settle.
+                  expect(samples[0]!.getTime()).toBeLessThan(cutoff.getTime());
+                  await real.apply(this,[
+                    "SELECT pg_sleep(GREATEST(0,EXTRACT(EPOCH FROM ($1::timestamptz-clock_timestamp()))+0.02)::double precision)",
+                    [cutoff],
+                  ]);
+                  const observed=await real.apply(this,['SELECT clock_timestamp() AS now']) as pg.QueryResult<{now:Date}>;
+                  delayedAt=new Date(observed.rows[0]!.now);
+                  return answer;
+                }) as never;
+              }
+            }
+            return real.apply(this,args) as never;
+          });
+          try {
+            const answer=await post(payload,key);
+            return {answer,samples,delayedAt,afterFinalSample};
+          } finally { spy.mockRestore(); }
+        }
+
+        try {
+          const before=await snapshot();
+          // A finite authority is not a denial before its cutoff. The same
+          // actual original receipt still returns while it is valid.
+          if (operation==='replay') {
+            const live=await observeSettlement(false,'replay');
+            expect(live.answer.statusCode,live.answer.body).toBe(200);
+            expect(live.answer.json()).toEqual(original!.json());
+            expect(live.samples).toHaveLength(2);
+            expect(live.samples[1]!.getTime()).toBeLessThan(cutoff.getTime());
+            expect(live.afterFinalSample).toEqual(['COMMIT']);
+            expect(await snapshot()).toEqual(before);
+          }
+          const expired=await observeSettlement(true,operation);
+          rejected(expired.answer,409,'COMPLIANCE_BLOCKED');
+          expect(expired.samples).toHaveLength(2);
+          expect(expired.samples[0]!.getTime()).toBeLessThan(cutoff.getTime());
+          expect(expired.delayedAt?.getTime()).toBeGreaterThanOrEqual(cutoff.getTime());
+          expect(expired.samples[1]!.getTime()).toBeGreaterThanOrEqual(cutoff.getTime());
+          expect(expired.afterFinalSample).toEqual(['ROLLBACK']);
+          // Includes both receipts, all Scene nodes, Evidence, events, audits,
+          // ProblemFormulation, Case version, and downstream side effects.
+          expect(await snapshot()).toEqual(before);
+        } finally {
+          if (kind==='evidence') {
+            await admin.query('UPDATE assertions SET valid_until=$2 WHERE id=$1',[source.id,source.valid_until]);
+          } else if (policy) {
+            // Do not reopen the expired policy. If the test failed early, wait
+            // for its genuine finite interval to finish before publishing.
+            await admin.query("SELECT pg_sleep(GREATEST(0,EXTRACT(EPOCH FROM ($1::timestamptz-clock_timestamp()))+0.02)::double precision)",[cutoff]);
+            await migrator.query(`SELECT app.publish_compliance_feature_policy(
+              'DIGITAL_USE_ASSESSMENT_RUNTIME','v1',NULL,$1,'NOT_APPLICABLE','BASELINE','BASELINE','BASELINE','BASELINE',
+              'After advice final clock isolated fixture restored','evidence://slice12/after-advice-final-clock-restored',
+              now(),'migration:slice12-after-advice-final-clock-recovery')`,[policy.policy_version+1]);
+          }
+        }
+        const beforeRetry=await snapshot();
+        const recovered=await observeSettlement(false,operation);
+        expect(recovered.answer.statusCode,recovered.answer.body).toBe(200);
+        expect(recovered.samples).toHaveLength(2);
+        expect(recovered.afterFinalSample).toEqual(['COMMIT']);
+        if (operation==='replay') {
+          expect(recovered.answer.json()).toEqual(original!.json());
+          expect(await snapshot()).toEqual(beforeRetry);
+        } else {
+          expectCurrent(recovered.answer.json(),'A2003');
+          const once=await snapshot();
+          const replayed=await post(payload,key);
+          expect(replayed.statusCode,replayed.body).toBe(200);
+          expect(replayed.json()).toEqual(recovered.answer.json());
+          expect(await snapshot()).toEqual(once);
+        }
+      });
+
+      it('After advice subject proof: a real database error cannot become an unavailable offer', async () => {
+        const state=await prepareContinuation();
+        const {f,manager,path,snapshot,rejected}=state;
+        const author=await extraAfterAdviceMember(state,'database failure author');
+        await attachOtherSource(state,author);
+        const before=await snapshot();
+        let fault=false;
+        const real=pg.Client.prototype.query as (...args:unknown[])=>unknown;
+        const spy=vi.spyOn(pg.Client.prototype,'query').mockImplementation(function(this:pg.Client,...args:unknown[]) {
+          const [sql,values]=args;
+          if (typeof sql==='string' && /FROM person_compliance_profiles/i.test(sql) &&
+              Array.isArray(values) && values.includes(author)) {
+            fault=true;
+            return real.apply(this,['SELECT 1/0']) as never;
+          }
+          return real.apply(this,args) as never;
+        });
+        try {
+          const result=await http({method:'GET',url:path+adviceView,headers:auth(manager.token)});
+          rejected(result,500,'INTERNAL_ERROR');
+          expect(fault).toBe(true);
+        } finally { spy.mockRestore(); }
+        expect(await snapshot()).toEqual(before);
+      });
+
+      it('After advice original receipt: another version or missing inner proof cannot authorize a replay', async () => {
+        const {f,manager,path,read,post,payload,snapshot,rejected}=await prepareContinuation();
+        const key=crypto.randomUUID();
+        const first=await post(payload,key);
+        expect(first.statusCode,first.body).toBe(200);
+        const initial=(await read('/problem-formulations/current')).current;
+        const correction=await http({method:'POST',url:path+'/problem-formulations/'+initial.version+'/corrections',
+          headers:{...commandHeaders(manager.token,'continuation-correction'),'if-match':'"case-v'+first.json().caseVersion+'"'},
+          payload:{changes:{primaryProblem:{text:initial.primaryProblem.text+'（合成测试澄清）',evidenceRefs:initial.primaryProblem.evidenceRefs}}},
+        });
+        expect(correction.statusCode,correction.body).toBe(201);
+        const newer=correction.json().current;
+        expect(newer.version).toBe(initial.version+1);
+        const unchanged=await snapshot();
+        const replay=await post(payload,key);
+        expect(replay.statusCode,replay.body).toBe(200);
+        expect(replay.json()).toEqual(first.json());
+        expect(await snapshot()).toEqual(unchanged);
+
+        const receipts=await admin.query<{idempotency_key_bytes:Buffer;response_body:unknown}>(
+          "SELECT idempotency_key_bytes,response_body FROM idempotency_keys WHERE actor_account_id=$1 AND command_type='PROBLEM_FORMULATION_PRESENT'",
+          [manager.accountId]);
+        expect(receipts.rowCount).toBe(1);
+        const receipt=receipts.rows[0]!;
+        const scope=[manager.accountId,receipt.idempotency_key_bytes];
+        try {
+          expect((await admin.query(
+            "UPDATE idempotency_keys SET response_body=jsonb_set(response_body,'{current}',$3::jsonb) WHERE actor_account_id=$1 AND idempotency_key_bytes=$2 AND command_type='PROBLEM_FORMULATION_PRESENT'",
+            [...scope,JSON.stringify(newer)])).rowCount).toBe(1);
+          const inconsistent=await snapshot();
+          rejected(await post(payload,key),409,'COMPLIANCE_BLOCKED');
+          expect(await snapshot()).toEqual(inconsistent);
+          await admin.query(
+            "UPDATE idempotency_keys SET response_body=$3::jsonb WHERE actor_account_id=$1 AND idempotency_key_bytes=$2 AND command_type='PROBLEM_FORMULATION_PRESENT'",
+            [...scope,JSON.stringify(receipt.response_body)]);
+          expect(await snapshot()).toEqual(unchanged);
+          const restored=await post(payload,key);
+          expect(restored.statusCode,restored.body).toBe(200);
+          expect(restored.json()).toEqual(first.json());
+        } finally {
+          await admin.query(
+            "UPDATE idempotency_keys SET response_body=$3::jsonb WHERE actor_account_id=$1 AND idempotency_key_bytes=$2 AND command_type='PROBLEM_FORMULATION_PRESENT'",
+            [...scope,JSON.stringify(receipt.response_body)]);
+        }
+        expect((await admin.query(
+          "DELETE FROM idempotency_keys WHERE actor_account_id=$1 AND idempotency_key_bytes=$2 AND command_type='PROBLEM_FORMULATION_PRESENT'",scope)).rowCount).toBe(1);
+        const noProof=await snapshot();
+        rejected(await post(payload,key),409,'COMPLIANCE_BLOCKED');
+        expect(await snapshot()).toEqual(noProof);
+      });
+
+      it('R11 after advice: late receipt failure rolls back the handoff and permits same-key retry', async () => {
+        const { f, manager, before, post, payload, rejected, snapshot, originalId, unavailable } = await prepareContinuation();
+        const probe = 'continuation_' + crypto.randomUUID().replaceAll('-', '');
+        const key = crypto.randomUUID();
+        await admin.query(`CREATE FUNCTION public.${probe}() RETURNS trigger LANGUAGE plpgsql AS $fault$
+          BEGIN
+            IF NEW.actor_account_id='${manager.accountId}'::uuid AND NEW.command_type='DIGITAL_USE_NODE_RESPONSE'
+              AND EXISTS (SELECT 1 FROM public.assertions WHERE case_id='${f.caseId}'::uuid
+                AND supersedes_id='${originalId}'::uuid AND content='DUA:v1:a2001.user_choice:{"choice":"CONTINUE_DIGITAL_USE"}')
+              AND EXISTS (SELECT 1 FROM public.scene_node_states WHERE case_id='${f.caseId}'::uuid
+                AND node_code='A2003' AND status='AVAILABLE')
+            THEN RAISE EXCEPTION 'SYNTHETIC_RECEIPT_FAILURE' USING ERRCODE='XX000'; END IF;
+            RETURN NEW;
+          END $fault$;
+          CREATE TRIGGER ${probe} BEFORE INSERT ON public.idempotency_keys
+            FOR EACH ROW EXECUTE FUNCTION public.${probe}()`);
+        try {
+          rejected(await post(payload, key), 500, 'INTERNAL_ERROR');
+        } finally {
+          await admin.query(`DROP TRIGGER ${probe} ON public.idempotency_keys; DROP FUNCTION public.${probe}()`);
+        }
+        expect(await snapshot()).toEqual(before);
+        const blocked = await admin.query(`SELECT 1 FROM scene_node_states WHERE case_id=$1 AND status='BLOCKED'
+          UNION ALL SELECT 1 FROM case_events WHERE case_id=$1 AND (event_type LIKE '%BLOCKED%' OR metadata::text LIKE '%BLOCKED%')`,
+          [f.caseId]);
+        expect(blocked.rowCount).toBe(0);
+        const retry = await post(payload, key);
+        expect(retry.statusCode).toBe(200);
+        expectCurrent(retry.json(), 'A2003');
+        await unavailable();
+      });
+
+      it('R10 after advice: strict view, default history and rejected reads leave no writes', async () => {
+        const { manager, path, scene, read, view, rejected, before, snapshot, post } = await prepareContinuation();
+        const ordinary = await read('/scene');
+        expect(Object.keys(ordinary).sort()).toEqual([
+          'activeNodes', 'artifacts', 'caseId', 'caseVersion', 'currentNode', 'downstream', 'nodes',
+          'reachableNodes', 'recovery', 'routeReasonCode', 'sceneCode', 'scenePackageVersion',
+          'targetPersonId', 'targetSelectionRevision', 'targets',
+        ]);
+        expect(ordinary.nodes).toEqual(scene.nodes);
+        expect(ordinary.activeNodes).toEqual([]);
+        expect(await read(adviceView, 'AVAILABLE')).toEqual(view);
+        expect(await snapshot()).toEqual(before);
+        const outsider = await login(httpClient, 'continuation-' + crypto.randomUUID());
+        expect((await createFamily(httpClient, outsider.token, 'continuation')).statusCode).toBe(201);
+        for (const [suffix, headers, status, code] of [
+          [adviceView, {}, 401, 'UNAUTHENTICATED'],
+          [adviceView, auth(outsider.token), 404, 'CASE_NOT_FOUND'],
+          ...['/scene?view=OTHER', '/scene?view=a2001_after_advice', adviceView + '&view=A2001_AFTER_ADVICE',
+            adviceView + '&extra=1'].map(query => [query, auth(manager.token), 422, 'VALIDATION_ERROR'] as const),
+        ] as const) {
+          const result = await http({ method: 'GET', url: path + suffix, headers });
+          expect(result.headers['cache-control']).toBe('private, no-store');
+          rejected(result, status, code);
+          expect(result.body.includes('AVAILABLE')).toBe(false);
+          expect(await snapshot()).toEqual(before);
+        }
+        rejected(await post(undefined, crypto.randomUUID(), outsider), 404, 'CASE_NOT_FOUND');
+        expect(await snapshot()).toEqual(before);
+      });
+
+      it('R10 after advice: another adult in the same family cannot read or use the original offer', async () => {
+        const { f, path, read, view, snapshot, post, rejected } = await prepareContinuation();
+        const adult = await loginWithLabel(httpClient, 'continuation-adult');
+        expect(adult.accountId !== f.manager.accountId && adult.personId !== f.manager.personId).toBe(true);
+        expect((await admin.query(`INSERT INTO person_compliance_profiles (person_id,age_band,minor_mode,verified_source)
+          VALUES ($1,'ADULT',false,'SELF_STATEMENT')`, [adult.personId])).rowCount).toBe(1);
+        expect((await admin.query('INSERT INTO family_members(family_id,person_id) VALUES ($1,$2)',
+          [f.familyId, adult.personId])).rowCount).toBe(1);
+        const before = await snapshot();
+        const denied = await http({ method: 'GET', url: path + adviceView, headers: auth(adult.token) });
+        expect(denied.headers['cache-control']).toBe('private, no-store');
+        rejected(denied, 404, 'CASE_NOT_FOUND');
+        expect(denied.body.includes('AVAILABLE')).toBe(false);
+        const key = crypto.randomUUID();
+        rejected(await post(undefined, key, adult), 404, 'CASE_NOT_FOUND');
+        expect((await admin.query('SELECT 1 FROM idempotency_keys WHERE actor_account_id=$1 AND idempotency_key=$2',
+          [adult.accountId, key])).rowCount).toBe(0);
+        expect(await read(adviceView, 'AVAILABLE')).toEqual(view);
+        expect(await snapshot()).toEqual(before);
+      });
+
+      it('R10 after advice: rebinding the assessment to another family member invalidates the old offer', async () => {
+        const { f, manager, post, rejected, unavailable, snapshot } = await prepareContinuation();
+        const child = await createMember(httpClient, manager.token, f.familyId, 'continuation-sibling', {
+          ageBand: 'MINOR_14_17', ageBandSource: 'OTHER_MEMBER_RELAY',
+        });
+        expect(child.statusCode).toBe(201);
+        const replacement = child.json().personId;
+        expect(replacement).not.toBe(f.targetPersonId);
+        const changed = await admin.query(`UPDATE digital_use_assessment_context SET target_person_id=$4
+          WHERE case_id=$1 AND family_id=$2 AND target_person_id=$3`, [f.caseId, f.familyId, f.targetPersonId, replacement]);
+        expect(changed.rowCount).toBe(1);
+        const before = await snapshot();
+        await unavailable();
+        rejected(await post(), 403, 'TARGET_SCOPE_INVALID');
+        expect(await snapshot()).toEqual(before);
+      });
+
+      it('R10 after advice: strict command, both old receipts and stale revisions cannot authorize progress', async () => {
+        const { manager, f, payload, scene, post, rejected, snapshot, before } = await prepareContinuation();
+        const { response, expectedScenePackageVersion, ...legacy } = payload;
+        const invalid = [
+          { ...legacy, response }, { ...payload, expectedScenePackageVersion: expectedScenePackageVersion + '0' },
+          { ...payload, expectedSelectionRevision: 1 }, { ...payload, expectedTargetRevision: 1 },
+          { ...payload, expectedIntakePublicationRef: 'test' }, { ...payload, extra: true },
+          { ...payload, expectedCaseVersion: 0 }, { ...payload, expectedNodeRevision: -1 },
+          ...[{ extra: true }, { choice: 'GENERAL_ADVICE' }, { choice: 'UNKNOWN' }, { expectedAdviceRevision: -1 },
+            { expectedAdviceRevision: 2147483648 }, { expectedAdviceRevision: undefined }]
+            .map(change => ({ ...payload, response: { ...response, ...change } })),
+        ];
+        for (const body of invalid) {
+          rejected(await post(body), 422, 'VALIDATION_ERROR');
+          expect(await snapshot()).toEqual(before);
+        }
+        for (const node of ['A1000', 'A2003']) {
+          rejected(await post(payload, crypto.randomUUID(), manager, node), 422, 'SCENE_RESPONSE_INVALID');
+        }
+        for (const body of [{ ...response, action: 'UNKNOWN' }, { choice: 'CONTINUE_DIGITAL_USE' }]) {
+          rejected(await post({ ...payload, response: body }), 409, 'SCENE_NODE_UNREACHABLE');
+        }
+        rejected(await post({ ...payload, targetPersonId: manager.personId }), 403, 'TARGET_SCOPE_INVALID');
+        rejected(await post({ ...payload, expectedCaseVersion: scene.caseVersion + 1 }), 409, 'STALE_CASE_VERSION');
+        rejected(await post({ ...payload, expectedNodeRevision: payload.expectedNodeRevision + 1 }), 409, 'STALE_NODE_REVISION');
+        rejected(await post({ ...payload, response: { ...response, expectedAdviceRevision: response.expectedAdviceRevision + 1 } }),
+          409, 'STALE_NODE_REVISION');
+        for (const reason of ['USER_WANTS_GENERAL_ADVICE', 'RETURN_MAIN']) {
+          const receipts = await admin.query<{ idempotency_key: string }>(`SELECT idempotency_key FROM idempotency_keys
+            WHERE actor_account_id=$1 AND command_type='DIGITAL_USE_NODE_RESPONSE' AND response_body->>'caseId'=$2
+              AND response_body->>'caseVersion'=$3 AND response_body->>'routeReasonCode'=$4`,
+            [manager.accountId, f.caseId, String(scene.caseVersion), reason]);
+          expect(receipts.rowCount).toBe(1);
+          const oldKey = receipts.rows[0]!.idempotency_key;
+          const replay = await post(payload, oldKey);
+          rejected(replay, 409, 'IDEMPOTENCY_PAYLOAD_MISMATCH');
+          expect(replay.body.includes(oldKey)).toBe(false);
+          expect(await snapshot()).toEqual(before);
+        }
+      });
+
+      it('R10 after advice: current compliance is required even with a cached valid offer', async () => {
+        const { f, post, snapshot, unavailable, rejected } = await prepareContinuation();
+        const profile = await admin.query(`UPDATE person_compliance_profiles SET age_band='UNKNOWN',minor_mode=false
+          WHERE person_id=$1 AND age_band='MINOR_14_17'`, [f.targetPersonId]);
+        expect(profile.rowCount).toBe(1);
+        const before = await snapshot();
+        await unavailable();
+        rejected(await post(), 409, 'SCENE_NODE_UNREACHABLE');
+        expect(await snapshot()).toEqual(before);
+      });
+
+      it('R10 after advice: a safety hold after the read prevents continuation', async () => {
+        const { f, manager, scene, payload, unavailable, post, rejected, snapshot } = await prepareContinuation();
+        const trustedPolicyIdentity: ApprovedPolicyIdentity = {
+          policyRef: 'policy.continuation-test', policyVersion: '1', ruleRef: 'rule.continuation-test', ruleVersion: '1',
+        };
+        const held = await enterSafetyHold(appPool, {
+          accountId: manager.accountId, personId: manager.personId, caseId: f.caseId,
+          expectedCaseVersion: scene.caseVersion, idempotencyKey: crypto.randomUUID(), trustedPolicyIdentity,
+          decision: runSafetyPrecheck({
+            case: { caseId: f.caseId, status: 'OPEN', version: scene.caseVersion }, trustedPolicyIdentity,
+            approvedEvaluation: { outcome: 'HOLD_REQUIRED', ...trustedPolicyIdentity,
+              riskCategoryRef: 'CONTINUATION_TEST', evidenceRefs: [{ kind: 'EVIDENCE', ref: 'continuation-test' }] },
+          }),
+        });
+        expect(held.status).toBe(200);
+        const before = await snapshot();
+        await unavailable();
+        rejected(await post(), 409, 'STALE_CASE_VERSION');
+        const { rows } = await admin.query("SELECT version FROM cases WHERE id=$1 AND status='SAFETY_HOLD'", [f.caseId]);
+        expect(rows).toHaveLength(1);
+        rejected(await post({ ...payload, expectedCaseVersion: rows[0].version }), 409, 'SCENE_NODE_UNREACHABLE');
+        expect(await snapshot()).toEqual(before);
+      });
+
+      it.each([
+        ['invalid device', 'devices', '["NOT_A_DEVICE"]'],
+        ['repeated device', 'devices', '["PHONE","PHONE"]'],
+        ['object device', 'devices', '[{"name":"PHONE"}]'],
+        ['invalid duration', 'duration.learning_research_homework', '{"minutesPerDay":-1,"state":"KNOWN"}'],
+        ['expired evidence', 'devices', null],
+      ] as const)('R10 after advice: %s closes both paths', async (_label, field, value) => {
+        const { f, post, rejected, snapshot, unavailable } = await prepareContinuation();
+        const prefix = `DUA:v1:a1001.${field}:`;
+        const changed = await admin.query(`UPDATE assertions SET
+            content=COALESCE($3,content), valid_until=CASE WHEN $3::text IS NULL THEN now() ELSE valid_until END
+          WHERE case_id=$1 AND starts_with(content,$2)`, [f.caseId, prefix, value === null ? null : prefix + value]);
+        expect(changed.rowCount).toBe(1);
+        const before = await snapshot();
+        await unavailable();
+        rejected(await post(), 409, 'SCENE_NODE_UNREACHABLE');
+        expect(await snapshot()).toEqual(before);
+      });
+
+      it.each([
+        ['duplicate completion', `INSERT INTO case_events (actor_account_id,case_id,family_id,event_type,metadata)
+          SELECT actor_account_id,case_id,family_id,event_type,metadata FROM case_events WHERE case_id=$1
+          AND event_type='CASE_DIGITAL_USE_NODE_COMPLETED' AND metadata->>'nodeCode'='A2001'`],
+        ['added evidence', `INSERT INTO assertions (family_id,case_id,subject_person_id,source_kind,source_person_id,
+          source_message_id,occurred_time_state,occurred_at,confirmation_status,kind,content)
+          SELECT family_id,case_id,subject_person_id,source_kind,source_person_id,source_message_id,occurred_time_state,
+            occurred_at,confirmation_status,kind,content FROM assertions
+          WHERE case_id=$1 AND starts_with(content,'DUA:v1:a1001.devices:')`],
+        ['expired choice', `UPDATE assertions SET valid_until=now() WHERE case_id=$1 AND id=$2`],
+        ['wrong source', `UPDATE assertions SET source_person_id=$3 WHERE case_id=$1 AND id=$2 AND source_person_id=$4`],
+        ['wrong subject', `UPDATE assertions SET subject_person_id=$3 WHERE case_id=$1 AND id=$2 AND subject_person_id=$4`],
+        ['wrong phase', `UPDATE cases SET phase='GOALS' WHERE id=$1 AND phase='ASSESSMENT'`],
+        ['unmatched revision', `UPDATE scene_node_states SET revision=revision+1
+          WHERE case_id=$1 AND node_code='A1000' AND status='COMPLETED'`],
+        ['unfinished advice', `UPDATE scene_node_states SET revision=revision+1,status='AVAILABLE',completed_at=NULL
+          WHERE case_id=$1 AND node_code='A1000' AND status='COMPLETED'`],
+      ])('R10 after advice: %s invalidates a cached offer', async (label, sql) => {
+        const { f, originalId, manager, post, rejected, snapshot, unavailable, payload } = await prepareContinuation();
+        const params = [f.caseId];
+        if (label === 'expired choice') params.push(originalId);
+        if (label === 'wrong subject' || label === 'wrong source') params.push(originalId, f.targetPersonId, manager.personId);
+        expect((await admin.query(sql, params)).rowCount).toBe(1);
+        const before = await snapshot();
+        await unavailable();
+        if (label === 'unmatched revision' || label === 'unfinished advice') {
+          rejected(await post(), 409, 'STALE_NODE_REVISION');
+          payload.response.expectedAdviceRevision++;
+        }
+        rejected(await post(), 409, 'SCENE_NODE_UNREACHABLE');
+        expect(await snapshot()).toEqual(before);
       });
 
       it('A1000 default unconfigured keeps original UNAVAILABLE and RETURN_MAIN', async () => {

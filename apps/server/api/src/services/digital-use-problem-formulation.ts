@@ -25,6 +25,7 @@ import {
 import { DIGITAL_USE_PACKAGE_VERSION } from '@xiaoshuyin/scenes/digital-use';
 import {
   preparePresentProblemFormulationInTransaction,
+  prepareAfterAdviceOriginalReceipt,
   prepareProblemFormulationInTransaction,
   presentProblemFormulationInTransaction,
   type PreparedPresentProblemFormulation,
@@ -198,14 +199,18 @@ function analyzeCurrentEvidence(rows: AssessmentRows): CurrentEvidenceAnalysis {
   return { ok: true, unknowns, conflicts, keyFactors, relevantClues };
 }
 
-export async function buildDigitalUseProblemFormulationCandidate(
+export async function readDigitalUseProblemFormulationSources(
   tx: pg.PoolClient,
   input: {
     actor: { accountId: string; personId: string };
     familyId: string;
     caseId: string;
   }
-): Promise<ProblemFormulationCandidateDecision> {
+ ) : Promise<
+  | { readonly ok: true; readonly carrier: EvidenceRef; readonly refs: EvidenceRef[];
+      readonly analysis: Extract<CurrentEvidenceAnalysis, { ok: true }> }
+  | Exclude<ProblemFormulationCandidateDecision, { ok: true }>
+> {
   const a1001 = await getSceneNodeState(tx, input.caseId, 'A1001');
   const initialRef = a1001?.input_refs.find(
     (ref): ref is EvidenceRef => ref.type === 'DIALOGUE_MESSAGE' || ref.type === 'ASSERTION'
@@ -259,6 +264,16 @@ export async function buildDigitalUseProblemFormulationCandidate(
     return { ok: false, reasonCode: 'PROBLEM_FORMULATION_EVIDENCE_INVALID' };
   }
 
+  return { ok: true, carrier, refs, analysis };
+}
+
+export async function buildDigitalUseProblemFormulationCandidate(
+  tx: pg.PoolClient,
+  input: { actor: { accountId: string; personId: string }; familyId: string; caseId: string }
+): Promise<ProblemFormulationCandidateDecision> {
+  const sources = await readDigitalUseProblemFormulationSources(tx, input);
+  if (!sources.ok) return sources;
+  const { carrier, refs, analysis } = sources;
   const supportedImpacts = analysis.keyFactors.length > 0;
   const impactSummary = analysis.keyFactors.map(({ text }) => text).join('');
   const alternative = analysis.relevantClues.length > 0
@@ -342,6 +357,14 @@ function presentInput(input: DigitalUseFormulationHandoffInput) {
       outerIdempotencyKey: input.outerIdempotencyKey,
     }),
   };
+}
+
+/** Settle the exact existing 008 owner receipt, never rerun PRESENT. */
+export function prepareDigitalUseAfterAdviceReceipt(
+  tx: pg.PoolClient,
+  input: DigitalUseFormulationHandoffInput & { targetPersonId: string }
+) {
+  return prepareAfterAdviceOriginalReceipt(tx, { ...presentInput(input), targetPersonId: input.targetPersonId });
 }
 
 export function prepareDigitalUseProblemFormulationHandoff(

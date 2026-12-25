@@ -17,7 +17,10 @@ import {
   A4011FeedbackView,
   AssessmentStartConflictError,
   AssessmentStartValidationError,
+  CompleteDigitalUseNodeAfterAdviceRequest,
   CompleteDigitalUseNodeRequest,
+  DigitalUseAssessmentAfterAdviceViewQuery,
+  DigitalUseAssessmentAfterAdviceViewResponse,
   DigitalUseNodeResponse,
   DigitalUseSceneResponse,
   DigitalUseApiError,
@@ -31,6 +34,7 @@ import { requireCurrentFamily } from '../family-context.js';
 import { readIdempotencyKey } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
 import {
+  getDigitalUseAssessmentAfterAdviceView,
   getDigitalUseNode,
   getDigitalUseScene,
   readA2001FirstAnswerSession,
@@ -112,6 +116,10 @@ function caseIdOf(raw: string): string {
   return caseId;
 }
 
+function isJsonRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 const ReadErrors = {
   401: DigitalUseApiError,
   404: DigitalUseApiError,
@@ -187,7 +195,19 @@ export function registerDigitalUseAssessmentRoutes(
   app.get(
     '/api/v1/cases/:id/scene',
     {
-      onRequest: app.authenticate,
+      onRequest: async (req, reply) => {
+        const rawQuery: unknown = req.query;
+        const rawUrl = req.raw.url ?? '';
+        const queryStart = rawUrl.indexOf('?');
+        const rawUrlQuery = new URLSearchParams(queryStart >= 0 ? rawUrl.slice(queryStart + 1) : '');
+        if (
+          (isJsonRecord(rawQuery) && Object.hasOwn(rawQuery, 'view')) ||
+          rawUrlQuery.has('view')
+        ) {
+          reply.header('Cache-Control', 'private, no-store');
+        }
+        await app.authenticate(req);
+      },
       exposeHeadRoute: false,
       schema: {
         operationId: 'getDigitalUseScene',
@@ -196,7 +216,7 @@ export function registerDigitalUseAssessmentRoutes(
         security: BEARER_SECURITY,
         params: CaseIdParams,
         response: {
-          200: DigitalUseSceneResponse,
+          200: z.union([DigitalUseSceneResponse, DigitalUseAssessmentAfterAdviceViewResponse]),
           ...ReadErrors,
         },
       },
@@ -204,6 +224,15 @@ export function registerDigitalUseAssessmentRoutes(
     async (req, reply) => {
       const actor = actorOf(req);
       const caseId = caseIdOf((req.params as { id: string }).id);
+      const rawQuery: unknown = req.query;
+      if (isJsonRecord(rawQuery) && Object.hasOwn(rawQuery, 'view')) {
+        reply.header('Cache-Control', 'private, no-store');
+        const parsedQuery = DigitalUseAssessmentAfterAdviceViewQuery.safeParse(rawQuery);
+        if (!parsedQuery.success) throw httpError('VALIDATION_ERROR');
+        const familyId = await resolveFamily(pool, actor.accountId, actor.personId);
+        const result = await getDigitalUseAssessmentAfterAdviceView(pool, { actor, familyId, caseId });
+        return reply.status(200).send(result);
+      }
       const familyId = await resolveFamily(pool, actor.accountId, actor.personId);
       const result = await getDigitalUseScene(pool, { actor, familyId, caseId });
       return reply.status(200).send(result);
@@ -310,6 +339,16 @@ export function registerDigitalUseAssessmentRoutes(
       const params = req.params as { id: string; nodeCode: string };
       const caseId = caseIdOf(params.id);
       const body = CompleteDigitalUseNodeRequest.parse(req.body);
+      const afterAdviceBody =
+        isJsonRecord(body.response) && body.response['action'] === 'CONTINUE_AFTER_ADVICE'
+          ? (() => {
+              if (params.nodeCode !== 'A2001') throw httpError('SCENE_RESPONSE_INVALID');
+              const parsed = CompleteDigitalUseNodeAfterAdviceRequest.safeParse(req.body);
+              if (!parsed.success) throw httpError('VALIDATION_ERROR');
+              return parsed.data;
+            })()
+          : undefined;
+      const requestBody = afterAdviceBody ?? body;
       const idempotencyKey = readIdempotencyKey(req);
       const familyId = await resolveFamily(pool, actor.accountId, actor.personId);
       const userAgentRaw = req.headers['user-agent'];
@@ -324,14 +363,8 @@ export function registerDigitalUseAssessmentRoutes(
         familyId,
         caseId,
         nodeCode: params.nodeCode,
-        targetPersonId: body.targetPersonId,
-        expectedCaseVersion: body.expectedCaseVersion,
-        expectedNodeRevision: body.expectedNodeRevision,
-        expectedScenePackageVersion: body.expectedScenePackageVersion,
-        expectedSelectionRevision: body.expectedSelectionRevision,
-        expectedTargetRevision: body.expectedTargetRevision,
-        expectedIntakePublicationRef: body.expectedIntakePublicationRef,
-        response: body.response as Readonly<Record<string, unknown>>,
+        ...requestBody,
+        response: { ...requestBody.response },
         idempotencyKey,
         requestEvidence: {
           clientIp: req.ip ?? null,
