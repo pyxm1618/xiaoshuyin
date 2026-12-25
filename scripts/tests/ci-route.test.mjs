@@ -152,10 +152,10 @@ function runBlock(workflow, marker) {
 
 test('status-only transitions cannot start or supersede either formal workflow', () => {
   for (const workflow of [ciWorkflow, governanceWorkflow]) {
-    const trigger = workflow.match(/^  pull_request:\n    branches: \[main\]\n    types: \[([^\]]+)\]/m);
+    const trigger = workflow.match(/^  pull_request:\n    branches: \[main, integration\/dot-v1\]\n    types: \[([^\]]+)\]/m);
     assert.ok(trigger);
     assert.deepEqual(trigger[1].split(', '), ['opened', 'synchronize', 'reopened']);
-    assert.match(workflow, /^  push:\n    branches: \[main\]/m);
+    assert.match(workflow, /^  push:\n    branches: \[main, integration\/dot-v1\]/m);
     assert.match(workflow, /cancel-in-progress:.*github\.event_name == 'pull_request'/);
   }
 });
@@ -165,21 +165,23 @@ function routeFixture(t, change) {
   f.add('scripts/ci-route.mjs', protectedPolicy);
   const base = f.commit();
   f.git('update-ref', 'refs/remotes/origin/main', base);
+  f.git('update-ref', 'refs/remotes/origin/integration/dot-v1', base);
   change(f);
   const head = f.commit();
   const tree = f.git('rev-parse', 'HEAD^{tree}');
   const checkout = f.git('commit-tree', tree, '-p', base, '-p', head, '-m', 'synthetic PR merge');
   f.git('checkout', '--detach', checkout);
+  f.git('update-ref', 'refs/remotes/pull/5/merge', checkout);
   const event = join(f.root, 'event.json');
   const output = join(f.root, 'output.txt');
   return {
     ...f,
-    route({attempt = '1', draft = true, eventName = 'pull_request', eventBase = base, eventCheckout = checkout} = {}) {
-      writeFileSync(event, JSON.stringify({pull_request: {base: {ref: 'main', sha: eventBase}, head: {sha: head}, draft}}));
+    route({attempt = '1', draft = true, eventName = 'pull_request', eventBase = base, eventCheckout = checkout, target = 'main', repo = 'fixture/repo', ref = 'refs/pull/5/merge', eventHead = head} = {}) {
+      writeFileSync(event, JSON.stringify({number:5, repository:{full_name:'fixture/repo'}, pull_request: {base: {ref:target, sha:eventBase, repo:{full_name:'fixture/repo'}}, head:{sha:eventHead, repo:{full_name:repo}}, draft}}));
       writeFileSync(output, '');
       const run = spawnSync('bash', ['-c', runBlock(ciWorkflow, '        id: classify')], {
         cwd: f.root, encoding: 'utf8', env: {...process.env, GITHUB_EVENT_NAME: eventName,
-          GITHUB_RUN_ATTEMPT: attempt, GITHUB_EVENT_PATH: event, GITHUB_SHA: eventCheckout,
+          GITHUB_REPOSITORY:'fixture/repo', GITHUB_REF:ref, GITHUB_RUN_ATTEMPT: attempt, GITHUB_EVENT_PATH: event, GITHUB_SHA: eventCheckout,
           EVENT_BASE: eventBase, RUNNER_TEMP: f.root, GITHUB_OUTPUT: output},
       });
       assert.equal(run.status, 0, run.stderr || run.error?.message);
@@ -191,7 +193,7 @@ function routeFixture(t, change) {
       assert.equal(fields.mode, decision.route);
       return decision.route;
     },
-    base,
+    base, head,
     checkout,
   };
 }
@@ -204,6 +206,13 @@ for (const [expected, change] of [
   test('actual route step: ' + expected + ' first attempt and explicit formal re-run', (t) => {
     const f = routeFixture(t, change);
     assert.equal(f.route(), expected);
+    assert.equal(f.route({target:'integration/dot-v1'}), expected);
+    assert.equal(f.route({target:'other'}), 'full');
+    assert.equal(f.route({repo:'fork/repo'}), 'full');
+    assert.equal(f.route({eventHead:f.base}), 'full');
+    assert.equal(f.route({ref:'refs/pull/4/merge'}), 'full');
+    f.git('update-ref', 'refs/remotes/origin/integration/dot-v1', f.checkout);
+    assert.equal(f.route({target:'integration/dot-v1'}), 'full');
     assert.equal(f.route({attempt: '2'}), 'full');
     assert.equal(f.route({attempt: '3'}), 'full');
     assert.equal(f.route({attempt: ''}), 'full');
@@ -225,4 +234,32 @@ test('formal required-check wrapper cannot turn feedback-only, failed or skipped
     const run = spawnSync('bash', ['-c', shell], {encoding: 'utf8', env: {...process.env, ROUTE: route, FORMAL_RESULT: formal}});
     assert.equal(run.status, expected, route + '/' + formal);
   }
+});
+
+test('the governance workflow exports a verified target and comparison base or stops', t => {
+  const f = routeFixture(t, ({add}) => add('tests/domain/example.test.ts','changed'));
+  const run = (payload, eventName, ref, sha, expected) => {
+    const path=join(f.root,'.git','event.json'), out=join(f.root,'.git','env');
+    writeFileSync(out,''); writeFileSync(path,JSON.stringify(payload));
+    const result=spawnSync('bash',['-e','-o','pipefail','-c',
+      runBlock(governanceWorkflow,'      - name: Bind both governance checks')],{cwd:f.root,encoding:'utf8',
+      env:{...process.env,GITHUB_EVENT_PATH:path,GITHUB_EVENT_NAME:eventName,GITHUB_REF:ref,
+        GITHUB_ENV:out,GITHUB_REPOSITORY:'fixture/repo',GITHUB_SHA:sha}});
+    if (!expected) {assert.notEqual(result.status,0);assert.equal(readFileSync(out,'utf8'),'');return;}
+    assert.equal(result.status,0,result.stderr);
+    assert.deepEqual(readFileSync(out,'utf8').trim().split('\n'),expected);
+  };
+  const target='integration/dot-v1', repo={full_name:'fixture/repo'};
+  const pr={number:5,repository:repo,pull_request:{base:{repo,ref:target,sha:f.base},head:{repo,sha:f.head}}};
+  run(pr,'pull_request','refs/pull/5/merge',f.checkout,['GOVERNANCE_TARGET='+target,'GOVERNANCE_BASE='+f.base]);
+  run(pr,'pull_request','refs/pull/4/merge',f.checkout,null);
+  f.git('checkout','--detach',f.head);
+  for(const branch of [target,'main']) {
+    const ref='refs/heads/'+branch;
+    f.git('update-ref','refs/remotes/origin/'+branch,f.head);
+    run({repository:repo,before:f.base,after:f.head,ref},'push',ref,f.head,
+      ['GOVERNANCE_TARGET='+branch,'GOVERNANCE_BASE='+(branch==='main'?f.head:f.base)]);
+  }
+  assert.equal((governanceWorkflow.match(/secrets\.GOVERNANCE_READ_TOKEN/g)||[]).length,1);
+  assert.match(governanceWorkflow,/github.event_name == 'push' && github.ref == 'refs\/heads\/main' && github.ref_protected && secrets.GOVERNANCE_READ_TOKEN/);
 });

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {evidencePolicy} from "./evidence-target.mjs";
 import fs from "node:fs";
 import { CASE_TASK_PATH, caseTaskEvidenceSuffix } from "./case-task-legacy-prefix.mjs";
 import { execFileSync } from "node:child_process";
@@ -7,6 +8,9 @@ import path from "node:path";
 const root = process.cwd();
 const repository = process.env.GITHUB_REPOSITORY;
 const token = process.env.GITHUB_TOKEN;
+const target = process.env.GOVERNANCE_TARGET ?? "main";
+const checkedBase = process.env.GOVERNANCE_BASE ?? ("origin/" + target);
+const policy = evidencePolicy(root, target, checkedBase);
 const evidenceDir = process.env.TASK_EVIDENCE_DIR
   ? path.resolve(process.env.TASK_EVIDENCE_DIR)
   : path.join(root, ".specify", "task-evidence");
@@ -163,7 +167,7 @@ function validateCloseoutRegistry(registry, errors) {
       if (!Number.isInteger(source?.pr) || source.pr <= 0 || prs.has(source.pr)) errors.push("Invalid/duplicate closeout source PR.");
       prs.add(source?.pr);
       for (const field of ["headSha", "mergeCommitSha"]) if (!/^[0-9a-f]{40}$/.test(source?.[field] ?? "")) errors.push("Invalid closeout source " + field);
-      if ((source?.baseBranch ?? "main") !== "main") errors.push("Closeout source baseBranch must be main.");
+      if (!policy.sourceAllowed(binding, source)) errors.push("Closeout source baseBranch is not authorized for this target.");
     }
     for (const role of ["PLANNING", "GOVERNANCE", "IMPLEMENTATION"]) if (sources.filter((s) => s.role === role).length !== 1) errors.push("Closeout requires exactly one " + role + " source.");
     const paths = new Set();
@@ -368,7 +372,7 @@ async function validateCloseoutGraph(binding, errors) {
 async function validateRemoteCloseout(evidence, tasks, registry, rel, errors) {
   let trusted;
   try {
-    trusted = JSON.parse(execFileSync("git", ["show", (process.env.GOVERNANCE_BASE || "origin/main") + ":.specify/task-provenance-registry.json"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+    trusted = JSON.parse(execFileSync("git", ["show", checkedBase + ":.specify/task-provenance-registry.json"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
   } catch (error) { errors.push(rel + ": cannot read trusted-base registry: " + error.message); return; }
   validateCloseoutRegistry(trusted, errors);
   const binding = trusted.postMergeCloseouts?.find((b) => b.id === evidence.closeoutBindingId);
@@ -393,7 +397,7 @@ let caseTaskSuffix = null;
 try {
   const target = path.join(taskSourceRoot, CASE_TASK_PATH);
   if (fs.existsSync(target)) caseTaskBytes = fs.readFileSync(target);
-  caseTaskSuffix = caseTaskEvidenceSuffix({ root, base: process.env.GOVERNANCE_BASE || "origin/main",
+  caseTaskSuffix = caseTaskEvidenceSuffix({ root, base: checkedBase,
     taskPath: CASE_TASK_PATH, content: caseTaskBytes });
 } catch (error) {
   errors.push(CASE_TASK_PATH + ": " + error.message);
@@ -536,6 +540,9 @@ for (const name of files) {
 
   try {
     const pr = await github("/pulls/" + evidence.implementationPr);
+    if (!policy.implementationMatches(rel, evidence, pr, repository)) {
+      errors.push(rel + ": implementation PR repository/target mismatch.");
+    }
     if (!pr.merged_at) errors.push(rel + ": implementation PR #" + evidence.implementationPr + " is not merged.");
     if (pr.head?.sha !== evidence.implementationHeadSha) {
       errors.push(rel + ": PR head mismatch; GitHub=" + pr.head?.sha + " manifest=" + evidence.implementationHeadSha);

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
+import {evidencePolicy} from "../evidence-target.mjs";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -38,7 +39,7 @@ function runCase(manifests, options = {}) {
   for (const [name, value] of Object.entries(manifests)) {
     fs.writeFileSync(path.join(evidenceDir, name), JSON.stringify(value, null, 2) + "\n", "utf8");
   }
-  const env = { ...process.env, TASK_EVIDENCE_DIR: evidenceDir };
+  const env = { ...process.env, GOVERNANCE_TARGET:"main", TASK_EVIDENCE_DIR: evidenceDir };
   if (options.registry) {
     const registryPath = path.join(dir, "registry.json");
     fs.writeFileSync(registryPath, JSON.stringify(options.registry, null, 2) + "\n", "utf8");
@@ -231,6 +232,34 @@ const cases = [];
   });
 }
 
+// Exercise real Git ancestry and real manifest comparison without network or secrets.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "evidence-lineage-"));
+  try {
+    const git = (...args) => execFileSync("git", args, {cwd:dir, encoding:"utf8", stdio:"pipe"}).trim();
+    const rel = ".specify/task-evidence/fixture.json", inherited = {implementationPr:5};
+    fs.mkdirSync(path.dirname(path.join(dir,rel)),{recursive:true});
+    fs.writeFileSync(path.join(dir,rel),JSON.stringify(inherited));
+    git("init","-q"); git("config","user.name","fixture"); git("config","user.email","fixture@example.invalid");
+    git("add","."); git("commit","-qm","ancestor");
+    const ancestor=git("rev-parse","HEAD"), target="integration/dot-v1", repository="fixture/repo";
+    git("update-ref","refs/remotes/origin/main",ancestor);
+    const main=evidencePolicy(dir,"main",ancestor), integration=evidencePolicy(dir,target,ancestor);
+    const pr=(number,ref,headRepo=repository)=>({number,base:{ref,repo:{full_name:repository}},head:{repo:{full_name:headRepo}}});
+    const changed={implementationPr:6};
+    for(const [name,policy,evidence,source,ok] of [
+      ["historical Main retained on integration",integration,inherited,pr(5,"main"),true],
+      ["new integration evidence accepted on integration",integration,changed,pr(6,target),true],
+      ["new integration receipt cannot repurpose Main",integration,changed,pr(6,"main"),false],
+      ["integration receipt cannot certify Main",main,changed,pr(6,target),false],
+      ["foreign repository rejected on integration",integration,changed,pr(6,target,"other/repo"),false],
+    ]) {
+      const actual=policy.implementationMatches(rel,evidence,source,repository);
+      cases.push({name:"schema 3 "+name,expected:0,marker:"",actual:{code:actual===ok?0:1,out:"branch expectation "+ok}});
+    }
+  } finally {fs.rmSync(dir,{recursive:true,force:true});}
+}
+
 // Deterministic remote-boundary tests use an explicit fake API, never fallback data.
 {
   const sourceText = fs.readFileSync(validator, "utf8");
@@ -241,6 +270,8 @@ const cases = [];
   const baseEvidence = { schemaVersion: 4, provenanceKind: "POST_MERGE_CLOSEOUT", featureId: feature, taskFile: "specs/" + feature + "/tasks.md", closeoutBindingId: baseBinding.id, taskIds: ["T001"], taskVerifications: [{ taskId: "T001", reqContract: "FR-001", verifyContract: check, verificationPaths: [check] }], ciRuns: [{ sourceId: "implementation", runId: 1, name: "CI", headSha: "3".repeat(40), conclusion: "success" }] };
   const variants = [
     ["valid multi-PR DELTA + TREE + CI", null],
+    ["integration target matches real integration PR", v => {v.target="integration/dot-v1"; for (const s of v.binding.sources) s.baseBranch=v.target; v.trusted.postMergeCloseouts=[structuredClone(v.binding)];}, 0],
+    ["integration source cannot satisfy Main", v => {for (const s of v.binding.sources) s.baseBranch="integration/dot-v1";}],
     ["unmerged PR", (v) => { v.unmerged = true; }],
     ["wrong head", (v) => { v.wrongHead = true; }],
     ["wrong merge", (v) => { v.wrongMerge = true; }],
@@ -293,7 +324,7 @@ const cases = [];
       const prNumber = Number(endpoint.match(/^\/pulls\/(\d+)$/)?.[1]);
       if (prNumber) {
         const source = binding.sources.find((s) => s.pr === prNumber);
-        return { number: prNumber, merged_at: state.unmerged ? null : "2026-01-01", base: { ref: state.wrongBase ? "other" : "main", repo: { full_name: state.wrongRepo ? "other/repo" : "fixture/repo" } }, head: { sha: state.wrongHead ? "f".repeat(40) : source.headSha, repo: { full_name: "fixture/repo" } }, merge_commit_sha: state.wrongMerge ? "f".repeat(40) : source.mergeCommitSha };
+        return { number: prNumber, merged_at: state.unmerged ? null : "2026-01-01", base: { ref: state.wrongBase ? "other" : (state.target ?? "main"), repo: { full_name: state.wrongRepo ? "other/repo" : "fixture/repo" } }, head: { sha: state.wrongHead ? "f".repeat(40) : source.headSha, repo: { full_name: "fixture/repo" } }, merge_commit_sha: state.wrongMerge ? "f".repeat(40) : source.mergeCommitSha };
       }
       if (endpoint.startsWith("/contents/")) {
         const sha = (state.wrongBlob ? "b" : "a").repeat(40);
@@ -316,8 +347,8 @@ const cases = [];
       throw new Error("Unexpected fixture API request " + endpoint);
     };
     const delta = async (pr) => new Set(pr === 1 ? (state.missingPlanning ? [] : ["specs/" + feature + "/spec.md", "specs/" + feature + "/tasks.md"]) : pr === 2 ? [".specify/implementation-ownership.json"] : [".specify/change-bindings/" + feature + ".json", "apps/nested/fixture.ts", ...(state.missingDelta ? [] : ["tests/check.test.ts"])]);
-    const factory = new Function("github", "prChangedFiles", "execFileSync", "repository", "root", "isAllowedVerificationPath", "globMatches", functions + "\nreturn {validateCloseoutRegistry,validateCloseoutGraph,validateRemoteCloseout};");
-    const functionsUnderTest = factory(api, delta, () => JSON.stringify(state.trusted), "fixture/repo", root, (p) => /^(tests\/|scripts\/|\.github\/workflows\/|\.specify\/scripts\/)/.test(p), globMatches);
+    const factory = new Function("policy", "checkedBase", "github", "prChangedFiles", "execFileSync", "repository", "root", "isAllowedVerificationPath", "globMatches", functions + "\nreturn {validateCloseoutRegistry,validateCloseoutGraph,validateRemoteCloseout};");
+    const functionsUnderTest = factory(evidencePolicy(root,state.target), "fixture-base", api, delta, () => JSON.stringify(state.trusted), "fixture/repo", root, (p) => /^(tests\/|scripts\/|\.github\/workflows\/|\.specify\/scripts\/)/.test(p), globMatches);
     const errors = [];
     functionsUnderTest.validateCloseoutRegistry(registry, errors);
     if (!errors.length) await functionsUnderTest.validateCloseoutGraph(binding, errors);

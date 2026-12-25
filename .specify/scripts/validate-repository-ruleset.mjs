@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {protectedTarget} from "../../scripts/ci-route.mjs";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -44,11 +45,12 @@ export function validateRuleset(ruleset, contract) {
   const refName = ruleset.conditions?.ref_name;
   const includedRefs = Array.isArray(refName?.include) ? refName.include : [];
   const excludedRefs = Array.isArray(refName?.exclude) ? refName.exclude : [];
-  if (!includedRefs.includes("~DEFAULT_BRANCH")) {
-    errors.push("Ruleset must protect the repository default branch via conditions.ref_name.include=~DEFAULT_BRANCH.");
+  if (includedRefs.length !== 1 || includedRefs[0] !== contract.ref) {
+    errors.push(contract.ref === "~DEFAULT_BRANCH" ? "Ruleset must protect the repository default branch." :
+      "Ruleset must protect exactly " + contract.ref);
   }
   if (excludedRefs.length > 0) {
-    errors.push("Ruleset protecting main must not carry ref_name exclusions; current exclusions=" + excludedRefs.join(","));
+    errors.push("Ruleset must not carry ref_name exclusions; current exclusions=" + excludedRefs.join(","));
   }
 
   const prRule = (ruleset.rules ?? []).find((rule) => rule?.type === "pull_request");
@@ -74,7 +76,10 @@ export function validateRuleset(ruleset, contract) {
   if (!statusRule) {
     errors.push("Ruleset is missing required_status_checks.");
   } else {
-    const actualList = (statusRule.parameters?.required_status_checks ?? []).map((x) => x.context);
+    const checks = statusRule.parameters?.required_status_checks ?? [];
+    if (statusRule.parameters?.strict_required_status_checks_policy !== true) errors.push("Required checks must be strict.");
+    if (checks.some(x => x.integration_id !== contract.requiredCheckAppId)) errors.push("Required check App ID mismatch.");
+    const actualList = checks.map((x) => x.context);
     const actual = new Set(actualList);
     const expectedChecks = new Set(contract.requiredStatusChecks);
     for (const name of contract.requiredStatusChecks) {
@@ -88,7 +93,7 @@ export function validateRuleset(ruleset, contract) {
     }
   }
 
-  if (Array.isArray(ruleset.bypass_actors) && ruleset.bypass_actors.length > 0) {
+  if (ruleset.bypass_actors !== undefined && (!Array.isArray(ruleset.bypass_actors) || ruleset.bypass_actors.length > 0)) {
     errors.push("Ruleset must not have bypass actors for this governance contract.");
   }
   return errors;
@@ -124,7 +129,9 @@ try {
   process.exit(1);
 }
 
-const contract = readJson(".specify/repository-ruleset-contract.json");
+const common = readJson(".specify/repository-ruleset-contract.json");
+const target = protectedTarget(process.env.GOVERNANCE_TARGET ?? "main");
+const contract = {...common, ...common.protectedTargets[target]};
 let ruleset;
 try {
   ruleset = opts.fixture ? readJson(opts.fixture) : await fetchRuleset(contract);
@@ -133,6 +140,9 @@ try {
   process.exit(1);
 }
 
+if (ruleset.bypass_actors === undefined) {
+  console.log("Bypass list is not visible to the read-only CI token; independent merge-window inspection must verify it.");
+}
 const activePrRule = (ruleset.rules ?? []).find((rule) => rule?.type === "pull_request");
 const activePrParameters = activePrRule?.parameters ?? {};
 console.log(`Repository Ruleset informational human-review settings (not gates): required_approving_review_count=${activePrParameters.required_approving_review_count ?? "unset"}, require_last_push_approval=${activePrParameters.require_last_push_approval ?? "unset"}`);
@@ -143,4 +153,4 @@ if (errors.length > 0) {
   for (const error of errors) console.error(`- ${error}`);
   process.exit(1);
 }
-console.log("Repository Ruleset validation PASS: default-branch protection, review-thread resolution, exact required checks, no-bypass policy, deletion protection, and non-fast-forward protection match the Single Owner + AI governance contract.");
+console.log("Repository Ruleset validation PASS: visible target-branch protections, review-thread resolution, exact required checks, deletion protection, and non-fast-forward protection match the Single Owner + AI governance contract.");

@@ -1,8 +1,6 @@
 {
   "schemaVersion": 2,
   "repository": "pyxm1618/xiaoshuyin",
-  "rulesetId": 27341100,
-  "rulesetName": "main-protection",
   "target": "branch",
   "enforcement": "active",
   "requiredPullRequestPolicy": {
@@ -28,5 +26,18 @@
     "required_status_checks",
     "deletion",
     "non_fast_forward"
-  ]
+  ],
+  "protectedTargets": {
+    "main": {
+      "rulesetId": 27341100,
+      "rulesetName": "main-protection",
+      "ref": "~DEFAULT_BRANCH"
+    },
+    "integration/dot-v1": {
+      "rulesetId": 30490528,
+      "rulesetName": "integration-dot-v1-protection",
+      "ref": "refs/heads/integration/dot-v1"
+    }
+  },
+  "requiredCheckAppId": 15368
 }

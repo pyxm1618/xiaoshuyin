@@ -16,6 +16,7 @@ function ruleset({
   lastPush = false,
   threadResolution = true,
   checks = statusChecks,
+  app = 15368, strict = true,
   bypassActors = [],
   id = 27341100,
   name = "main-protection",
@@ -38,7 +39,8 @@ function ruleset({
     {
       type: "required_status_checks",
       parameters: {
-        required_status_checks: checks.map((context) => ({ context })),
+        strict_required_status_checks_policy: strict,
+        required_status_checks: checks.map((context) => ({ context, integration_id: app })),
       },
     },
   ];
@@ -61,12 +63,12 @@ function ruleset({
   };
 }
 
-function run(fixture) {
+function run(fixture, target = "main") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xiaoshuyin-ruleset-"));
   const file = path.join(dir, "ruleset.json");
   fs.writeFileSync(file, JSON.stringify(fixture), "utf8");
   const result = spawnSync(process.execPath, [validator, "--fixture", file], {
-    cwd: root,
+    cwd: root, env: {...process.env, GOVERNANCE_TARGET: target},
     encoding: "utf8",
   });
   fs.rmSync(dir, { recursive: true, force: true });
@@ -140,6 +142,19 @@ const cases = [
   },
 ];
 
+const integration = "integration/dot-v1";
+const intOpts = {id:30490528, name:"integration-dot-v1-protection", includeRefs:["refs/heads/" + integration]};
+for (const [label, delta, code, marker] of [
+  ["exact target", {}, 0, "validation PASS"],
+  ["wrong producer", {app:1}, 1, "App ID mismatch"],
+  ["missing producer", {app:null}, 1, "App ID mismatch"],
+  ["strict disabled", {strict:false}, 1, "must be strict"],
+  ["missing check", {checks:statusChecks.slice(1)}, 1, "Missing required status check"],
+  ["wrong ref", {includeRefs:["~DEFAULT_BRANCH"]}, 1, "protect exactly"],
+  ["overbroad refs", {includeRefs:["refs/heads/" + integration, "refs/heads/main"]}, 1, "protect exactly"],
+  ["bypass", {bypassActors:[{actor_id:123}]}, 1, "must not have bypass"],
+]) cases.push({name:"integration " + label, expected:code, actual:run(ruleset({...intOpts,...delta}), integration), marker});
+cases.push({name:"unknown branch rejected", expected:1, actual:run(ruleset(intOpts), "other"), marker:"Unsupported protected branch"});
 let failed = 0;
 for (const item of cases) {
   const pass = item.actual.code === item.expected && item.actual.out.includes(item.marker);

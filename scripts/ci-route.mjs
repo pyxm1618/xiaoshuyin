@@ -1,7 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const note = '.specify/working-notes.md';
@@ -75,21 +74,53 @@ export function classify(root, base, checkout, draft) {
   }
 }
 
-function classifyEvent(root) {
-  if (process.env.GITHUB_EVENT_NAME !== 'pull_request') return full('Main pushes require formal verification');
-  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
-  const pr = event.pull_request;
-  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
-  const checkout = git('rev-parse', 'HEAD');
-  const tree = git('rev-parse', 'HEAD^{tree}');
-  if (checkout !== process.env.GITHUB_SHA || pr.base.ref !== 'main' || pr.base.sha !== git('rev-parse', 'origin/main') ||
-      git('show', '-s', '--format=%P', 'HEAD') !== `${pr.base.sha} ${pr.head.sha}`) {
-    return full('Stale Main or mismatched candidate identity');
-  }
-  return { ...classify(root, pr.base.sha, checkout, pr.draft), head: pr.head.sha, base: pr.base.sha, checkout, tree };
+// Kept in this module: the classifier is copied from the event base to RUNNER_TEMP.
+export function protectedTarget(target) {
+  if (target !== 'main' && target !== 'integration/dot-v1') throw new Error('Unsupported protected branch');
+  return target;
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+export function protectedEventIdentity(root, env = process.env) {
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
+  const payload = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
+  const repository = env.GITHUB_REPOSITORY, event = env.GITHUB_EVENT_NAME, ref = env.GITHUB_REF;
+  const checkout = git('rev-parse', 'HEAD'), tree = git('rev-parse', 'HEAD^{tree}');
+  if (!repository || payload.repository?.full_name !== repository || checkout !== env.GITHUB_SHA) {
+    throw new Error('Event repository or checkout mismatch');
+  }
+  let target, base, head;
+  if (event === 'pull_request') {
+    const pr = payload.pull_request, n = payload.number;
+    target = protectedTarget(pr?.base?.ref);
+    base = pr.base.sha; head = pr.head?.sha;
+    if (!Number.isSafeInteger(n) || n <= 0 || ref !== `refs/pull/${n}/merge` ||
+        pr.base.repo?.full_name !== repository || pr.head?.repo?.full_name !== repository ||
+        !sha.test(base) || !sha.test(head) || git('rev-parse', `refs/remotes/origin/${target}`) !== base ||
+        git('rev-parse', `refs/remotes/pull/${n}/merge`) !== checkout ||
+        git('show', '-s', '--format=%P', checkout) !== `${base} ${head}`) {
+      throw new Error('PR base, head, repository or checked-out merge identity mismatch');
+    }
+  } else if (event === 'push') {
+    target = protectedTarget(ref?.replace(/^refs\/heads\//, ''));
+    base = payload.before; head = payload.after;
+    if (ref !== `refs/heads/${target}` || ref !== payload.ref || !sha.test(base) || !sha.test(head) ||
+        head !== checkout || (target === 'integration/dot-v1' &&
+        (base === head || git('merge-base', base, head) !== base ||
+        git('rev-parse', `refs/remotes/origin/${target}`) !== head))) {
+      throw new Error('Push before/after/ref or checkout mismatch');
+    }
+  } else throw new Error('Unsupported event');
+  return {repository, event, ref, target, head, base, checkout, tree};
+}
+
+function classifyEvent(root) {
+  if (process.env.GITHUB_EVENT_NAME !== 'pull_request') return full('Pushes require formal verification');
+  const {base, head, checkout, tree} = protectedEventIdentity(root);
+  const {pull_request: pr} = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+  return { ...classify(root, base, checkout, pr.draft), head, base, checkout, tree };
+}
+
+if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
   try {
     console.log(JSON.stringify(classifyEvent(process.cwd())));
   } catch {

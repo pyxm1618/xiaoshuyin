@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import {
-  partitionTests, readCaseInventory, readShardReports, sha256, validateReport, validateIdentity, verifyInventoryBaseline,
+  checkoutIdentity, partitionTests, readCaseInventory, readShardReports, sha256, validateReport, validateIdentity, verifyInventoryBaseline,
 } from '../g1-evidence.mjs';
 import { runVerificationCommand } from '../verification-command.mjs';
 
@@ -174,7 +174,7 @@ for (const [name, source, dirtyBefore, error] of [
     t.after(() => rmSync(fixture, { recursive: true }));
     const git = (...args) => execFileSync('git', args, { cwd: fixture, env, stdio: 'pipe' });
     const env = { ...process.env, GITHUB_ACTIONS: 'false', G1_REGISTER_EXTRA: '0' };
-    for (const file of ['g1-shard.mjs', 'g1-evidence.mjs', 'g1-conditional-skips.json', 'verification-command.mjs']) {
+    for (const file of ['ci-route.mjs', 'g1-shard.mjs', 'g1-evidence.mjs', 'g1-conditional-skips.json', 'verification-command.mjs']) {
       mkdirSync(join(fixture, 'scripts'), { recursive: true });
       copyFileSync(join(repo, 'scripts', file), join(fixture, 'scripts', file));
     }
@@ -237,7 +237,7 @@ test('rejects a real incomplete shard after a shared registration change and inv
   const write = (path, contents) => writeFileSync(join(fixture, path), contents);
   mkdirSync(join(fixture, 'scripts'));
   mkdirSync(join(fixture, 'tests/helpers'), { recursive: true });
-  for (const file of ['g1-evidence.mjs', 'g1-shard.mjs', 'g1-conditional-skips.json',
+  for (const file of ['ci-route.mjs', 'g1-evidence.mjs', 'g1-shard.mjs', 'g1-conditional-skips.json',
     'verification-command.mjs', 'update-g1-case-inventory.mjs']) {
     copyFileSync(join(repo, 'scripts', file), join(fixture, 'scripts', file));
   }
@@ -303,4 +303,47 @@ if (includeRequiredCase) it('required case', () => {});
   git('add', 'scripts/g1-case-inventory.json');
   git('commit', '-qm', 'remove obsolete test file');
   assert.equal(verify(), git('rev-parse', 'origin/main'));
+});
+
+test('formal evidence binds both protected destinations and rejects stale or unrelated checkouts', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'g1-target-'));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  const git = (...args) => execFileSync('git', args, {cwd:dir,encoding:'utf8',stdio:'pipe'}).trim();
+  git('init','-q'); git('config','user.email','ci@example.invalid'); git('config','user.name','fixture');
+  const commit = (value) => {writeFileSync(join(dir,'file'),value); git('add','file'); git('commit','-qm','fixture'); return git('rev-parse','HEAD');};
+  const rootCommit=commit('root'), base=commit('base'), intermediate=commit('intermediate'), head=commit('head');
+  const checkout=git('commit-tree','HEAD^{tree}','-p',base,'-p',head,'-m','fixture merge');
+  const path=join(dir,'.git','event.json'), repo={full_name:'fixture/repo'}, target='integration/dot-v1';
+  const env={GITHUB_ACTIONS:'true',GITHUB_REPOSITORY:repo.full_name,GITHUB_RUN_ID:'1',GITHUB_RUN_ATTEMPT:'1',
+    GITHUB_EVENT_PATH:path,GITHUB_REF:'refs/pull/9/merge',GITHUB_EVENT_NAME:'pull_request',GITHUB_SHA:checkout};
+  const identity=(payload,overrides={})=>{writeFileSync(path,JSON.stringify(payload));return checkoutIdentity(dir,{...env,...overrides});};
+  const pr=(ref,opts={})=>({repository:repo,number:9,pull_request:{base:{ref,repo,sha:base},head:{repo,sha:head},...opts}});
+  git('checkout','--detach',checkout);
+  git('update-ref','refs/remotes/pull/9/merge',checkout);
+  for (const branch of ['main', target]) {
+    git('update-ref','refs/remotes/origin/'+branch,base);
+    assert.equal(identity(pr(branch)).target,branch);
+  }
+  assert.throws(()=>identity(pr('unknown')));
+  assert.throws(()=>identity(pr(target,{head:{repo:{full_name:'other/repo'},sha:head}})));
+  assert.throws(()=>identity(pr(target,{head:{repo,sha:intermediate}})));
+  assert.throws(()=>identity(pr(target),{GITHUB_SHA:base}));
+  git('update-ref','refs/remotes/origin/'+target,head);
+  assert.throws(()=>identity(pr(target))); // real base drift, even with a matching merge checkout
+  git('update-ref','refs/remotes/origin/'+target,base);
+  git('update-ref','refs/remotes/pull/9/merge',base);
+  assert.throws(()=>identity(pr(target)));
+  const ref='refs/heads/'+target;
+  git('checkout','--detach',head); git('update-ref','refs/remotes/origin/'+target,head);
+  const push={repository:repo,before:base,after:head,ref};
+  const pushed=(patch={},extra={})=>identity({...push,...patch},{GITHUB_REF:ref,GITHUB_EVENT_NAME:'push',GITHUB_SHA:head,...extra});
+  assert.equal(pushed().base,base); // multi-commit fast forward
+  assert.throws(()=>pushed({before:checkout})); // sibling graph
+  assert.throws(()=>pushed({before:'0'.repeat(40)}));
+  assert.throws(()=>pushed({after:rootCommit}));
+  assert.throws(()=>pushed({ref:'refs/heads/main'}));
+  const locally=checkoutIdentity(dir,{GOVERNANCE_TARGET:target});
+  assert.equal(locally.base,head); assert.equal(locally.repository,'local');
+  assert.equal(checkoutIdentity(dir,{}).base,base);
+  assert.throws(()=>checkoutIdentity(dir,{GOVERNANCE_TARGET:'unknown'}));
 });
