@@ -276,6 +276,16 @@ export const CaregiverCurrentConfirmedReturn = z.union([
   }),
 ]);
 
+const currentResumedReturnView = z.literal('CURRENT_RESUMED_RETURN');
+export const CaregiverCurrentResumedReturn = z.union([
+  z.strictObject({ view: currentResumedReturnView, state: z.literal('UNAVAILABLE') }),
+  z.strictObject({
+    view: currentResumedReturnView, state: z.literal('SCHEDULED'),
+    dueAt: z.iso.datetime({ precision: 6 }), timezone: z.string().min(1),
+    trackingMode: z.literal('USER_INITIATED_RETURN'),
+  }),
+]);
+
 const confirmedReturnReviewEntryView = z.literal('CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY');
 export const CaregiverConfirmedReturnReviewEntry = z.union([
   z.strictObject({ view: confirmedReturnReviewEntryView, state: z.literal('UNAVAILABLE') }),

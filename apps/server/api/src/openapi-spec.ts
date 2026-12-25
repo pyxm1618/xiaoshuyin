@@ -32,7 +32,7 @@ import {
   CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
   CaregiverPlanConfirmationRequest, CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse, CaregiverPlanVersionResponse,
-  CaregiverCurrentPlanTasks, CaregiverCurrentConfirmedReturn, CaregiverConfirmedReturnReviewEntry, CaregiverFeedbackCaseEtag, caregiverExecutionFeedbackSchemas, caregiverReviewSchemas,
+  CaregiverCurrentPlanTasks, CaregiverCurrentConfirmedReturn, CaregiverConfirmedReturnReviewEntry, CaregiverCurrentResumedReturn, CaregiverFeedbackCaseEtag, caregiverExecutionFeedbackSchemas, caregiverReviewSchemas,
 } from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   staffGrantRequest, staffMeResponse, staffMutationResponse,
@@ -2180,14 +2180,14 @@ export function buildOpenApiDocument() {
         { name: 'id', in: 'path', required: true, schema: ref('CaregiverFeedbackId') },
         { name: 'planVersionId', in: 'query', required: false, schema: ref('CaregiverFeedbackId'),
           description: 'Exact Plan history. Required when view is absent; forbidden when view is present.' },
-        { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['CURRENT_CONFIRMED_RETURN', 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY'] },
-          description: 'Confirmed return or exact current Review entry from the Case alone. Forbidden with planVersionId.' },
+        { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['CURRENT_CONFIRMED_RETURN', 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY', 'CURRENT_RESUMED_RETURN'] },
+          description: 'Confirmed return, exact current Review entry, or current resumed return from the Case alone. Forbidden with planVersionId.' },
       ],
       get: { operationId: 'listCaregiverPlanFollowups', tags: ['case'], security: [{ bearerAuth: [] }],
         description: 'Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid.',
-        responses: { '200': { ...jsonResponse('Exact Plan history, current confirmed return, or current Review entry',
+        responses: { '200': { ...jsonResponse('Exact Plan history, current confirmed return, current Review entry, or current resumed return',
           { oneOf: [ref('CaregiverExecutionFollowupCollection'), toJsonSchema(CaregiverCurrentConfirmedReturn),
-            toJsonSchema(CaregiverConfirmedReturnReviewEntry)] }),
+            toJsonSchema(CaregiverConfirmedReturnReviewEntry), toJsonSchema(CaregiverCurrentResumedReturn)] }),
           headers: feedbackSuccessHeaders }, ...feedbackErrors } },
     },
     '/api/v1/cases/{id}/reviews': {

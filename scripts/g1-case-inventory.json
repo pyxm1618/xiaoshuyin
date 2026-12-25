@@ -5985,7 +5985,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "3a4b02ea60a2e85114a0c353a109be1cb9c67705bcbb201e9ae71ff2b6b7b074", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "f9265874cb43ce1b3a4ccf2212390c1d6c48ce7ccd0f43a4b66fa2ea5846e527", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -6029,6 +6029,20 @@
     ["OpenAPI semantic normalizer (T097)","generated pairing request is a strict two-branch decision union"],
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"],
+    ["U17 resumed return exact additive frozen comparator","accepts the additive third selector and all original frozen projections"],
+    ["U17 resumed return exact additive frozen comparator","rejects accept-two without relaxing any legacy projection"],
+    ["U17 resumed return exact additive frozen comparator","rejects cancelled without relaxing any legacy projection"],
+    ["U17 resumed return exact additive frozen comparator","rejects changed-header without relaxing any legacy projection"],
+    ["U17 resumed return exact additive frozen comparator","rejects identity without relaxing any legacy projection"],
+    ["U17 resumed return exact additive frozen comparator","rejects missing-time without relaxing any legacy projection"],
+    ["U17 resumed return exact additive frozen comparator","rejects old-continue without relaxing any legacy projection"],
+    ["U17 resumed return exact additive frozen comparator","rejects old-default without relaxing any legacy projection"],
+    ["U17 resumed return exact additive frozen comparator","rejects old-review-entry without relaxing any legacy projection"],
+    ["U17 resumed return exact additive frozen comparator","rejects required-plan without relaxing any legacy projection"],
+    ["U17 resumed return exact additive frozen comparator","rejects selector without relaxing any legacy projection"],
+    ["U17 resumed return exact additive frozen comparator","rejects time without relaxing any legacy projection"],
+    ["U17 resumed return exact additive frozen comparator","rejects unavailable-expanded without relaxing any legacy projection"],
+    ["U17 resumed return keeps the exact disjoint selector, six-digit UTC and honest SCHEDULED / UNAVAILABLE shapes"],
     ["U18 checks four exact original export history timestamps and disjoint READY / UNAVAILABLE shapes"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
@@ -6190,7 +6204,7 @@
     ["Phase 4 caregiver command authorization","CASE_RECORD_REVIEW_PROTECTION_OBSERVATION reads the authenticated manager’s current compliance profile"],
     ["Phase 4 caregiver command authorization","CASE_SELECT_INTERVENTION reads the authenticated manager’s current compliance profile"]
   ] },
-  "tests/integration/phase4-caregiver-current-confirmed-return.test.ts": { "sourceSha256": "fd164a525e854e04c4bef62185926525ba734658099bb068c493ef3830239213", "cases": [
+  "tests/integration/phase4-caregiver-current-confirmed-return.test.ts": { "sourceSha256": "da9d121fccae5d9744b9e8fbd3b26eecfda552df37241643939857286d170f56", "cases": [
     ["T007 current confirmed caregiver return over TCP","NR1 reads an exact confirmed return from a fresh session with only the Case ID"],
     ["T007 current confirmed caregiver return over TCP","NR2 087→088 keeps the actual cancellation and never revives the old CONTINUE after real RESUME"],
     ["T007 current confirmed caregiver return over TCP","NR2 conceals a settled return after the Goal Consent is revoked by its owner"],
@@ -6199,7 +6213,10 @@
     ["T007 current confirmed caregiver return over TCP","NR2 keeps a cancelled return through a draft and suppresses it after the real replacement activates"],
     ["T007 current confirmed caregiver return over TCP","NR2 only reads the latest settled CONTINUE and preserves the actual previous cancellation"],
     ["T007 current confirmed caregiver return over TCP","NR2 reports no confirmed fact for activation alone and rejects every ambiguous query form"],
-    ["T007 current confirmed caregiver return over TCP","NR2 shows the real schedule cancellation after a Safety interruption"]
+    ["T007 current confirmed caregiver return over TCP","NR2 shows the real schedule cancellation after a Safety interruption"],
+    ["T007 current confirmed caregiver return over TCP","RR1 finds only the resumed schedule with its original microseconds and time zone after logout and fresh login"],
+    ["T007 current confirmed caregiver return over TCP","RR2 does not relabel activation, a later CONTINUE, or a cancelled old RESUME as a current resumed arrangement"],
+    ["T007 current confirmed caregiver return over TCP","RR3 rejects ambiguous selectors, holds the safety boundary and never turns provider/read errors into no appointment"]
   ] },
   "tests/integration/phase4-caregiver-execution-feedback.test.ts": { "sourceSha256": "7f1d9f2a9d5248fc16e66a713aad15fab8b1da087785fe9f7839b2d2337d7818", "cases": [
     ["T007 real network caregiver execution feedback","EF11 rejects correctly signed contradictory raw JSON, types, scope, expiry and cross-domain MACs"],

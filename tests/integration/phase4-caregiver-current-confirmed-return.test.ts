@@ -330,4 +330,111 @@ describe('T007 current confirmed caregiver return over TCP', () => {
     expect(await effects(family)).toEqual(resumedFacts);
   });
 
+  const resumedView = 'CURRENT_RESUMED_RETURN';
+  const noResumedReturn = { view: resumedView, state: 'UNAVAILABLE' };
+  async function resumeWithSchedule(f: ActiveFixture, caseVersion = f.plan.caseVersion) {
+    const { review } = await open(f, caseVersion);
+    const paused = await mutate(f, { operation: 'PAUSE_PLAN', planVersionId: f.plan.id,
+      review: { id: review.id, version: 1 } }, headers(f, review.caseVersion));
+    expect(paused.statusCode, paused.body).toBe(200);
+    const utc = new Date(Date.now() + 11 * 86400000).toISOString().replace(/\.\d{3}Z$/, '.135777Z');
+    const timezone = 'Asia/Kathmandu';
+    const dueAt = Temporal.Instant.from(utc).toZonedDateTimeISO(timezone).toString({ timeZoneName: 'never' });
+    const response = await mutate(f, { operation: 'RESUME_PLAN', planVersionId: f.plan.id,
+      review: paused.json().review, nextReview: { dueAt, timezone } }, headers(f, paused.json().caseVersion));
+    expect(response.statusCode, response.body).toBe(200);
+    return { version: response.json().caseVersion as number, id: response.json().nextReview.id as string,
+      arrangement: { view: resumedView, state: 'SCHEDULED', dueAt: utc, timezone, trackingMode: 'USER_INITIATED_RETURN' } };
+  }
+
+  async function readResumed(f: ActiveFixture, token = f.manager.token) {
+    const before = await effects(f);
+    const unrelatedBefore = await fixture.independentEffects(f);
+    const result = await request({ url: url(f.caseId, `?view=${resumedView}`), headers: auth(token) });
+    if (result.statusCode === 200) {
+      expect(result.headers.etag).toBe(`"case-v${before.kase.version}"`);
+      expect(result.headers['cache-control']).toBe('no-store');
+    }
+    expect(await effects(f)).toEqual(before);
+    expect(await fixture.independentEffects(f)).toEqual(unrelatedBefore);
+    return result;
+  }
+
+  it('RR1 finds only the resumed schedule with its original microseconds and time zone after logout and fresh login', async () => {
+    const f = await activeFixture(false, false, undefined, true);
+    const kept = await resumeWithSchedule(f);
+    const prior = f.manager.token;
+    expect((await request({ method: 'POST', url: '/api/v1/auth/logout', headers: auth(prior), payload: {} })).statusCode).toBe(204);
+    f.manager = await login(fixture.api, f.signInCode);
+    expect(f.manager.token).not.toBe(prior);
+    const current = await readResumed(f);
+    expect(current.statusCode, current.body).toBe(200);
+    expect(current.json()).toEqual(kept.arrangement);
+    expect((await readResumed(f, prior)).statusCode).toBe(401);
+    await expectRead(f, unavailable);
+    const outsider = await activeFixture();
+    expect((await readResumed(f, outsider.manager.token)).statusCode).toBe(404);
+    const other = await login(fixture.api, randomUUID());
+    await fixture.admin.query('INSERT INTO family_members(family_id,person_id) VALUES($1,$2)', [f.familyId, other.personId]);
+    await fixture.admin.query("INSERT INTO person_compliance_profiles(person_id,age_band,minor_mode,verified_source) VALUES($1,'ADULT',false,'SELF_STATEMENT')", [other.personId]);
+    expect((await readResumed(f, other.token)).statusCode).toBe(404);
+    // A timestamp distinct by a single microsecond must not pass by truncation.
+    await fixture.admin.query("UPDATE case_followup_schedules SET due_at=due_at+interval '1 microsecond' WHERE id=$1", [kept.id]);
+    expect((await readResumed(f)).json()).toEqual(noResumedReturn);
+    await fixture.admin.query("UPDATE case_followup_schedules SET due_at=due_at-interval '1 microsecond' WHERE id=$1", [kept.id]);
+    expect((await readResumed(f)).json()).toEqual(kept.arrangement);
+    const revoked = await revokeConsent(fixture.api, f.manager.token, randomUUID(), f.consentId!);
+    expect(revoked.statusCode, revoked.body).toBe(200);
+    expect((await readResumed(f)).json()).toEqual(noResumedReturn);
+  });
+
+  it('RR2 does not relabel activation, a later CONTINUE, or a cancelled old RESUME as a current resumed arrangement', async () => {
+    const f = await activeFixture();
+    expect((await readResumed(f)).json()).toEqual(noResumedReturn);
+    const kept = await resumeWithSchedule(f);
+    expect((await readResumed(f)).json()).toEqual(kept.arrangement);
+    const next = await continueReview(f, kept.version);
+    expect((await readResumed(f)).json()).toEqual(noResumedReturn);
+    await expectRead(f, next.arrangement);
+    const again = await resumeWithSchedule(f, next.caseVersion);
+    expect((await readResumed(f)).json()).toEqual(again.arrangement);
+    const target = await createCase(fixture.api, f.manager.token, randomUUID());
+    expect(target.statusCode, target.body).toBe(201);
+    const switched = await request({ method: 'POST', url: `/api/v1/cases/${target.json().id}/switch-primary`,
+      headers: commandHeaders(f.manager.token), payload: { reason: 'TEST_ONLY 另一件事',
+        expectedPrimaryCaseId: f.caseId, expectedPrimaryVersion: again.version } });
+    expect(switched.statusCode, switched.body).toBe(200);
+    expect((await readResumed(f)).json()).toEqual(noResumedReturn);
+  });
+
+
+  it('RR3 rejects ambiguous selectors, holds the safety boundary and never turns provider/read errors into no appointment', async () => {
+    const f = await activeFixture();
+    const kept = await resumeWithSchedule(f);
+    const before = await effects(f);
+    for (const bad of [`?view=${resumedView}&view=${resumedView}`, `?view=${resumedView}&planVersionId=${f.plan.id}`,
+      `?view=${resumedView}&extra=1`]) {
+      const rejected = await request({ url: url(f.caseId, bad), headers: auth(f.manager.token) });
+      expect(rejected.statusCode, rejected.body).toBe(422);
+    }
+    await fixture.admin.query('REVOKE EXECUTE ON FUNCTION app.read_caregiver_followups(uuid,uuid) FROM xiaoshuyin_app');
+    try {
+      const failed = await readResumed(f);
+      expect(failed.statusCode, failed.body).toBe(500);
+      expect(failed.json().code).toBe('INTERNAL_ERROR');
+    } finally {
+      await fixture.admin.query('GRANT EXECUTE ON FUNCTION app.read_caregiver_followups(uuid,uuid) TO xiaoshuyin_app');
+    }
+    expect(await effects(f)).toEqual(before);
+    const identity: ApprovedPolicyIdentity = { policyRef: 'TEST_ONLY:resumed-safety', policyVersion: '1',
+      ruleRef: 'TEST_ONLY:resumed-rule', ruleVersion: '1' };
+    await enterSafetyHold(fixture.pool, { accountId: f.manager.accountId, personId: f.manager.personId, caseId: f.caseId,
+      expectedCaseVersion: kept.version, idempotencyKey: randomUUID(), trustedPolicyIdentity: identity,
+      decision: runSafetyPrecheck({ case: { caseId: f.caseId, status: 'OPEN', version: kept.version }, trustedPolicyIdentity: identity,
+        approvedEvaluation: { ...identity, outcome: 'HOLD_REQUIRED', riskCategoryRef: 'TEST_ONLY:resumed-risk',
+          evidenceRefs: [{ kind: 'EVIDENCE', ref: f.messageId }] } }) });
+    expect((await effects(f)).kase.status).toBe('SAFETY_HOLD');
+    expect((await readResumed(f)).json()).toEqual(noResumedReturn);
+  });
+
 });

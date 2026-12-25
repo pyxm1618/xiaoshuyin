@@ -11,7 +11,7 @@ import {
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
   CaregiverPlanConfirmationRequest, CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse, CaregiverPlanVersionResponse,
   CaregiverCheckinRequest, CaregiverCheckinReceipt, CaregiverExecutionTaskCollection, CaregiverExecutionFollowupCollection,
-  CaregiverCurrentPlanTasks, CaregiverCurrentConfirmedReturn, CaregiverConfirmedReturnReviewEntry, CaregiverFeedbackCaseEtag, CaregiverFeedbackError, CaregiverFeedbackUnauthenticated, CaregiverFeedbackInternalError,
+  CaregiverCurrentPlanTasks, CaregiverCurrentConfirmedReturn, CaregiverCurrentResumedReturn, CaregiverConfirmedReturnReviewEntry, CaregiverFeedbackCaseEtag, CaregiverFeedbackError, CaregiverFeedbackUnauthenticated, CaregiverFeedbackInternalError,
   CaregiverOpenReviewRequest, CaregiverReviewOpenView, CaregiverReviewCollection,
   CaregiverReviewMutationRequest, CaregiverReviewMutationResponse, CaregiverReviewReadResponse, CaregiverReviewHistoryQuery,
   CaregiverReviewNotFound, CaregiverReviewInvalid, CaregiverReviewConflict,
@@ -19,7 +19,7 @@ import {
 } from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import { confirmCaregiverActionPlan, getCaregiverDraftVersion, listCaregiverInterventionOptions, proposeCaregiverActionPlan,
   recordCaregiverPlanFeasibility, selectCaregiverIntervention, type CaregiverProtectiveFactsResolver,
-  recordCaregiverPlanCheckin, listCaregiverPlanTasks, listCaregiverPlanFollowups, readCurrentConfirmedCaregiverReturn,
+  recordCaregiverPlanCheckin, listCaregiverPlanTasks, listCaregiverPlanFollowups, readCurrentConfirmedCaregiverReturn, readCurrentResumedCaregiverReturn,
   openCaregiverPlanReview, completeCaregiverPlanReview, listCaregiverPlanReviews, readCaregiverMaintenance,
   listCaregiverVoluntaryPause, mutateCaregiverVoluntaryPlan, listCaregiverReviewWait, mutateCaregiverReviewWait, reviewProtectionObservations,
   type CaregiverReviewRulesResolver } from '../services/caregiver-action-plan.js';
@@ -204,20 +204,22 @@ export function registerCaregiverActionPlanRoutes(
     return reply.header('ETag', caseVersionEtag(result.caseVersion)).header('Cache-Control', 'no-store').send(result.collection);
   });
   const followupQuery = z.union([executionQuery, z.strictObject({
-    view: z.enum(['CURRENT_CONFIRMED_RETURN', 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY']),
+    view: z.enum(['CURRENT_CONFIRMED_RETURN', 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY', 'CURRENT_RESUMED_RETURN']),
   })]);
   app.get('/api/v1/cases/:id/followups', {
     onRequest: app.authenticate, exposeHeadRoute: false,
     schema: { operationId: 'listCaregiverPlanFollowups', tags: ['case'], security: [{ bearerAuth: [] }],
       params: planParams, querystring: followupQuery,
-      response: { 200: z.union([CaregiverExecutionFollowupCollection, CaregiverCurrentConfirmedReturn, CaregiverConfirmedReturnReviewEntry]), ...feedbackErrors } },
+      response: { 200: z.union([CaregiverExecutionFollowupCollection, CaregiverCurrentConfirmedReturn, CaregiverConfirmedReturnReviewEntry, CaregiverCurrentResumedReturn]), ...feedbackErrors } },
   }, async (request, reply) => {
     const { id: caseId } = request.params as z.infer<typeof planParams>;
     const query = request.query as z.infer<typeof followupQuery>;
     const input = { ...readCaregiverSession(request, sessionSecret), caseId };
-    const result = 'view' in query
-      ? await readCurrentConfirmedCaregiverReturn(pool, { ...input, view: query.view })
-      : await listCaregiverPlanFollowups(pool, { ...input, planVersionId: query.planVersionId }, protectedUseLedger);
+    const result = 'planVersionId' in query
+      ? await listCaregiverPlanFollowups(pool, { ...input, planVersionId: query.planVersionId }, protectedUseLedger)
+      : query.view === 'CURRENT_RESUMED_RETURN'
+        ? await readCurrentResumedCaregiverReturn(pool, input)
+        : await readCurrentConfirmedCaregiverReturn(pool, { ...input, view: query.view });
     return reply.header('ETag', caseVersionEtag(result.caseVersion)).header('Cache-Control', 'no-store').send(result.collection);
   });
   app.post('/api/v1/cases/:id/checkins', {

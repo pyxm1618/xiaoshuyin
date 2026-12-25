@@ -303,7 +303,7 @@ function compareCaregiverReloginGet(frozen, generated, path, followups) {
   const candidate = generated.paths[path];
   const [caseId, planVersionId] = baseline.parameters.map(param => resolveLocalRef(param, frozen));
   const views = followups
-    ? ['CURRENT_CONFIRMED_RETURN', 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY'] : ['CURRENT_CAREGIVER_PLAN'];
+    ? ['CURRENT_CONFIRMED_RETURN', 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY', 'CURRENT_RESUMED_RETURN'] : ['CURRENT_CAREGIVER_PLAN'];
   const expectedQueries = [caseId, { ...planVersionId, required: false },
     { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: views } }];
   const actualQueries = candidate.parameters?.map(({ description, ...param }) => param);
@@ -328,8 +328,9 @@ function compareCaregiverReloginGet(frozen, generated, path, followups) {
     const pattern = dueAt.pattern.replace(String.raw`(?:\.\d+)?`, String.raw`\.\d{6}`);
     if (pattern === dueAt.pattern) fail('CURRENT_CONFIRMED_RETURN frozen UTC baseline differs');
     const entry = name === 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY';
+    const resumed = name === 'CURRENT_RESUMED_RETURN';
     const arranged = strictResponseBranch({ view,
-      state: entry ? { type: 'string', const: 'SCHEDULED' } : { type: 'string', enum: ['SCHEDULED', 'CANCELLED'] },
+      state: entry || resumed ? { type: 'string', const: 'SCHEDULED' } : { type: 'string', enum: ['SCHEDULED', 'CANCELLED'] },
       dueAt: { ...dueAt, pattern }, timezone: { type: 'string', minLength: 1 },
       trackingMode: { type: 'string', const: 'USER_INITIATED_RETURN' },
       ...(entry ? { planVersionId: frozen.components.schemas.CaregiverFeedbackId } : {}),
