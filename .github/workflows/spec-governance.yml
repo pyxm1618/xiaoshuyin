@@ -2,10 +2,10 @@ name: Spec Governance
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, integration/dot-v1]
     types: [opened, synchronize, reopened]
   push:
-    branches: [main]
+    branches: [main, integration/dot-v1]
 
 concurrency:
   group: spec-governance-${{ github.event.pull_request.number || github.run_id }}
@@ -32,9 +32,17 @@ jobs:
         with:
           node-version: "26.13.0"
 
+      - name: Bind both governance checks to the actual protected event
+        run: |
+          node --input-type=module <<'NODE' >> "$GITHUB_ENV"
+          import { protectedEventIdentity } from './scripts/ci-route.mjs';
+          const {target, base, event, checkout} = protectedEventIdentity(process.cwd());
+          console.log('GOVERNANCE_TARGET=' + target);
+          // Preserve main's existing post-merge current-tree governance check.
+          console.log('GOVERNANCE_BASE=' + (target === 'main' && event === 'push' ? checkout : base));
+          NODE
+
       - name: Validate implementation binding, authority convergence, and task evidence
-        env:
-          GOVERNANCE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || 'origin/main' }}
         run: |
           node .specify/scripts/validate-change-governance.mjs \
             --base "$GOVERNANCE_BASE" \
@@ -59,7 +67,7 @@ jobs:
 
       # Human GitHub approval settings are informational, not merge gates. This
       # fails closed on the repository protections that remain authoritative.
-      - name: Validate native main repository protections
+      - name: Validate target branch repository protections
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node .specify/scripts/validate-repository-ruleset.mjs

@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { protectedTarget, protectedEventIdentity } from './ci-route.mjs';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, relative } from 'node:path';
@@ -283,35 +284,28 @@ export function checkoutIdentity(root, env = process.env) {
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
   const checkout = git('rev-parse', 'HEAD');
   const tree = git('rev-parse', 'HEAD^{tree}');
-  const { GITHUB_ACTIONS, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_REF, GITHUB_REPOSITORY,
-    GITHUB_RUN_ATTEMPT, GITHUB_RUN_ID, GITHUB_SHA } = env;
+  const { GITHUB_ACTIONS, GITHUB_RUN_ATTEMPT, GITHUB_RUN_ID } = env;
   if (GITHUB_ACTIONS !== 'true') {
-    const base = git('rev-parse', 'origin/main');
+    const target = protectedTarget(env.GOVERNANCE_TARGET ?? 'main');
+    const base = git('rev-parse', `refs/remotes/origin/${target}`);
     return {
-      repository: 'local', event: 'local', ref: git('rev-parse', '--abbrev-ref', 'HEAD'),
+      repository: 'local', event: 'local', ref: git('rev-parse', '--abbrev-ref', 'HEAD'), target,
       head: checkout, base, checkout, tree, mergeBase: git('merge-base', base, checkout),
       runId: GITHUB_RUN_ID || `local-${process.pid}`, runAttempt: GITHUB_RUN_ATTEMPT || '1',
     };
   }
-  const payload = JSON.parse(readFileSync(GITHUB_EVENT_PATH, 'utf8'));
-  if (!['pull_request', 'push'].includes(GITHUB_EVENT_NAME) || checkout !== GITHUB_SHA ||
-      GITHUB_REPOSITORY !== payload.repository?.full_name ||
-      !GITHUB_RUN_ID || !GITHUB_RUN_ATTEMPT || !GITHUB_REF) {
-    throw new Error('Invalid Actions checkout or run identity');
-  }
-  const head = GITHUB_EVENT_NAME === 'pull_request' ? payload.pull_request.head.sha : payload.after;
-  const base = GITHUB_EVENT_NAME === 'pull_request' ? payload.pull_request.base.sha : payload.before;
-  if (GITHUB_EVENT_NAME === 'pull_request') {
-    const parents = git('show', '-s', '--format=%P', 'HEAD');
-    if (parents !== `${base} ${head}`) throw new Error('PR merge checkout does not match event base and head');
-  } else if (head !== checkout || payload.ref !== GITHUB_REF) {
-    throw new Error('Main checkout does not match push event');
-  }
-  return {
-    repository: GITHUB_REPOSITORY, event: GITHUB_EVENT_NAME, ref: GITHUB_REF, head, base,
-    mergeBase: git('merge-base', base, head), checkout, tree,
-    runId: GITHUB_RUN_ID, runAttempt: GITHUB_RUN_ATTEMPT,
-  };
+  if (!GITHUB_RUN_ID || !GITHUB_RUN_ATTEMPT) throw new Error('Invalid Actions run identity');
+  const identity = protectedEventIdentity(root, env);
+  return {...identity, mergeBase: git('merge-base', identity.base, identity.head),
+    runId: GITHUB_RUN_ID, runAttempt: GITHUB_RUN_ATTEMPT};
+}
+
+// Select only from the checkoutIdentity result, after the shard preflight.
+// Local GOVERNANCE_TARGET (or another raw environment override) does not
+// qualify for the longer protected-integration budget.
+export function g1ShardTimeout(identity) {
+  return identity.target === 'integration/dot-v1' &&
+    (identity.event === 'pull_request' || identity.event === 'push') ? 3_600_000 : 1_800_000;
 }
 
 export function assertShardCheckout(root, identity, phase) {

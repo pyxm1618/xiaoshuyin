@@ -19,7 +19,7 @@ function run(root, base, env = {}, args = []) {
   const r = spawnSync(process.execPath, [validator, "--base", base, "--head", "HEAD", ...args], {
     cwd: root,
     encoding: "utf8",
-    env: { ...process.env, ...env },
+    env: { ...process.env, GOVERNANCE_TARGET:"main", ...env },
   });
   return { code: r.status, out: (r.stdout ?? "") + (r.stderr ?? "") };
 }
@@ -1422,6 +1422,8 @@ for (const rel of ["db/init/unknown.sh", "db/migrations/999_slice19_forbidden.sq
   const verification = "scripts/fixture-check.mjs";
   const cases = [
     ["valid pre-authorized closeout", null],
+    ["valid integration closeout", null],
+    ["integration cannot be presented as Main", null],
     ["missing binding", (e) => { e.closeoutBindingId = "missing"; }],
     ["wrong feature", (e) => { e.featureId = "other"; }],
     ["arbitrary PR", (e) => { e.implementationPr = 999; }],
@@ -1447,6 +1449,7 @@ for (const rel of ["db/init/unknown.sh", "db/migrations/999_slice19_forbidden.sq
     write(root, taskFile, "- [ ] T001 test [REQ:FR-001] [VERIFY: scripts/fixture-check.mjs]\n- [ ] T011 optional [REQ:FR-001] [VERIFY: scripts/other.mjs]\n");
     write(root, verification, "// fixture\n");
     const binding = { id: "fixture-closeout", featureId: feature, authorizedTaskIds: ["T001"], sources: ["PLANNING", "GOVERNANCE", "IMPLEMENTATION"].map((role, i) => ({ id: role.toLowerCase(), role, pr: i + 1, headSha: String(i + 1).repeat(40), mergeCommitSha: String(i + 4).repeat(40) })), files: [{ sourceId: "implementation", path: verification, identity: "TREE", verification: true, blobSha: "a".repeat(40) }] };
+    if (name.includes("integration")) for (const source of binding.sources) source.baseBranch = "integration/dot-v1";
     const registry = { schemaVersion: 2, sharedRemediations: [], postMergeCloseouts: selfAuthorize ? [] : [binding] };
     write(root, ".specify/task-provenance-registry.json", JSON.stringify(registry));
     if (name === "legacy baseline cannot bypass closeout") {
@@ -1461,7 +1464,8 @@ for (const rel of ["db/init/unknown.sh", "db/migrations/999_slice19_forbidden.sq
     mutate?.(evidence);
     write(root, ".specify/task-evidence/" + (name === "orphan manifest" ? "nonexistent-feature" : feature) + ".json", JSON.stringify(evidence));
     commit(root, "consume fixture");
-    record("PMC " + name, mutate || selfAuthorize ? 1 : 0, run(root, base));
+    record("PMC " + name, mutate || selfAuthorize || name.includes("presented as Main") ? 1 : 0,
+      run(root, base, {GOVERNANCE_TARGET:name === "valid integration closeout" ? "integration/dot-v1" : "main"}));
     cleanup(root);
   }
 }
@@ -1520,14 +1524,14 @@ for (const rel of ["db/init/unknown.sh", "db/migrations/999_slice19_forbidden.sq
 }
 
 const casePrefix = spawnSync(process.execPath,
-  [path.join(here, "run-case-task-prefix-tests.mjs")], { encoding: "utf8", env: process.env });
+  [path.join(here, "run-case-task-prefix-tests.mjs")], { encoding: "utf8", env: {...process.env, GOVERNANCE_TARGET:"main"} });
 record("Case exact historical-prefix task evidence tests", 0,
   { code: casePrefix.status, out: (casePrefix.stdout ?? "") + (casePrefix.stderr ?? "") });
 if (casePrefix.status === 0) process.stdout.write(casePrefix.stdout);
 
 const authority139 = spawnSync(process.execPath,
   [path.join(here, "run-authority-139-compatibility-tests.mjs")],
-  { encoding: "utf8", env: process.env });
+  { encoding: "utf8", env: {...process.env, GOVERNANCE_TARGET:"main"} });
 record("AUTH139 finite Node-only compatibility self-tests", 0,
   { code: authority139.status, out: (authority139.stdout ?? "") + (authority139.stderr ?? "") });
 if (authority139.status === 0) process.stdout.write(authority139.stdout);

@@ -2,6 +2,7 @@
 import { CASE_TASK_PATH, caseTaskEvidenceSuffix } from "./case-task-legacy-prefix.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
+import {evidencePolicy} from "./evidence-target.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -42,7 +43,7 @@ const EXACT_DEPENDENCY_VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*
 
 function parseArgs(argv) {
   const opts = {
-    base: process.env.GOVERNANCE_BASE || "origin/main",
+    base: process.env.GOVERNANCE_BASE || ("origin/" + (process.env.GOVERNANCE_TARGET ?? "main")),
     head: process.env.GOVERNANCE_HEAD || "HEAD",
     changedFiles: null,
   };
@@ -1272,7 +1273,7 @@ function closeoutSet(values, label, errors) {
   }
   return values;
 }
-function validateCloseoutRegistry(registry, errors) {
+function validateCloseoutRegistry(registry, errors, policy) {
   if (registry.postMergeCloseouts === undefined) return;
   if (!Array.isArray(registry.postMergeCloseouts)) { errors.push("postMergeCloseouts must be an array."); return; }
   const ids = new Set((registry.sharedRemediations ?? []).map((b) => b.id));
@@ -1297,7 +1298,7 @@ function validateCloseoutRegistry(registry, errors) {
       if (!Number.isInteger(source?.pr) || source.pr <= 0 || prs.has(source.pr)) errors.push("Invalid/duplicate closeout source PR.");
       prs.add(source?.pr);
       for (const field of ["headSha", "mergeCommitSha"]) if (!/^[0-9a-f]{40}$/.test(source?.[field] ?? "")) errors.push("Invalid closeout source " + field);
-      if ((source?.baseBranch ?? "main") !== "main") errors.push("Closeout source baseBranch must be main.");
+      if (!policy.sourceAllowed(binding, source)) errors.push("Closeout source baseBranch is not authorized for this target.");
     }
     for (const role of ["PLANNING", "GOVERNANCE", "IMPLEMENTATION"]) if (sources.filter((s) => s.role === role).length !== 1) errors.push("Closeout requires exactly one " + role + " source.");
     const paths = new Set();
@@ -1363,7 +1364,7 @@ function verificationPatternsCloseout(verify) {
   return [...new Set(verify.match(/(?:tests|scripts|\.github\/workflows|\.specify\/scripts)\/[A-Za-z0-9_.*?\/-]+/g) ?? [])];
 }
 
-function loadTaskProvenanceRegistry(errors) {
+function loadTaskProvenanceRegistry(errors, policy) {
   if (!fs.existsSync(path.join(root, TASK_PROVENANCE_REGISTRY))) return { schemaVersion: 2, sharedRemediations: [] };
   const registry = readJson(TASK_PROVENANCE_REGISTRY, errors, "Task provenance registry");
   if (!registry) return { schemaVersion: 2, sharedRemediations: [] };
@@ -1371,7 +1372,7 @@ function loadTaskProvenanceRegistry(errors) {
     errors.push("Task provenance registry must have schemaVersion=2 and sharedRemediations[].");
     return { schemaVersion: 2, sharedRemediations: [] };
   }
-  validateCloseoutRegistry(registry, errors);
+  validateCloseoutRegistry(registry, errors, policy);
   const ids = new Set();
   for (const [index, binding] of registry.sharedRemediations.entries()) {
     const label = "Task provenance sharedRemediations[" + index + "]";
@@ -1449,7 +1450,8 @@ function validateTaskCompletionEvidence(changed, opts, errors) {
   const specsRoot = path.join(root, "specs");
   if (!fs.existsSync(specsRoot)) return;
 
-  const provenanceRegistry = loadTaskProvenanceRegistry(errors);
+  const policy = evidencePolicy(root, process.env.GOVERNANCE_TARGET, opts.base);
+  const provenanceRegistry = loadTaskProvenanceRegistry(errors, policy);
   const evidenceRoot = path.join(root, ".specify/task-evidence");
   if (fs.existsSync(evidenceRoot)) for (const name of fs.readdirSync(evidenceRoot).filter((n) => n.endsWith(".json"))) {
     const rel = ".specify/task-evidence/" + name;
@@ -1538,7 +1540,7 @@ function validateTaskCompletionEvidence(changed, opts, errors) {
       try { trusted = JSON.parse(textAt(opts.base, TASK_PROVENANCE_REGISTRY)); }
       catch (error) { errors.push(evidenceRel + ": cannot read trusted-base registry: " + error.message); }
       const binding = trusted?.postMergeCloseouts?.find((b) => b.id === evidence.closeoutBindingId);
-      if (trusted) validateCloseoutRegistry(trusted, errors);
+      if (trusted) validateCloseoutRegistry(trusted, errors, policy);
       const current = provenanceRegistry.postMergeCloseouts?.find((b) => b.id === evidence.closeoutBindingId);
       if (JSON.stringify(current) !== JSON.stringify(binding)) errors.push(evidenceRel + ": same-change closeout self authorization forbidden.");
       if (evidence.featureId !== entry.name || evidence.taskFile !== taskRel) errors.push(evidenceRel + ": closeout task identity mismatch.");

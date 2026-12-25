@@ -268,7 +268,7 @@ const rows = [
   },
   {
     req: '治理（不修改受保护文件）',
-    plan: 'node .specify/scripts/validate-governance.mjs；node .specify/scripts/tests/run-governance-tests.mjs；git diff --name-only origin/main...HEAD',
+    plan: 'node .specify/scripts/validate-governance.mjs；node .specify/scripts/tests/run-governance-tests.mjs；git diff --name-only <verified protected base>...HEAD',
     exec: 'bunx', args: ['vitest', 'run', 'tests/integration/openapi.test.ts'],
     map: 'MAPPED', reason: '原三条命令移至下方 GOVERNANCE 段原样执行；此处同时跑 contract 测试覆盖 §27A',
     expected: '治理两命令 PASS；diff 不含 Docs/** / spec.md / .specify/memory/**',
@@ -326,7 +326,6 @@ const gates = [
 const governance = [
   { label: 'validate-governance', exec: 'node', args: ['.specify/scripts/validate-governance.mjs'] },
   { label: 'governance self-test', exec: 'node', args: ['.specify/scripts/tests/run-governance-tests.mjs'] },
-  { label: 'protected-file diff', exec: 'git', args: ['diff', '--name-only', 'origin/main...HEAD'] },
 ];
 
 async function main() {
@@ -356,7 +355,6 @@ async function main() {
   };
   const branch = git(['rev-parse', '--abbrev-ref', 'HEAD']);
   const head = git(['rev-parse', 'HEAD']);
-  const originMain = git(['rev-parse', 'origin/main']);
   const startTree = git(['status', '--porcelain', '--untracked-files=no']);
   const startClean = startTree === '';
   const githubSha = process.env['GITHUB_SHA'] ?? '';
@@ -364,7 +362,6 @@ async function main() {
   log(`- cwd: ${ROOT}`);
   log(`- branch: ${branch}`);
   log(`- HEAD: ${head}`);
-  log(`- origin/main: ${originMain}`);
   log(`- DECISION_A_REMEDIATION_BASELINE_SHA: d74813333449376e48c071abba8103f4aac92b39`);
   log(`- tracked working tree (start): ${startClean ? 'clean' : 'dirty'}`);
   log(`- archive mode: ${ARCHIVE ? 'yes (local auxiliary, NOT authoritative)' : 'no (canonical)'}`);
@@ -373,7 +370,7 @@ async function main() {
   log(`- GITHUB_HEAD_REF: ${process.env['GITHUB_HEAD_REF'] ?? '<absent>'}`);
   log(`- GITHUB_RUN_ID: ${process.env['GITHUB_RUN_ID'] ?? '<absent>'}`);
   log(`- GITHUB_RUN_ATTEMPT: ${process.env['GITHUB_RUN_ATTEMPT'] ?? '<absent>'}`);
-  if (!head || !originMain) {
+  if (!head) {
     provenanceOk = false;
     notVerified++;
   }
@@ -393,6 +390,9 @@ async function main() {
   let identity;
   try {
     identity = checkoutIdentity(ROOT);
+    const diffBase = identity.event === 'push' && identity.target === 'main' ? identity.checkout : identity.base;
+    log(`- protected target: ${identity.target}; comparison base: ${diffBase}`);
+    governance.push({label: 'protected-file diff', exec: 'git', args: ['diff', '--name-only', diffBase + '...HEAD']});
     log(`- execution identity: ${JSON.stringify(identity)}`);
   } catch (error) {
     log(`- execution identity invalid: ${error.message}`);

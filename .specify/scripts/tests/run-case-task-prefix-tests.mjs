@@ -24,7 +24,7 @@ try {
   write('.git/objects/info/alternates',path.resolve(source,common,'objects')+'\n');
   const head=execFileSync('git',['rev-parse','HEAD'],{cwd:source,encoding:'utf8'}).trim();
   git('read-tree',head);git('checkout-index','-a');git('update-ref','HEAD',head);
-  for(const p of ['.specify/scripts/validate-change-governance.mjs','.specify/scripts/validate-task-evidence-remote.mjs','.specify/scripts/case-task-legacy-prefix.mjs'])
+  for(const p of ['.specify/scripts/validate-change-governance.mjs','.specify/scripts/validate-task-evidence-remote.mjs','.specify/scripts/case-task-legacy-prefix.mjs','.specify/scripts/evidence-target.mjs','scripts/ci-route.mjs'])
     if(fs.existsSync(path.join(source,p)))write(p,fs.readFileSync(path.join(source,p)));
   base=save();
   const old=fs.readFileSync(path.join(root,task),'utf8');
