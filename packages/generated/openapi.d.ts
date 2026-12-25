@@ -1822,6 +1822,46 @@ export interface components {
                 nextCursor: string | null;
             };
         };
+        OwnReturnHistoryResponse: {
+            dataRequestReceipts: {
+                items: {
+                    /** Format: uuid */
+                    id: string;
+                    /** @constant */
+                    type: "EXPORT";
+                    /** @constant */
+                    scopeKind: "OWN_CONFIRMED_RETURN";
+                    /** Format: date-time */
+                    submittedAt: string;
+                }[];
+                nextCursor: string | null;
+            };
+        };
+        OwnReturnHistoryDetail: {
+            /** Format: uuid */
+            id: string;
+            /** @constant */
+            type: "EXPORT";
+            /** @constant */
+            scopeKind: "OWN_CONFIRMED_RETURN";
+            /** Format: date-time */
+            submittedAt: string;
+            /** @constant */
+            availability: "READY";
+            /** Format: date-time */
+            expiresAt: string;
+        } | {
+            /** Format: uuid */
+            id: string;
+            /** @constant */
+            type: "EXPORT";
+            /** @constant */
+            scopeKind: "OWN_CONFIRMED_RETURN";
+            /** Format: date-time */
+            submittedAt: string;
+            /** @constant */
+            availability: "UNAVAILABLE";
+        };
         CreateOwnReturnExport: {
             /** @constant */
             type: "EXPORT";
@@ -11667,6 +11707,8 @@ export interface operations {
     getMe: {
         parameters: {
             query?: {
+                /** @description Only for DATA_REQUEST_RECEIPTS; absent selects the existing deletion receipts. */
+                scopeKind?: "OWN_CONFIRMED_RETURN";
                 view?: "DATA_REQUEST_RECEIPTS" | "DATA_REQUEST_A2001_SOURCE_CHOICES";
                 caseId?: string;
                 cursor?: string;
@@ -11684,7 +11726,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MeResponse"] | components["schemas"]["MeWithDataRequestReceiptsResponse"] | components["schemas"]["MeWithDataRequestSourceChoicesResponse"];
+                    "application/json": components["schemas"]["MeResponse"] | components["schemas"]["MeWithDataRequestReceiptsResponse"] | components["schemas"]["MeWithDataRequestSourceChoicesResponse"] | components["schemas"]["OwnReturnHistoryResponse"];
                 };
             };
             /** @description `UNAUTHENTICATED` */
@@ -11933,6 +11975,8 @@ export interface operations {
     getDataRequest: {
         parameters: {
             query?: {
+                /** @description Mutually exclusive with view. Omit for existing deletion details. */
+                scopeKind?: "OWN_CONFIRMED_RETURN";
                 view?: "SCOPE_REVIEW_CLAIM";
             };
             header?: never;
@@ -11950,7 +11994,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DataRequestDetails"] | components["schemas"]["DataRequestDetailsWithClaim"] | components["schemas"]["DataRequestProgress"] | components["schemas"]["DataRequestProgressWithClaim"];
+                    "application/json": components["schemas"]["DataRequestDetails"] | components["schemas"]["DataRequestDetailsWithClaim"] | components["schemas"]["DataRequestProgress"] | components["schemas"]["DataRequestProgressWithClaim"] | components["schemas"]["OwnReturnHistoryDetail"];
                 };
             };
             /** @description Data request error */
@@ -11995,6 +12039,16 @@ export interface operations {
             };
             /** @description Data request error */
             500: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Temporary source contention when checking an original export receipt */
+            503: {
                 headers: {
                     "Cache-Control": "private, no-store";
                     [name: string]: unknown;

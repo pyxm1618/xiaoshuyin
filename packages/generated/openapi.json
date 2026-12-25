@@ -2704,6 +2704,16 @@
         ],
         "parameters": [
           {
+            "name": "scopeKind",
+            "in": "query",
+            "required": false,
+            "description": "Only for DATA_REQUEST_RECEIPTS; absent selects the existing deletion receipts.",
+            "schema": {
+              "type": "string",
+              "const": "OWN_CONFIRMED_RETURN"
+            }
+          },
+          {
             "name": "view",
             "in": "query",
             "required": false,
@@ -2756,6 +2766,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/MeWithDataRequestSourceChoicesResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OwnReturnHistoryResponse"
                     }
                   ]
                 }
@@ -3279,6 +3292,16 @@
             }
           },
           {
+            "name": "scopeKind",
+            "in": "query",
+            "required": false,
+            "description": "Mutually exclusive with view. Omit for existing deletion details.",
+            "schema": {
+              "type": "string",
+              "const": "OWN_CONFIRMED_RETURN"
+            }
+          },
+          {
             "name": "view",
             "in": "query",
             "required": false,
@@ -3306,6 +3329,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/DataRequestProgressWithClaim"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OwnReturnHistoryDetail"
                     }
                   ]
                 }
@@ -3399,6 +3425,25 @@
           },
           "500": {
             "description": "Data request error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary source contention when checking an original export receipt",
             "content": {
               "application/json": {
                 "schema": {
@@ -35829,6 +35874,145 @@
           "dataRequestSourceChoices"
         ],
         "additionalProperties": false
+      },
+      "OwnReturnHistoryResponse": {
+        "type": "object",
+        "properties": {
+          "dataRequestReceipts": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "EXPORT"
+                    },
+                    "scopeKind": {
+                      "type": "string",
+                      "const": "OWN_CONFIRMED_RETURN"
+                    },
+                    "submittedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{6}(?:Z))$"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "scopeKind",
+                    "submittedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "nextCursor": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "items",
+              "nextCursor"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "dataRequestReceipts"
+        ],
+        "additionalProperties": false
+      },
+      "OwnReturnHistoryDetail": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "type": {
+                "type": "string",
+                "const": "EXPORT"
+              },
+              "scopeKind": {
+                "type": "string",
+                "const": "OWN_CONFIRMED_RETURN"
+              },
+              "submittedAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{6}(?:Z))$"
+              },
+              "availability": {
+                "type": "string",
+                "const": "READY"
+              },
+              "expiresAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{6}(?:Z))$"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "scopeKind",
+              "submittedAt",
+              "availability",
+              "expiresAt"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "type": {
+                "type": "string",
+                "const": "EXPORT"
+              },
+              "scopeKind": {
+                "type": "string",
+                "const": "OWN_CONFIRMED_RETURN"
+              },
+              "submittedAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{6}(?:Z))$"
+              },
+              "availability": {
+                "type": "string",
+                "const": "UNAVAILABLE"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "scopeKind",
+              "submittedAt",
+              "availability"
+            ],
+            "additionalProperties": false
+          }
+        ]
       },
       "CreateOwnReturnExport": {
         "type": "object",

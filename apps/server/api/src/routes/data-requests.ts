@@ -4,13 +4,13 @@ import { ErrorSchema } from '@xiaoshuyin/contracts';
 import { toHttpError } from '../plugins/error-handler.js';
 import { z } from 'zod';
 import {
-  OwnReturnDisposition, OwnReturnAttachment, DataRequestSubmission, DataRequestCacheControl, DataRequestClaimDetailQuery, DataRequestDetails,
+  OwnReturnDetailQuery, OwnReturnHistoryDetail, OwnReturnDisposition, OwnReturnAttachment, DataRequestSubmission, DataRequestCacheControl, DataRequestClaimDetailQuery, DataRequestDetails,
   DataRequestDetailsWithClaim, DataRequestId, DataRequestKey, DataRequestSubmissionReceipt,
   StaffDataRequestCaseParams, StaffDataRequestClaimBody, StaffDataRequestClaimParams,
   DataRequestProgress, DataRequestProgressWithClaim, StaffDataRequestVerification,
   StaffDataRequestClaimReceipt, StaffDataRequestList, StaffDataRequestListQuery,
 } from '../../../../../packages/contracts/src/data-request-schemas.js';
-import { verifyDataRightsWorkItem, accessSelfReturnFile, checkOwnReturnRelease, claimDataRightsWorkItem, createSelfDataRequest, getSelfDataRequestDetails, listDataRightsWorkItems } from '../services/data-requests.js';
+import { getOwnReturnHistoryDetail, verifyDataRightsWorkItem, accessSelfReturnFile, checkOwnReturnRelease, claimDataRightsWorkItem, createSelfDataRequest, getSelfDataRequestDetails, listDataRightsWorkItems } from '../services/data-requests.js';
 
 export function setPrivateDataRequestCache(reply: FastifyReply): void {
   reply.header('Cache-Control', DataRequestCacheControl.value);
@@ -69,9 +69,15 @@ export function registerDataRequestRoutes(app: FastifyInstance, pool: pg.Pool, s
   app.get<{ Params: { id: string } }>('/api/v1/data-requests/:id', {
     ...prepare,
     schema: { params: z.strictObject({ id: DataRequestId }),
-      response: { 200: z.union([DataRequestDetails, DataRequestDetailsWithClaim, DataRequestProgress, DataRequestProgressWithClaim]) } },
+      response: { 200: z.union([DataRequestDetails, DataRequestDetailsWithClaim, DataRequestProgress, DataRequestProgressWithClaim, OwnReturnHistoryDetail]) } },
   }, async (req, reply) => {
     const query = req.query;
+    if (typeof query === 'object' && query !== null && Object.hasOwn(query, 'scopeKind')) {
+      if (!OwnReturnDetailQuery.safeParse(query).success) throw toHttpError('VALIDATION_ERROR');
+      return reply.code(200).send(await getOwnReturnHistoryDetail(pool, {
+        actor: req.actor, authorization: req.headers.authorization, sessionSecret,
+      }, req.params.id));
+    }
     const includeClaim = typeof query === 'object' && query !== null && Object.hasOwn(query, 'view');
     if (includeClaim && !DataRequestClaimDetailQuery.safeParse(query).success) throw toHttpError('VALIDATION_ERROR');
     const details = await getSelfDataRequestDetails(pool, {

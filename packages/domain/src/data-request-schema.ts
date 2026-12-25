@@ -63,3 +63,9 @@ export const dataRequestOwnReturnExports = pgTable('data_request_own_return_expo
   check('data_request_own_return_exports_attachment_check', sql`octet_length(${table.attachment}) BETWEEN 1 AND 1024`),
   check('data_request_own_return_exports_check', sql`isfinite(${table.expiresAt}) AND ${table.expiresAt} > ${table.generatedAt}`),
 ]).enableRLS();
+
+// File payload and source identifiers never enter this durable identity binding.
+export const ownReturnReceiptSubjects = pgTable('own_return_receipt_subjects', {
+  eventId: uuid('event_id').primaryKey(),
+  originalPersonId: uuid('original_person_id').notNull(),
+}).enableRLS();

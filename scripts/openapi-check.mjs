@@ -377,6 +377,27 @@ function compareDataRequestContract(frozen, generated, label) {
   const operations = [];
   for (const [key, expected] of collectOperations(frozen)) {
     let actual = generatedOps.get(key);
+    // Verify the one new opt-in branch, then compare the original operation
+    // independently, unmodified, against each of its frozen 038 contracts.
+    if (actual && (key === 'GET /api/v1/me' || key === 'GET /api/v1/data-requests/{id}')) {
+      const filter = actual.parameters?.filter(parameter => parameter.name === 'scopeKind');
+      if (filter.length !== 1 || filter[0].in !== 'query' || filter[0].required !== false ||
+          !equal(filter[0].schema, {type: 'string', const: 'OWN_CONFIRMED_RETURN'})) fail(`[${label}] invalid OWN_CONFIRMED_RETURN selector`);
+      const response = actual.responses['200'];
+      const branches = response.content['application/json'].schema.anyOf;
+      const isIndex = key === 'GET /api/v1/me';
+      const expected = isIndex ? 'OwnReturnHistoryResponse' : 'OwnReturnHistoryDetail';
+      if (!equal(branches.at(-1), {$ref:'#/components/schemas/'+expected}) || branches.length !== (isIndex ? 4 : 5))
+        fail(`[${label}] unexpected return history projection`);
+      actual = {...actual, parameters: actual.parameters.filter(parameter => parameter.name !== 'scopeKind'),
+        responses:{...actual.responses,'200':{...response,content:{'application/json':{schema:{anyOf:branches.slice(0,-1)}}}}}};
+      if (!isIndex) {
+        const { '503': unavailable, ...historicalResponses } = actual.responses;
+        if (!equal(unavailable, { ...actual.responses['500'], description: 'Temporary source contention when checking an original export receipt' }))
+          fail(`[${label}] invalid private dependency error for export history detail`);
+        actual = { ...actual, responses: historicalResponses };
+      }
+    }
     if (label === '038-staff-scope-review-claim' &&
         key === 'GET /api/v1/staff/cases/{caseId}/data-requests' && actual) {
       // FR-01 adds exactly one optional selector to the historical queue.
@@ -778,6 +799,21 @@ function main() {
   unionOps.add('POST ' + verifyPath);
   const { requestId, claimedAt } = feedback.StaffDataRequestClaimReceipt.properties;
   const clock = { ...claimedAt, pattern: claimedAt.pattern.replace(String.raw`(?:\.\d+)?`, String.raw`\.\d{6}`) };
+  const historyFields = {id:requestId,type:{type:'string',const:'EXPORT'},
+    scopeKind:{type:'string',const:'OWN_CONFIRMED_RETURN'},submittedAt:clock};
+  const historyExpected = {
+    OwnReturnHistoryResponse: strictResponseBranch({ dataRequestReceipts:strictResponseBranch({
+      items:{maxItems:50,type:'array',items:strictResponseBranch(historyFields)},nextCursor:{type:['string','null']},
+    }) }),
+    OwnReturnHistoryDetail: {oneOf:[
+      strictResponseBranch({...historyFields,availability:{type:'string',const:'READY'},expiresAt:clock}),
+      strictResponseBranch({...historyFields,availability:{type:'string',const:'UNAVAILABLE'}}),
+    ]},
+  };
+  for (const [name, schema] of Object.entries(historyExpected)) {
+    if (!equal(feedback[name],schema)) fail(name + ' differs from the original four-field history contract');
+    unionSchemas.add(name);
+  }
   const dates = { verifiedAt: clock, onlineDueAt: clock };
   const progress = { ...feedback.DataRequestReceiptItem.properties,
     status: { type: 'string', enum: ['IN_PROGRESS', 'FAILED', 'PARTIAL'] }, ...dates,

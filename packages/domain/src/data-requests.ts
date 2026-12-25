@@ -236,3 +236,12 @@ export async function ownReturnReleaseClock(pool: pg.Pool, fileExpiry: string, s
   if (!clock) throw new Error('MISSING_EXPORT_RELEASE_CLOCK');
   return clock;
 }
+
+/** Original event timestamp stays at PostgreSQL microsecond precision throughout pagination. */
+export async function readOwnReturnReceipts(tx: pg.PoolClient, familyId: string, id: string | null,
+  before: DataRequestCursor | null, limit: number) {
+  const { rows } = await tx.query<DataRequestCursor>(`
+    SELECT id,submitted_at AS "submittedAt" FROM app.read_own_return_receipts($1,$2,$3,$4,$5)`,
+    [familyId, id, before?.submittedAt ?? null, before?.id ?? null, limit]);
+  return rows;
+}

@@ -182,12 +182,20 @@ export async function expectA2001FirstAnswerMigrationInventory(client: Pick<Clie
 
 export const goalResponsibilityMigration = '059_goal_self_responsibility.sql';
 export const referralMigration = '079_referral_foundation.sql';
+export const returnHistoryMigration = '116_data_rights_own_confirmed_return_receipts.sql';
 const exportMigration = '096_data_rights_own_confirmed_return_export.sql';
 export const ownReturnExportVocabulary = {
   auditEvent: 'DATA_REQUEST_EXPORT_READY',
   auditResource: 'DATA_REQUEST_EXPORT',
   command: 'DATA_REQUEST_EXPORT_CREATE_SELF',
 } as const;
+
+export async function expectOwnReturnHistoryInventory(client: Pick<Client,'query'>): Promise<boolean> {
+  const {rows:[row]} = await client.query(`SELECT EXISTS(SELECT FROM schema_migrations WHERE filename=$1) AS applied,
+    EXISTS(SELECT FROM pg_class WHERE oid=to_regclass('public.own_return_receipt_subjects') AND relrowsecurity AND relforcerowsecurity) AS secured`,[returnHistoryMigration]);
+  expect(row.secured).toBe(row.applied);
+  return row.applied;
+}
 
 export async function expectOwnReturnExportInventory(client: Pick<Client, 'query'>): Promise<boolean> {
   const { rows: [state] } = await client.query(`
@@ -425,6 +433,11 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     ['professional_publication_use_staff_read', 'staff_assignments', 'SELECT', 'PERMISSIVE'],
   ] as const;
   const familyMemoryMigration = '078_family_memory_foundation.sql';
+  const historyPolicies = [
+    ['own_return_receipt_bind','own_return_receipt_subjects','INSERT'],
+    ['own_return_receipt_subject_read','own_return_receipt_subjects','SELECT'],
+    ['own_return_receipt_audit_read','business_audit_events','SELECT'],
+  ] as const;
   const exportPolicies = [
     ['own_return_source', 'data_request_own_return_exports', 'PERMISSIVE', 'ALL', 'xiaoshuyin_migrator'],
     ['own_return_expired', 'data_request_own_return_exports', 'PERMISSIVE', 'SELECT', 'xiaoshuyin_migrator'],
@@ -483,7 +496,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     `SELECT filename FROM schema_migrations WHERE filename = ANY($1::text[])`,
     [[...expectedAuditPolicies.map(([filename]) => filename), projectionMigration, consumptionMigration,
       goalResponsibilityMigration, candidateInsertMigration, aiTaskLifecycleMigration, expiryMigration, ownMessageScopeMigration, publicationUseMigration,
-      referralMigration, familyMemoryMigration, cleanupMigration, attemptMigration, exportMigration]]
+      referralMigration, familyMemoryMigration, cleanupMigration, attemptMigration, exportMigration, returnHistoryMigration]]
   );
   const { rows: policies } = await client.query(
     `SELECT policyname, tablename, permissive, roles::text[] AS roles, cmd
@@ -546,6 +559,7 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
   const candidateInsertApplied = appliedMigrations.some(({ filename }) => filename === candidateInsertMigration);
   const publicationUseApplied = appliedMigrations.some(({ filename }) => filename === publicationUseMigration);
   const referralApplied = appliedMigrations.some(({ filename }) => filename === referralMigration);
+  const historyApplied = appliedMigrations.some(({filename}) => filename === returnHistoryMigration);
   const exportApplied = appliedMigrations.some(({ filename }) => filename === exportMigration);
   const cleanupApplied = appliedMigrations.some(({ filename }) => filename === cleanupMigration);
   const attemptApplied = appliedMigrations.some(({ filename }) => filename === attemptMigration);
@@ -568,11 +582,15 @@ export async function expectPublicRlsPolicyInventory(client: Client): Promise<vo
     (admissionApplied ? 2 : 0) +
     (familyMemoryApplied ? expectedFamilyMemoryPolicies.length : 0) +
     (stopApplied ? stopPolicies.length : 0) +
-    (exportApplied ? exportPolicies.length : 0) +
+    (exportApplied ? exportPolicies.length : 0) + (historyApplied ? historyPolicies.length : 0) +
     (cleanupApplied ? cleanupPolicies.length : 0) +
     (attemptApplied ? attemptPolicies.length : 0) +
     (dataRequestApplied ? expectedDataRequestPolicies.length : 0) + (claimApplied ? expectedStaffClaimPolicies.length : 0)
   );
+  for (const [policyname,tablename,cmd] of historyPolicies) {
+    expect(policies.filter(policy => policy.policyname === policyname))
+      .toEqual(historyApplied ? [{policyname,tablename,cmd,roles:['xiaoshuyin_migrator'],permissive:'PERMISSIVE'}] : []);
+  }
   for (const [policyname, tablename, permissive, cmd, role] of exportPolicies) {
     expect(policies.filter(policy => policy.policyname === policyname))
       .toEqual(exportApplied ? [{ policyname, tablename, permissive, roles: [role], cmd }] : []);

@@ -174,6 +174,8 @@ const FROZEN_SCHEMAS = [
   'MeResponse',
   'CreateOwnReturnExport',
   'OwnReturnReceipt',
+  'OwnReturnHistoryDetail',
+  'OwnReturnHistoryResponse',
   'ConfirmedReturn',
   'CreateDataRequestBody',
   'DataRequestReceiptItem',

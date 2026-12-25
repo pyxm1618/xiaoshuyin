@@ -109,3 +109,19 @@ export const OwnReturnReceipt = z.strictObject({
 export const DataRequestSubmission = z.discriminatedUnion('type', [CreateDataRequestBody, CreateOwnReturnExport]);
 export const DataRequestSubmissionReceipt = z.discriminatedUnion('type', [DataRequestReceipt, OwnReturnReceipt]);
 export const OwnReturnDisposition = 'attachment; filename="confirmed-return.json"';
+
+// Separate opt-in projections: DELETE receipts and staff views retain their old shapes.
+export const OwnReturnReceiptScope = z.literal('OWN_CONFIRMED_RETURN');
+export const OwnReturnHistoryQuery = DataRequestIndexQuery.extend({ scopeKind: OwnReturnReceiptScope });
+export const OwnReturnDetailQuery = z.strictObject({ scopeKind: OwnReturnReceiptScope });
+export const OwnReturnHistoryItem = z.strictObject({
+  id: DataRequestId, type: z.literal('EXPORT'), scopeKind: OwnReturnReceiptScope,
+  submittedAt: z.iso.datetime({ precision: 6 }),
+});
+export const OwnReturnHistoryResponse = z.strictObject({
+  dataRequestReceipts: z.strictObject({ items: z.array(OwnReturnHistoryItem).max(50), nextCursor: z.string().nullable() }),
+});
+export const OwnReturnHistoryDetail = z.discriminatedUnion('availability', [
+  OwnReturnHistoryItem.extend({ availability: z.literal('READY'), expiresAt: z.iso.datetime({ precision: 6 }) }),
+  OwnReturnHistoryItem.extend({ availability: z.literal('UNAVAILABLE') }),
+]);
