@@ -7,6 +7,7 @@
  */
 
 import type pg from 'pg';
+import { isDeepStrictEqual } from 'node:util';
 import {
   assertCaseGuards,
   assertProblemFormulationReviewCurrent,
@@ -29,6 +30,8 @@ import {
   type CaseRow,
   type ReservedIdempotency,
   deriveMandatoryDependencyRefs,
+  deriveAuthoritativeEvidenceSet,
+  getReservedIdempotency,
   deriveProcessingPersonIds,
   readDigitalUseAssessmentTarget,
   getCurrentProblemFormulation,
@@ -76,6 +79,7 @@ import {
   assertMinorProcessingAllowed,
   CURRENT_GUARDIAN_CONSENT_POLICY_VERSION,
   getComplianceProfileForUpdate,
+  getComplianceProfileForGate,
   getConsentRecordForGate,
   getCurrentNoticeHash,
   getCurrentNoticeVersion,
@@ -165,12 +169,13 @@ interface ComplianceOutcome {
 async function runComplianceGate(
   tx: pg.PoolClient,
   personIds: readonly string[],
-  mode: 'INTERNAL' | 'PUBLIC' = 'INTERNAL'
+  mode: 'INTERNAL' | 'PUBLIC' = 'INTERNAL',
+  readOnly = false
 ): Promise<ComplianceOutcome> {
   const under14Consents: { id: string; version: number }[] = [];
 
   for (const personId of [...new Set(personIds)].sort()) {
-    const profileRow = await getComplianceProfileForUpdate(tx, personId);
+    const profileRow = await (readOnly ? getComplianceProfileForGate : getComplianceProfileForUpdate)(tx, personId);
     const profile = profileRow
       ? {
           ageBand: profileRow.age_band as AgeBand,
@@ -937,6 +942,140 @@ async function assertAssessmentSourceCaseCompliance(
     activeParticipantPersonIds: targetPersonId === undefined ? participants : [...participants, targetPersonId],
     authoritativeMembers: [source],
   }));
+}
+
+/** Internal 012 qualification of the actual 008 candidate evidence, not client ids.
+ * The read-only path uses an MVCC snapshot; mutation callers hold Family/Case
+ * before reading the locked participant set and then sorted compliance rows.
+ */
+export async function assertAfterAdviceCandidateSubjects(
+  tx: pg.PoolClient,
+  input: AssessmentScope & { targetPersonId: string },
+  basis: Pick<ProblemFormulationContent, 'evidenceRefs' | 'conflicts'>,
+  readOnly: boolean
+): Promise<void> {
+  try {
+    await authorize(tx, { ...input, action: 'CASE_PRESENT_PROBLEM_FORMULATION' });
+    const caseRow = await getCaseById(tx, input.caseId);
+    if (!caseRow || caseRow.family_id !== input.familyId) throw httpError('CASE_NOT_FOUND');
+    if (await readDigitalUseAssessmentTarget(tx, input.caseId) !== input.targetPersonId) {
+      throw httpError('COMPLIANCE_BLOCKED');
+    }
+    const participants = await (readOnly ? resolveActiveCaseParticipantPersonIds : lockAssessmentCaseParticipantPersonIds)(tx, caseRow.id);
+    const authoritative = await deriveAuthoritativeEvidenceSet(tx, caseRow.id, basis);
+    if (authoritative.members.some(member => !member.usable || member.caseId !== caseRow.id ||
+        member.familyId !== input.familyId) ||
+        (await listFormulationAccessibleEvidenceRefs(tx, caseRow.id, authoritative.refs)).length !== authoritative.refs.length) {
+      throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID');
+    }
+    await runComplianceGate(tx, deriveProcessingPersonIds({
+      actorPersonId: input.actor.personId,
+      caseCreatorPersonId: caseRow.created_by_person_id,
+      activeParticipantPersonIds: [...participants, input.targetPersonId],
+      authoritativeMembers: authoritative.members,
+    }), 'INTERNAL', readOnly);
+  } catch (error) {
+    if (isAssessmentCaseComplianceDenial(error) ||
+        (error instanceof ProblemFormulationError && error.code === 'PROBLEM_FORMULATION_EVIDENCE_INVALID')) {
+      throw httpError('COMPLIANCE_BLOCKED');
+    }
+    throw error;
+  }
+}
+
+/**
+ * A successful outer 012 command may return only its original 008 PRESENT
+ * receipt under current authority. Do not rebuild a new candidate or use the
+ * current formulation. Lock the same inner key before Family/Case.
+ */
+export async function prepareAfterAdviceOriginalReceipt(
+  tx: pg.PoolClient,
+  input: MutationInput & { targetPersonId: string }
+): Promise<(asOf: Date) => Promise<Date | null>> {
+  try {
+    const deny = () => httpError('COMPLIANCE_BLOCKED');
+    await authorize(tx, { ...input, action: 'CASE_PRESENT_PROBLEM_FORMULATION' });
+    const keyBytes = caseIdempotencyKeyBytes(input.idempotencyKey);
+    await lockIdempotencyKey(tx, input.actor.accountId, 'PROBLEM_FORMULATION_PRESENT',
+      `CASE_IDEMPOTENCY_BYTES_V1:${keyBytes.toString('hex')}`);
+    if (!await lockFamilyForPrimaryDecision(tx, input.familyId)) throw httpError('CASE_NOT_FOUND');
+    const caseRow = await lockCase(tx, input.caseId);
+    if (caseRow.family_id !== input.familyId || caseRow.status !== 'OPEN' || !caseRow.is_primary) {
+      throw httpError('CASE_NOT_FOUND');
+    }
+    if (await readDigitalUseAssessmentTarget(tx, input.caseId) !== input.targetPersonId) throw deny();
+    const receipt = await getReservedIdempotency(tx, {
+      actorAccountId: input.actor.accountId, commandType: 'PROBLEM_FORMULATION_PRESENT',
+      keyBytes, legacyKeyText: null,
+    });
+    const envelope = receipt?.response_body as Envelope | null;
+    const proof = envelope?.current;
+    if (receipt?.response_status !== 200 || !proof || proof.caseId !== input.caseId ||
+        proof.sceneFit !== 'DIGITAL_USE' || proof.status !== 'PRESENTED' ||
+        envelope!.caseVersion !== input.expectedCaseVersion + 1 || caseRow.version < envelope!.caseVersion ||
+        typeof proof.id !== 'string' || !Number.isSafeInteger(proof.version) || proof.version < 1) throw deny();
+    const original = await lockProblemFormulationByIdAndVersion(tx, input.caseId, proof.id, proof.version);
+    if (!original || original.family_id !== input.familyId) throw deny();
+    const content = contentOf(original);
+    const proofContent = Object.fromEntries(Object.keys(content).map(key => [key, proof[key as keyof typeof proof]]));
+    if (!isDeepStrictEqual(proofContent, content) ||
+        receipt.request_hash !== requestHash({
+          familyId: input.familyId, caseId: input.caseId,
+          expectedCaseVersion: input.expectedCaseVersion, candidate: content,
+        })) throw deny();
+
+    const participants = await lockAssessmentCaseParticipantPersonIds(tx, caseRow.id);
+    // The original stored Evidence dependencies also include the full
+    // conflict-group member set captured at original PRESENT.
+    const storedRefs = canonicalEvidenceRefs(content.dependencyRefs.flatMap(
+      dep => dep.type === 'EVIDENCE' ? [dep.evidence] : []));
+    const originalRefs = canonicalEvidenceRefs([...content.evidenceRefs, ...storedRefs]);
+    const readAuthority = async (asOf?: Date) => {
+      const authority = await deriveAuthoritativeEvidenceSet(tx, caseRow.id, {
+        evidenceRefs: originalRefs, conflicts: content.conflicts,
+      }, asOf);
+      if (!isDeepStrictEqual(canonicalEvidenceRefs(authority.refs), storedRefs) ||
+          authority.members.some(member => !member.usable || member.caseId !== caseRow.id ||
+            member.familyId !== input.familyId) ||
+          !await accessibleFormulationSources(tx, caseRow.id, content, storedRefs, undefined, asOf)) throw deny();
+      return authority;
+    };
+    const authority = await readAuthority();
+    const persons = deriveProcessingPersonIds({
+      actorPersonId: input.actor.personId, caseCreatorPersonId: caseRow.created_by_person_id,
+      activeParticipantPersonIds: [...participants, input.targetPersonId],
+      authoritativeMembers: authority.members,
+    });
+    const compliance = await runComplianceGate(tx, persons);
+    if (!isDependencySubset(mandatoryDependencies(authority, compliance), content.dependencyRefs)) throw deny();
+    // Recheck the complete original authority and all stored dependencies.
+    // Its finite earliest deadline covers the dependency snapshot and all
+    // conflict-group peers, not just the client-visible evidence refs.
+    // The caller compares this bound with the final post-query DB clock.
+    return async (asOf: Date) => {
+      try {
+        const verified = await readAuthority(asOf);
+        await revalidateStoredEvidenceDependencies(tx, caseRow.id, content.dependencyRefs, asOf);
+        if (!await hasCurrentFormulationConsent(tx, content.dependencyRefs)) throw deny();
+        let earliestEvidenceExpiry: Date | null = null;
+        for (const member of verified.members) {
+          if (member.validUntil !== null &&
+              (earliestEvidenceExpiry === null || member.validUntil < earliestEvidenceExpiry)) {
+            earliestEvidenceExpiry = member.validUntil;
+          }
+        }
+        return earliestEvidenceExpiry;
+      } catch (error) {
+        if (error instanceof ProblemFormulationError) throw deny();
+        throw error;
+      }
+    };
+  } catch (error) {
+    if (isAssessmentCaseComplianceDenial(error) || error instanceof ProblemFormulationError) {
+      throw httpError('COMPLIANCE_BLOCKED');
+    }
+    throw error;
+  }
 }
 
 function confirmedAssessmentRequestHash(scope: {

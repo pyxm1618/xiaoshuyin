@@ -930,7 +930,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description A4011 EXECUTION_FEEDBACK uses the strict A4011FeedbackRequest as response. The receipt contains no private feedback. */
+        /** @description A4011 EXECUTION_FEEDBACK uses the strict A4011FeedbackRequest as response; the receipt contains no private feedback. A2001 CONTINUE_AFTER_ADVICE is accepted only for an A2001 node and uses the strict CompleteDigitalUseNodeAfterAdviceRequest outer envelope with explicit choice CONTINUE_DIGITAL_USE and expectedAdviceRevision. Every new caller choice requires a new Idempotency-Key and must not reuse any key from an earlier A2001 or A1000 request; replay is allowed only for the same subject, same key and same request when the prior result is unknown. Unauthorized or forbidden callers and any invalid new intent (wrong action, choice, revision or package version, missing or extra outer/response fields) are blocked and never fall back to the legacy submission; legacy actions such as EXIT and RETURN_MAIN remain on the first branch. Actual HTTP node routing and wrong-case action rejection are verified by service tests, not by cross-path OpenAPI parameter validation; success and error responses are unchanged. */
         post: operations["completeDigitalUseSceneNode"];
         delete?: never;
         options?: never;
@@ -16113,7 +16113,10 @@ export interface operations {
     };
     getDigitalUseScene: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Explicit, authorized A2001_AFTER_ADVICE view only. Empty view, wrong-case or unknown view values, duplicate view, or any other query field alongside view are rejected; omitting view returns the original response unchanged. */
+                view?: "A2001_AFTER_ADVICE";
+            };
             header?: never;
             path: {
                 id: components["parameters"]["CaseId"];
@@ -16122,9 +16125,11 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Authorized current Digital Use Scene projection */
+            /** @description Authorized current Digital Use Scene projection; only an explicit, authorized A2001_AFTER_ADVICE view returns the AVAILABLE or UNAVAILABLE two-state result, while without view the default body is returned unchanged. */
             200: {
                 headers: {
+                    /** @description Present as private, no-store on the explicit, authorized A2001_AFTER_ADVICE view, including its error responses. */
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -16968,6 +16973,22 @@ export interface operations {
                             available: boolean;
                             reasonCode: string | null;
                         };
+                    } | {
+                        /** @constant */
+                        status: "AVAILABLE";
+                        /** Format: uuid */
+                        caseId: string;
+                        /** Format: uuid */
+                        targetPersonId: string;
+                        caseVersion: number;
+                        /** @constant */
+                        scenePackageVersion: "v1";
+                        a2001NodeRevision: number;
+                        a1000NodeRevision: number;
+                        allowedChoices: "CONTINUE_DIGITAL_USE"[];
+                    } | {
+                        /** @constant */
+                        status: "UNAVAILABLE";
                     };
                 };
             };
@@ -18280,6 +18301,20 @@ export interface operations {
                         /** @constant */
                         action: "EXECUTION_FEEDBACK";
                         note: string;
+                    };
+                } | {
+                    /** Format: uuid */
+                    targetPersonId: string;
+                    expectedCaseVersion: number;
+                    expectedNodeRevision: number;
+                    /** @constant */
+                    expectedScenePackageVersion: "v1";
+                    response: {
+                        /** @constant */
+                        action: "CONTINUE_AFTER_ADVICE";
+                        /** @constant */
+                        choice: "CONTINUE_DIGITAL_USE";
+                        expectedAdviceRevision: number;
                     };
                 };
             };
