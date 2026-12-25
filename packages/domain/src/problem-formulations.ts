@@ -1748,6 +1748,35 @@ export async function insertProblemFormulationCaseEvent(
   );
 }
 
+/** Case versions, not wall clocks or today's row, order the closure history.
+ * Return true uncertainty rather than choosing between equal last events. */
+export async function readLastFormulationCreationAtClosure(tx: Tx, familyId: string, caseId: string, closureVersion: number) {
+  const { rows } = await tx.query<{case_version:number; formulation_version:number; event_type:string; actor_account_id:string}>(`
+    SELECT (metadata->>'version')::integer AS case_version,
+      (CASE WHEN event_type='CASE_PROBLEM_FORMULATION_PRESENTED' THEN metadata->>'formulationVersion'
+            ELSE metadata->>'toFormulationVersion' END)::integer AS formulation_version,
+      event_type, actor_account_id
+    FROM case_events WHERE family_id=$1 AND case_id=$2
+      AND event_type IN ('CASE_PROBLEM_FORMULATION_PRESENTED','CASE_PROBLEM_FORMULATION_CORRECTED')
+      AND (metadata->>'version')::integer < $3
+    ORDER BY (metadata->>'version')::integer DESC LIMIT 2`, [familyId,caseId,closureVersion]);
+  const last=rows[0];
+  return last && last.case_version !== rows[1]?.case_version ? last : null;
+}
+
+/** Read only the binding (never other audit payload). Count conflicting actor,
+ * producer or version rows too: an ambiguous source can never authorise text. */
+export async function readUniquePrimaryOrigin(tx:Tx, familyId:string, resourceId:string) {
+  const {rows}=await tx.query<{actor_account_id:string; event_type:string; case_version:number; binding:unknown}>(`
+    SELECT actor_account_id,event_type,(metadata->>'version')::integer AS case_version,
+           metadata->'primaryDisclosure' AS binding FROM business_audit_events
+    WHERE family_id=$1 AND resource_type='PROBLEM_FORMULATION' AND resource_id=$2
+      AND event_type IN ('CASE_PROBLEM_FORMULATION_PRESENTED','CASE_PROBLEM_FORMULATION_CORRECTED',
+                         'CASE_PROBLEM_FORMULATION_MATERIAL_CHANGE_RESOLVED') LIMIT 2`,
+    [familyId,resourceId]);
+  return rows.length===1 ? rows[0]! : null;
+}
+
 export async function insertProblemFormulationAudit(
   tx: Tx,
   input: {

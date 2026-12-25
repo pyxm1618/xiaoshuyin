@@ -1390,6 +1390,98 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         return { ...state, view, payload, post, rejected, unavailable, snapshot, before, originalId: rows[0]!.id };
       }
 
+      it('U16 historical primary: a new session reads only the original verified primary; evidence remains private', async () => {
+        const { f, path, manager, read, post, snapshot } = await prepareContinuation();
+        const historyPath = path + '/problem-formulations/current?view=HISTORICAL_PRIMARY';
+        const get = (token: string, url = historyPath) => http({ method: 'GET', url, headers: auth(token) });
+        expect((await get(manager.token)).json()).toStrictEqual({ sourceDisclosure: 'HIDDEN' });
+        expect((await post()).statusCode).toBe(200);
+        const current = await read('/problem-formulations/current');
+        const text = current.current.primaryProblem.text;
+        expect(text.length).toBeGreaterThan(3);
+        const close = await http({ method: 'POST', url: path + '/close',
+          headers: { ...commandHeaders(manager.token, 'u16-close'), 'if-match': `"case-v${current.caseVersion}"` },
+          payload: { reason: 'USER_WITHDREW' } });
+        expect(close.statusCode, close.body).toBe(200);
+        expect((await http({ method:'POST', url:'/api/v1/auth/logout', headers:auth(manager.token) })).statusCode).toBe(204);
+        expect((await get(manager.token)).statusCode).toBe(401);
+        const renewed = await login(httpClient, sessionCodes.get(f)!);
+        const other = await createCase(httpClient, renewed.token, 'U16-new-case');
+        expect(other.statusCode).toBe(201);
+        expect((await get(renewed.token, '/api/v1/cases/' + other.json().id + '/problem-formulations/current?view=HISTORICAL_PRIMARY')).json())
+          .toStrictEqual({sourceDisclosure:'HIDDEN'});
+        const before = await snapshot();
+        const positive = await get(renewed.token);
+        expect(positive.statusCode, positive.body).toBe(200);
+        expect(positive.headers['cache-control']).toContain('no-store');
+        expect(positive.json()).toStrictEqual({ sourceDisclosure:'DIRECT', primaryProblem:text });
+        expect(await snapshot()).toEqual(before);
+        const stranger = await loginWithLabel(httpClient, 'u16-stranger');
+        await createFamily(httpClient, stranger.token, 'u16-elsewhere');
+        expect((await get(stranger.token)).statusCode).toBe(404);
+        const row = (await admin.query(`SELECT id,metadata FROM business_audit_events WHERE
+          family_id=$1 AND resource_id=$2 AND event_type='CASE_PROBLEM_FORMULATION_PRESENTED'`,
+          [f.familyId,current.current.id])).rows[0]!;
+        const original = row.metadata;
+        for (const metadata of [ {...original, primaryDisclosure: undefined},
+          {...original, primaryDisclosure:{...original.primaryDisclosure, caseId:other.json().id}},
+          {...original, primaryDisclosure:{...original.primaryDisclosure, version:current.current.version+1}},
+          {...original, primaryDisclosure:{...original.primaryDisclosure, producer:'UNVERIFIED_AI_RESPONSE'}},
+          {...original, primaryDisclosure:{...original.primaryDisclosure, digest:createHash('sha256').update(text + '!', 'utf8').digest('hex')}} ]) {
+          await admin.query('UPDATE business_audit_events SET metadata=$2::jsonb WHERE id=$1',[row.id,JSON.stringify(metadata)]);
+          const masked = await get(renewed.token);
+          expect(masked.statusCode).toBe(200);
+          expect(masked.json()).toStrictEqual({sourceDisclosure:'HIDDEN'});
+        }
+        await admin.query('UPDATE business_audit_events SET metadata=$2::jsonb WHERE id=$1',[row.id,JSON.stringify(original)]);
+        const copy = (await admin.query(`INSERT INTO business_audit_events
+          (family_id,actor_account_id,event_type,resource_type,resource_id,metadata)
+          SELECT family_id,actor_account_id,event_type,resource_type,resource_id,metadata FROM business_audit_events WHERE id=$1 RETURNING id`,[row.id])).rows[0]!;
+        expect((await get(renewed.token)).json()).toStrictEqual({sourceDisclosure:'HIDDEN'});
+        await admin.query('DELETE FROM business_audit_events WHERE id=$1',[copy.id]);
+        expect((await get(renewed.token)).json()).toStrictEqual({ sourceDisclosure:'DIRECT', primaryProblem:text });
+        // Bring the actual subject under the existing consent regime and revoke through the real HTTP route.
+        const profile = await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2',
+          [renewed.personId, f.targetPersonId]);
+        expect(profile.rowCount).toBe(1);
+        const grant = await bindUnder14ConsentForDraft({ ...f, manager:renewed });
+        const revoked = await revokeConsent(httpClient, renewed.token, crypto.randomUUID(), grant);
+        expect(revoked.statusCode).toBe(200);
+        expect(revoked.json().decision).toBe('REVOKED');
+        const denied = await get(renewed.token);
+        expect(denied.statusCode).toBe(200);
+        expect(denied.json()).toStrictEqual({sourceDisclosure:'HIDDEN'});
+      });
+
+      it('U16 historical primary: a public correction with identical text cannot claim the previous version attestation', async () => {
+        const { path, manager, read, post } = await prepareContinuation();
+        expect((await post()).statusCode).toBe(200);
+        const original = await read('/problem-formulations/current');
+        const corrected = await http({
+          method:'POST', url:path + '/problem-formulations/' + original.current.version + '/corrections',
+          headers:{...commandHeaders(manager.token,'u16-correct'),'if-match':`"case-v${original.caseVersion}"`},
+          payload:{changes:{primaryProblem:original.current.primaryProblem,unknowns:[
+            ...original.current.unknowns,{topic:'Separate outstanding question',state:'UNKNOWN',evidenceRefs:[]},
+          ]}},
+        });
+        expect(corrected.statusCode, corrected.body).toBe(201);
+        const next = await read('/problem-formulations/current');
+        expect(next.current.version).toBe(original.current.version+1);
+        expect(next.current.primaryProblem.text).toBe(original.current.primaryProblem.text);
+        const close = await http({method:'POST',url:path+'/close',
+          headers:{...commandHeaders(manager.token,'u16-close-after-correction'),'if-match':`"case-v${next.caseVersion}"`},
+          payload:{reason:'USER_WITHDREW'}});
+        expect(close.statusCode,close.body).toBe(200);
+        const result=await http({method:'GET',url:path+'/problem-formulations/current?view=HISTORICAL_PRIMARY',headers:auth(manager.token)});
+        expect(result.statusCode,result.body).toBe(200);
+        expect(result.json()).toStrictEqual({sourceDisclosure:'HIDDEN'});
+        const unknown=await http({method:'GET',url:path+'/problem-formulations/current?view=UNKNOWN',headers:auth(manager.token)});
+        expect(unknown.statusCode,unknown.body).toBe(422);
+        expect(unknown.json().code).toBe('VALIDATION_ERROR');
+        const marker=await admin.query("SELECT count(*)::integer AS n FROM business_audit_events WHERE resource_id=$1 AND metadata ? 'primaryDisclosure'",[next.current.id]);
+        expect(marker.rows[0]?.n).toBe(0);
+      });
+
       type CompletionEventRow = { id: string; actor_account_id: string; metadata: Record<string, unknown> };
       it.each([
         ['missing A1000 completion', 'A1000', 'metadata', 'nodeCode', 'A2003'],

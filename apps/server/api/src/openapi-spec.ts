@@ -39,6 +39,7 @@ import {
 } from './staff-authority/schemas.js';
 import { CurrentGoalResponse } from './routes/goals.js';
 import {
+  HistoricalProblemPrimary,
   ModelConsentChoice, ModelConsentReceipt, ModelConsentView, ModelConsentWithdrawal, OwnModelDecisions,
   AgeBand,
   WritableSource,
@@ -2208,17 +2209,18 @@ export function buildOpenApiDocument() {
         tags: ['case'],
         operationId: 'getCurrentProblemFormulation',
         security: [{ bearerAuth: [] }],
-        parameters: [paramRef('CaseId')],
+        parameters: [paramRef('CaseId'), {in:'query',name:'view',required:false,schema:{type:'string',enum:['HISTORICAL_PRIMARY']}}],
         responses: {
-          '200': refResponse(
-            'Current Problem Formulation, or a true empty state for an authorized Case',
-            'ProblemFormulationCurrentResponse'
-          ),
+          '200': jsonResponse('Default: current formulation. HISTORICAL_PRIMARY: only the authorized historical primary or HIDDEN.',
+            {oneOf:[ref('ProblemFormulationCurrentResponse'),ref('HistoricalProblemPrimary')]}),
           '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
           '404': jsonResponse('`CURRENT_FAMILY_NOT_FOUND` / `CASE_NOT_FOUND`', {
             oneOf: [ref('CurrentFamilyNotFoundError'), ref('CaseNotFoundError')],
           }),
-          '409': refResponse('`CURRENT_FAMILY_AMBIGUOUS`', 'CurrentFamilyAmbiguousError'),
+          '409': jsonResponse('Ambiguous family or historical source expired before release', {
+            oneOf: [ref('CurrentFamilyAmbiguousError'), ref('CasePhaseConflictError')],
+          }),
+          '422': refResponse('Invalid historical view selector', 'ValidationError'),
           '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
         },
       },
@@ -2693,6 +2695,7 @@ export function buildOpenApiDocument() {
             'updatedAt',
           ],
         },
+        HistoricalProblemPrimary: toJsonSchema(HistoricalProblemPrimary),
         ProblemFormulationCurrentResponse: {
           type: 'object',
           additionalProperties: false,
