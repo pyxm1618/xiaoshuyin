@@ -120,6 +120,15 @@ export async function exactTestedMerge(remote, run, pr, github) {
   if (!Array.isArray(jobList.jobs) || jobList.total_count !== jobList.jobs.length || jobList.jobs.length > 100) {
     throw new Error("Incomplete exact-attempt job metadata.");
   }
+  const jobIds = new Set();
+  for (const job of jobList.jobs) {
+    if (!Number.isSafeInteger(job?.id) || job.id <= 0 || jobIds.has(job.id) ||
+        job.run_id !== run.runId || job.run_attempt !== remote.run_attempt || job.head_sha !== pr.head.sha ||
+        job.status !== "completed" || (job.conclusion === "success" && !Array.isArray(job.steps))) {
+      throw new Error("Incomplete, duplicate or inconsistent exact-attempt job identity.");
+    }
+    jobIds.add(job.id);
+  }
   const matching = jobList.jobs.filter(job => job.name === workflow.job);
   if (matching.length !== 1) throw new Error("Missing unique exact-attempt route/governance job.");
   const anchor = matching[0];
