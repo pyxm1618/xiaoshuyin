@@ -857,6 +857,14 @@ export const ProblemFormulation = z.strictObject({
 });
 export type ProblemFormulationType = z.infer<typeof ProblemFormulation>;
 
+// Only the explicit historical query uses this projection. Historical provenance
+// absent or unable to disclose must not fall through to the normal current DTO.
+export const HistoricalProblemPrimary = z.discriminatedUnion('sourceDisclosure', [
+  z.strictObject({ sourceDisclosure: z.literal('HIDDEN') }),
+  z.strictObject({ sourceDisclosure: z.literal('DIRECT'), primaryProblem: z.string().min(1) }),
+]);
+export type HistoricalProblemPrimaryType = z.infer<typeof HistoricalProblemPrimary>;
+
 export const ProblemFormulationCurrentResponse = z.strictObject({
   caseVersion: z.number().int().min(1).max(PG_INTEGER_MAX),
   current: ProblemFormulation.nullable(),

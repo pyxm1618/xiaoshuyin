@@ -31,6 +31,22 @@ import {
   type PreparedPresentProblemFormulation,
 } from './problem-formulations.js';
 
+// Only the actual 012 producer may register an in-flight candidate. Object
+// identity is not serialisable. Neither public PRESENT nor a replay can sign
+// copied text or transfer a candidate between people, cases or transactions.
+const livePrimary = new WeakMap<ProblemFormulationContent, {
+  tx: pg.PoolClient; caseId: string; familyId: string; accountId: string; personId: string; text: string;
+}>();
+export function isLiveDeterministicPrimary(
+  tx: pg.PoolClient, input: {familyId:string; caseId:string; actor:{accountId:string; personId:string};
+    content:ProblemFormulationContent}, storedText: string,
+): boolean {
+  const proof = livePrimary.get(input.content);
+  return proof !== undefined && proof.tx === tx && proof.caseId === input.caseId && proof.familyId === input.familyId &&
+    proof.accountId === input.actor.accountId && proof.personId === input.actor.personId &&
+    proof.text === input.content.primaryProblem.text && proof.text === storedText;
+}
+
 export type ProblemFormulationCandidateDecision =
   | { readonly ok: true; readonly content: ProblemFormulationContent }
   | {
@@ -391,12 +407,14 @@ export async function presentDigitalUseProblemFormulationInTransaction(
     return { kind: 'UNAVAILABLE', reasonCode: candidate.reasonCode };
   }
 
-  const owner = prepared
-    ? await prepared.present(candidate.content)
-    : await presentProblemFormulationInTransaction(tx, {
-        ...presentInput(input),
-        content: candidate.content,
-      });
+  livePrimary.set(candidate.content, { tx, caseId:input.caseId, familyId:input.familyId,
+    accountId:input.actor.accountId, personId:input.actor.personId, text:candidate.content.primaryProblem.text });
+  const owner = await (async () => {
+    try {
+      return prepared ? await prepared.present(candidate.content)
+        : await presentProblemFormulationInTransaction(tx, { ...presentInput(input), content:candidate.content });
+    } finally { livePrimary.delete(candidate.content); }
+  })();
 
   const caseVersion =
     typeof owner.body === 'object' && owner.body !== null

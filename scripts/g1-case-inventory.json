@@ -4724,7 +4724,7 @@
     ["Slice 15 authority-reconciled A5001 runtime","subject drift and control-plane drift fail closed with zero A5001 truth"],
     ["Slice 15 authority-reconciled A5001 runtime","test-only exact package completes A5001 atomically and leaves A5002 untouched"]
   ] },
-  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "a79d4c5f791d79aba28a0d374827fa2912ae3b4a5047ba2620d97ad8600e0569", "cases": [
+  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "d312b54439342074e124bca69009fb87cf36365ed28aebd44ac6c781b7afa370", "cases": [
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","A1000 bounds detached eligibility snapshot calls and recovers after fallback"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","A1000 bounds detached policy snapshot calls and recovers after fallback"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","A1000 configured returns full frozen body with stable facts, same-adult relogin and RETURN_MAIN"],
@@ -4792,6 +4792,8 @@
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R9 after advice: explicit new choice reaches understanding and goals (saved: true)"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R9/R11 after advice: competing windows converge on one decision (saved: false)"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R9/R11 after advice: competing windows converge on one decision (saved: true)"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","U16 historical primary: a new session reads only the original verified primary; evidence remains private"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","U16 historical primary: a public correction with identical text cannot claim the previous version attestation"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A2001 explicit continuation from Case alone (saved answer and fresh login: false)"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A2001 explicit continuation from Case alone (saved answer and fresh login: true)"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","M denies an expired token, a foreign case and an actually revoked session"],
@@ -6009,7 +6011,7 @@
     ["U18 checks four exact original export history timestamps and disjoint READY / UNAVAILABLE shapes"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "7e82a28b2433ddbc3d1e83a9ca2e979421813c2095c466bd11acf86b1e7a6281", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "6b963818cb3d83e3da7ac36a242da293648f85ae6edbcdd29a292f87ec05e78e", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],

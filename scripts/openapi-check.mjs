@@ -492,6 +492,29 @@ function compareSubset(frozen, generated, label, collidingSchemaNames, options =
     }
     if (!g) fail(`[${label}] missing operation ${key}`);
 
+    if (label === '008-problem-formulation-core' && key === 'GET /api/v1/cases/{id}/problem-formulations/current') {
+      // Validate the exact bounded extension, then compare the original projection unchanged.
+      const ref = (name) => ({ $ref: '#/components/schemas/' + name });
+      const success = g.responses?.['200'], conflict = g.responses?.['409'];
+      const schema = (response) => response?.content?.['application/json']?.schema;
+      const hidden = {type:'object',properties:{sourceDisclosure:{type:'string',const:'HIDDEN'}},
+        required:['sourceDisclosure'],additionalProperties:false};
+      const direct = {type:'object',properties:{sourceDisclosure:{type:'string',const:'DIRECT'},primaryProblem:{type:'string',minLength:1}},
+        required:['sourceDisclosure','primaryProblem'],additionalProperties:false};
+      if (!equal(g.security, f.security) ||
+          !equal(g.parameters, [{$ref:'#/components/parameters/CaseId'}, {in:'query',name:'view',required:false,schema:{type:'string',enum:['HISTORICAL_PRIMARY']}}]) ||
+          !equal(schema(success),{oneOf:[ref('ProblemFormulationCurrentResponse'),ref('HistoricalProblemPrimary')]}) ||
+          !equal(generated.components.schemas.HistoricalProblemPrimary,{oneOf:[hidden,direct]}) ||
+          !equal(schema(conflict),{oneOf:[ref('CurrentFamilyAmbiguousError'),ref('CasePhaseConflictError')]}) ||
+          !equal(schema(g.responses['422']),ref('ValidationError'))) {
+        fail('U16 historical primary contract differs');
+      }
+      const project = (r, name) => ({...r,content:{'application/json':{schema:ref(name)}}});
+      const {'422': validatedQueryError, ...originalResponses} = g.responses;
+      g = {...g,parameters:g.parameters.slice(0,1),responses:{...originalResponses,
+        '200':project(success,'ProblemFormulationCurrentResponse'), '409':project(conflict,'CurrentFamilyAmbiguousError')}};
+    }
+
     // Validate both bounded A4011 additions before applying the original comparison to the legacy projection.
     if (label === '012-digital-use-assessment-runtime') {
       const feedbackSchemas = generated.components.schemas;
@@ -789,7 +812,7 @@ function main() {
         items: strictResponseBranch({ id: uuid, note, recordedAt: utc }) } }))) {
     fail('A4011 private feedback schema differs');
   }
-  const unionSchemas = new Set(['A4011FeedbackRequest', 'A4011FeedbackView']);
+  const unionSchemas = new Set(['A4011FeedbackRequest', 'A4011FeedbackView', 'HistoricalProblemPrimary']);
   const verifyPath = '/api/v1/staff/cases/{caseId}/data-requests/{requestId}/verify-scope';
   const verify = structuredClone(generated.paths[verifyPath.replace('verify-scope', 'claim')].post);
   verify.operationId = 'verifyStaffDataRequestScope';

@@ -160,6 +160,7 @@ const FROZEN_SCHEMAS = [
   'ProblemFormulationContent',
   'ProblemFormulation',
   'ProblemFormulationCurrentResponse',
+  'HistoricalProblemPrimary',
   'ProblemFormulationResponseRequest',
   'ProblemFormulationContentChanges',
   'ProblemFormulationCorrectionRequest',

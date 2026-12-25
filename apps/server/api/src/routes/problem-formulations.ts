@@ -14,7 +14,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import {
-  ProblemFormulationCurrentResponse,
+  ProblemFormulationCurrentResponse, HistoricalProblemPrimary,
   ProblemFormulationResponseRequest,
   ProblemFormulationCorrectionRequest,
   CaseNotFoundError,
@@ -22,7 +22,7 @@ import {
   CurrentFamilyAmbiguousError,
   ProblemFormulationConflictError,
   ProblemFormulationValidationError,
-  UnauthenticatedError,
+  UnauthenticatedError, ValidationError,
   InternalError,
   PG_INTEGER_MAX,
 } from '@xiaoshuyin/contracts';
@@ -34,7 +34,7 @@ import {
   confirmProblemFormulation,
   correctProblemFormulation,
   disputeProblemFormulation,
-  getCurrentProblemFormulationView,
+  getCurrentProblemFormulationView, readHistoricalPrimary,
 } from '../services/problem-formulations.js';
 import type pg from 'pg';
 
@@ -115,24 +115,38 @@ function sendError(reply: FastifyReply, error: unknown): never {
 
 export function registerProblemFormulationRoutes(
   app: FastifyInstance,
-  pool: pg.Pool
+  pool: pg.Pool, sessionSecret: string
 ): void {
+  const deadlines = new WeakMap<FastifyReply, {sessionUntil: number; sourceUntil: number | null}>();
   app.get(
     '/api/v1/cases/:id/problem-formulations/current',
     {
       onRequest: app.authenticate,
       exposeHeadRoute: false,
+      onSend: async (req,reply,payload) => {
+        if (reply.statusCode===200 && (req.query as {view?:string}).view==='HISTORICAL_PRIMARY') {
+          const deadline = deadlines.get(reply);
+          deadlines.delete(reply);
+          if (!deadline) throw httpError('INTERNAL_ERROR');
+          const now = Date.now();
+          if (now >= deadline.sessionUntil) throw httpError('UNAUTHENTICATED');
+          if (deadline.sourceUntil !== null && now >= deadline.sourceUntil) throw httpError('CASE_PHASE_CONFLICT');
+        }
+        return payload;
+      },
       schema: {
+        querystring:z.strictObject({view:z.literal('HISTORICAL_PRIMARY').optional()}),
         operationId: 'getCurrentProblemFormulation',
         summary: 'Read the current Problem Formulation',
         tags: CASE_TAG,
         security: BEARER_SECURITY,
         params: CaseIdParams,
         response: {
-          200: ProblemFormulationCurrentResponse,
+          200: z.union([HistoricalProblemPrimary,ProblemFormulationCurrentResponse]),
           401: UnauthenticatedError,
           404: CaseDetailNotFound,
-          409: CurrentFamilyAmbiguousError,
+          409: z.union([CurrentFamilyAmbiguousError, z.strictObject({code:z.literal('CASE_PHASE_CONFLICT'),message:z.string()})]),
+          422: ValidationError,
           500: InternalError,
         },
       },
@@ -148,6 +162,11 @@ export function registerProblemFormulationRoutes(
         throw httpError('CASE_NOT_FOUND', 'Case not found');
       }
       try {
+        if ((req.query as {view?:string}).view==='HISTORICAL_PRIMARY') {
+          const result=await readHistoricalPrimary({pool,actor,caseId,sessionSecret,authorizationHeader:req.headers.authorization});
+          deadlines.set(reply, { sessionUntil: result.sessionUntil, sourceUntil: result.sourceUntil });
+          return reply.header('Cache-Control','private, no-store').status(200).send(result.body);
+        }
         const familyId = await resolveFamily(pool, actor.accountId, actor.personId);
         const body = await getCurrentProblemFormulationView(pool, {
           actor: { accountId: actor.accountId, personId: actor.personId },

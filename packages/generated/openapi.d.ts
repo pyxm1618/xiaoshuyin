@@ -10401,6 +10401,14 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        HistoricalProblemPrimary: {
+            /** @constant */
+            sourceDisclosure: "HIDDEN";
+        } | {
+            /** @constant */
+            sourceDisclosure: "DIRECT";
+            primaryProblem: string;
+        };
         ProblemFormulationCurrentResponse: {
             caseVersion: number;
             current: components["schemas"]["ProblemFormulation"] | null;
@@ -21891,7 +21899,9 @@ export interface operations {
     };
     getCurrentProblemFormulation: {
         parameters: {
-            query?: never;
+            query?: {
+                view?: "HISTORICAL_PRIMARY";
+            };
             header?: never;
             path: {
                 id: components["parameters"]["CaseId"];
@@ -21900,13 +21910,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Current Problem Formulation, or a true empty state for an authorized Case */
+            /** @description Default: current formulation. HISTORICAL_PRIMARY: only the authorized historical primary or HIDDEN. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProblemFormulationCurrentResponse"];
+                    "application/json": components["schemas"]["ProblemFormulationCurrentResponse"] | components["schemas"]["HistoricalProblemPrimary"];
                 };
             };
             /** @description `UNAUTHENTICATED` */
@@ -21927,13 +21937,22 @@ export interface operations {
                     "application/json": components["schemas"]["CurrentFamilyNotFoundError"] | components["schemas"]["CaseNotFoundError"];
                 };
             };
-            /** @description `CURRENT_FAMILY_AMBIGUOUS` */
+            /** @description Ambiguous family or historical source expired before release */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CurrentFamilyAmbiguousError"];
+                    "application/json": components["schemas"]["CurrentFamilyAmbiguousError"] | components["schemas"]["CasePhaseConflictError"];
+                };
+            };
+            /** @description Invalid historical view selector */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationError"];
                 };
             };
             /** @description `INTERNAL_ERROR` */

@@ -8,6 +8,11 @@
 
 import type pg from 'pg';
 import { isDeepStrictEqual } from 'node:util';
+import { createHash } from 'node:crypto';
+import type { HistoricalProblemPrimaryType } from '@xiaoshuyin/contracts';
+import { withAuthorizedCaseRead, type AuthorizedCaseReadInput } from '../auth/case-read-release.js';
+import { readCaregiverWithdrawalHistory } from '../../../../../packages/domain/src/caregiver-withdrawal-history.js';
+import { isLiveDeterministicPrimary } from './digital-use-problem-formulation.js';
 import {
   assertCaseGuards,
   assertProblemFormulationReviewCurrent,
@@ -25,6 +30,7 @@ import {
   getLockedCaseCreationMode,
   getAssessmentInitialStatement,
   readAssessmentReturnHistory,
+  readLastFormulationCreationAtClosure, readUniquePrimaryOrigin,
   lockAssessmentCaseParticipantPersonIds,
   isFamilyMember,
   type CaseRow,
@@ -81,6 +87,7 @@ import {
   getComplianceProfileForUpdate,
   getComplianceProfileForGate,
   getConsentRecordForGate,
+  lockGuardianConsentChainHead,
   getCurrentNoticeHash,
   getCurrentNoticeVersion,
   type AgeBand,
@@ -850,6 +857,69 @@ function familyManagementRlsContext(input: {
   };
 }
 
+function primaryBinding(row:ProblemFormulationRow) {
+  return {producer:'DETERMINISTIC_DIGITAL_USE_V1', caseId:row.case_id, formulationId:row.id, version:row.version,
+    digest:createHash('sha256').update(row.primary_problem.text,'utf8').digest('hex')};
+}
+
+export async function readHistoricalPrimary(
+  input:Omit<AuthorizedCaseReadInput<unknown>,'callback'>,
+): Promise<{ body: HistoricalProblemPrimaryType; sessionUntil: number; sourceUntil: number | null }> {
+  return withAuthorizedCaseRead({...input, async callback(ctx) {
+    const {tx,actor,caseRow,familyId}=ctx;
+    const sessionEnd=ctx.tokenPayload.exp*1000;
+    const hidden = { body: { sourceDisclosure: 'HIDDEN' } as const, sessionUntil: sessionEnd, sourceUntil: null };
+    if (!await readCaregiverWithdrawalHistory(tx,caseRow,actor)) return hidden;
+    const last=await readLastFormulationCreationAtClosure(tx,familyId,caseRow.id,caseRow.version);
+    if (!last) return hidden;
+    const requested=await getProblemFormulationByVersion(tx,caseRow.id,last.formulation_version);
+    if (!requested || requested.family_id!==familyId) return hidden;
+    const row=await lockProblemFormulationByIdAndVersion(tx,caseRow.id,requested.id,last.formulation_version);
+    if (!row || row.family_id!==familyId) return hidden;
+    const source=await readUniquePrimaryOrigin(tx,familyId,row.id);
+    if (!source || source.actor_account_id!==last.actor_account_id || source.event_type!==last.event_type ||
+        source.case_version!==last.case_version || !isDeepStrictEqual(source.binding,primaryBinding(row))) return hidden;
+    const content=contentOf(row);
+    const stored=canonicalEvidenceRefs(content.dependencyRefs.flatMap(d=>d.type==='EVIDENCE'?[d.evidence]:[]));
+    if (!stored.length) return hidden;
+    for(const dep of [...content.dependencyRefs].filter(d=>d.type==='CONSENT').sort((a,b)=>a.id.localeCompare(b.id))) {
+      const chain=await lockGuardianConsentChainHead(tx,dep.id);
+      if (!chain || chain.target.id!==chain.head.id) return hidden;
+    }
+    const participants=await lockAssessmentCaseParticipantPersonIds(tx,caseRow.id);
+    const target=await readDigitalUseAssessmentTarget(tx,caseRow.id);
+    if (!target) return hidden;
+    try {
+      const refs=canonicalEvidenceRefs([...content.evidenceRefs,...stored]);
+      const authority=await deriveAuthoritativeEvidenceSet(tx,caseRow.id,{evidenceRefs:refs,conflicts:content.conflicts});
+      const persons=deriveProcessingPersonIds({actorPersonId:actor.personId,caseCreatorPersonId:caseRow.created_by_person_id,
+        activeParticipantPersonIds:[...participants,target],authoritativeMembers:authority.members});
+      const compliance=await runComplianceGate(tx,persons);
+      if (!isDependencySubset(mandatoryDependencies(authority,compliance),content.dependencyRefs)) return hidden;
+      const {releaseAt}=await ctx.sampleReleaseClock();
+      const exact=await readExactFormulationDisclosure(tx,{caseId:caseRow.id,formulationId:row.id,
+        formulationVersion:row.version,row,releaseAt});
+      if (exact.state!=='AVAILABLE') return hidden;
+      const live=await deriveAuthoritativeEvidenceSet(tx,caseRow.id,{evidenceRefs:refs,conflicts:content.conflicts},releaseAt);
+      if (!isDeepStrictEqual(canonicalEvidenceRefs(live.refs),stored) ||
+          live.members.some(m=>!m.usable || m.caseId!==caseRow.id || m.familyId!==familyId) ||
+          !await accessibleFormulationSources(tx,caseRow.id,content,stored,undefined,releaseAt)) return hidden;
+      await revalidateStoredEvidenceDependencies(tx,caseRow.id,content.dependencyRefs,releaseAt);
+      let sourceUntil: number | null = null;
+      for(const m of live.members) if(m.validUntil) {
+        ctx.registerNonProtectedExpiry(m.validUntil);
+        sourceUntil = Math.min(sourceUntil ?? Infinity, m.validUntil.getTime());
+      }
+      return { body: {sourceDisclosure: 'DIRECT' as const, primaryProblem: row.primary_problem.text}, sessionUntil: sessionEnd, sourceUntil };
+    } catch (e) {
+      if (isAssessmentCaseComplianceDenial(e) ||
+          e instanceof ProblemFormulationError && (e.code === 'PROBLEM_FORMULATION_EVIDENCE_INVALID' ||
+          e.code === 'PROBLEM_FORMULATION_DEPENDENCY_INVALID')) return hidden;
+      throw e;
+    }
+  }});
+}
+
 export async function getCurrentProblemFormulationView(
   pool: pg.Pool,
   input: { actor: ServiceActor; familyId: string; caseId: string }
@@ -1543,6 +1613,8 @@ async function presentProblemFormulationAfterOwnerLocks(
         resourceType: 'PROBLEM_FORMULATION',
         resourceId: inserted.id,
         metadata: {
+          ...(isLiveDeterministicPrimary(tx,input,inserted.primary_problem.text)
+            ? {primaryDisclosure:primaryBinding(inserted)} : {}),
           formulationVersion: inserted.version,
           fromPhase: 'ASSESSMENT',
           toPhase: 'PROBLEM_FORMULATION',

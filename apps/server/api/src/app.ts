@@ -1299,7 +1299,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   registerCaseClosureRoute(app, pool, runtime.sessionSecret);
   registerCaseRecurrenceRoute(app, pool, runtime.sessionSecret);
   registerMessageRoutes(app, pool, firstAnswerAuthority);
-  registerProblemFormulationRoutes(app, pool);
+  registerProblemFormulationRoutes(app, pool, runtime.sessionSecret);
   registerGoalRoutes(app, pool, runtime.sessionSecret);
   registerReferralRoutes(app, pool, runtime.sessionSecret, options.referral);
   registerCaregiverActionPlanRoutes(app, pool, runtime.sessionSecret);

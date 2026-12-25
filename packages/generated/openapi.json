@@ -33605,15 +33605,33 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CaseId"
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "HISTORICAL_PRIMARY"
+              ]
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Current Problem Formulation, or a true empty state for an authorized Case",
+            "description": "Default: current formulation. HISTORICAL_PRIMARY: only the authorized historical primary or HIDDEN.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemFormulationCurrentResponse"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ProblemFormulationCurrentResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HistoricalProblemPrimary"
+                    }
+                  ]
                 }
               }
             }
@@ -33646,11 +33664,28 @@
             }
           },
           "409": {
-            "description": "`CURRENT_FAMILY_AMBIGUOUS`",
+            "description": "Ambiguous family or historical source expired before release",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CurrentFamilyAmbiguousError"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/CurrentFamilyAmbiguousError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CasePhaseConflictError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid historical view selector",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationError"
                 }
               }
             }
@@ -74944,6 +74979,41 @@
           "supersedesVersion",
           "createdAt",
           "updatedAt"
+        ]
+      },
+      "HistoricalProblemPrimary": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "sourceDisclosure": {
+                "type": "string",
+                "const": "HIDDEN"
+              }
+            },
+            "required": [
+              "sourceDisclosure"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "sourceDisclosure": {
+                "type": "string",
+                "const": "DIRECT"
+              },
+              "primaryProblem": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "sourceDisclosure",
+              "primaryProblem"
+            ],
+            "additionalProperties": false
+          }
         ]
       },
       "ProblemFormulationCurrentResponse": {
