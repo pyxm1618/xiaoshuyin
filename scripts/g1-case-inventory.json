@@ -1471,11 +1471,13 @@
     ["Slice 8 single authoritative implementation (static)","keeps the prelock seam candidate-free and preserves the original hash/slot/savepoint stage"],
     ["Slice 8 single authoritative implementation (static)","public commands keep owning the RLS transaction and delegate to the core"]
   ] },
-  "tests/architecture/referral-boundary.test.ts": { "sourceSha256": "2a71790086fdf98c270a9b3d746c830513289a8d36f7a5b2368cad031a6ea205", "cases": [
+  "tests/architecture/referral-boundary.test.ts": { "sourceSha256": "bac80ec5935b8ac990074e5b90e1f8e6598f2f086dee8cc219d998de117233b3", "cases": [
+    ["Referral domain export boundary (T3504)","admits only the exact scoped ACCEPTED read on the supplied transaction and existing nine-field projection"],
     ["Referral domain export boundary (T3504)","declares the transition graph exactly once"],
     ["Referral domain export boundary (T3504)","exports all six frozen command entrypoints"],
     ["Referral domain export boundary (T3504)","exports no low-level persistence writer"],
-    ["Referral domain export boundary (T3504)","keeps the package index free of raw Referral write primitives"]
+    ["Referral domain export boundary (T3504)","keeps the package index free of raw Referral write primitives"],
+    ["Referral domain export boundary (T3504)","rejects widened query, replaced scope or extra writer even with the reviewed export name"]
   ] },
   "tests/architecture/reranker-provider-boundary.test.ts": { "sourceSha256": "d7c010b2cfe571df9ed4cd9d05645250a386d51b74486ea74bde461498b4d47e", "cases": [
     ["Slice 23 architecture and negative-scope boundary","approved production prefix only: freezes apps/server/api/src/ai/reranker/ to the exact nine files"],
@@ -2459,12 +2461,13 @@
   "tests/db/problem-formulations-upgrade.test.ts": { "sourceSha256": "841bcc0072fac2126df9ad6199e0d14b714a7cf488219ead9b1bf2f01213557e", "cases": [
     ["slice 8 migration upgrade (populated 001-007)","applies 008 without losing legacy Case/Evidence data"]
   ] },
-  "tests/db/referral.test.ts": { "sourceSha256": "3f1399b0901108c47afc64611cdf15043e6273afe91fdbcc9bd070722f062358", "cases": [
+  "tests/db/referral.test.ts": { "sourceSha256": "8fce5502ee51c86dc2f3cc6aa4822601a2f059cf32ff2391949accabd60cad23", "cases": [
     ["Slice 35 migration 079 physical authority","admits a non-member Staff actor through real C3 grants without opening Case or household reads"],
     ["Slice 35 migration 079 physical authority","enforces Family-scoped RLS for referrals and resources"],
     ["Slice 35 migration 079 physical authority","enforces the append-only resource history"],
     ["Slice 35 migration 079 physical authority","installs FORCE RLS, exact policies and least-privilege grants"],
     ["Slice 35 migration 079 physical authority","makes a prior approval unavailable after an effective withdrawal is appended"],
+    ["Slice 35 migration 079 physical authority","reads only the accepted same-case record under ordinary RLS with unchanged rows and event counts"],
     ["Slice 35 migration 079 physical authority","rejects illegal initial state and direct illegal transitions"],
     ["Slice 35 migration 079 physical authority","rejects referral events and audits that do not match the aggregate"],
     ["Slice 35 migration 079 physical authority","requires the owned command, independent source and exact completed reservation at the runtime boundary"],
@@ -6646,7 +6649,7 @@
     ["Slice 35 Referral route surface","uses strict Staff schemas without prescribing attempt counts"],
     ["Slice 35 Referral route surface","validates the assigned Staff response as strict four-field work items"]
   ] },
-  "tests/integration/referral.test.ts": { "sourceSha256": "09d0e3aef62865067417ddf6a2838e67ddb3e8f36546c72c927e7ea98252d4ce", "cases": [
+  "tests/integration/referral.test.ts": { "sourceSha256": "e5248d914faf2e326eefb879db42d24c31d3ee4cf1e24fceebc16bae34cfde5b", "cases": [
     ["Slice 35 Group I user Referral HTTP","allows a currently admitted Referral while Safety Hold keeps the Case unchanged"],
     ["Slice 35 Group I user Referral HTTP","creates, reads, accepts and declines with truthful receipts and ETags"],
     ["Slice 35 Group I user Referral HTTP","decline remains lawful after refusal and does not resurrect or duplicate events"],

@@ -1152,6 +1152,7 @@ it('offers only independently disclosed actual attempts and records the selected
   await adminPool.query(`INSERT INTO person_compliance_profiles(person_id,age_band,minor_mode,verified_source)
     VALUES ($1,'ADULT',false,'SELF_STATEMENT') ON CONFLICT(person_id) DO UPDATE SET age_band='ADULT',minor_mode=false`,[staff.personId]);
   let reads=0;
+  const reviewedScopes: {caseId:string;familyId:string;referralId:string}[]=[];
   let evidenceReads=0;
   let fault: 'none'|'wrong-assignment'|'wrong-version'|'wrong-actor'|'wrong-resource'|'expired'|'expired-list'|'expires-in-flight'|'err'='none';
   const selectionDeps: ReferralServiceDeps = {
@@ -1164,6 +1165,7 @@ it('offers only independently disclosed actual attempts and records the selected
       return {
         async list(scope){
           reads++;
+          reviewedScopes.push({caseId:scope.caseId,familyId:scope.familyId,referralId:scope.referralId});
           if(fault==='err') throw new Error('synthetic fixture unavailable');
           const result=await rows.list(scope);
           if(result.status==='VERIFIED' && fault==='expired-list') return {...result,validUntil:new Date(0)};
@@ -1203,8 +1205,31 @@ it('offers only independently disclosed actual attempts and records the selected
       created.push({referralId,resourceId,resourceVersion,label});
     }
     const [first,second]=[created[0]!,created[1]!];
+    // A real PROPOSED record in this same Case must not reach the selection
+    // evidence source. Another Case contains a real ACCEPTED record too.
+    const proposedRequest=await createReferral(scenario,'approved-for-c2-hold-withdrawal');
+    expect(proposedRequest.statusCode,proposedRequest.body).toBe(201);
+    const proposedId=String(proposedRequest.json().id);
+    expect(proposedRequest.json()).toMatchObject({status:'PROPOSED',version:1});
+    const otherRequest=await createReferral(other);
+    expect(otherRequest.statusCode,otherRequest.body).toBe(201);
+    const otherId=String(otherRequest.json().id);
+    const otherAccepted=await app.inject({method:'POST',url:`/api/v1/cases/${other.caseId}/referrals/${otherId}/accept`,
+      headers:referralHeaders(other.token,1),payload:{}});
+    expect(otherAccepted.statusCode,otherAccepted.body).toBe(200);
+
     const stat=async()=>(await statusCounts(scenario.caseId)).rows;
+    const states=async()=>(await adminPool.query(
+      'SELECT id,case_id,family_id,status,version,updated_at FROM referrals WHERE case_id=ANY($1::uuid[]) ORDER BY id',
+      [[scenario.caseId,other.caseId]]
+    )).rows;
     const initial=await stat();
+    const initialStates=await states();
+    expect(initialStates).toHaveLength(4);
+    expect(initialStates).toEqual(expect.arrayContaining([
+      expect.objectContaining({id:proposedId,status:'PROPOSED',version:1}),
+      expect.objectContaining({id:otherId,status:'ACCEPTED',version:2}),
+    ]));
     expect((await get(other.caseId)).status).toBe(404);
     expect((await get(scenario.caseId,scenario.token)).status).toBe(404);
     const summary=await get(scenario.caseId,staff.token,'');
@@ -1228,7 +1253,11 @@ it('offers only independently disclosed actual attempts and records the selected
     await seed(first,'CONTACT',operator.accountId);
     expect(await(await get()).json()).toEqual({caseId:scenario.caseId,items:[]});
     const a=await seed(first,'CONTACT'), b=await seed(second,'CONTACT');
+    const scopeStart=reviewedScopes.length;
     const selected=await get();
+    expect(reviewedScopes.slice(scopeStart)).toStrictEqual([first,second].map(r=>({
+      caseId:scenario.caseId,familyId:scenario.familyId,referralId:r.referralId,
+    })));
     expect(selected.status).toBe(200);
     expect(selected.headers.get('cache-control')).toBe('no-store');
     const body=await selected.json() as {caseId:string;items:{referralId:string;serviceLabel:string;version:number;contactEvents:{evidenceRef:typeof a.reference;occurredAt:string;description:string}[]}[]};
@@ -1250,6 +1279,7 @@ it('offers only independently disclosed actual attempts and records the selected
     expect(evidenceReads).toBe(readsBeforeExpiry);
     fault='none';
     expect(await stat()).toEqual(initial);
+    expect(await states()).toStrictEqual(initialStates);
     const submit=async (row:typeof body.items[number], key:string,version=row.version)=>{
       const res=await fetch(`${origin}/api/v1/staff/cases/${scenario.caseId}/referrals/${row.referralId}/contacted`,{
         method:'POST', headers:{...auth(staff.token),'content-type':'application/json',
@@ -1275,6 +1305,10 @@ it('offers only independently disclosed actual attempts and records the selected
     expect((await submit(body.items[0]!,randomUUID())).statusCode).toBe(404);
     expect(reads).toBe(beforeDenied);
     expect(await stat()).toEqual(afterWrite);
+    const finalStates=await states();
+    for(const id of [proposedId,otherId]) {
+      expect(finalStates.find(r=>r.id===id)).toStrictEqual(initialStates.find(r=>r.id===id));
+    }
   } finally { await preview.close(); }
 }, 30000);
 
