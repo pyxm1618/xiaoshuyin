@@ -28,7 +28,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { a2001AdmissionMigration, modelBasisApplied, dataRequestScopeReviewMigration, dataRequestScopeReviewApplied, dataRequestMigration, expectDataRequestMigrationInventory, expectPublicRlsPolicyInventory, aiTaskLifecycleMigration, referralMigration, repoMigrationFiles } from '../setup/migrations.js';
+import { a2001AdmissionMigration, modelBasisApplied, dataRequestScopeReviewMigration, dataRequestScopeReviewApplied, dataRequestMigration, expectDataRequestMigrationInventory, expectPublicRlsPolicyInventory, aiTaskLifecycleMigration, referralMigration, repoMigrationFiles, returnHistoryMigration } from '../setup/migrations.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   LEGACY_TRANSACTION_WRAPPED_MIGRATIONS,
@@ -242,6 +242,17 @@ const exportDefiners: Record<string, Pick<SecurityDefinerRow, 'signature' | 'res
     result_type: 'TABLE(status integer, receipt jsonb, payload bytea, original_expiry text)', volatility: 'v' },
   'app.require_own_return_export_settlement': { signature: '', result_type: 'trigger', volatility: 'v' },
   'app.sweep_own_return_exports': { signature: '', result_type: 'integer', volatility: 'v' },
+};
+// 116 is an additive, exact history receipt contract, not a wildcard
+// exemption for later SECURITY DEFINER routines.
+const returnHistoryDefiners: Record<string, Pick<SecurityDefinerRow, 'signature' | 'result_type' | 'volatility'> & { appExecute: boolean }> = {
+  'app.bind_own_return_receipt_subject': {
+    signature: '', result_type: 'trigger', volatility: 'v', appExecute: false,
+  },
+  'app.read_own_return_receipts': {
+    signature: 'uuid, uuid, timestamp with time zone, uuid, integer',
+    result_type: 'TABLE(id uuid, submitted_at text)', volatility: 'v', appExecute: true,
+  },
 };
 const familyMemoryCleanupMigration = '095_family_memory_a1001_cleanup.sql';
 const cleanupDefiners: Record<string, Pick<SecurityDefinerRow, 'signature' | 'result_type' | 'volatility'>> = {
@@ -675,6 +686,36 @@ async function assertFinding15SecurityDefinerPosture(
   if ((await client.query("SELECT 1 FROM schema_migrations WHERE filename='112_a2001_decision_binding.sql'")).rowCount === 1) {
     expectedDefiners['app.stop_a2001_predecessor'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
   }
+  if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [returnHistoryMigration])).rowCount === 1) {
+    for (const [name, { appExecute }] of Object.entries(returnHistoryDefiners)) {
+      expectedDefiners[name] = { searchPath: 'pg_catalog, pg_temp', appExecute };
+    }
+    const { rows: roles } = await client.query(`
+      SELECT rolname, rolsuper, rolbypassrls FROM pg_roles
+       WHERE rolname IN ('xiaoshuyin_app', 'xiaoshuyin_migrator') ORDER BY rolname`);
+    expect(roles).toEqual([
+      { rolname: 'xiaoshuyin_app', rolsuper: false, rolbypassrls: false },
+      { rolname: 'xiaoshuyin_migrator', rolsuper: false, rolbypassrls: false },
+    ]);
+    expect(migratorRole).toBe('xiaoshuyin_migrator');
+    const { rows: privateTables } = await client.query(`
+      SELECT c.relname, c.relowner::regrole::text AS owner_name,
+        c.relrowsecurity AS rls, c.relforcerowsecurity AS forced,
+        EXISTS (SELECT FROM aclexplode(coalesce(c.relacl, acldefault('r',c.relowner))) acl
+          WHERE acl.grantee=0) AS public_access,
+        has_table_privilege('xiaoshuyin_app',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') AS app_access,
+        has_any_column_privilege('xiaoshuyin_app',c.oid,'SELECT,INSERT,UPDATE,REFERENCES') AS app_columns,
+        has_table_privilege($1::name,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') AS unauthorized_access,
+        has_any_column_privilege($1::name,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') AS unauthorized_columns
+      FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public' AND c.relkind='r'
+        AND c.relname IN ('data_request_own_return_exports','own_return_receipt_subjects')
+      ORDER BY c.relname`, [unauthorizedRole]);
+    expect(privateTables).toEqual(['data_request_own_return_exports', 'own_return_receipt_subjects'].map(relname => ({
+      relname, owner_name: migratorRole, rls: true, forced: true, public_access: false,
+      app_access: false, app_columns: false, unauthorized_access: false, unauthorized_columns: false,
+    })));
+  }
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -694,6 +735,11 @@ async function assertFinding15SecurityDefinerPosture(
     }
     const queueDefiner = familyMemoryQueueDefiners[key] ?? cleanupDefiners[key] ?? attemptDefiners[key] ?? exportDefiners[key];
     if (queueDefiner) expect(row).toMatchObject(queueDefiner);
+    const returnHistoryDefiner = returnHistoryDefiners[key];
+    if (returnHistoryDefiner) {
+      const { signature, result_type, volatility } = returnHistoryDefiner;
+      expect(row).toMatchObject({ signature, result_type, volatility });
+    }
     const familyAlliance = FAMILY_ALLIANCE_ASSERTION_DEFINERS[key as keyof typeof FAMILY_ALLIANCE_ASSERTION_DEFINERS];
     if (familyAlliance) {
       const { signature, result_type, volatility } = familyAlliance;
@@ -961,6 +1007,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== currentConfirmedReturnMigration &&
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== familyMemoryAttemptMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
+      filename !== returnHistoryMigration &&
       !modelPurposeMigrations.includes(filename) &&
       filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
       filename !== a2001AdmissionMigration);
@@ -1015,6 +1062,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration &&
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== familyMemoryAttemptMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
+      filename !== returnHistoryMigration &&
       !modelPurposeMigrations.includes(filename) &&
       filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
       filename !== a2001AdmissionMigration);
@@ -2027,6 +2075,100 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
     } finally {
       await client.end();
     }
+  });
+
+  it('applies 116 once to the exact 115 predecessor ledger and rejects changed reader signature or access', async () => {
+    const { dbUrl } = await createTempDatabase('xsy_atom_return_history_116');
+    const directory = createTempMigrationDir();
+    const predecessor = repoMigrationFiles.filter(filename => filename < returnHistoryMigration);
+    expect(predecessor).toHaveLength(110);
+    expect(predecessor.at(-1)).toBe('115_a2001_adult_age_authority.sql');
+    for (const filename of predecessor) copyFileSync(join(MIGRATIONS_DIR, filename), join(directory, filename));
+    const migrate = () => execFileSync('node', ['scripts/db-migrate.mjs'], {
+      cwd: ROOT, encoding: 'utf8',
+      env: { ...process.env, MIGRATION_DATABASE_URL: dbUrl, MIGRATIONS_DIR: directory },
+    });
+    expect(migrate()).toContain('Migration complete: 110 new, 0 previously applied.');
+    const client = new Client({ connectionString: dbUrl });
+    await client.connect();
+    try {
+      // Keep the full original timestamp string, including PostgreSQL's
+      // fractional precision, instead of comparing millisecond JS Dates.
+      const ledger = async () => (await client.query(`
+        SELECT filename,content_checksum,checksum_origin,applied_at::text AS applied_at
+          FROM schema_migrations ORDER BY filename`)).rows;
+      const before = await ledger();
+      expect(before.map(row => row.filename)).toEqual(predecessor);
+      for (const row of before) {
+        expect(row.content_checksum).toBe(sha256(readFileSync(join(MIGRATIONS_DIR, row.filename), 'utf8')));
+        expect(row.checksum_origin).toBe('APPLIED');
+        expect(row.applied_at).toBeTypeOf('string');
+      }
+      // Check *all* functions with the exact two names, even a non-definer.
+      const names = async () => (await client.query(`
+        SELECT p.proname AS name, oidvectortypes(p.proargtypes) AS signature, p.prosecdef AS definer
+        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+        WHERE n.nspname='app' AND p.proname IN ('bind_own_return_receipt_subject','read_own_return_receipts')
+        ORDER BY p.proname,p.oid`)).rows;
+      expect(await names()).toEqual([]);
+      expect((await client.query("SELECT to_regclass('public.own_return_receipt_subjects') AS receipt")).rows[0].receipt).toBeNull();
+      await expectPublicRlsPolicyInventory(client);
+      await assertFinding15SecurityDefinerPosture(client, getMigratorRole(dbUrl), finding15UnauthorizedRole);
+
+      copyFileSync(join(MIGRATIONS_DIR, returnHistoryMigration), join(directory, returnHistoryMigration));
+      const output = migrate();
+      expect(output).toContain(`APPLY ${returnHistoryMigration}`);
+      expect(output).toContain('Migration complete: 1 new, 110 previously applied.');
+      const after = await ledger();
+      expect(after).toHaveLength(111);
+      expect(after.slice(0, -1)).toEqual(before);
+      expect(after.at(-1)).toMatchObject({
+        filename: returnHistoryMigration, checksum_origin: 'APPLIED',
+        content_checksum: sha256(readFileSync(join(MIGRATIONS_DIR, returnHistoryMigration), 'utf8')),
+        applied_at: expect.any(String),
+      });
+      const expectedNames = [
+        { name: 'bind_own_return_receipt_subject', signature: '', definer: true },
+        { name: 'read_own_return_receipts', signature: 'uuid, uuid, timestamp with time zone, uuid, integer', definer: true },
+      ];
+      expect(await names()).toEqual(expectedNames);
+      const posture = () => assertFinding15SecurityDefinerPosture(client, getMigratorRole(dbUrl), finding15UnauthorizedRole);
+      await expectPublicRlsPolicyInventory(client);
+      await posture();
+
+      // Synthetic-database negative controls, always rolled back. The exact
+      // old name set is not sufficient if the reader's signature or ACL drifts.
+      await client.query('BEGIN');
+      try {
+        await client.query('REVOKE EXECUTE ON FUNCTION app.read_own_return_receipts(uuid,uuid,timestamptz,uuid,integer) FROM xiaoshuyin_app');
+        expect(await names()).toEqual(expectedNames);
+        await expect(posture()).rejects.toThrow('app.read_own_return_receipts xiaoshuyin_app EXECUTE');
+      } finally { await client.query('ROLLBACK'); }
+      await posture();
+
+      await client.query('BEGIN');
+      try {
+        await client.query(`
+          DROP FUNCTION app.read_own_return_receipts(uuid,uuid,timestamptz,uuid,integer);
+          CREATE FUNCTION app.read_own_return_receipts(uuid)
+          RETURNS TABLE(id uuid,submitted_at text) LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS
+          $$ SELECT NULL::uuid,NULL::text WHERE false $$;
+          REVOKE ALL ON FUNCTION app.read_own_return_receipts(uuid) FROM PUBLIC;
+          GRANT EXECUTE ON FUNCTION app.read_own_return_receipts(uuid) TO xiaoshuyin_app;`);
+        expect((await names()).map(row => row.name)).toEqual(expectedNames.map(row => row.name));
+        await expect(posture()).rejects.toMatchObject({
+          actual: expect.objectContaining({ signature: 'uuid' }),
+          expected: expect.objectContaining({ signature: 'uuid, uuid, timestamp with time zone, uuid, integer' }),
+        });
+      } finally { await client.query('ROLLBACK'); }
+
+      expect(await names()).toEqual(expectedNames);
+      await posture();
+      expect(migrate()).toContain('Migration complete: 0 new, 111 previously applied.');
+      expect(await ledger()).toEqual(after);
+      await expectPublicRlsPolicyInventory(client);
+      await posture();
+    } finally { await client.end(); }
   });
 
   it('checksum mismatch causes runner to fail closed before applying any new migration', async () => {

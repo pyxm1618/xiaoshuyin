@@ -52,6 +52,39 @@ describe('T3816 confirmed return attachment over TCP', () => {
     expect(calls).toBe(1);
   });
 
+  it('pages proved historical receipts by original microsecond and ID without mixing the deletion cursor', async () => {
+    const {f} = await selectReturn();
+    const other = await fixture.activeFixture();
+    const synthetic = await fixture.admin.connect();
+    // Test-only historical, already swept rows. Bypass the issuance trigger only in
+    // this admin fixture transaction; all actual reads below use the ordinary app.
+    try {
+      await synthetic.query('BEGIN');
+      await synthetic.query("SET LOCAL session_replication_role='replica'");
+      await synthetic.query(`WITH e AS (INSERT INTO public.business_audit_events
+        (family_id,actor_account_id,event_type,resource_type,resource_id,occurred_at)
+        SELECT $1,$2,'DATA_REQUEST_EXPORT_READY','DATA_REQUEST_EXPORT',uuidv7(),'2025-12-19T12:34:56.123456Z'::timestamptz
+        FROM generate_series(1,52) RETURNING id)
+        INSERT INTO public.own_return_receipt_subjects(event_id,original_person_id) SELECT id,$3 FROM e`,
+        [f.familyId,f.manager.accountId,f.manager.personId]);
+      await synthetic.query('COMMIT');
+    } finally { await synthetic.query('ROLLBACK'); synthetic.release(); }
+    const url='/api/v1/me?view=DATA_REQUEST_RECEIPTS';
+    const scope='&scopeKind=OWN_CONFIRMED_RETURN';
+    const page=(token:string, suffix='') => fixture.request({url:url+scope+suffix,headers:auth(token)});
+    const first=(await page(f.manager.token)).json().dataRequestReceipts;
+    expect(first.items).toHaveLength(50);
+    const second=(await page(f.manager.token,'&cursor='+first.nextCursor)).json().dataRequestReceipts;
+    expect(second.items).toHaveLength(2); expect(second.nextCursor).toBeNull();
+    const all=[...first.items,...second.items];
+    const ids=all.map(x=>x.id);
+    expect([...new Set(ids)].sort().reverse()).toEqual(ids);
+    expect(all.every(item=>item.submittedAt==='2025-12-19T12:34:56.123456Z')).toBe(true);
+    expect((await page(other.manager.token)).json()).toEqual({dataRequestReceipts:{items:[],nextCursor:null}});
+    expect((await fixture.request({url:url+'&cursor='+first.nextCursor,headers:auth(f.manager.token)})).statusCode).toBe(422);
+    expect((await page(f.manager.token,'&cursor='+first.nextCursor.substring('return1.'.length))).statusCode).toBe(422);
+  });
+
   it('requires a configured lifetime even when the selection is current', async () => {
     const { f, body } = await selectReturn();
     const result = await fixture.request({ method: 'POST', url: '/api/v1/data-requests',
@@ -91,6 +124,9 @@ describe('T3816 confirmed return attachment over TCP', () => {
       expect([first.status, distinct.status].sort()).toEqual([200, 201]);
       expect(first).toEqual(replay);
       expect(first.body).toEqual(distinct.body);
+      const history = await fetch(base+'/api/v1/me?view=DATA_REQUEST_RECEIPTS&scopeKind=OWN_CONFIRMED_RETURN',{headers:auth(f.manager.token)});
+      expect(history.status).toBe(200);
+      expect(await history.json()).toEqual({dataRequestReceipts:{items:[{id:(first.body as {id:string}).id,type:'EXPORT',scopeKind:'OWN_CONFIRMED_RETURN',submittedAt:expect.any(String)}],nextCursor:null}});
       expect(await count()).toEqual({ files: 1, events: 1, keys: 2 });
       const stale = await submit(commandHeaders(f.manager.token), { ...body, scope: { ...body.scope,
         expectedCaseVersion: body.scope.expectedCaseVersion - 1 } });
@@ -119,6 +155,15 @@ describe('T3816 confirmed return attachment over TCP', () => {
         expect(response.headers.has('content-disposition')).toBe(false);
         expect(await response.json()).toMatchObject({ code: 'DATA_REQUEST_NOT_FOUND' });
       };
+      const detail = (actorToken: string) => fetch(base + '/api/v1/data-requests/' + id + '?scopeKind=OWN_CONFIRMED_RETURN', { headers: auth(actorToken) });
+      expect((await detail(outsider.manager.token)).status).toBe(404);
+      // A pre-116 receipt can still be proved from its original, surviving file.
+      await fixture.admin.query(`DELETE FROM public.own_return_receipt_subjects WHERE event_id=(
+        SELECT id FROM public.business_audit_events WHERE resource_id=$1 AND event_type='DATA_REQUEST_EXPORT_READY')`,[id]);
+      expect(await (await detail(f.manager.token)).json()).toMatchObject({id,availability:'READY'});
+      expect((await detail(outsider.manager.token)).status).toBe(404);
+      expect((await fetch(base + '/api/v1/data-requests/' + id, {headers:auth(f.manager.token)})).status).toBe(404);
+      expect((await fetch(base + '/api/v1/data-requests/' + id + '?scopeKind=OWN_CONFIRMED_RETURN&view=SCOPE_REVIEW_CLAIM', {headers:auth(f.manager.token)})).status).toBe(422);
       await hidden(await download(outsider.manager.token));
       await hidden(await post({ ...body.scope, caseId: outsider.caseId }));
       const { review } = await fixture.open(f, body.scope.expectedCaseVersion);
@@ -134,6 +179,7 @@ describe('T3816 confirmed return attachment over TCP', () => {
       const current = await fixture.request({ url: `/api/v1/cases/${f.caseId}/followups?view=CURRENT_CONFIRMED_RETURN`,
         headers: auth(f.manager.token) });
       expect(current.json()).toMatchObject(body.scope.confirmedReturn);
+      expect(await (await detail(f.manager.token)).json()).toEqual({ id, type:'EXPORT', scopeKind:'OWN_CONFIRMED_RETURN', submittedAt:expect.any(String), availability:'UNAVAILABLE' });
       await hidden(await download(f.manager.token));
       expect((await post(body.scope)).status).toBe(409);
       const replacement = await post({ ...body.scope, expectedCaseVersion: version });
@@ -156,6 +202,7 @@ describe('T3816 confirmed return attachment over TCP', () => {
       expect(post.status).toBe(201);
       const { id } = await post.json() as { id: string };
       const download = () => fetch(`${base}/api/v1/data-requests/${id}/download`, { headers: auth(f.manager.token) });
+      const historyDetail = () => fetch(base + '/api/v1/data-requests/' + id + '?scopeKind=OWN_CONFIRMED_RETURN', {headers:auth(f.manager.token)});
       const expectHidden = async () => {
         const denied = await download();
         expect(denied.status).toBe(404);
@@ -174,6 +221,7 @@ describe('T3816 confirmed return attachment over TCP', () => {
         TO xiaoshuyin_app USING (person_id <> '${f.manager.personId}' OR family_id <> '${f.familyId}')`);
       try {
         await expectHidden();
+        expect((await historyDetail()).status).toBe(404);
         await fixture.admin.query('INSERT INTO family_members(family_id,person_id) SELECT unnest($1::uuid[]),$2',
           [memberships, f.manager.personId]);
         await expectHidden();
@@ -188,6 +236,8 @@ describe('T3816 confirmed return attachment over TCP', () => {
           THEN public.test_096_stale() ELSE true END)`);
       try {
         await expectHidden();
+        const actualFault = await historyDetail();
+        expect(actualFault.status).toBeGreaterThanOrEqual(500);
       } finally {
         await fixture.admin.query('DROP POLICY test_096_stale ON family_members; DROP FUNCTION public.test_096_stale()');
       }
@@ -342,9 +392,21 @@ describe('T3816 confirmed return attachment over TCP', () => {
         const receipt = JSON.parse(raw);
         expect(receipt).toEqual({ id: expect.any(String), type: 'EXPORT', status: 'READY',
           scopeKind: 'OWN_CONFIRMED_RETURN', expiresAt: expect.any(String) });
+        const listUrl = base + '/api/v1/me?view=DATA_REQUEST_RECEIPTS&scopeKind=OWN_CONFIRMED_RETURN';
+        expect((await fetch(base+'/api/v1/auth/logout', {method:'POST', headers:auth(f.manager.token)})).status).toBe(204);
+        expect((await fetch(listUrl,{headers:auth(f.manager.token)})).status).toBe(401);
         const session = await login(fixture.api, f.signInCode);
         expect(session.token).not.toBe(f.manager.token);
-        const download = () => fetch(`${base}/api/v1/data-requests/${receipt.id}/download`, { headers: auth(session.token) });
+        // Simulate cold start: request contains no old ID. Derive it exclusively from the returned list.
+        const list = await fetch(listUrl, {headers:auth(session.token)});
+        expect(list.status).toBe(200);
+        expect(list.headers.get('cache-control')).toBe('private, no-store');
+        const page = await list.json() as { dataRequestReceipts:{items:Array<{id:string;submittedAt:string}>} };
+        expect(page).toEqual({dataRequestReceipts:{items:[{id:receipt.id,type:'EXPORT',scopeKind:'OWN_CONFIRMED_RETURN',submittedAt:expect.stringMatching(/\.\d{6}Z$/)}],nextCursor:null}});
+        const original = page.dataRequestReceipts.items[0]!;
+        const detail = () => fetch(base + '/api/v1/data-requests/' + original.id + '?scopeKind=OWN_CONFIRMED_RETURN', {headers:auth(session.token)});
+        expect(await (await detail()).json()).toEqual({...original, availability:'READY',expiresAt:receipt.expiresAt});
+        const download = () => fetch(`${base}/api/v1/data-requests/${original.id}/download`, { headers: auth(session.token) });
         const file = await download();
         expect(file.status).toBe(200);
         expect(file.headers.get('content-disposition')).toBe('attachment; filename="confirmed-return.json"');
@@ -360,6 +422,7 @@ describe('T3816 confirmed return attachment over TCP', () => {
         } else {
           await fixture.admin.query('SELECT pg_sleep(greatest(0,extract(epoch FROM $1::timestamptz-clock_timestamp())) + 0.05)', [receipt.expiresAt]);
         }
+        expect(await (await detail()).json()).toEqual({...original,availability:'UNAVAILABLE'});
         const denied = await download();
         expect(denied.status).toBe(404);
         expect(denied.headers.has('content-disposition')).toBe(false);
@@ -371,6 +434,11 @@ describe('T3816 confirmed return attachment over TCP', () => {
             await restarted.ready();
             expect((await fixture.admin.query('SELECT 1 FROM data_request_own_return_exports WHERE id=$1',
               [receipt.id])).rowCount).toBe(0);
+            expect(await (await detail()).json()).toEqual({...original,availability:'UNAVAILABLE'});
+            // Legacy post-sweep: historical first-201 and audit alone prove only Account, not Person.
+            await fixture.admin.query('DELETE FROM public.own_return_receipt_subjects WHERE event_id=(SELECT id FROM public.business_audit_events WHERE resource_id=$1 AND event_type=$2)',[receipt.id,'DATA_REQUEST_EXPORT_READY']);
+            expect((await detail()).status).toBe(404);
+            expect(await (await fetch(listUrl,{headers:auth(session.token)})).json()).toEqual({dataRequestReceipts:{items:[],nextCursor:null}});
           } finally {
             await restarted.close();
           }

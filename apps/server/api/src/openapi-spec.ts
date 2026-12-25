@@ -14,7 +14,7 @@ import {
 } from '../../../../packages/contracts/src/case-recurrence-schemas.js';
 import { z } from 'zod';
 import {
-  CreateOwnReturnExport, OwnReturnReceipt, OwnReturnAttachment, OwnReturnDisposition,
+  OwnReturnReceiptScope, OwnReturnHistoryResponse, OwnReturnHistoryDetail, CreateOwnReturnExport, OwnReturnReceipt, OwnReturnAttachment, OwnReturnDisposition,
   CreateDataRequestBody, DataRequestCacheControl, DataRequestClaimDetailQuery, DataRequestCursorQuery,
   DataRequestDetails, DataRequestDetailsWithClaim, DataRequestId,
   DataRequestKey, DataRequestReceipt, DataRequestReceiptItem, DataRequestSourceChoiceView, DataRequestView,
@@ -261,6 +261,8 @@ export function buildOpenApiDocument() {
     .add(DataRequestReceiptItem, { id: 'DataRequestReceiptItem' });
   const schemas: Record<string, JsonSchema> = {
     MeWithDataRequestSourceChoicesResponse: toJsonSchema(MeWithDataRequestSourceChoicesResponse),
+    OwnReturnHistoryResponse: toJsonSchema(OwnReturnHistoryResponse),
+    OwnReturnHistoryDetail: toJsonSchema(OwnReturnHistoryDetail),
     CreateOwnReturnExport: toJsonSchema(CreateOwnReturnExport, undefined, 'input'),
     OwnReturnReceipt: toJsonSchema(OwnReturnReceipt),
     ConfirmedReturn: toJsonSchema(OwnReturnAttachment),
@@ -539,6 +541,7 @@ export function buildOpenApiDocument() {
         operationId: 'getMe',
         security: [{ bearerAuth: [] }],
         parameters: [
+          { name: 'scopeKind', in: 'query', required: false, description: 'Only for DATA_REQUEST_RECEIPTS; absent selects the existing deletion receipts.', schema: toJsonSchema(OwnReturnReceiptScope) },
           { name: 'view', in: 'query', required: false, schema: toJsonSchema(z.union([DataRequestView, DataRequestSourceChoiceView])) },
           { name: 'caseId', in: 'query', required: false, schema: toJsonSchema(DataRequestId) },
           { name: 'cursor', in: 'query', required: false, schema: toJsonSchema(DataRequestCursorQuery) },
@@ -546,7 +549,7 @@ export function buildOpenApiDocument() {
         responses: {
           '200': dataRightsResponse(jsonResponse('当前身份及按需回执', {
             anyOf: [
-              ref('MeResponse'), ref('MeWithDataRequestReceiptsResponse'), ref('MeWithDataRequestSourceChoicesResponse'),
+              ref('MeResponse'), ref('MeWithDataRequestReceiptsResponse'), ref('MeWithDataRequestSourceChoicesResponse'), ref('OwnReturnHistoryResponse'),
             ],
           }), false),
           '401': dataRightsResponse(errorResponse('`UNAUTHENTICATED`'), false),
@@ -603,17 +606,19 @@ export function buildOpenApiDocument() {
         security: [{ bearerAuth: [] }],
         parameters: [
           { name: 'id', in: 'path', required: true, schema: toJsonSchema(DataRequestId) },
+          { name: 'scopeKind', in: 'query', required: false, description: 'Mutually exclusive with view. Omit for existing deletion details.', schema: toJsonSchema(OwnReturnReceiptScope) },
           { name: 'view', in: 'query', required: false, schema: toJsonSchema(DataRequestClaimDetailQuery.shape.view) },
         ],
         responses: {
           '200': dataRightsResponse(jsonResponse('Current recorded progress', {
-            anyOf: [ref('DataRequestDetails'), ref('DataRequestDetailsWithClaim'), ref('DataRequestProgress'), ref('DataRequestProgressWithClaim')],
+            anyOf: [ref('DataRequestDetails'), ref('DataRequestDetailsWithClaim'), ref('DataRequestProgress'), ref('DataRequestProgressWithClaim'), ref('OwnReturnHistoryDetail')],
           })),
           '401': dataRightsError(),
           '403': dataRightsError(),
           '404': dataRightsError(),
           '422': dataRightsError(),
           '500': dataRightsError(),
+          '503': dataRightsResponse(refResponse('Temporary source contention when checking an original export receipt', 'ErrorResponse')),
         },
       },
     },

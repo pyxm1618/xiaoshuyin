@@ -14,7 +14,8 @@
  * equivalence fixed for F-06.
  */
 
-import { describe, it, expect } from 'vitest';
+import { beforeAll, describe, it, expect } from 'vitest';
+import { OwnReturnHistoryResponse, OwnReturnHistoryDetail } from '../../packages/contracts/src/data-request-schemas.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -417,6 +418,96 @@ it('A2001 keeps offset-aware detail times separate from exact UTC microsecond di
   expect(history.test('2028-02-29T08:45:02.123Z')).toBe(false);
 });
 
+// These four fields are additions to the opt-in 038 history contract, not
+// a change to 007. Only hand the actual generated field objects to 007 after
+// their location, required shape, exact UTC pattern and runtime examples pass.
+function checkedOwnReturnHistoryTimes() {
+  const frozen = readFileSync(join(ROOT,
+    'specs/038-data-rights-request-intake/own-confirmed-return-export/contracts/own-confirmed-return-export.openapi.yaml'),
+    'utf-8');
+  const pattern = frozen.match(/dueAt: \{ type: string, format: date-time, pattern: '([^']+)' \}/)?.[1];
+  expect(pattern).toBeTypeOf('string');
+  const exactTime = { type: 'string', format: 'date-time', pattern };
+  expect(exactTime).toEqual(confirmedReturnDueAt);
+
+  const me = timestampSpec.paths['/api/v1/me'].get.responses['200'].content['application/json'].schema.anyOf;
+  const detailPath = timestampSpec.paths['/api/v1/data-requests/{id}'].get.responses['200']
+    .content['application/json'].schema.anyOf;
+  expect(me).toContainEqual({ $ref: '#/components/schemas/OwnReturnHistoryResponse' });
+  expect(detailPath).toContainEqual({ $ref: '#/components/schemas/OwnReturnHistoryDetail' });
+
+  const response = timestampSpec.components.schemas.OwnReturnHistoryResponse;
+  const detail = timestampSpec.components.schemas.OwnReturnHistoryDetail;
+  const itemFields = { id: expect.objectContaining({ type: 'string', format: 'uuid', pattern: expect.any(String) }),
+    type: { type: 'string', const: 'EXPORT' },
+    scopeKind: { type: 'string', const: 'OWN_CONFIRMED_RETURN' }, submittedAt: exactTime };
+  const strictObject = (properties: Record<string, unknown>) => ({
+    type: 'object', properties, required: Object.keys(properties), additionalProperties: false,
+  });
+  const expectedItem = strictObject(itemFields);
+  expect(response).toEqual(strictObject({
+    dataRequestReceipts: strictObject({
+      items: { type: 'array', maxItems: 50, items: expectedItem },
+      nextCursor: { type: ['string', 'null'] },
+    }),
+  }));
+  expect(detail.oneOf).toHaveLength(2);
+  const ready = detail.oneOf.find((branch: any) => branch.properties?.availability?.const === 'READY');
+  const unavailable = detail.oneOf.find((branch: any) => branch.properties?.availability?.const === 'UNAVAILABLE');
+  const expectedReady = strictObject({ ...itemFields, availability: { type: 'string', const: 'READY' }, expiresAt: exactTime });
+  const expectedUnavailable = strictObject({ ...itemFields, availability: { type: 'string', const: 'UNAVAILABLE' } });
+  expect(ready).toEqual(expectedReady);
+  expect(unavailable).toEqual(expectedUnavailable);
+  expect(Object.keys(detail)).toEqual(['oneOf']);
+
+  const item = response.properties.dataRequestReceipts.properties.items.items;
+  const times = [item.properties.submittedAt, ready.properties.submittedAt,
+    ready.properties.expiresAt, unavailable.properties.submittedAt];
+  const validTimes = ['2026-11-07T08:45:02.000000Z', '2028-02-29T23:59:59.123456Z'];
+  const invalidTimes = ['2026-11-07T08:45:02.123Z', '2026-11-07T08:45:02Z',
+    '2026-11-07T08:45:02.1234567Z', '2026-11-07T08:45:02.123456+00:00',
+    '2026-11-07T08:45:02.123456+08:00', '2026-02-29T08:45:02.123456Z',
+    '2026-11-07T25:45:02.123456Z', '2026-11-07T08:45:02.12345Z'];
+  for (const field of times) {
+    expect(field).toEqual(exactTime);
+    const expression = new RegExp(field.pattern);
+    for (const value of validTimes) expect(expression.test(value), value).toBe(true);
+    for (const value of invalidTimes) expect(expression.test(value), value).toBe(false);
+  }
+
+  // Runtime validation is a second, independent check of these generated
+  // shapes. Missing timestamps, wrong precision and wrong availability cannot
+  // become a valid receipt by appearing in a different history branch.
+  const common = { id: '123e4567-e89b-42d3-a456-426614174000',
+    type: 'EXPORT', scopeKind: 'OWN_CONFIRMED_RETURN', submittedAt: validTimes[0] };
+  const responseFor = (receipt: unknown) => ({ dataRequestReceipts: { items: [receipt], nextCursor: null } });
+  const readyValue = { ...common, availability: 'READY', expiresAt: validTimes[1] };
+  const unavailableValue = { ...common, availability: 'UNAVAILABLE' };
+  expect(OwnReturnHistoryResponse.safeParse(responseFor(common)).success).toBe(true);
+  expect(OwnReturnHistoryDetail.safeParse(readyValue).success).toBe(true);
+  expect(OwnReturnHistoryDetail.safeParse(unavailableValue).success).toBe(true);
+  for (const value of invalidTimes) {
+    expect(OwnReturnHistoryResponse.safeParse(responseFor({ ...common, submittedAt: value })).success, value).toBe(false);
+    expect(OwnReturnHistoryDetail.safeParse({ ...readyValue, submittedAt: value }).success, value).toBe(false);
+    expect(OwnReturnHistoryDetail.safeParse({ ...readyValue, expiresAt: value }).success, value).toBe(false);
+    expect(OwnReturnHistoryDetail.safeParse({ ...unavailableValue, submittedAt: value }).success, value).toBe(false);
+  }
+  const { submittedAt: _submittedAt, ...missingSubmission } = common;
+  const { expiresAt: _expiresAt, ...missingExpiry } = readyValue;
+  expect(OwnReturnHistoryResponse.safeParse(responseFor(missingSubmission)).success).toBe(false);
+  expect(OwnReturnHistoryDetail.safeParse({ ...missingSubmission, availability: 'READY', expiresAt: validTimes[1] }).success).toBe(false);
+  expect(OwnReturnHistoryDetail.safeParse({ ...missingSubmission, availability: 'UNAVAILABLE' }).success).toBe(false);
+  expect(OwnReturnHistoryDetail.safeParse(missingExpiry).success).toBe(false);
+  expect(OwnReturnHistoryDetail.safeParse({ ...unavailableValue, expiresAt: validTimes[1] }).success).toBe(false);
+  expect(OwnReturnHistoryDetail.safeParse({ ...common, availability: 'UNKNOWN' }).success).toBe(false);
+  expect(OwnReturnHistoryDetail.safeParse(common).success).toBe(false);
+  return times;
+}
+
+it('U18 checks four exact original export history timestamps and disjoint READY / UNAVAILABLE shapes', () => {
+  expect(new Set(checkedOwnReturnHistoryTimes()).size).toBe(4);
+});
+
 describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const yaml = readFileSync(
     join(
@@ -451,8 +542,15 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const historicalPaths = Object.fromEntries(
     Object.entries(generated.paths).filter(([path]) => !path.startsWith('/api/v1/staff/'))
   );
-  const generatedPatterns = [...collectPatterns({ ...generated, paths: historicalPaths })]
-    .filter((pattern) => pattern.includes('T(?:'));
+  let ownReturnHistoryTimes: ReturnType<typeof checkedOwnReturnHistoryTimes> = [];
+  let generatedPatterns: string[] = [];
+  beforeAll(() => {
+    ownReturnHistoryTimes = checkedOwnReturnHistoryTimes();
+    expect(new Set(ownReturnHistoryTimes).size).toBe(4);
+    for (const field of ownReturnHistoryTimes) individuallyCheckedTimes.add(field);
+    generatedPatterns = [...collectPatterns({ ...generated, paths: historicalPaths })]
+      .filter((pattern) => pattern.includes('T(?:'));
+  });
 
   it('frozen YAML declares exactly five timestamp patterns', () => {
     expect(frozenPatterns).toHaveLength(5);
@@ -464,13 +562,21 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
 
   it('never exempts an unregistered offset-aware lookalike from the old timestamp check', () => {
     for (const field of [...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt, withdrawalClosedAt,
-      ...exportDueTimes, ...scopeVerificationTimes, ...Object.values(generatedSourceChoiceTimes), ...modelOffsetTimes, modelHistoryTime]) {
+      ...exportDueTimes, ...scopeVerificationTimes, ...Object.values(generatedSourceChoiceTimes), ...modelOffsetTimes, modelHistoryTime,
+      ...ownReturnHistoryTimes]) {
       expect(collectPatterns(field)).toEqual(new Set());
       const lookalike = { properties: { updatedAt: { ...field } } };
       const patterns = collectPatterns(lookalike);
       expect(patterns).toEqual(new Set([field.pattern]));
       expect(patterns).not.toEqual(new Set(frozenPatterns));
     }
+    // Even a copied component under the exact same schema and field names
+    // is not the reviewed object and must stay subject to the old check.
+    const copiedHistory = { components: { schemas: {
+      OwnReturnHistoryResponse: structuredClone(timestampSpec.components.schemas.OwnReturnHistoryResponse),
+      OwnReturnHistoryDetail: structuredClone(timestampSpec.components.schemas.OwnReturnHistoryDetail),
+    } } };
+    expect(collectPatterns(copiedHistory).has(ownReturnHistoryTimes[0].pattern)).toBe(true);
   });
 
   it('accepts a real success timestamp in both schemas', () => {

@@ -2217,8 +2217,9 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "4a71878e96ab3ebce76494eb0a11276f232e4c49e11051c82e179976d0576c90", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "901f88e3df90692385d6f283c04e7a677dc8a9b691dec92b4fb24b9f38d5dcf6", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
+    ["Migration Execution Atomicity (E1 Finding #16)","applies 116 once to the exact 115 predecessor ledger and rejects changed reader signature or access"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
     ["Migration Execution Atomicity (E1 Finding #16)","checksum mismatch causes runner to fail closed before applying any new migration"],
     ["Migration Execution Atomicity (E1 Finding #16)","deterministic metadata registration failure through real production runner rolls back DDL completely"],
@@ -2271,7 +2272,7 @@
     ["Consent 01004 supplemental migration upgrade","preserves every existing guardian row and guardian invariant"],
     ["Consent 01004 supplemental migration upgrade","records both new migrations and a second apply is a zero-new no-op"]
   ] },
-  "tests/db/migration-repro.test.ts": { "sourceSha256": "d25c9f1bdbd7bc13b6283fbac82dca919ba7e530aa990065f82f7c181a4aaae8", "cases": [
+  "tests/db/migration-repro.test.ts": { "sourceSha256": "8873676f087b0f91f810625c8262035605b1b9d0fefa18e29da59dd6ad4e7288", "cases": [
     ["Migration Reproducibility (T011 RED)","W-09 installs the additive A2001 first-answer structure through migration 080"],
     ["Migration Reproducibility (T011 RED)","preserves all 33 tables in the baseline owner subset across later registered additions"],
     ["Migration Reproducibility (T011 RED)","preserves the exact predecessor table inventory and registered additions"],
@@ -2290,8 +2291,9 @@
     ["Slice 1+2 -> Slice 3 migration upgrade (AUD-II-003)","applies 004 over Slice 1+2 data and preserves every original row"],
     ["Slice 1+2 -> Slice 3 migration upgrade (AUD-II-003)","second application is a 0-new no-op with an unchanged object set"]
   ] },
-  "tests/db/own-confirmed-return-export.test.ts": { "sourceSha256": "4099e90da56b80ac74615813f8ecef875e04c1baba50ab05ba14e4db94386b30", "cases": [
-    ["096 keeps every attachment column and table operation private from the ordinary role"]
+  "tests/db/own-confirmed-return-export.test.ts": { "sourceSha256": "81de55114699b0196e3320251917a3f4a4e33a0279665f53eb7f5d09f001e569", "cases": [
+    ["096 keeps every attachment column and table operation private from the ordinary role"],
+    ["116 keeps durable origin subjects private and grants only the scoped reader to the ordinary role"]
   ] },
   "tests/db/participants-constraints.test.ts": { "sourceSha256": "96ab48712742f93ad5ffb3b5e01ed85624ea2489357c514f6770d04dbee61508", "cases": [
     ["Slice 4 case_participants constraints","encodes the five legal state/timestamp shapes in one CHECK"],
@@ -2469,7 +2471,7 @@
     ["Slice 35 migration 079 physical authority","rolls back a Referral version when its event or audit is missing"],
     ["Slice 35 migration 079 physical authority","verifies only the currently effective exact resource in a live household scope"]
   ] },
-  "tests/db/rls.test.ts": { "sourceSha256": "f0ee1ebdc4496182a1614ce2a04130156f154966b8913fb3b5180de7ffd5a2e1", "cases": [
+  "tests/db/rls.test.ts": { "sourceSha256": "ebe033c2aea6a235be89a6d5c2c9177dfe2ac5f405eeb385d00a654c45c02672", "cases": [
     ["RLS","Family A context → cannot see Family B"],
     ["RLS","Slice 2: case policies are Family-scope only"],
     ["RLS","all business tables have ENABLE + FORCE RLS, including accounts"],
@@ -5978,7 +5980,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "f6136f7a8fbe0ca38b5be6a170edd9339485983f3f068a92c0042ee20cf73b1d", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "7b1209b201bf738e4cdbb9115f12f813ea182dfdbc1bcbab8bf98c2578ec12d6", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -6004,9 +6006,10 @@
     ["OpenAPI semantic normalizer (T097)","generated pairing request is a strict two-branch decision union"],
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"],
+    ["U18 checks four exact original export history timestamps and disjoint READY / UNAVAILABLE shapes"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "ed1d2fb96f9ffc610425186299e054d5359bc0bf4c891584a6ce95ac25c81d4b", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "7e82a28b2433ddbc3d1e83a9ca2e979421813c2095c466bd11acf86b1e7a6281", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -6017,12 +6020,13 @@
     ["OpenAPI Contract (T066 / F5)","publishes the phone agreement versions in a strict separate read contract"],
     ["OpenAPI Contract (T066 / F5)","publishes the strict confirmed prior statement body and Assessment target-scope error"]
   ] },
-  "tests/integration/own-confirmed-return-export.test.ts": { "sourceSha256": "35059aac6cb5597da349c37be0ad57d0464beadbb31b3cccd0883aebc94eae4c", "cases": [
+  "tests/integration/own-confirmed-return-export.test.ts": { "sourceSha256": "4445ca67d670db3225423ca95e6358ebc44e1fc656490e966b8062906e0bd93f", "cases": [
     ["T3816 confirmed return attachment over TCP","T3817 binds the transaction to the exact confirmed source and blocks callbacks after revocation"],
     ["T3816 confirmed return attachment over TCP","caps each concurrent sweep at 100 without removing live files or sources"],
     ["T3816 confirmed return attachment over TCP","downloads exact bytes in a new session and refuses them after expiry"],
     ["T3816 confirmed return attachment over TCP","downloads exact bytes in a new session and refuses them after withdrawal"],
     ["T3816 confirmed return attachment over TCP","hides missing and ambiguous family membership and a stale scope behind the same download 404"],
+    ["T3816 confirmed return attachment over TCP","pages proved historical receipts by original microsecond and ID without mixing the deletion cursor"],
     ["T3816 confirmed return attachment over TCP","refuses retrieved attachment and replay after a real pre-send delay exceeds the file deadline"],
     ["T3816 confirmed return attachment over TCP","refuses retrieved attachment and replay after a real pre-send delay exceeds the session deadline"],
     ["T3816 confirmed return attachment over TCP","rejects another owner and Case, and does not substitute a new review with identical display values"],

@@ -3,7 +3,7 @@ import {
   getComplianceProfileForCaseAuthorization, getComplianceProfileForUpdate, hasKnownAgeAuthority,
 } from '@xiaoshuyin/compliance';
 import {
-  accessOwnReturnExport, locateOwnReturnExport, ownReturnReleaseClock, acquireIdempotencySlot, canonicalJson, caseIdempotencyKeyBytes, completeIdempotency,
+  readOwnReturnReceipts, accessOwnReturnExport, locateOwnReturnExport, ownReturnReleaseClock, acquireIdempotencySlot, canonicalJson, caseIdempotencyKeyBytes, completeIdempotency,
   getAccountById, getCaseForUpdate, getPersonByAccountId, getSelfDataRequest, hashPayload, hasOwnDialogueSource,
   listOwnA2001SourceChoices, listSelfDataRequests, lockFamilyForPrimaryDecision, lockFamilyMemberForRead, lockPersonForRead,
   recordOrFindDataRequest, sampleDatabaseReleaseClock, setDataRequestReadContext, setDataRequestSubmitContext,
@@ -14,7 +14,7 @@ import {
 import type pg from 'pg';
 import type { z } from 'zod';
 import {
-  CreateOwnReturnExport, OwnReturnAttachment, OwnReturnReceipt, CreateDataRequestBody, DataRequestDetails, DataRequestDetailsWithClaim, DataRequestReceipt, DataRequestReceiptItem,
+  OwnReturnHistoryItem, OwnReturnHistoryDetail, CreateOwnReturnExport, OwnReturnAttachment, OwnReturnReceipt, CreateDataRequestBody, DataRequestDetails, DataRequestDetailsWithClaim, DataRequestReceipt, DataRequestReceiptItem,
   DataRequestProgress, DataRequestProgressWithClaim, StaffDataRequestVerification,
   StaffDataRequestClaimReceipt, StaffDataRequestList, type StaffDataRequestListQuery,
 } from '../../../../../packages/contracts/src/data-request-schemas.js';
@@ -360,7 +360,7 @@ export function verifyDataRightsWorkItem(
 }
 
 type ReturnOperation = { body: z.infer<typeof CreateOwnReturnExport>; idempotencyKey: string; ttlMs: number | undefined }
-  | { id: string };
+  | { id: string; forHistoryDetail?: true };
 
 export async function accessSelfReturnFile(pool: pg.Pool, input: SessionInput, operation: ReturnOperation) {
   const session = input.authorization?.startsWith('Bearer ') ?
@@ -405,6 +405,7 @@ export async function accessSelfReturnFile(pool: pg.Pool, input: SessionInput, o
     const code = (error as { code?: string } | null)?.code;
     if (code === 'P9690' || code === '23505') fail('IDEMPOTENCY_PAYLOAD_MISMATCH');
     if (code === 'CASE_NOT_FOUND' || code === 'P9604') fail('DATA_REQUEST_NOT_FOUND');
+    if ('id' in operation && operation.forHistoryDetail && code === 'STALE_CASE_VERSION') fail('DEPENDENCY_UNAVAILABLE');
     if ('id' in operation && (code === 'CURRENT_FAMILY_NOT_FOUND' || code === 'CURRENT_FAMILY_AMBIGUOUS' ||
         code === 'STALE_CASE_VERSION')) fail('DATA_REQUEST_NOT_FOUND');
     if (code === 'STALE_CASE_VERSION') fail('DATA_REQUEST_CASE_CONTEXT_CONFLICT');
@@ -420,4 +421,51 @@ export async function checkOwnReturnRelease(pool: pg.Pool, input: SessionInput, 
   const clock = await ownReturnReleaseClock(pool, release.expiry, sessionExpiry);
   if (!clock.session_live) fail('UNAUTHENTICATED');
   if (!clock.file_live) fail('DATA_REQUEST_NOT_FOUND');
+}
+
+const returnHistoryCursorPrefix = 'return1.';
+function returnReceipt(row: DataRequestCursor) {
+  return OwnReturnHistoryItem.parse({ ...row, type: 'EXPORT', scopeKind: 'OWN_CONFIRMED_RETURN' });
+}
+
+export async function listOwnReturnHistory(pool: pg.Pool, input: SessionInput, encoded?: string) {
+  let before: DataRequestCursor | null = null;
+  if (encoded !== undefined) {
+    if (!encoded.startsWith(returnHistoryCursorPrefix)) fail('VALIDATION_ERROR');
+    before = decodeCursor(encoded.slice(returnHistoryCursorPrefix.length));
+  }
+  return withDataRequestRead(pool, input, async (tx, session) => {
+    await setDataRequestReadContext(tx, session.accountId);
+    const family = await resolveCurrentFamily(tx, session.personId);
+    const rows = family.status === 'RESOLVED' ? await readOwnReturnReceipts(tx, family.family.id, null, before, pageSize + 1) : [];
+    const items = rows.slice(0, pageSize).map(returnReceipt);
+    const last = items.at(-1);
+    return { dataRequestReceipts: { items, nextCursor: rows.length > pageSize && last
+      ? returnHistoryCursorPrefix + encodeCursor(last) : null } };
+  });
+}
+
+export async function getOwnReturnHistoryDetail(pool: pg.Pool, input: SessionInput, id: string) {
+  const lookup = () => withDataRequestRead(pool, input, async (tx, session) => {
+    await setDataRequestReadContext(tx, session.accountId);
+    const family = await resolveCurrentFamily(tx, session.personId);
+    if (family.status !== 'RESOLVED') fail('DATA_REQUEST_NOT_FOUND');
+    const [row] = await readOwnReturnReceipts(tx, family.family.id, id, null, 1);
+    if (!row) fail('DATA_REQUEST_NOT_FOUND');
+    return returnReceipt(row);
+  });
+  const history = await lookup();
+  try {
+    // Same exact original attachment, authorized current 088 source and expiry
+    // as download. This is a read: never refresh TTL or create a second file.
+    const file = await accessSelfReturnFile(pool, input, { id, forHistoryDetail: true });
+    await checkOwnReturnRelease(pool, input, file.release);
+    return OwnReturnHistoryDetail.parse({ ...history, availability: 'READY', expiresAt: file.release.expiry });
+  } catch (error) {
+    // Only an actual hidden/missing file is a historical unavailable result.
+    // Revalidate the original subject: a scope or session change mustn't leak a row.
+    if ((error as { code?: string } | null)?.code !== 'DATA_REQUEST_NOT_FOUND') throw error;
+    const stillOwned = await lookup();
+    return OwnReturnHistoryDetail.parse({ ...stillOwned, availability: 'UNAVAILABLE' });
+  }
 }

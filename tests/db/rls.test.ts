@@ -1,3 +1,4 @@
+import { expectOwnReturnHistoryInventory } from '../setup/migrations.js';
 /**
  * RLS tests: verify RLS policies, context functions, and default deny.
  * T063: RLS evidence — no GUC, identity context, family isolation, accounts RLS, pool no leak.
@@ -67,7 +68,7 @@ describe('RLS', () => {
     // 42 predecessor owner tables, including Slice 34 Family Memory.
     expect(rlsTables.filter(row => !(phase4StorageTables as readonly string[]).includes(row.relname)))
       .toHaveLength(42 + Number(await modelBasisApplied(client)) + (dialogueRunApplied ? 1 : 0) + (referralApplied ? 2 : 0) + (a2001FirstAnswerApplied ? 1 : 0) +
-        Number(dataRequestApplied) + Number(await exportMigrationApplied(client)));
+        Number(dataRequestApplied) + Number(await exportMigrationApplied(client)) + Number(await expectOwnReturnHistoryInventory(client)));
     expect(rlsTables.some((row) => row.relname === 'digital_use_assessment_context')).toBe(true);
     expect(noRlsTables).toEqual([]);
 
@@ -103,6 +104,7 @@ describe('RLS', () => {
       ...(await modelBasisApplied(client) ? ['a2001_model_basis'] : []),
       ...(await expectA2001FirstAnswerMigrationInventory(client) ? ['a2001_first_answer_links'] : []),
       ...(await exportMigrationApplied(client) ? ['data_request_own_return_exports'] : []),
+      ...(await expectOwnReturnHistoryInventory(client) ? ['own_return_receipt_subjects'] : []),
       ...(await expectDataRequestMigrationInventory(client) ? ['data_requests'] : []),
     ]);
     expect(rows.filter((row) => !additionalOwners.has(row.relname)).length).toBe(33);
