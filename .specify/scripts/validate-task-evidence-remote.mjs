@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import {evidencePolicy} from "./evidence-target.mjs";
+import {evidencePolicy, exactRunPrAssociation, frozenLegacyTaskReceipt} from "./evidence-target.mjs";
 import fs from "node:fs";
 import { CASE_TASK_PATH, caseTaskEvidenceSuffix } from "./case-task-legacy-prefix.mjs";
 import { execFileSync } from "node:child_process";
@@ -369,7 +369,7 @@ async function validateCloseoutGraph(binding, errors) {
     }
   } catch (error) { errors.push(label + ": cannot verify source graph: " + error.message); }
 }
-async function validateRemoteCloseout(evidence, tasks, registry, rel, errors) {
+async function validateRemoteCloseout(evidence, tasks, registry, rel, errors, raw) {
   let trusted;
   try {
     trusted = JSON.parse(execFileSync("git", ["show", checkedBase + ":.specify/task-provenance-registry.json"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
@@ -381,12 +381,15 @@ async function validateRemoteCloseout(evidence, tasks, registry, rel, errors) {
   validateCloseoutConsumer(evidence, tasks, binding, rel, errors);
   if (!binding) return;
   await validateHistoricalTaskContract(binding, tasks, rel, errors);
+  const legacy = frozenLegacyTaskReceipt(root, checkedBase, rel, raw, binding);
   for (const run of evidence.ciRuns ?? []) {
     const source = binding.sources?.find((s) => s.id === run?.sourceId);
     if (!source) continue;
     try {
       const remote = await github("/actions/runs/" + run.runId);
       if (remote.name !== run.name || remote.head_sha !== source.headSha || remote.head_sha !== run.headSha || remote.event !== "pull_request" || remote.status !== "completed" || remote.conclusion !== "success" || run.conclusion !== "success") errors.push(rel + ": CI run must be successful/completed pull_request at exact source head.");
+      const pr = await github("/pulls/" + source.pr);
+      if (!exactRunPrAssociation(remote, run, pr, legacy)) errors.push(rel + ": Actions run " + run.runId + " does not uniquely identify the source PR/target.");
     } catch (error) { errors.push(rel + ": cannot verify CI run: " + error.message); }
   }
 }
@@ -439,9 +442,10 @@ if (files.length === 0) {
 const uses = [];
 for (const name of files) {
   const rel = ".specify/task-evidence/" + name;
-  let evidence;
+  let evidence, raw;
   try {
-    evidence = JSON.parse(fs.readFileSync(path.join(evidenceDir, name), "utf8"));
+    raw = fs.readFileSync(path.join(evidenceDir, name));
+    evidence = JSON.parse(raw);
   } catch (error) {
     errors.push(rel + ": unreadable JSON (" + (error instanceof Error ? error.message : String(error)) + ")");
     continue;
@@ -464,7 +468,7 @@ for (const name of files) {
   }
   let tasks = parseCompletedTasks(taskContent);
   if (evidence.provenanceKind === "POST_MERGE_CLOSEOUT") {
-    await validateRemoteCloseout(evidence, tasks, registry, rel, errors);
+    await validateRemoteCloseout(evidence, tasks, registry, rel, errors, raw);
     continue;
   }
   if (evidence.taskFile === CASE_TASK_PATH && caseTaskSuffix !== null) tasks = parseCompletedTasks(caseTaskSuffix);
@@ -538,8 +542,9 @@ for (const name of files) {
     sharedBinding,
   });
 
+  let implementationPr;
   try {
-    const pr = await github("/pulls/" + evidence.implementationPr);
+    const pr = implementationPr = await github("/pulls/" + evidence.implementationPr);
     if (!policy.implementationMatches(rel, evidence, pr, repository)) {
       errors.push(rel + ": implementation PR repository/target mismatch.");
     }
@@ -579,9 +584,11 @@ for (const name of files) {
     errors.push(rel + ": cannot verify implementation PR/delta — " + (error instanceof Error ? error.message : String(error)));
   }
 
+  const legacy = frozenLegacyTaskReceipt(root, checkedBase, rel, raw);
   for (const run of evidence.ciRuns ?? []) {
     try {
       const remote = await github("/actions/runs/" + run.runId);
+      if (!exactRunPrAssociation(remote, run, implementationPr, legacy)) errors.push(rel + ": Actions run " + run.runId + " does not uniquely identify the implementation PR/target.");
       if (remote.name !== run.name) errors.push(rel + ": run " + run.runId + " name mismatch; GitHub=" + remote.name + " manifest=" + run.name);
       if (remote.head_sha !== evidence.implementationHeadSha || remote.head_sha !== run.headSha) {
         errors.push(rel + ": run " + run.runId + " head SHA mismatch.");
