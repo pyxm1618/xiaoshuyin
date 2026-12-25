@@ -16,6 +16,7 @@
 
 import { beforeAll, describe, it, expect } from 'vitest';
 import { OwnReturnHistoryResponse, OwnReturnHistoryDetail } from '../../packages/contracts/src/data-request-schemas.js';
+import { CaregiverCurrentResumedReturn } from '../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -282,6 +283,114 @@ describe('Current confirmed return dueAt timestamp pattern', () => {
   });
 });
 
+// Only the exact opt-in U17 scheduled field has the six-digit response
+// precision. Check its real generated object before passing its identity to
+// the older 007 pattern inventory; unrelated lookalikes are still checked.
+function checkedCurrentResumedReturnTime() {
+  const path = timestampSpec.paths['/api/v1/cases/{id}/followups'];
+  const { description: _description, ...selector } = path.parameters[2];
+  expect(path.parameters).toHaveLength(3);
+  expect(path.parameters[1]).toMatchObject({ name: 'planVersionId', in: 'query', required: false });
+  expect(selector).toEqual({ name: 'view', in: 'query', required: false, schema: {
+    type: 'string', enum: ['CURRENT_CONFIRMED_RETURN', 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY', 'CURRENT_RESUMED_RETURN'],
+  } });
+  const branches = path.get.responses['200'].content['application/json'].schema.oneOf;
+  expect(branches).toHaveLength(4);
+  expect(branches[0]).toEqual({ $ref: '#/components/schemas/CaregiverExecutionFollowupCollection' });
+  const view = { type: 'string', const: 'CURRENT_RESUMED_RETURN' };
+  const strict = (properties: Record<string, unknown>) => ({
+    type: 'object', properties, required: Object.keys(properties), additionalProperties: false,
+  });
+  const expectedTime = confirmedReturnDueAt;
+  expect(expectedTime).toMatchObject({ type: 'string', format: 'date-time', pattern: expect.any(String) });
+  const unavailable = strict({ view, state: { type: 'string', const: 'UNAVAILABLE' } });
+  const scheduled = strict({ view, state: { type: 'string', const: 'SCHEDULED' },
+    dueAt: expectedTime, timezone: { type: 'string', minLength: 1 },
+    trackingMode: { type: 'string', const: 'USER_INITIATED_RETURN' } });
+  expect(branches[3]).toEqual({ anyOf: [unavailable, scheduled] });
+  const field = branches[3].anyOf[1].properties.dueAt;
+  const validTimes = ['2026-11-07T08:45:02.000000Z', '2028-02-29T08:45:02.103456Z'];
+  const invalidTimes = ['2026-11-07T08:45:02Z', '2026-11-07T08:45:02.106Z',
+    '2026-11-07T08:45:02.10345Z', '2026-11-07T08:45:02.1034567Z',
+    '2026-11-07T08:45:02.103456+00:00', '2026-11-07T08:45:02.103456+08:00',
+    '2026-02-29T08:45:02.103456Z', '2026-11-07T25:45:02.103456Z'];
+  const regex = new RegExp(field.pattern);
+  const value = { view: view.const, state: 'SCHEDULED', dueAt: validTimes[0],
+    timezone: 'Asia/Kathmandu', trackingMode: 'USER_INITIATED_RETURN' };
+  const runtimeAccepts = (data: unknown) => CaregiverCurrentResumedReturn.safeParse(data).success;
+  for (const dueAt of validTimes) {
+    expect(regex.test(dueAt), dueAt).toBe(true);
+    expect(runtimeAccepts({ ...value, dueAt }), dueAt).toBe(true);
+  }
+  for (const dueAt of invalidTimes) {
+    expect(regex.test(dueAt), dueAt).toBe(false);
+    expect(runtimeAccepts({ ...value, dueAt }), dueAt).toBe(false);
+  }
+  const { dueAt: _dueAt, ...missingTime } = value;
+  expect(runtimeAccepts(missingTime)).toBe(false);
+  expect(runtimeAccepts({ ...value, state: 'CANCELLED' })).toBe(false);
+  expect(runtimeAccepts({ ...value, state: 'UNAVAILABLE' })).toBe(false);
+  expect(runtimeAccepts({ ...value, timezone: '' })).toBe(false);
+  expect(runtimeAccepts({ ...value, planVersionId: '123e4567-e89b-42d3-a456-426614174000' })).toBe(false);
+  expect(runtimeAccepts({ ...value, trackingMode: 'DELIVERED' })).toBe(false);
+  expect(runtimeAccepts({ view: view.const, state: 'UNAVAILABLE' })).toBe(true);
+  return field;
+}
+
+it('U17 resumed return keeps the exact disjoint selector, six-digit UTC and honest SCHEDULED / UNAVAILABLE shapes', () => {
+  expect(checkedCurrentResumedReturnTime()).toEqual(confirmedReturnDueAt);
+});
+
+describe('U17 resumed return exact additive frozen comparator', () => {
+  const harness = `
+    import { readFileSync } from 'node:fs';
+    import { compareSubset } from './scripts/openapi-check.mjs';
+    const frozen = Bun.YAML.parse(readFileSync('specs/phase4-caregiver-action-plan/contracts/caregiver-execution-feedback.openapi.yaml','utf8'));
+    const generated = JSON.parse(readFileSync('packages/generated/openapi.json','utf8'));
+    const endpoint = generated.paths['/api/v1/cases/{id}/followups'];
+    const response = endpoint.get.responses['200'];
+    const union = response.content['application/json'].schema.oneOf;
+    const resume = union[3].anyOf[1];
+    const unavailable = union[3].anyOf[0];
+    switch (process.argv[1]) {
+      case 'valid': break;
+      case 'selector': endpoint.parameters[2].schema.enum.push('UNKNOWN'); break;
+      case 'accept-two': endpoint.get.parameters = [{name:'extra',in:'query'}]; break;
+      case 'required-plan': endpoint.parameters[1].required = true; break;
+      case 'cancelled': resume.properties.state = {type:'string',enum:['SCHEDULED','CANCELLED']}; break;
+      case 'time': resume.properties.dueAt.pattern = resume.properties.dueAt.pattern.replace('\\\\d{6}','\\\\d{3}'); break;
+      case 'identity': resume.properties.planVersionId = {type:'string'}; break;
+      case 'missing-time': resume.required = resume.required.filter(k => k !== 'dueAt'); break;
+      case 'unavailable-expanded': unavailable.additionalProperties = true; break;
+      case 'old-default': union[0] = union[3]; break;
+      case 'old-continue': union[1].anyOf[1].properties.state.enum = ['SCHEDULED']; break;
+      case 'old-review-entry': delete union[2].anyOf[1].properties.planVersionId; break;
+      case 'changed-header': delete response.headers['ETag']; break;
+      default: throw Error('unknown test probe');
+    }
+    compareSubset(frozen, generated, 'phase4-caregiver-execution-feedback', new Set());
+    console.log('U17 direct comparator completed');
+  `;
+  const run = (probe: string) => spawnSync('bun', ['-e', harness, probe], {
+    cwd: ROOT, encoding: 'utf8', timeout: 15000,
+  });
+  it('accepts the additive third selector and all original frozen projections', () => {
+    const result = run('valid');
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('U17 direct comparator completed');
+  });
+  it.each(['selector', 'accept-two', 'required-plan', 'cancelled', 'time', 'identity',
+    'missing-time', 'unavailable-expanded', 'old-default', 'old-continue', 'old-review-entry', 'changed-header'
+  ])('rejects %s without relaxing any legacy projection', (probe) => {
+    const result = run(probe);
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain('/api/v1/cases/{id}/followups relogin');
+    expect(result.stdout).not.toContain('U17 direct comparator completed');
+  });
+});
+
 const withdrawalClosedAt = timestampSpec.components.schemas.CaregiverCaseClosure?.properties?.closedAt;
 
 describe('Caregiver withdrawal history timestamp pattern', () => {
@@ -543,9 +652,12 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const historicalPaths = Object.fromEntries(
     Object.entries(generated.paths).filter(([path]) => !path.startsWith('/api/v1/staff/'))
   );
+  let resumedReturnTime: ReturnType<typeof checkedCurrentResumedReturnTime>;
   let ownReturnHistoryTimes: ReturnType<typeof checkedOwnReturnHistoryTimes> = [];
   let generatedPatterns: string[] = [];
   beforeAll(() => {
+    resumedReturnTime = checkedCurrentResumedReturnTime();
+    individuallyCheckedTimes.add(resumedReturnTime);
     ownReturnHistoryTimes = checkedOwnReturnHistoryTimes();
     expect(new Set(ownReturnHistoryTimes).size).toBe(4);
     for (const field of ownReturnHistoryTimes) individuallyCheckedTimes.add(field);
@@ -564,7 +676,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   it('never exempts an unregistered offset-aware lookalike from the old timestamp check', () => {
     for (const field of [...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt, withdrawalClosedAt,
       ...exportDueTimes, ...scopeVerificationTimes, ...Object.values(generatedSourceChoiceTimes), ...modelOffsetTimes, modelHistoryTime,
-      ...ownReturnHistoryTimes]) {
+      resumedReturnTime, ...ownReturnHistoryTimes]) {
       expect(collectPatterns(field)).toEqual(new Set());
       const lookalike = { properties: { updatedAt: { ...field } } };
       const patterns = collectPatterns(lookalike);

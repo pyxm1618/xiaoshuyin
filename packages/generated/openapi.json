@@ -33258,10 +33258,11 @@
             "type": "string",
             "enum": [
               "CURRENT_CONFIRMED_RETURN",
-              "CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY"
+              "CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY",
+              "CURRENT_RESUMED_RETURN"
             ]
           },
-          "description": "Confirmed return or exact current Review entry from the Case alone. Forbidden with planVersionId."
+          "description": "Confirmed return, exact current Review entry, or current resumed return from the Case alone. Forbidden with planVersionId."
         }
       ],
       "get": {
@@ -33277,7 +33278,7 @@
         "description": "Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid.",
         "responses": {
           "200": {
-            "description": "Exact Plan history, current confirmed return, or current Review entry",
+            "description": "Exact Plan history, current confirmed return, current Review entry, or current resumed return",
             "content": {
               "application/json": {
                 "schema": {
@@ -33401,6 +33402,62 @@
                             "timezone",
                             "trackingMode",
                             "planVersionId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "view": {
+                              "type": "string",
+                              "const": "CURRENT_RESUMED_RETURN"
+                            },
+                            "state": {
+                              "type": "string",
+                              "const": "UNAVAILABLE"
+                            }
+                          },
+                          "required": [
+                            "view",
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "view": {
+                              "type": "string",
+                              "const": "CURRENT_RESUMED_RETURN"
+                            },
+                            "state": {
+                              "type": "string",
+                              "const": "SCHEDULED"
+                            },
+                            "dueAt": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{6}(?:Z))$"
+                            },
+                            "timezone": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "trackingMode": {
+                              "type": "string",
+                              "const": "USER_INITIATED_RETURN"
+                            }
+                          },
+                          "required": [
+                            "view",
+                            "state",
+                            "dueAt",
+                            "timezone",
+                            "trackingMode"
                           ],
                           "additionalProperties": false
                         }

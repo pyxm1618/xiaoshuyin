@@ -1337,8 +1337,8 @@ export interface paths {
             query?: {
                 /** @description Exact Plan history. Required when view is absent; forbidden when view is present. */
                 planVersionId?: components["schemas"]["CaregiverFeedbackId"];
-                /** @description Confirmed return or exact current Review entry from the Case alone. Forbidden with planVersionId. */
-                view?: "CURRENT_CONFIRMED_RETURN" | "CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY";
+                /** @description Confirmed return, exact current Review entry, or current resumed return from the Case alone. Forbidden with planVersionId. */
+                view?: "CURRENT_CONFIRMED_RETURN" | "CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY" | "CURRENT_RESUMED_RETURN";
             };
             header?: never;
             path: {
@@ -21669,8 +21669,8 @@ export interface operations {
             query?: {
                 /** @description Exact Plan history. Required when view is absent; forbidden when view is present. */
                 planVersionId?: components["schemas"]["CaregiverFeedbackId"];
-                /** @description Confirmed return or exact current Review entry from the Case alone. Forbidden with planVersionId. */
-                view?: "CURRENT_CONFIRMED_RETURN" | "CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY";
+                /** @description Confirmed return, exact current Review entry, or current resumed return from the Case alone. Forbidden with planVersionId. */
+                view?: "CURRENT_CONFIRMED_RETURN" | "CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY" | "CURRENT_RESUMED_RETURN";
             };
             header?: never;
             path: {
@@ -21680,7 +21680,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Exact Plan history, current confirmed return, or current Review entry */
+            /** @description Exact Plan history, current confirmed return, current Review entry, or current resumed return */
             200: {
                 headers: {
                     ETag?: string;
@@ -21720,6 +21720,21 @@ export interface operations {
                         trackingMode: "USER_INITIATED_RETURN";
                         /** Format: uuid */
                         planVersionId: string;
+                    }) | ({
+                        /** @constant */
+                        view: "CURRENT_RESUMED_RETURN";
+                        /** @constant */
+                        state: "UNAVAILABLE";
+                    } | {
+                        /** @constant */
+                        view: "CURRENT_RESUMED_RETURN";
+                        /** @constant */
+                        state: "SCHEDULED";
+                        /** Format: date-time */
+                        dueAt: string;
+                        timezone: string;
+                        /** @constant */
+                        trackingMode: "USER_INITIATED_RETURN";
                     });
                 };
             };

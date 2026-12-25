@@ -10,7 +10,7 @@ import {
   type CaregiverPlanConfirmationRequest, type CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse,
   type CaregiverPlanVersion, CaregiverPlanVersionResponse,
   type CaregiverCheckin, CaregiverCheckinRequest, CaregiverCheckinReceipt,
-  CaregiverExecutionTaskCollection, CaregiverCurrentPlanTasks, CaregiverExecutionFollowupCollection, type CaregiverCurrentConfirmedReturn, type CaregiverConfirmedReturnReviewEntry,
+  CaregiverExecutionTaskCollection, CaregiverCurrentPlanTasks, CaregiverExecutionFollowupCollection, type CaregiverCurrentConfirmedReturn, CaregiverCurrentResumedReturn, type CaregiverConfirmedReturnReviewEntry,
   CaregiverOpenReviewRequest, CaregiverReviewOpenView, CaregiverReviewCollection, CaregiverReviewSourceIndexEntry,
   CaregiverReviewPlanSnapshot, type CaregiverReviewSnapshot,
   CaregiverMaintenanceRequest, CaregiverMaintenanceView, CaregiverCompleteReviewRequest, CaregiverReviewCompletedView,
@@ -2668,21 +2668,76 @@ function voluntaryAction(operation: VoluntaryMutation['operation']): VoluntaryPl
 }
 
 async function readVoluntaryDecisionRows(client: pg.PoolClient, scope: DraftScope,
-  input: ReviewReadInput, kase: CaseRow, sessionExpiresAt: Date,
+  input: ReviewReadInput, kase: CaseRow, sessionExpiresAt: Date, purpose: 'FULL_HISTORY' | 'LATEST_RESUME' = 'FULL_HISTORY',
 ) {
   const proof = await reviewEnvelope(client, scope, input, kase.version, sessionExpiresAt, 'CASE_READ', reviewReadRequest(scope, input));
   const rows = voluntaryDecisionRows.parse(await readCaregiverVoluntaryDecision(client, proof.commit).catch(translateReviewError));
-  if (rows.history.length) {
-    const originalRows = await signedReviewRows(client, scope, { ...input, view: 'FULL_HISTORY' }, kase, sessionExpiresAt);
-    for (const decision of rows.history) {
+  // Do not make an unrelated old pause or an unrequested pending review a prerequisite for one current appointment.
+  const history = purpose === 'LATEST_RESUME' ? rows.history.slice(-1).filter(entry => entry.resume !== null) : rows.history;
+  if (history.length) {
+    const review = purpose === 'LATEST_RESUME' ? { review: history[0]!.pause.review } : {};
+    const originalRows = await signedReviewRows(client, scope, { ...input, view: 'FULL_HISTORY', ...review }, kase, sessionExpiresAt);
+    for (const decision of history) {
       const original = originalRows.items.find(row => row.version === 1 && row.id === decision.pause.review.id);
       if (!original) caseNotFound();
       await authorizeStoredReview(client, scope, original);
     }
   }
-  if (rows.pending) await authorizeStoredReview(client, scope, rows.pending);
+  if (purpose === 'FULL_HISTORY' && rows.pending) await authorizeStoredReview(client, scope, rows.pending);
   if (!await draftDeadlineIsCurrent(client, proof.expiresAt)) draftConflict('REVIEW_EVIDENCE_UNVERIFIED');
   return rows;
+}
+
+// A RESUME receipt is not a CONTINUE review, an export entitlement, or consent to contact.
+// Read in the same family/Case/session transaction; never replay RESUME to discover its result.
+export function readCurrentResumedCaregiverReturn(pool: pg.Pool, input: ConfirmedReturnInput) {
+  return withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase, sessionExpiresAt) => {
+    const view = 'CURRENT_RESUMED_RETURN' as const;
+    const unavailable = { caseVersion: kase.version, collection: { view, state: 'UNAVAILABLE' } } as const;
+    if (!kase.is_primary || kase.status !== 'OPEN' || kase.phase !== 'EXECUTION') return unavailable;
+    const planVersionId = await readActiveCaregiverPlanId(client, scope);
+    if (!planVersionId) return unavailable;
+    try {
+      // 076 locks the exact owned plan/intervention and returns the physical, revision-ordered schedules.
+      const raw = await readCaregiverFollowups(client, scope.caseId, planVersionId);
+      if (!raw) return unavailable;
+      const schedules = CaregiverExecutionFollowupCollection.parse(raw);
+      const latest = schedules.items.at(-1);
+      if (!latest || schedules.planVersionId !== planVersionId || latest.planVersionId !== planVersionId ||
+          latest.status !== 'SCHEDULED' || latest.cancelledAt !== null ||
+          schedules.items.filter(row => row.status === 'SCHEDULED').length !== 1) return unavailable;
+
+      const plan = await readExactCaregiverDraft(client, { id: planVersionId, familyId: scope.familyId, ownerPersonId: scope.personId });
+      if (!plan || plan.case_id !== scope.caseId || plan.status !== 'ACTIVE' ||
+          plan.review_state !== 'CURRENT' || plan.intervention_review_state !== 'CURRENT') return unavailable;
+      const validation = await readPlanValidation(client, plan.id);
+      if (validation?.parent_confirmation?.actorPersonId !== scope.personId ||
+          validation.validation_result.answer !== 'CAN_EXECUTE' || validation.validation_result.outcome !== 'READY_TO_CONFIRM' ||
+          validation.validation_result.version !== plan.version || validation.validation_result.contentHash !== plan.content_hash) return unavailable;
+      await requireFeedbackGoalDisclosure(client, scope, plan, true);
+      const decisions = await readVoluntaryDecisionRows(client, scope, { ...input, planVersionId }, kase, sessionExpiresAt, 'LATEST_RESUME');
+      const last = decisions.history.at(-1);
+      const resume = last?.resume;
+      if (!last || !resume || resume.review.id !== last.pause.review.id ||
+          resume.actorPersonId !== scope.personId || resume.caseId !== scope.caseId ||
+          resume.plan.id !== planVersionId || resume.plan.version !== plan.version || resume.plan.contentHash !== plan.content_hash ||
+          resume.nextReview.id !== latest.id || resume.nextReview.revision !== latest.revision ||
+          decisions.history.filter(row => row.resume?.nextReview.id === latest.id).length !== 1) return unavailable;
+
+      // 087 atomically stored the original IANA zone and exact UTC instant with this schedule identity.
+      // 076 supplies the current instant at millisecond OR microsecond precision. Never round through Date.
+      const agreed = resume.nextReview;
+      const { rows: [match] } = await client.query<{ same: boolean }>(
+        'SELECT $1::timestamptz = $2::timestamptz AS same', [latest.reviewAt, agreed.dueAt]);
+      if (!match?.same) return unavailable;
+      return { caseVersion: kase.version, collection: CaregiverCurrentResumedReturn.parse({
+        view, state: 'SCHEDULED', dueAt: agreed.dueAt, timezone: agreed.timezone, trackingMode: latest.trackingMode,
+      }) };
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === 'CASE_NOT_FOUND') return unavailable;
+      throw error;
+    }
+  });
 }
 
 function getVoluntaryReviewTarget(plan: ExactCaregiverPlan, rows: z.infer<typeof voluntaryDecisionRows>) {
