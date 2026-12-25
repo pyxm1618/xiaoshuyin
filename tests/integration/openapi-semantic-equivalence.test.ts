@@ -17,6 +17,7 @@
 import { beforeAll, describe, it, expect } from 'vitest';
 import { OwnReturnHistoryResponse, OwnReturnHistoryDetail } from '../../packages/contracts/src/data-request-schemas.js';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
 // @ts-expect-error - plain .mjs verification helper without type declarations
@@ -636,4 +637,88 @@ it('keeps the private A4011 GET and POST additive with no new generic response f
   expect(feedback.properties.response.additionalProperties).toBe(false);
   expect(JSON.stringify([ordinary, post.responses])).not.toContain('A4011Feedback');
   expect(doc.components.schemas.A4011FeedbackView.properties.items.items.required).toEqual(['id','note','recordedAt']);
+});
+
+
+describe('035 CONTACT_SELECTION exact additive frozen comparator', () => {
+  const path = '/api/v1/staff/cases/{id}/referrals';
+  // Compare the actual frozen YAML with the actual generated artifact, in a
+  // separate Bun process because the production compareSubset fail() exits.
+  // Mutations are in memory; no production schema or fixture is rewritten.
+  const harness = `
+    import { readFileSync } from 'node:fs';
+    import { compareSubset } from './scripts/openapi-check.mjs';
+    const frozen = Bun.YAML.parse(readFileSync('specs/035-referral-foundation/contracts/referrals-api.openapi.yaml','utf8'));
+    const generated = JSON.parse(readFileSync('packages/generated/openapi.json','utf8'));
+    const operation = generated.paths['/api/v1/staff/cases/{id}/referrals'].get;
+    const view = operation.parameters[1];
+    const media = operation.responses['200'].content['application/json'];
+    const [legacy, selection] = media.schema.anyOf;
+    const item = selection.properties.items.items;
+    const event = item.properties.contactEvents.items;
+    switch (process.argv[1]) {
+      case 'valid': break;
+      case 'wrong-selector': view.schema.const = 'OTHER'; break;
+      case 'required-selector': view.required = true; break;
+      case 'extra-param': operation.parameters.push({name:'other',in:'query',schema:{type:'string'}}); break;
+      case 'oneOf': media.schema = {oneOf:[legacy,selection]}; break;
+      case 'extra-branch': media.schema.anyOf.push(selection); break;
+      case 'new-extra-key': item.properties.actor = {type:'string'}; break;
+      case 'new-missing-required': item.required = item.required.filter(k => k !== 'serviceLabel'); break;
+      case 'new-unknown-fields': event.properties.evidenceRef.additionalProperties = true; break;
+      case 'generic-type': item.properties.status = {type:'string'}; break;
+      case 'weakened-bounds': item.properties.serviceLabel.maxLength = 200; break;
+      case 'invalid-event-clock': delete event.properties.occurredAt.pattern; break;
+      case 'zero-events': item.properties.contactEvents.minItems = 0; break;
+      case 'legacy-weakened': legacy.properties.items.items.additionalProperties = true; break;
+      case 'legacy-status': legacy.properties.items.items.properties.status.enum.push('CONNECTED'); break;
+      case 'unexpected-status': operation.responses['201'] = operation.responses['200']; break;
+      case 'missing-auth': operation.security = []; break;
+      case 'mutation-drift':
+        generated.paths['/api/v1/staff/cases/{id}/referrals/{referralId}/contacted'].post.requestBody.content['application/json'].schema.additionalProperties = true; break;
+      default: throw Error('unknown test probe');
+    }
+    compareSubset(frozen, generated, '035-referral-foundation', new Set());
+    console.log('035 direct comparator completed');
+  `;
+  const run = (probe: string) => spawnSync('bun', ['-e', harness, probe], {
+    cwd: ROOT, encoding: 'utf8', timeout: 15000,
+  });
+
+  it('accepts the unchanged frozen operations and exact optional selector/new member after strict projection', () => {
+    const result = run('valid');
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('035 direct comparator completed');
+    const generated = JSON.parse(readFileSync(join(ROOT, 'packages/generated/openapi.json'), 'utf8'));
+    const union = generated.paths[path].get.responses['200'].content['application/json'].schema;
+    expect(Object.keys(union)).toEqual(['anyOf']);
+    expect(union.anyOf).toHaveLength(2);
+    // Both strict projections admit {caseId: UUID, items: []}. Empty items
+    // has no minItems constraint in either container (the event array is
+    // separately nonempty). A oneOf would exclude this valid response.
+    for (const branch of union.anyOf) {
+      expect(branch.required).toEqual(['caseId', 'items']);
+      expect(branch.additionalProperties).toBe(false);
+      expect(Object.keys(branch.properties)).toEqual(['caseId', 'items']);
+      expect(new RegExp(branch.properties.caseId.pattern).test('11111111-1111-4111-8111-111111111111')).toBe(true);
+      expect(branch.properties.items.type).toBe('array');
+      expect(branch.properties.items.minItems).toBeUndefined();
+    }
+    expect(generated.paths[path].get.parameters[1]).toEqual({
+      name:'view', in:'query', required:false, schema:{type:'string',const:'CONTACT_SELECTION'},
+    });
+  });
+  it.each([
+    'wrong-selector', 'required-selector', 'extra-param', 'oneOf', 'extra-branch',
+    'new-extra-key', 'new-missing-required', 'new-unknown-fields', 'generic-type',
+    'weakened-bounds', 'invalid-event-clock', 'zero-events', 'legacy-weakened', 'legacy-status',
+    'unexpected-status', 'missing-auth', 'mutation-drift',
+  ])('rejects %s without applying a broad old-contract exception', (probe) => {
+    const result = run(probe);
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toMatch(/openapi-check: FAIL — \[035-referral-foundation\]/);
+    expect(result.stdout).not.toContain('035 direct comparator completed');
+  });
 });

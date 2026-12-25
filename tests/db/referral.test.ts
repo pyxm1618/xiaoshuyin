@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { caseIdempotencyKeyBytes, completeIdempotency, createProductionExceptionSupportSource, reserveIdempotency } from '@xiaoshuyin/domain';
+import { caseIdempotencyKeyBytes, completeIdempotency, createProductionExceptionSupportSource, getReferral, listAcceptedStaffReferrals, reserveIdempotency } from '@xiaoshuyin/domain';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { commandHeaders, createFamily, loginWithLabel } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
@@ -62,8 +62,8 @@ async function scenario(key: string): Promise<Fixture> {
   return fixture;
 }
 
-async function proposeReferral(fixture: Fixture): Promise<string> {
-  const resource = referralFixtureResource('approved-current');
+async function proposeReferral(fixture: Fixture, key = 'approved-current'): Promise<string> {
+  const resource = referralFixtureResource(key);
   const created = await app.inject({
     method: 'POST',
     url: `/api/v1/cases/${fixture.caseId}/referrals`,
@@ -264,6 +264,87 @@ describe('Slice 35 migration 079 physical authority', () => {
     });
     expect(revoked.statusCode, revoked.body).toBe(200);
     await expect(observeStaffScope()).rejects.toMatchObject({ code: '42501' });
+  });
+
+  it('reads only the accepted same-case record under ordinary RLS with unchanged rows and event counts', async () => {
+    const target = await scenario('accepted-reader');
+    const other = await scenario('accepted-reader-other');
+    const accept = async (fixture: Fixture, id: string) => {
+      const result = await app.inject({
+        method: 'POST',
+        url: `/api/v1/cases/${fixture.caseId}/referrals/${id}/accept`,
+        headers: { ...commandHeaders(fixture.token), 'if-match': '"referral-v1"' },
+        payload: {},
+      });
+      expect(result.statusCode, result.body).toBe(200);
+    };
+    const acceptedId = await proposeReferral(target);
+    await accept(target, acceptedId);
+    const proposedId = await proposeReferral(target, 'approved-current-alternative');
+    const otherAcceptedId = await proposeReferral(other);
+    await accept(other, otherAcceptedId);
+
+    const admin = new pg.Client({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] });
+    const runtime = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
+    await admin.connect();
+    const tx = await runtime.connect();
+    const cases = [target.caseId, other.caseId];
+    const observe = async () => ({
+      rows: (await admin.query(
+        'SELECT id, case_id, family_id, status, version, created_at, updated_at FROM referrals WHERE case_id = ANY($1::uuid[]) ORDER BY id',
+        [cases]
+      )).rows,
+      counts: (await admin.query(`SELECT
+          (SELECT count(*) FROM case_events WHERE case_id = ANY($1::uuid[]) AND event_type LIKE 'REFERRAL_%') AS events,
+          (SELECT count(*) FROM business_audit_events WHERE resource_type = 'REFERRAL') AS audits,
+          (SELECT count(*) FROM idempotency_keys WHERE command_type LIKE 'REFERRAL_%') AS idempotency`, [cases])).rows,
+    });
+    const withManager = async (fixture: Fixture, read: () => Promise<void>) => {
+      await tx.query('BEGIN');
+      try {
+        await tx.query("SELECT app.set_identity_context($1, 'FAMILY_MANAGEMENT')", [fixture.accountId]);
+        await tx.query("SELECT app.set_family_context($1, $2, 'FAMILY_MANAGEMENT')", [fixture.familyId, fixture.personId]);
+        await read();
+        await tx.query('COMMIT');
+      } catch (error) {
+        await tx.query('ROLLBACK');
+        throw error;
+      }
+    };
+    try {
+      expect((await tx.query(
+        'SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname=current_user'
+      )).rows).toStrictEqual([{ rolsuper: false, rolbypassrls: false }]);
+      const before = await observe();
+      expect(before.rows).toHaveLength(3);
+      expect(before.rows).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: acceptedId, status: 'ACCEPTED', version: 2 }),
+        expect.objectContaining({ id: proposedId, status: 'PROPOSED', version: 1 }),
+        expect.objectContaining({ id: otherAcceptedId, status: 'ACCEPTED', version: 2 }),
+      ]));
+      const targetScope = { caseId: target.caseId, familyId: target.familyId };
+      const otherScope = { caseId: other.caseId, familyId: other.familyId };
+      await withManager(target, async () => {
+        const original = await getReferral(tx, { caseId: target.caseId, referralId: acceptedId });
+        // A lawful family manager has the same RLS read as the old readers;
+        // this raw helper does not itself confer a Staff HTTP capability.
+        await expect(listAcceptedStaffReferrals(tx, targetScope)).resolves.toStrictEqual([original]);
+        await expect(listAcceptedStaffReferrals(tx, targetScope)).resolves.toStrictEqual([original]);
+        await expect(listAcceptedStaffReferrals(tx, { caseId: target.caseId, familyId: other.familyId })).resolves.toEqual([]);
+        await expect(listAcceptedStaffReferrals(tx, { caseId: other.caseId, familyId: target.familyId })).resolves.toEqual([]);
+        await expect(listAcceptedStaffReferrals(tx, otherScope)).resolves.toEqual([]);
+      });
+      await withManager(other, async () => {
+        const own = await getReferral(tx, { caseId: other.caseId, referralId: otherAcceptedId });
+        await expect(listAcceptedStaffReferrals(tx, otherScope)).resolves.toStrictEqual([own]);
+        await expect(listAcceptedStaffReferrals(tx, targetScope)).resolves.toEqual([]);
+      });
+      expect(await observe()).toStrictEqual(before);
+    } finally {
+      tx.release();
+      await runtime.end();
+      await admin.end();
+    }
   });
 
   it('installs FORCE RLS, exact policies and least-privilege grants', async () => {

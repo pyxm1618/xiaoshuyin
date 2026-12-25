@@ -69,6 +69,22 @@ export const StaffReferralWorkItemsResponse = z.strictObject({
   })),
 });
 
+export const StaffReferralViewQuery = z.strictObject({ view: z.literal('CONTACT_SELECTION').optional() });
+export const StaffReferralContactSelectionResponse = z.strictObject({
+  caseId: UUID,
+  items: z.array(z.strictObject({
+    referralId: UUID, status: z.literal('ACCEPTED'), version: POSITIVE_INT,
+    serviceLabel: z.string().trim().min(1).max(80),
+    contactEvents: z.array(z.strictObject({
+      occurredAt: z.iso.datetime({offset:true}), description: z.string().trim().min(1).max(120),
+      evidenceRef: ReferralEvidenceRefSchema,
+    })).min(1),
+  })),
+});
+
+// An empty collection is valid in either view; this must be anyOf, not oneOf.
+export const StaffReferralReadResponse = z.union([StaffReferralWorkItemsResponse, StaffReferralContactSelectionResponse]);
+
 const ReferralResourceProjection = z.discriminatedUnion('availability', [
   z.strictObject({
     resourceId: UUID,

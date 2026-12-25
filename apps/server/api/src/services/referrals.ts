@@ -24,6 +24,10 @@ import {
   hashPayload,
   listReferralsForCase,
   listStaffReferralWorkItems,
+  listAcceptedStaffReferrals,
+  isValidEvidenceRef,
+  type ReferralContactSelectionSource,
+  type ReferralSelectionScope,
   lockFamilyForPrimaryDecision,
   lockIdempotencyKey,
   lockFamilyMemberForRead,
@@ -48,6 +52,7 @@ import {
 import {
   ReferralReceiptResponse,
   StaffReferralWorkItemsResponse,
+  StaffReferralContactSelectionResponse,
   type ReferralReceiptResponseValue,
 } from '../../../../../packages/contracts/src/referral-schemas.js';
 import type { AuthorizedCaseReadContext } from '../auth/case-read-release.js';
@@ -90,6 +95,7 @@ interface ScopedReferralResult extends ReferralServiceResult {
 }
 
 export interface ReferralServiceDeps {
+  contactSelectionSource?: (tx: pg.PoolClient) => ReferralContactSelectionSource;
   resourceSource?: (tx: pg.PoolClient) => ReferralResourceSource;
   evidenceSource?: (tx: pg.PoolClient) => ReferralEvidenceSource;
 }
@@ -650,9 +656,97 @@ async function resolveStaffReferralContext(tx: pg.PoolClient, input: ReferralCas
   return context;
 }
 
+const selectionUnavailable = () => httpError('DEPENDENCY_UNAVAILABLE', 'Referral selection is unavailable');
+async function protectedSourceRead<T>(read: () => Promise<T>): Promise<T> {
+  try { return await read(); }
+  catch { throw selectionUnavailable(); }
+}
+function assertSelectionScope(expected: ReferralSelectionScope, value: ReferralSelectionScope) {
+  if (!value || (Object.keys(expected) as (keyof ReferralSelectionScope)[]).some(k => expected[k] !== value[k])) {
+    throw selectionUnavailable();
+  }
+}
+function selectionExpiry(value: Date | null) {
+  if (value === null) return Infinity;
+  if (!(value instanceof Date) || !Number.isFinite(value.getTime())) throw selectionUnavailable();
+  return value.getTime();
+}
+function displayText(value: unknown, max: number): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= max &&
+    value.trim() === value && !/[\u0000-\u001f\u007f]/u.test(value);
+}
+
+async function listContactSelection(tx: pg.PoolClient, input: ReferralCaseInput,
+  context: { caseId: string; familyId: string; assignmentId: string }, deps: ReferralServiceDeps) {
+  const selection = deps.contactSelectionSource?.(tx);
+  const source = deps.evidenceSource?.(tx);
+  if (!selection || !source) throw selectionUnavailable();
+  const {accountId, personId} = input.actor;
+  const policy = await evaluateReferralProcessing(tx, personId, REFERRAL_STAFF_EVIDENCE);
+  if (policy.gate !== 'ALLOW') throw selectionUnavailable();
+  let deadline = policy.effectiveUntil === null ? Infinity : Date.parse(policy.effectiveUntil);
+  const items = [];
+  const requireLive = async () => {
+    const now = (await sampleDatabaseReleaseClock(tx)).releaseAt.getTime();
+    if (!(deadline > now)) throw selectionUnavailable();
+    return now;
+  };
+  await requireLive();
+  for (const referral of await listAcceptedStaffReferrals(tx, context)) {
+    await requireLive();
+    const scope = {caseId: context.caseId, familyId: context.familyId, assignmentId: context.assignmentId,
+      actorAccountId: accountId, actorPersonId: personId, referralId: referral.id,
+      resourceId: referral.resourceId, resourceVersion: referral.resourceVersion};
+    const listing = await protectedSourceRead(() => selection.list(scope));
+    if (!listing || listing.status !== 'VERIFIED' || !Array.isArray(listing.references)) throw selectionUnavailable();
+    assertSelectionScope(scope, listing.scope);
+    deadline = Math.min(deadline, selectionExpiry(listing.validUntil));
+    await requireLive();
+    const seen = new Set<string>();
+    let serviceLabel: string | undefined;
+    const contactEvents = [];
+    for (const reference of listing.references) {
+      if (!isValidEvidenceRef(reference)) throw selectionUnavailable();
+      const key = JSON.stringify([reference.sourceId, reference.recordId, reference.recordVersion]);
+      if (seen.has(key)) throw selectionUnavailable();
+      seen.add(key);
+      const request = {use: 'RECORD_CONTACTED' as const, reference, referral,
+        actorAccountId: accountId, actorPersonId: personId};
+      await requireLive();
+      const processing = await protectedSourceRead(() => checkReferralEvidenceProcessing(tx, source, request, REFERRAL_STAFF_EVIDENCE, policy.effectiveUntil));
+      if (processing.kind !== 'ALLOW') throw selectionUnavailable();
+      deadline = Math.min(deadline, processing.expiresAt);
+      await requireLive();
+      const resolved = await protectedSourceRead(() => source.resolve(request));
+      const now = (await sampleDatabaseReleaseClock(tx)).releaseAt.getTime();
+      if (!resolved || resolved.status !== 'VERIFIED' || !resolved.proof || !isValidEvidenceRef(resolved.proof.evidence) ||
+          !matchesOccurrence(resolved.proof, reference, referral, 'ATTEMPTED', now)) throw selectionUnavailable();
+      deadline = Math.min(deadline, selectionExpiry(resolved.validUntil));
+      if (!(deadline > now)) throw selectionUnavailable();
+      const display = await protectedSourceRead(() => selection.display(scope, reference));
+      if (!display || display.status !== 'VERIFIED') throw selectionUnavailable();
+      assertSelectionScope(scope, display.scope);
+      if (!isValidEvidenceRef(display.evidence) || display.evidence.sourceId !== reference.sourceId ||
+          display.evidence.recordId !== reference.recordId || display.evidence.recordVersion !== reference.recordVersion ||
+          !displayText(display.serviceLabel, 80) || !displayText(display.description, 120) ||
+          (serviceLabel !== undefined && display.serviceLabel !== serviceLabel)) throw selectionUnavailable();
+      deadline = Math.min(deadline, selectionExpiry(display.validUntil));
+      serviceLabel = display.serviceLabel;
+      contactEvents.push({occurredAt: resolved.proof.occurredAt,
+        description: display.description, evidenceRef: reference});
+    }
+    if (serviceLabel !== undefined) items.push({referralId: referral.id, status: referral.status, version: referral.version, serviceLabel, contactEvents});
+  }
+  if (!(deadline > (await sampleDatabaseReleaseClock(tx)).releaseAt.getTime())) throw selectionUnavailable();
+  const result = StaffReferralContactSelectionResponse.safeParse({caseId: context.caseId, items});
+  if (!result.success) throw selectionUnavailable();
+  return {body: result.data, deadline};
+}
+
 export async function listStaffCaseReferrals(
   pool: pg.Pool,
   input: ReferralCaseInput,
+  view?: 'CONTACT_SELECTION', deps: ReferralServiceDeps = {},
 ): Promise<ReferralServiceResult> {
   const { accountId, personId } = input.actor;
   try {
@@ -670,8 +764,10 @@ export async function listStaffCaseReferrals(
       };
 
       await authorizeRead(context);
-      const items = await listStaffReferralWorkItems(tx, scope);
-      const body = StaffReferralWorkItemsResponse.parse({ caseId: scope.caseId, items });
+      const selection = view === 'CONTACT_SELECTION' ? await listContactSelection(tx, input, context, deps) : undefined;
+      const body = selection?.body ?? StaffReferralWorkItemsResponse.parse({
+        caseId: scope.caseId, items: await listStaffReferralWorkItems(tx, scope),
+      });
 
       const latest = await resolveStaffReferralReadAuthority(tx, input);
       if (latest.assignmentId !== context.assignmentId ||
@@ -681,6 +777,7 @@ export async function listStaffCaseReferrals(
       await authorizeRead(latest);
       const result: ScopedReferralResult = {
         status: 200, etag: null, body,
+        ...(selection ? {offerExpiresAt: selection.deadline} : {}),
         staffAuthorityExpiresAt: Math.min(
           context.validUntil?.getTime() ?? Infinity, latest.validUntil?.getTime() ?? Infinity,
         ),

@@ -469,7 +469,7 @@ function compareDataRequestContract(frozen, generated, label) {
   return { operations, schemas };
 }
 
-function compareSubset(frozen, generated, label, collidingSchemaNames, options = {}) {
+export function compareSubset(frozen, generated, label, collidingSchemaNames, options = {}) {
   const frozenOps = collectOperations(frozen);
   const generatedOps = collectOperations(generated);
 
@@ -622,6 +622,50 @@ function compareSubset(frozen, generated, label, collidingSchemaNames, options =
         g = { ...g, requestBody: { ...g.requestBody, content: { ...requestContent,
           'application/json': { ...media, schema: base } } } };
       }
+    }
+
+    // 035 CONTACT_SELECTION is a bounded additive view, not a change to the
+    // frozen Staff projection. Validate both members and the sole new selector
+    // independently, then compare the unmodified default operation as before.
+    if (label === '035-referral-foundation' && key === 'GET /api/v1/staff/cases/{id}/referrals') {
+      const uuid = { type: 'string', format: 'uuid',
+        pattern: '^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$' };
+      const dateTime = (offset) => ({ type: 'string', format: 'date-time',
+        pattern: String.raw`^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:${offset ? String.raw`Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)` : 'Z'}))$` });
+      const version = { type: 'integer', minimum: 1, maximum: 2147483647 };
+      const locator = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]*$' };
+      const text = (maxLength) => ({ type: 'string', minLength: 1, maxLength });
+      const projection = (properties) => strictResponseBranch({
+        caseId: uuid, items: { type: 'array', items: strictResponseBranch(properties) },
+      });
+      const defaultMember = projection({
+        referralId: uuid, status: { type: 'string', enum: ['ACCEPTED', 'CONTACTED'] },
+        version, recordedAt: dateTime(false),
+      });
+      const contactSelectionMember = projection({
+        referralId: uuid, status: { type: 'string', const: 'ACCEPTED' }, version,
+        serviceLabel: text(80),
+        contactEvents: { type: 'array', minItems: 1, items: strictResponseBranch({
+          occurredAt: dateTime(true), description: text(120),
+          evidenceRef: strictResponseBranch({ sourceId: locator, recordId: locator, recordVersion: locator }),
+        }) },
+      });
+      const expectedParameters = [
+        { $ref: '#/components/parameters/CaseId' },
+        { name: 'view', in: 'query', required: false, schema: { type: 'string', const: 'CONTACT_SELECTION' } },
+      ];
+      const success = g.responses?.['200'];
+      const media = success?.content?.['application/json'];
+      // Empty items satisfies both members; oneOf would reject that valid result.
+      if (!equal(g.parameters, expectedParameters)
+          || !equal(Object.keys(success?.content ?? {}), ['application/json'])
+          || !equal(Object.keys(media ?? {}), ['schema'])
+          || !equal(media?.schema, { anyOf: [defaultMember, contactSelectionMember] })) {
+        fail('[035-referral-foundation] exact CONTACT_SELECTION selector or response contract differs');
+      }
+      g = { ...g, parameters: g.parameters.slice(0, 1), responses: { ...g.responses,
+        '200': { ...success, content: { ...success.content,
+          'application/json': { ...media, schema: media.schema.anyOf[0] } } } } };
     }
 
     const followupsPath = '/api/v1/cases/{id}/followups';
@@ -896,4 +940,4 @@ function main() {
   console.log('openapi-check: PASS (semantic equivalence with frozen contracts)');
 }
 
-main();
+if (import.meta.main) main();

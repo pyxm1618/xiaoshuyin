@@ -13,7 +13,8 @@ import {
   ReferralCommandRequest,
   ReferralListResponse,
   ReferralReceiptResponse,
-  StaffReferralWorkItemsResponse,
+  StaffReferralReadResponse,
+  StaffReferralViewQuery,
   StaffReferralConnectedRequest,
   StaffReferralContactedRequest,
   StaffReferralUnreachableRequest,
@@ -124,11 +125,12 @@ export function registerReferralRoutes(
     },
     schema: {
       operationId: 'listStaffCaseReferrals',
+      querystring: StaffReferralViewQuery,
       tags: CASE_TAG,
       security: BEARER_SECURITY,
       params: CaseIdParams,
       response: {
-        200: StaffReferralWorkItemsResponse,
+        200: StaffReferralReadResponse,
         401: UnauthenticatedError,
         404: ErrorSchema,
         422: ErrorSchema,
@@ -140,7 +142,8 @@ export function registerReferralRoutes(
     try {
       const actor = actorOf(req, sessionSecret);
       const caseId = (req.params as { id: string }).id.toLowerCase();
-      return send(reply, await listStaffCaseReferrals(pool, { actor, caseId }));
+      const { view } = StaffReferralViewQuery.parse(req.query);
+      return send(reply, await listStaffCaseReferrals(pool, { actor, caseId }, view, options));
     } catch (error) {
       rethrowStaffReadFailure(error);
     }

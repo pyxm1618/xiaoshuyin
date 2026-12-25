@@ -1471,11 +1471,13 @@
     ["Slice 8 single authoritative implementation (static)","keeps the prelock seam candidate-free and preserves the original hash/slot/savepoint stage"],
     ["Slice 8 single authoritative implementation (static)","public commands keep owning the RLS transaction and delegate to the core"]
   ] },
-  "tests/architecture/referral-boundary.test.ts": { "sourceSha256": "2a71790086fdf98c270a9b3d746c830513289a8d36f7a5b2368cad031a6ea205", "cases": [
+  "tests/architecture/referral-boundary.test.ts": { "sourceSha256": "bac80ec5935b8ac990074e5b90e1f8e6598f2f086dee8cc219d998de117233b3", "cases": [
+    ["Referral domain export boundary (T3504)","admits only the exact scoped ACCEPTED read on the supplied transaction and existing nine-field projection"],
     ["Referral domain export boundary (T3504)","declares the transition graph exactly once"],
     ["Referral domain export boundary (T3504)","exports all six frozen command entrypoints"],
     ["Referral domain export boundary (T3504)","exports no low-level persistence writer"],
-    ["Referral domain export boundary (T3504)","keeps the package index free of raw Referral write primitives"]
+    ["Referral domain export boundary (T3504)","keeps the package index free of raw Referral write primitives"],
+    ["Referral domain export boundary (T3504)","rejects widened query, replaced scope or extra writer even with the reviewed export name"]
   ] },
   "tests/architecture/reranker-provider-boundary.test.ts": { "sourceSha256": "d7c010b2cfe571df9ed4cd9d05645250a386d51b74486ea74bde461498b4d47e", "cases": [
     ["Slice 23 architecture and negative-scope boundary","approved production prefix only: freezes apps/server/api/src/ai/reranker/ to the exact nine files"],
@@ -2459,12 +2461,13 @@
   "tests/db/problem-formulations-upgrade.test.ts": { "sourceSha256": "841bcc0072fac2126df9ad6199e0d14b714a7cf488219ead9b1bf2f01213557e", "cases": [
     ["slice 8 migration upgrade (populated 001-007)","applies 008 without losing legacy Case/Evidence data"]
   ] },
-  "tests/db/referral.test.ts": { "sourceSha256": "3f1399b0901108c47afc64611cdf15043e6273afe91fdbcc9bd070722f062358", "cases": [
+  "tests/db/referral.test.ts": { "sourceSha256": "8fce5502ee51c86dc2f3cc6aa4822601a2f059cf32ff2391949accabd60cad23", "cases": [
     ["Slice 35 migration 079 physical authority","admits a non-member Staff actor through real C3 grants without opening Case or household reads"],
     ["Slice 35 migration 079 physical authority","enforces Family-scoped RLS for referrals and resources"],
     ["Slice 35 migration 079 physical authority","enforces the append-only resource history"],
     ["Slice 35 migration 079 physical authority","installs FORCE RLS, exact policies and least-privilege grants"],
     ["Slice 35 migration 079 physical authority","makes a prior approval unavailable after an effective withdrawal is appended"],
+    ["Slice 35 migration 079 physical authority","reads only the accepted same-case record under ordinary RLS with unchanged rows and event counts"],
     ["Slice 35 migration 079 physical authority","rejects illegal initial state and direct illegal transitions"],
     ["Slice 35 migration 079 physical authority","rejects referral events and audits that do not match the aggregate"],
     ["Slice 35 migration 079 physical authority","requires the owned command, independent source and exact completed reservation at the runtime boundary"],
@@ -5982,7 +5985,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "7b1209b201bf738e4cdbb9115f12f813ea182dfdbc1bcbab8bf98c2578ec12d6", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "3a4b02ea60a2e85114a0c353a109be1cb9c67705bcbb201e9ae71ff2b6b7b074", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -5990,6 +5993,24 @@
     ["007 timestamp pattern integrity (S7-II-M02)","frozen and generated timestamp pattern strings are identical"],
     ["007 timestamp pattern integrity (S7-II-M02)","never exempts an unregistered offset-aware lookalike from the old timestamp check"],
     ["007 timestamp pattern integrity (S7-II-M02)","rejects invalid timestamps in both schemas"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","accepts the unchanged frozen operations and exact optional selector/new member after strict projection"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects extra-branch without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects extra-param without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects generic-type without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects invalid-event-clock without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects legacy-status without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects legacy-weakened without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects missing-auth without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects mutation-drift without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects new-extra-key without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects new-missing-required without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects new-unknown-fields without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects oneOf without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects required-selector without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects unexpected-status without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects weakened-bounds without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects wrong-selector without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects zero-events without applying a broad old-contract exception"],
     ["096 confirmed return export timestamp integrity","binds the selection and downloaded dueAt to the exact 088 UTC microsecond contract"],
     ["099 verification and progress require UTC microseconds for both scope timestamps"],
     ["A2001 keeps offset-aware detail times separate from exact UTC microsecond discovery"],
@@ -6621,14 +6642,14 @@
     ["Phase 5 / Production Readiness E — Startup & WeChat fail-closed boundary","keeps WeChat login strictly fail-closed on upstream failure in production"],
     ["Phase 5 / Production Readiness E — Startup & WeChat fail-closed boundary","matches Dockerfile runner Node patch version with root package.json and CI baseline"]
   ] },
-  "tests/integration/referral-openapi.test.ts": { "sourceSha256": "9b1ddfc2bd5a99f62f9dbd7c4b239824cb50baf95d3cea981c0ef958a7c975cb", "cases": [
+  "tests/integration/referral-openapi.test.ts": { "sourceSha256": "933d09ab1bb7389831bd3f445eec70268981d46d3d29ee102ddbf572e4357f33", "cases": [
     ["Slice 35 Referral route surface","binds each Staff route to its strict locator schema and response statuses"],
     ["Slice 35 Referral route surface","declares only strict bodies and the frozen response statuses"],
     ["Slice 35 Referral route surface","registers the seven existing operations and the assigned Staff GET"],
     ["Slice 35 Referral route surface","uses strict Staff schemas without prescribing attempt counts"],
     ["Slice 35 Referral route surface","validates the assigned Staff response as strict four-field work items"]
   ] },
-  "tests/integration/referral.test.ts": { "sourceSha256": "d8eec90bee25aec487451260b65e6a078c4e6a8c95000adfe73169e7d7f145da", "cases": [
+  "tests/integration/referral.test.ts": { "sourceSha256": "e5248d914faf2e326eefb879db42d24c31d3ee4cf1e24fceebc16bae34cfde5b", "cases": [
     ["Slice 35 Group I user Referral HTTP","allows a currently admitted Referral while Safety Hold keeps the Case unchanged"],
     ["Slice 35 Group I user Referral HTTP","creates, reads, accepts and declines with truthful receipts and ETags"],
     ["Slice 35 Group I user Referral HTTP","decline remains lawful after refusal and does not resurrect or duplicate events"],
@@ -6649,6 +6670,7 @@
     ["Slice 35 Group I user Referral HTTP","uses the current offer policy and withholds details or replays when policy applicability is unknown"],
     ["Slice 35 Group I user Referral HTTP","waits for current account authority and suppresses a committed receipt after epoch revocation"],
     ["authorizes the Staff Referral endpoint only with current C3 authority for its Case"],
+    ["offers only independently disclosed actual attempts and records the selected one using the original command"],
     ["releases no withdrawn Referral path while a real C2 HOLD remains in force"]
   ] },
   "tests/integration/reviewed-definition-creation.test.ts": { "sourceSha256": "dda5ed633d30cb6394e665e660d2a347fca7d07ab0f3b69850795f8c9b46ca1c", "cases": [

@@ -12,6 +12,8 @@ import {
   createPersistedReferralResourceSource,
   hashPayload,
   type ReferralEvidenceRef,
+  type ReferralContactSelectionSource,
+  type ReferralSelectionScope,
   type ReferralEvidenceRequest,
   type ReferralEvidenceSource,
   type ReferralResourceSource,
@@ -166,6 +168,22 @@ export async function seedReferralResources(client: FixtureWriter): Promise<void
        recorded_by uuid NOT NULL, occurred_at timestamptz NOT NULL,
        kind text NOT NULL, observed_outcome text NOT NULL, method text NOT NULL, target text NOT NULL
      );
+     -- Synthetic Staff-display releases only, not copied from family resource names.
+     CREATE TABLE referral_fixture.staff_display_releases (
+       occurrence_id uuid PRIMARY KEY REFERENCES referral_fixture.occurrences(id),
+       actor_account_id uuid NOT NULL, actor_person_id uuid NOT NULL, assignment_id uuid NOT NULL,
+       case_id uuid NOT NULL, family_id uuid NOT NULL, referral_id uuid NOT NULL,
+       resource_id uuid NOT NULL, resource_version integer NOT NULL,
+       service_label text NOT NULL, description text NOT NULL, valid_until timestamptz, revoked_at timestamptz
+     );
+     GRANT SELECT, UPDATE(revoked_at) ON referral_fixture.staff_display_releases TO xiaoshuyin_app;
+     CREATE FUNCTION referral_fixture.reject_display_edit() RETURNS trigger LANGUAGE plpgsql AS $guard$
+     BEGIN
+       IF current_user = 'xiaoshuyin_app' THEN RAISE EXCEPTION 'Fixture owner only' USING ERRCODE = '42501'; END IF;
+       RETURN NEW;
+     END $guard$;
+     CREATE TRIGGER immutable_staff_display BEFORE UPDATE ON referral_fixture.staff_display_releases
+       FOR EACH ROW EXECUTE FUNCTION referral_fixture.reject_display_edit();
      GRANT SELECT ON referral_fixture.occurrence_permissions, referral_fixture.occurrences TO xiaoshuyin_app;
      GRANT UPDATE (use_revoked_at) ON referral_fixture.occurrence_permissions TO xiaoshuyin_app;
      GRANT UPDATE (valid_until) ON referral_fixture.resource_approvals TO xiaoshuyin_app;
@@ -552,6 +570,35 @@ export function referralTestEvidenceSource(tx: pg.PoolClient): ReferralEvidenceS
           resourceId: referral.resourceId, resourceVersion: referral.resourceVersion,
         },
       };
+    },
+  };
+}
+
+/** Isolated synthetic Staff-disclosure source: no production registration or user input. */
+export function referralTestSelectionSource(tx: pg.PoolClient): ReferralContactSelectionSource {
+  const args = (s: ReferralSelectionScope) => [s.actorAccountId,s.actorPersonId,s.assignmentId,
+    s.caseId,s.familyId,s.referralId,s.resourceId,s.resourceVersion];
+  const where = `FROM referral_fixture.staff_display_releases d
+    JOIN referral_fixture.occurrences e ON e.id=d.occurrence_id
+    JOIN referral_fixture.occurrence_permissions p ON p.id=e.permission_id
+    WHERE (d.actor_account_id,d.actor_person_id,d.assignment_id,d.case_id,d.family_id,d.referral_id,d.resource_id,d.resource_version)
+        =($1,$2,$3,$4,$5,$6,$7,$8)
+    AND (e.recorded_by,e.case_id,e.family_id,e.referral_id,e.resource_id,e.resource_version)
+        =(d.actor_account_id,d.case_id,d.family_id,d.referral_id,d.resource_id,d.resource_version)
+    AND e.kind='CONTACT' AND d.revoked_at IS NULL AND (d.valid_until IS NULL OR d.valid_until > clock_timestamp())
+    AND p.use_revoked_at IS NULL AND 'RECORD_CONTACTED'=ANY(p.allowed_uses)
+    AND p.valid_from <= clock_timestamp() AND (p.valid_until IS NULL OR p.valid_until > clock_timestamp())`;
+  return {
+    async list(scope) {
+      const {rows} = await tx.query<{id:string}>('SELECT e.id '+where+' ORDER BY e.occurred_at,e.id FOR SHARE OF d,p',args(scope));
+      return {status:'VERIFIED', scope, validUntil:null, references:rows.map(r=>({sourceId:OCCURRENCE_SOURCE,recordId:r.id,recordVersion:'1'}))};
+    },
+    async display(scope,reference) {
+      if (reference.sourceId!==OCCURRENCE_SOURCE || reference.recordVersion!=='1') return {status:'UNAVAILABLE'};
+      const {rows:[row]}=await tx.query<{service_label:string;description:string;valid_until:Date|null}>(
+        'SELECT d.service_label,d.description,d.valid_until '+where+' AND e.id=$9 FOR SHARE OF d,p',[...args(scope),reference.recordId]);
+      return row ? {status:'VERIFIED',scope,evidence:reference,serviceLabel:row.service_label,description:row.description,validUntil:row.valid_until}
+        : {status:'UNAVAILABLE'};
     },
   };
 }
