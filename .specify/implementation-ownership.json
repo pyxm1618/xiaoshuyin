@@ -3370,6 +3370,19 @@
           "031-ai-task-runtime-foundation"
         ]
       }
+    },
+    {
+      "id": "data-rights-own-confirmed-return-receipts-migration-116",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/116_data_rights_own_confirmed_return_receipts.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "038-data-rights-request-intake"
+        ]
+      }
     }
   ]
 }
