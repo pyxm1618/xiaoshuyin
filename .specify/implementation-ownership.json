@@ -3383,6 +3383,19 @@
           "038-data-rights-request-intake"
         ]
       }
+    },
+    {
+      "id": "case-recurrence-migration-117",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/117_case_recurrence_source_read.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "037-case-recurrence"
+        ]
+      }
     }
   ]
 }
