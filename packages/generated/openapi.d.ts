@@ -540,7 +540,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["getOwnCaseRecurrenceSource"];
         put?: never;
         post: operations["createCaseRecurrence"];
         delete?: never;
@@ -2822,6 +2822,12 @@ export interface components {
             closureReason: "USER_WITHDREW";
             /** Format: date-time */
             closedAt: string;
+        };
+        CaseRecurrenceSourceReceipt: {
+            /** @constant */
+            view: "SOURCE";
+            /** Format: uuid */
+            sourceCaseId: string;
         };
         CreateCaseRecurrenceRequest: {
             /** @constant */
@@ -13808,6 +13814,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getOwnCaseRecurrenceSource: {
+        parameters: {
+            query: {
+                view: "SOURCE";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 仅本人有权查看的直接上一轮。 */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseRecurrenceSourceReceipt"];
+                };
+            };
+            /** @description UNAUTHENTICATED */
+            401: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseRecurrenceError"];
+                };
+            };
+            /** @description CASE_NOT_FOUND */
+            404: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseRecurrenceNotFound"];
+                };
+            };
+            /** @description CURRENT_FAMILY_AMBIGUOUS */
+            409: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseRecurrenceError"];
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            422: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseRecurrenceError"];
+                };
+            };
+            /** @description Transaction, storage or authority verification failure. */
+            500: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseRecurrenceError"];
+                };
+            };
+            /** @description Required dependency unavailable. */
+            503: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseRecurrenceError"];
                 };
             };
         };

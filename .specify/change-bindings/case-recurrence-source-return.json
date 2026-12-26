@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "changeId": "case-recurrence-source-return",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "037-case-recurrence",
+      "specPath": "specs/037-case-recurrence",
+      "implementationPaths": [
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/case-recurrence.ts",
+        "apps/server/api/src/services/case-recurrence.ts",
+        "db/migrations/117_case_recurrence_source_read.sql",
+        "packages/contracts/src/case-recurrence-schemas.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

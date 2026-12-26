@@ -12,6 +12,8 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { createAdminPool } from '../setup/db.js';
+import { auth, commandHeaders, createFamily, loginWithLabel } from '../setup/api.js';
+import { createCase } from '../setup/participation.js';
 
 let verifyPool: pg.Pool;
 
@@ -75,13 +77,52 @@ describe('Case scope guard (T031)', () => {
     expect(roots.length).toBe(1);
   });
 
-  it('registers each approved Case transition with POST as its only method', () => {
+  it('registers only POST for switch and close and exactly GET and POST for recurrences', async () => {
     const routes = app.printRoutes({ commonPrefix: false });
-    for (const path of ['/switch-primary', '/close', '/recurrences']) {
+    for (const path of ['/switch-primary', '/close']) {
       expect(routes).toContain(`${path} (POST)`);
-      for (const method of ['GET', 'PUT', 'PATCH', 'DELETE']) {
+      const url = `/api/v1/cases/:id${path}`;
+      expect(app.hasRoute({ method: 'POST', url })).toBe(true);
+      for (const method of ['GET', 'PUT', 'PATCH', 'DELETE', 'HEAD'] as const) {
         expect(routes).not.toContain(`${path} (${method}`);
+        expect(app.hasRoute({ method, url })).toBe(false);
       }
+    }
+    expect(routes).toContain('/recurrences (GET, POST)');
+    const recurrenceUrl = '/api/v1/cases/:id/recurrences';
+    for (const method of ['GET', 'POST'] as const) {
+      expect(app.hasRoute({ method, url: recurrenceUrl })).toBe(true);
+    }
+    for (const method of ['PUT', 'PATCH', 'DELETE', 'HEAD'] as const) {
+      expect(app.hasRoute({ method, url: recurrenceUrl })).toBe(false);
+    }
+
+    // Deny other verbs even for a real eligible source lookup, not just a missing id.
+    const label = crypto.randomUUID();
+    const adult = await loginWithLabel(app, label);
+    expect((await createFamily(app, adult.token, label)).statusCode).toBe(201);
+    const initial = await createCase(app, adult.token, label);
+    expect(initial.statusCode).toBe(201);
+    const { id, version } = initial.json();
+    expect((await app.inject({
+      method: 'POST', url: `/api/v1/cases/${id}/close`,
+      headers: { ...commandHeaders(adult.token, 'scope-close'), 'if-match': `"case-v${version}"` },
+      payload: { reason: 'USER_WITHDREW' },
+    })).statusCode).toBe(200);
+    const recurrence = await app.inject({
+      method: 'POST', url: `/api/v1/cases/${id}/recurrences`,
+      headers: { ...commandHeaders(adult.token, 'scope-recur'), 'if-match': `"case-v${version + 1}"` },
+      payload: { intent: 'CREATE_RECURRENCE' },
+    });
+    expect(recurrence.statusCode).toBe(201);
+    const url = `/api/v1/cases/${recurrence.json().caseId}/recurrences?view=SOURCE`;
+    const read = await app.inject({ method: 'GET', url, headers: auth(adult.token) });
+    expect(read.statusCode).toBe(200);
+    expect(read.json()).toEqual({ view: 'SOURCE', sourceCaseId: id });
+    for (const method of ['PUT', 'PATCH', 'DELETE', 'HEAD'] as const) {
+      const denied = await app.inject({ method, url, headers: auth(adult.token) });
+      expect(denied.statusCode, method).toBe(404);
+      expect(denied.body).not.toContain(id);
     }
   });
 

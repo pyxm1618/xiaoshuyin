@@ -51,6 +51,7 @@ import {
   phase4VoluntaryPlanMigrationFile,
 } from '../setup/phase4-migration-inventory.js';
 
+const sourceReadMigration = '117_case_recurrence_source_read.sql';
 const ROOT = new URL('../..', import.meta.url).pathname;
 const MIGRATIONS_DIR = join(ROOT, 'db', 'migrations');
 
@@ -686,6 +687,14 @@ async function assertFinding15SecurityDefinerPosture(
   if ((await client.query("SELECT 1 FROM schema_migrations WHERE filename='112_a2001_decision_binding.sql'")).rowCount === 1) {
     expectedDefiners['app.stop_a2001_predecessor'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
   }
+  if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [sourceReadMigration])).rowCount === 1) {
+    expectedDefiners['app.read_own_case_recurrence_source'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+    const {rows: signatures} = await client.query(`
+      SELECT oidvectortypes(p.proargtypes) AS args, p.prorettype::regtype::text AS result, p.proowner::regrole::text AS owner
+      FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname='app' AND p.proname='read_own_case_recurrence_source'`);
+    expect(signatures).toEqual([{args:'text, text, bytea',result:'uuid',owner:migratorRole}]);
+  }
   if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1', [returnHistoryMigration])).rowCount === 1) {
     for (const [name, { appExecute }] of Object.entries(returnHistoryDefiners)) {
       expectedDefiners[name] = { searchPath: 'pg_catalog, pg_temp', appExecute };
@@ -1007,7 +1016,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== currentConfirmedReturnMigration &&
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== familyMemoryAttemptMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
-      filename !== returnHistoryMigration &&
+      filename !== returnHistoryMigration && filename !== sourceReadMigration &&
       !modelPurposeMigrations.includes(filename) &&
       filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
       filename !== a2001AdmissionMigration);
@@ -1062,7 +1071,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration &&
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== familyMemoryAttemptMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
-      filename !== returnHistoryMigration &&
+      filename !== returnHistoryMigration && filename !== sourceReadMigration &&
       !modelPurposeMigrations.includes(filename) &&
       filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
       filename !== a2001AdmissionMigration);
@@ -2168,6 +2177,42 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       expect(await ledger()).toEqual(after);
       await expectPublicRlsPolicyInventory(client);
       await posture();
+    } finally { await client.end(); }
+  });
+
+  it('upgrades 116 to 117 once without changing the prior ledger or underlying recurrence ACLs', async () => {
+    const {dbUrl} = await createTempDatabase('xsy_atom_source_117');
+    const directory = createTempMigrationDir();
+    const previous = repoMigrationFiles.filter(name => name < sourceReadMigration);
+    expect(previous.at(-1)).toBe(returnHistoryMigration);
+    for (const n of previous) copyFileSync(join(MIGRATIONS_DIR,n),join(directory,n));
+    const run = () => execFileSync('node',['scripts/db-migrate.mjs'],{cwd:ROOT, encoding:'utf8',
+      env:{...process.env, MIGRATIONS_DIR:directory, MIGRATION_DATABASE_URL:dbUrl}});
+    run();
+    const client = new Client({connectionString:dbUrl});
+    await client.connect();
+    try {
+      const ledger = async () => (await client.query('SELECT filename,content_checksum,applied_at::text FROM schema_migrations ORDER BY filename')).rows;
+      const before = await ledger();
+      expect(before.map(x=>x.filename)).toEqual(previous);
+      expect((await client.query("SELECT to_regprocedure('app.read_own_case_recurrence_source(text,text,bytea)') AS r")).rows).toEqual([{r:null}]);
+      copyFileSync(join(MIGRATIONS_DIR,sourceReadMigration),join(directory,sourceReadMigration));
+      await client.query(`CREATE FUNCTION test_fail_117_registration() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'TEST_RECURRENCE_READ_117_LEDGER_FAILURE'; END; $$;
+        CREATE TRIGGER test_fail_117_registration BEFORE INSERT ON schema_migrations
+          FOR EACH ROW WHEN (NEW.filename='117_case_recurrence_source_read.sql')
+          EXECUTE FUNCTION test_fail_117_registration()`);
+      expect(run).toThrow('TEST_RECURRENCE_READ_117_LEDGER_FAILURE');
+      expect(await ledger()).toEqual(before);
+      expect((await client.query("SELECT to_regprocedure('app.read_own_case_recurrence_source(text,text,bytea)') AS r")).rows).toEqual([{r:null}]);
+      await client.query('DROP TRIGGER test_fail_117_registration ON schema_migrations; DROP FUNCTION test_fail_117_registration()');
+      expect(run()).toContain('1 new, 111 previously applied.');
+      const after = await ledger();
+      expect(after.slice(0,-1)).toEqual(before);
+      expect(after.at(-1)).toMatchObject({filename:sourceReadMigration,content_checksum:sha256(readFileSync(join(MIGRATIONS_DIR,sourceReadMigration),'utf8'))});
+      await assertFinding15SecurityDefinerPosture(client,getMigratorRole(dbUrl),finding15UnauthorizedRole);
+      expect(run()).toContain('0 new, 112 previously applied.');
+      expect(await ledger()).toEqual(after);
     } finally { await client.end(); }
   });
 

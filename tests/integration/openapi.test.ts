@@ -238,6 +238,7 @@ const FROZEN_SCHEMAS = [
   'A2001FirstAnswerUnavailableError',
   'CaseRecurrenceError',
   'CaseRecurrenceNotFound',
+  'CaseRecurrenceSourceReceipt',
   'CreateCaseRecurrenceReceipt',
   'CreateCaseRecurrenceRequest',
 ];
@@ -292,6 +293,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/cases/{id}/return-summary',
       'POST /api/v1/cases/{id}/close',
       'GET /api/v1/cases/{id}/closure',
+      'GET /api/v1/cases/{id}/recurrences',
       'POST /api/v1/cases/{id}/recurrences',
       'GET /api/v1/cases/{id}/referrals',
       'POST /api/v1/cases/{id}/referrals',

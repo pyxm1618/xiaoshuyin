@@ -481,7 +481,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       }
     }
     const priorOperations = operations.filter((operation) =>
-      operation !== 'POST /api/v1/cases/{id}/recurrences' && operation !== 'GET /api/v1/cases/{id}/closure'
+      operation !== 'GET /api/v1/cases/{id}/recurrences' && operation !== 'POST /api/v1/cases/{id}/recurrences' && operation !== 'GET /api/v1/cases/{id}/closure'
     );
     expect(priorOperations.sort()).toEqual([
       'GET /api/v1/cases',
@@ -537,6 +537,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'post /api/v1/cases': { op: 'createCase' },
       'post /api/v1/cases/{id}/close': { op: 'closeCase' },
       'get /api/v1/cases/{id}/closure': { op: 'getCaregiverCaseClosure' },
+      'get /api/v1/cases/{id}/recurrences': { op: 'getOwnCaseRecurrenceSource' },
       'post /api/v1/cases/{id}/recurrences': { op: 'createCaseRecurrence' },
       'get /api/v1/cases': { op: 'listCases' },
       'get /api/v1/cases/{id}': { op: 'getCase' },
@@ -640,7 +641,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
     }
     for (const [segment, operationId] of [['switch-primary', 'switchPrimaryCase'], ['close', 'closeCase'], ['recurrences', 'createCaseRecurrence']]) {
       const transition = spec.paths[`/api/v1/cases/{id}/${segment}`];
-      expect(Object.keys(transition)).toEqual(['post']);
+      expect(Object.keys(transition).sort()).toEqual(segment === 'recurrences' ? ['get','post'] : ['post']);
       expect(transition.post.operationId).toBe(operationId);
     }
   });
@@ -763,4 +764,25 @@ it('publishes only the authenticated exact Case withdrawal receipt and canonical
     expect(error.additionalProperties).toBe(false);
     expect(literalCodes(error)).toEqual([code]);
   }
+});
+
+it('publishes only the direct-source opt-in read without changing the recurrence write', () => {
+  const path = spec.paths['/api/v1/cases/{id}/recurrences'];
+  expect(path.post.operationId).toBe('createCaseRecurrence');
+  const op = path.get;
+  expect(op.operationId).toBe('getOwnCaseRecurrenceSource');
+  expect(op.requestBody).toBeUndefined();
+  expect(op.parameters).toEqual([
+    {name:'id',in:'path',required:true,schema:{type:'string',format:'uuid'}},
+    {name:'view',in:'query',required:true,schema:{type:'string',const:'SOURCE'}},
+  ]);
+  expect(Object.keys(op.responses).sort()).toEqual(['200','401','404','409','422','500','503']);
+  for (const response of Object.values(op.responses) as any[]) {
+    expect(response.headers['Cache-Control']).toEqual({required:true,schema:{type:'string',const:'no-store'}});
+  }
+  const success=schemaOf(op,'200');
+  expect(success.additionalProperties).toBe(false);
+  expect(success.required).toEqual(['view','sourceCaseId']);
+  expect(Object.keys(success.properties).sort()).toEqual(['sourceCaseId','view']);
+  expect(success.properties).toMatchObject({view:{const:'SOURCE'},sourceCaseId:{type:'string',format:'uuid'}});
 });
