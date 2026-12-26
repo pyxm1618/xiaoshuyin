@@ -15,6 +15,7 @@ function invalidVersion(): never {
 export function registerCaseRecurrenceRoute(app: FastifyInstance, pool: pg.Pool, sessionSecret: string): void {
   const releaseDeadlines = new WeakMap<FastifyReply, number>();
   app.get('/api/v1/cases/:id/recurrences', {
+    exposeHeadRoute: false,
     onRequest: [(request, reply, done) => {
       reply.header('Cache-Control', 'no-store');
       done();

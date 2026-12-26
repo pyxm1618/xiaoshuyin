@@ -43,7 +43,7 @@ const SLICE7_ADDED_OPERATION_IDS = ['switchPrimaryCase'] as const;
 
 /** Slice 36 admits only the explicit caregiver exit command. */
 const SLICE36_ADDED_OPERATION_IDS = ['closeCase', 'getCaregiverCaseClosure'] as const;
-const SLICE37_ADDED_OPERATION_IDS = ['createCaseRecurrence'] as const;
+const SLICE37_ADDED_OPERATION_IDS = ['createCaseRecurrence', 'getOwnCaseRecurrenceSource'] as const;
 
 /** The four Case business operations Slice 8 adds. */
 const SLICE8_ADDED_OPERATION_IDS = [
@@ -183,7 +183,7 @@ describe('case primary switch scope (T730)', () => {
     await admin.end();
   });
 
-  it('keeps the exact 44 approved Case business operations', () => {
+  it('keeps the exact 47 approved Case business operations', () => {
     // Path layer: every real Case path is present, and nothing unexpected was added.
     const paths = casePathKeys();
     expect(paths.sort()).toEqual([...KNOWN_CASE_PATHS].sort());
@@ -200,6 +200,7 @@ describe('case primary switch scope (T730)', () => {
         'GET /api/v1/cases/{id}/return-summary',
         'POST /api/v1/cases/{id}/close',
         'GET /api/v1/cases/{id}/closure',
+        'GET /api/v1/cases/{id}/recurrences',
         'POST /api/v1/cases/{id}/recurrences',
         'GET /api/v1/cases/{id}/referrals',
         'POST /api/v1/cases/{id}/referrals',
@@ -265,7 +266,7 @@ describe('case primary switch scope (T730)', () => {
     }
     expect(BASE_CASE_OPERATION_IDS).toHaveLength(4);
 
-    // Final = 46, exact equality (contains/>= would hide an extra operation).
+    // Final = 47, exact equality (contains/>= would hide an extra operation).
     expect(businessOperationIds).toEqual(
       [
         ...BASE_CASE_OPERATION_IDS,
@@ -284,7 +285,7 @@ describe('case primary switch scope (T730)', () => {
         ...PHASE4_REVIEW_OPERATION_IDS,
       ].sort()
     );
-    expect(businessOperationIds).toHaveLength(46);
+    expect(businessOperationIds).toHaveLength(47);
 
     // Slice 7 delta = exactly 1.
     const slice7Delta = businessOperationIds.filter(

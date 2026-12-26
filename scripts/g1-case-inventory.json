@@ -4244,11 +4244,11 @@
     ["switch-primary reason persistence (S7-II-M01)","persists a legal Unicode reason unchanged in both events and audit"],
     ["switch-primary reason persistence (S7-II-M01)","rejects U+0000 and isolated surrogates with 422 and zero writes"]
   ] },
-  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "d1a24f83f52e4a74b7819a55afa95752f906a420b4e1a7a2957b47fe96e8a264", "cases": [
+  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "fb34f48dc9803e301449bd2328b8c43828122bd600fb56c65ca4d7b82669abed", "cases": [
     ["case primary switch scope (T730)","does not create out-of-scope tables or columns"],
     ["case primary switch scope (T730)","does not register any out-of-scope Case path"],
     ["case primary switch scope (T730)","keeps exactly one primary index per Family"],
-    ["case primary switch scope (T730)","keeps the exact 44 approved Case business operations"]
+    ["case primary switch scope (T730)","keeps the exact 47 approved Case business operations"]
   ] },
   "tests/integration/case-primary-switch-waiting.test.ts": { "sourceSha256": "9742ae6e35562076bde8f3f68157b39c663bf39ae0e607e201dfe199d5233cfc", "cases": [
     ["Finding #6 SwitchPrimary status semantics","promotes a WAITING Case to primary without touching status or phase"],
@@ -4390,14 +4390,14 @@
     ["Case create rollback (A13)","business_audit_events insert failure rolls the whole command back"],
     ["Case create rollback (A13)","case_events insert failure rolls the whole command back"]
   ] },
-  "tests/integration/cases-scope.test.ts": { "sourceSha256": "250bc4f4d511ef89ab59eb8b17a8ba800471e58b6660c6f4d0f1de407c8a4faf", "cases": [
+  "tests/integration/cases-scope.test.ts": { "sourceSha256": "9716ebeed7bfa3c77709af607ec7d959147b4173b454b2b71c601f24e2253a4d", "cases": [
     ["Case scope guard (T031)","case_events exposes only the frozen event vocabulary and no read-audit vocabulary"],
     ["Case scope guard (T031)","cases carries none of the forbidden content columns"],
     ["Case scope guard (T031)","database contains none of the out-of-scope tables"],
     ["Case scope guard (T031)","does not register any out-of-scope Case route"],
     ["Case scope guard (T031)","no access-log table exists"],
     ["Case scope guard (T031)","preserves the approved Case core while later reviewed nested routes coexist"],
-    ["Case scope guard (T031)","registers each approved Case transition with POST as its only method"],
+    ["Case scope guard (T031)","registers only POST for switch and close and exactly GET and POST for recurrences"],
     ["Case scope guard (T031)","unregistered Case sub-paths really 404 at runtime"]
   ] },
   "tests/integration/compliance-feature-policy-authorization.test.ts": { "sourceSha256": "3ae7da36db366417d93c37f94019384beb6706b22c375e884ddd748ae63f1b00", "cases": [
@@ -6059,7 +6059,7 @@
     ["U18 checks four exact original export history timestamps and disjoint READY / UNAVAILABLE shapes"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "6b963818cb3d83e3da7ac36a242da293648f85ae6edbcdd29a292f87ec05e78e", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "264e0886f134481f8528a27c0463fb22d824407843832da0d93da42f90927516", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
