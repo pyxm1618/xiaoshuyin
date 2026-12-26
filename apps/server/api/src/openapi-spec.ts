@@ -665,6 +665,20 @@ export function buildOpenApiDocument() {
       },
     },
     '/api/v1/staff/cases/{caseId}/data-requests/{requestId}/verify-scope': {
+      get: {
+        operationId: 'getStaffDataRequestScopeVerificationReceipt',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'caseId', in: 'path', required: true, schema: toJsonSchema(DataRequestId) },
+          { name: 'requestId', in: 'path', required: true, schema: toJsonSchema(DataRequestId) },
+          { name: 'Idempotency-Key', in: 'header', required: true, schema: toJsonSchema(DataRequestKey) },
+        ],
+        responses: {
+          '200': dataRightsResponse(jsonResponse('Original settled verification receipt', toJsonSchema(StaffDataRequestVerification))),
+          '401': dataRightsError(), '404': dataRightsError(), '422': dataRightsError(),
+          '503': dataRightsError(), '500': dataRightsError(),
+        },
+      },
       post: {
         operationId: 'verifyStaffDataRequestScope',
         security: [{ bearerAuth: [] }],

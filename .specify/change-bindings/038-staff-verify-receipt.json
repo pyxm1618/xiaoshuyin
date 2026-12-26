@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "changeId": "038-staff-verify-receipt",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "038-data-rights-request-intake",
+      "specPath": "specs/038-data-rights-request-intake",
+      "implementationPaths": [
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/data-requests.ts",
+        "apps/server/api/src/services/data-requests.ts",
+        "db/migrations/118_data_rights_staff_verify_receipt_read.sql",
+        "packages/domain/src/data-requests.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

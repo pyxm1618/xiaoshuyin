@@ -870,6 +870,13 @@ function main() {
   verify.responses['200'].content['application/json'].schema = feedback.StaffDataRequestVerification;
   if (!equal(verify, generated.paths[verifyPath]?.post)) fail('Staff verify-scope operation differs');
   unionOps.add('POST ' + verifyPath);
+  const readVerification = structuredClone(verify);
+  delete readVerification.requestBody;
+  delete readVerification.responses['409'];
+  readVerification.operationId = 'getStaffDataRequestScopeVerificationReceipt';
+  readVerification.responses['200'].description = 'Original settled verification receipt';
+  if (!equal(readVerification, generated.paths[verifyPath]?.get)) fail('Staff receipt read differs from the exact same-key contract');
+  unionOps.add('GET ' + verifyPath);
   const { requestId, claimedAt } = feedback.StaffDataRequestClaimReceipt.properties;
   const clock = { ...claimedAt, pattern: claimedAt.pattern.replace(String.raw`(?:\.\d+)?`, String.raw`\.\d{6}`) };
   const historyFields = {id:requestId,type:{type:'string',const:'EXPORT'},
