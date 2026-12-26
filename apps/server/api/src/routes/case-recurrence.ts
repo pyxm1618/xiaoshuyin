@@ -2,10 +2,10 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import type pg from 'pg';
 import { z } from 'zod';
 import { parseIfMatchCaseVersion } from '@xiaoshuyin/domain';
-import { CaseRecurrenceError, CaseRecurrenceNotFound, CreateCaseRecurrenceReceipt, CreateCaseRecurrenceRequest } from '../../../../../packages/contracts/src/case-recurrence-schemas.js';
+import { CaseRecurrenceSourceQuery, CaseRecurrenceSourceReceipt, CaseRecurrenceError, CaseRecurrenceNotFound, CreateCaseRecurrenceReceipt, CreateCaseRecurrenceRequest } from '../../../../../packages/contracts/src/case-recurrence-schemas.js';
 import { readIdempotencyKey } from '../idempotency.js';
 import { errorHandler, toHttpError } from '../plugins/error-handler.js';
-import { createCaseRecurrence } from '../services/case-recurrence.js';
+import { createCaseRecurrence, getOwnCaseRecurrenceSource } from '../services/case-recurrence.js';
 
 function invalidVersion(): never {
   const error = toHttpError('VALIDATION_ERROR', 'If-Match must contain a valid Case version');
@@ -14,6 +14,32 @@ function invalidVersion(): never {
 
 export function registerCaseRecurrenceRoute(app: FastifyInstance, pool: pg.Pool, sessionSecret: string): void {
   const releaseDeadlines = new WeakMap<FastifyReply, number>();
+  app.get('/api/v1/cases/:id/recurrences', {
+    onRequest: [(request, reply, done) => {
+      reply.header('Cache-Control', 'no-store');
+      done();
+    }, app.authenticate],
+    onSend: async (_request, reply, payload) => {
+      if (reply.statusCode !== 200) return payload;
+      const deadline = releaseDeadlines.get(reply);
+      releaseDeadlines.delete(reply);
+      if (deadline !== undefined && Date.now() < deadline) return payload;
+      const error = toHttpError(deadline === undefined ? 'INTERNAL_ERROR' : 'UNAUTHENTICATED');
+      throw Object.assign(new Error(error.message), error);
+    },
+    schema: {
+      operationId: 'getOwnCaseRecurrenceSource', tags:['case'], security:[{bearerAuth:[]}],
+      params:z.strictObject({id:z.string()}), querystring:CaseRecurrenceSourceQuery,
+      response:{200:CaseRecurrenceSourceReceipt,401:CaseRecurrenceError,404:CaseRecurrenceNotFound,
+        409:CaseRecurrenceError,422:CaseRecurrenceError,500:CaseRecurrenceError,503:CaseRecurrenceError},
+    },
+  }, async (request, reply) => {
+    const {id} = request.params as {id:string};
+    const {receipt, expiresAt} = await getOwnCaseRecurrenceSource(pool,
+      {actor:request.actor,authorization:request.headers.authorization,sessionSecret,resultCaseId:id.toLowerCase()});
+    releaseDeadlines.set(reply,expiresAt);
+    return reply.code(200).send(receipt);
+  });
   app.post('/api/v1/cases/:id/recurrences', {
     onRequest: [(request, reply, done) => {
       reply.header('Cache-Control', 'no-store');

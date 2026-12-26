@@ -1,10 +1,12 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { runSafetyPrecheck } from '@xiaoshuyin/domain';
+import { canonicalJson, sampleDatabaseReleaseClock, runSafetyPrecheck } from '@xiaoshuyin/domain';
 import { enterSafetyHold } from '../../apps/server/api/src/safety/enter-safety-hold.js';
 import { buildApp } from '../../apps/server/api/src/app.js';
-import { auth, createFamily, createMember, loginWithLabel } from '../setup/api.js';
+import { withIdentityTransaction, setFamilyContext } from '../../apps/server/api/src/db/tx.js';
+import { signToken } from '../../apps/server/api/src/auth/session-token.js';
+import { auth, createFamily, createMember, login, loginWithLabel } from '../setup/api.js';
 import { createCase } from '../setup/participation.js';
 import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
 
@@ -486,4 +488,193 @@ it.each(['close', 'recurrence'] as const)('masks a PostgreSQL-future adult profi
   expect(observed).toEqual({ reserves: 0, protectedCalls: 0 });
   expect((await readAdultEffectiveTime(adult.personId)).effective).toBe(false);
   expect(await snapshotProfileClockWrites(familyId, adult.accountId)).toEqual(before);
+});
+
+it('cold login from the new case reads only its original case without replaying a write', async () => {
+  const code = 'synthetic-cold-u20-' + randomUUID();
+  const adult = await login(app, code);
+  const family = await createFamily(app, adult.token, randomUUID());
+  expect(family.statusCode).toBe(201);
+  const original = await createCase(app, adult.token, randomUUID());
+  expect(original.statusCode).toBe(201);
+  const {id, version} = original.json();
+  expect((await submit(id, adult.token, {reason:'USER_WITHDREW'}, version)).status).toBe(200);
+  const created = await recur(id, adult.token, version + 1);
+  expect(created.status).toBe(201);
+  const expectedNewId = (await created.json()).caseId;
+  expect((await fetch(origin+'/api/v1/auth/logout', {method:'POST', headers:auth(adult.token)})).status).toBe(204);
+  const fresh = await login(app, code);
+  expect(fresh.accountId).toBe(adult.accountId);
+  const list = await fetch(origin+'/api/v1/cases', {headers:auth(fresh.token)});
+  expect(list.status).toBe(200);
+  const current = (await list.json()).items.find((item: {primary:boolean})=>item.primary);
+  expect(current.id).toBe(expectedNewId);
+  const before = await snapshotProfileClockWrites(family.json().id,fresh.accountId);
+  const result = await fetch(origin+'/api/v1/cases/'+current.id+'/recurrences?view=SOURCE', {headers:auth(fresh.token)});
+  expect(result.status).toBe(200);
+  expect(result.headers.get('cache-control')).toBe('no-store');
+  expect(await result.json()).toEqual({view:'SOURCE', sourceCaseId:id});
+  const history = await fetch(origin+'/api/v1/cases/'+id,{headers:auth(fresh.token)});
+  expect(history.status).toBe(200);
+  expect(await history.json()).toMatchObject({id,status:'CLOSED'});
+  expect((await readSource(current.id,adult.token)).status).toBe(401);
+  expect(await snapshotProfileClockWrites(family.json().id,fresh.accountId)).toEqual(before);
+});
+
+const readSource = (id:string, token:string, query='?view=SOURCE') =>
+  fetch(origin+'/api/v1/cases/'+id+'/recurrences'+query,{headers:auth(token)});
+async function expectMasked(response: Response) {
+  expect(response.status).toBe(404);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  const value = await response.json();
+  expect(Object.keys(value).sort()).toEqual(['code','message']);
+  expect(value.code).toBe('CASE_NOT_FOUND');
+  return value;
+}
+async function actualPair() {
+  const result=await closeSource();
+  const created=await recur(result.sourceId,result.adult.token,result.version);
+  expect(created.status).toBe(201);
+  return {...result,b:(await created.json()).caseId as string};
+}
+
+it('reads the direct retained parent only, even when the new case is not primary or has since closed', async()=>{
+  const {adult,sourceId,version,b}=await actualPair();
+  const second=await recur(sourceId,adult.token,version);
+  expect(second.status).toBe(201);
+  const other=(await second.json()).caseId;
+  expect(other).not.toBe(b);
+  expect((await (await fetch(origin+'/api/v1/cases/'+other,{headers:auth(adult.token)})).json()).primary).toBe(false);
+  for(const id of [b,other]) expect(await (await readSource(id,adult.token)).json()).toEqual({view:'SOURCE',sourceCaseId:sourceId});
+  expect((await submit(b,adult.token,{reason:'USER_WITHDREW'},1)).status).toBe(200);
+  const third=await recur(b,adult.token,2);
+  expect(third.status).toBe(201);
+  const c=(await third.json()).caseId;
+  expect(await (await readSource(c,adult.token)).json()).toEqual({view:'SOURCE',sourceCaseId:b});
+  expect(await (await readSource(b,adult.token)).json()).toEqual({view:'SOURCE',sourceCaseId:sourceId});
+});
+
+it('masks missing, unrelated, foreign and physically removed history identically; invalid selectors are 422', async()=>{
+  const {adult,sourceId,b}=await actualPair();
+  const unknown=await expectMasked(await readSource(randomUUID(),adult.token));
+  expect(await expectMasked(await readSource(sourceId,adult.token))).toEqual(unknown);
+  const outsider=await loginWithLabel(app,randomUUID());
+  expect((await createFamily(app,outsider.token,randomUUID())).statusCode).toBe(201);
+  expect(await expectMasked(await readSource(b,outsider.token))).toEqual(unknown);
+  for(const query of ['', '?view=X','?view=SOURCE&view=SOURCE','?view=SOURCE&sourceId='+sourceId]){
+    const invalid=await readSource(b,adult.token,query);
+    expect(invalid.status).toBe(422);
+    expect((await invalid.json()).code).toBe('VALIDATION_ERROR');
+  }
+  await admin.query('DELETE FROM app.case_recurrence_links WHERE result_case_id=$1',[b]);
+  expect(await expectMasked(await readSource(b,adult.token))).toEqual(unknown);
+});
+
+it('requires original account and person even if another adult now has genuine CASE_READ on both cases',async()=>{
+  const {adult,sourceId,b,familyId}=await actualPair();
+  const other=await loginWithLabel(app,randomUUID());
+  await admin.query('INSERT INTO family_members(family_id,person_id) VALUES($1,$2)',[familyId,other.personId]);
+  await admin.query(`INSERT INTO person_compliance_profiles(person_id,age_band,minor_mode,verified_source)
+    VALUES($1,'ADULT',false,'SELF_STATEMENT') ON CONFLICT(person_id) DO UPDATE SET
+    age_band='ADULT',minor_mode=false,verified_source='SELF_STATEMENT',effective_at=clock_timestamp()`,[other.personId]);
+  await expectMasked(await readSource(b,other.token));
+  // Synthetic pre-existing transfer; not a new product path. Assert ordinary
+  // GET actually authorizes both cases for the successor before testing 037.
+  await admin.query('UPDATE families SET created_by_person_id=$2 WHERE id=$1',[familyId,other.personId]);
+  for(const id of [sourceId,b]){
+    expect((await fetch(origin+'/api/v1/cases/'+id,{headers:auth(other.token)})).status).toBe(200);
+  }
+  await expectMasked(await readSource(b,other.token));
+  await expectMasked(await readSource(b,adult.token));
+});
+
+it('withholds a retained link when the exact closed source proof is no longer retained',async()=>{
+  const {adult,sourceId,b}=await actualPair();
+  await admin.query('DELETE FROM app.case_caregiver_closures WHERE case_id=$1',[sourceId]);
+  // A is still a real readable case, but no longer has retained 083 provenance.
+  expect((await fetch(origin+'/api/v1/cases/'+sourceId,{headers:auth(adult.token)})).status).toBe(200);
+  await expectMasked(await readSource(b,adult.token));
+});
+
+it.each(['profile-revoked','session-expires'] as const)('orders protected source reads behind a committed %s change',async(kind)=>{
+  const {adult,b}=await actualPair();
+  const locker=new pg.Client({connectionString:process.env['TEST_ADMIN_DATABASE_URL']});
+  await locker.connect();
+  let request:Promise<Response>|undefined;
+  try {
+    await locker.query('BEGIN');
+    const {rows:[{pid}]}=await locker.query('SELECT pg_backend_pid() AS pid');
+    await locker.query('SELECT person_id FROM person_compliance_profiles WHERE person_id=$1 FOR UPDATE',[adult.personId]);
+    const endAt=Date.now()+2000;
+    const token=kind==='profile-revoked'?adult.token:signToken({accountId:adult.accountId,
+      epoch:(await admin.query('SELECT session_epoch FROM accounts WHERE id=$1',[adult.accountId])).rows[0].session_epoch,
+      exp:endAt/1000},sessionSecret);
+    request=readSource(b,token);
+    const pollingDeadline=Date.now()+1500;
+    let blocked=false;
+    while(Date.now()<pollingDeadline){
+      if((await admin.query('SELECT EXISTS(SELECT FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))) AS blocked',[pid])).rows[0].blocked){blocked=true;break;}
+      await new Promise(r=>setTimeout(r,12));
+    }
+    expect(blocked).toBe(true);
+    if(kind==='profile-revoked') await locker.query("UPDATE person_compliance_profiles SET effective_at=clock_timestamp()+interval '1 day' WHERE person_id=$1",[adult.personId]);
+    else await new Promise(r=>setTimeout(r,Math.max(0,endAt-Date.now()+35)));
+    await locker.query('COMMIT');
+    if(kind==='profile-revoked') await expectMasked(await request);
+    else {const response=await request;expect(response.status).toBe(401);expect((await response.json()).code).toBe('UNAUTHENTICATED');}
+  } finally {await locker.query('ROLLBACK');await locker.end();await request;}
+});
+
+it('requires the approved exact read purpose, physical transaction, subject, current epoch and live envelope',async()=>{
+  const {adult,familyId,b,sourceId}=await actualPair();
+  const role=new pg.Pool({connectionString:process.env['DATABASE_URL']});
+  const protocol='xiaoshuyin.phase5.case-recurrence-source-read.v1';
+  const syntheticId=process.env['CAREGIVER_DRAFT_COMMIT_KEY_ID']!;
+  const syntheticKey=Buffer.from(process.env['CAREGIVER_DRAFT_COMMIT_KEY']!,'hex');
+  const signer=createHmac('sha256',syntheticKey).update(protocol+':signing-key').digest();
+  const epoch=(await admin.query('SELECT session_epoch FROM accounts WHERE id=$1',[adult.accountId])).rows[0].session_epoch;
+  const read=(edit:(data: Record<string,unknown>)=>void, invalidTag=false) =>
+    withIdentityTransaction(role,{accountId:adult.accountId,purpose:'SELF_IDENTITY'},async tx=>{
+      await setFamilyContext(tx,familyId,adult.personId,'FAMILY_MANAGEMENT');
+      const {releaseAt,transactionId}=await sampleDatabaseReleaseClock(tx);
+      const values:Record<string,unknown>={protocol,operation:'SOURCE',purpose:'FAMILY_MANAGEMENT',
+        resultCaseId:b,accountId:adult.accountId,personId:adult.personId,familyId,sessionEpoch:epoch,
+        issuedAt:releaseAt.toISOString(),expiresAt:new Date(releaseAt.getTime()+20_000).toISOString(),
+        sessionExpiresAt:new Date(releaseAt.getTime()+20_000).toISOString(),transactionId};
+      edit(values);
+      const payload=canonicalJson(values);
+      const signature=invalidTag?Buffer.alloc(32):createHmac('sha256',signer).update(protocol+':'+syntheticId+':'+payload).digest();
+      const {rows}=await tx.query('SELECT app.read_own_case_recurrence_source($1,$2,$3) AS source',[syntheticId,payload,signature]);
+      return rows[0].source;
+    });
+  try {
+    let previousTx:unknown;
+    expect(await read(data=>{previousTx=data.transactionId;})).toBe(sourceId);
+    await expect(read(data=>{data.transactionId=previousTx;})).rejects.toMatchObject({code:'42501'});
+    await expect(read(data=>{data.purpose='SELF_IDENTITY';})).rejects.toMatchObject({code:'42501'});
+    await expect(read(data=>{data.personId=randomUUID();})).rejects.toMatchObject({code:'42501'});
+    await expect(read(data=>{data.sessionEpoch=epoch+1;})).rejects.toMatchObject({code:'C3701'});
+    await expect(read(data=>{data.issuedAt=new Date(Date.now()-2500).toISOString();data.expiresAt=new Date(Date.now()-1000).toISOString();})).rejects.toMatchObject({code:'42501'});
+    await expect(read(()=>{},true)).rejects.toMatchObject({code:'42501'});
+  } finally {await role.end();}
+});
+
+it('distinguishes genuinely ambiguous current family or signer unavailability from absent historical data',async()=>{
+  const {adult,b,familyId}=await actualPair();
+  const second=await loginWithLabel(app,randomUUID());
+  const f2=await createFamily(app,second.token,randomUUID());
+  expect(f2.statusCode).toBe(201);
+  const member=await loginWithLabel(app,randomUUID());
+  await admin.query('INSERT INTO family_members(family_id,person_id) VALUES($1,$3),($2,$3)',
+    [familyId,f2.json().id,member.personId]);
+  const ambig=await readSource(b,member.token);
+  expect(ambig.status).toBe(409);
+  expect((await ambig.json()).code).toBe('CURRENT_FAMILY_AMBIGUOUS');
+  const key=process.env['CAREGIVER_DRAFT_COMMIT_KEY'];
+  try {
+    delete process.env['CAREGIVER_DRAFT_COMMIT_KEY'];
+    const unavailable=await readSource(b,adult.token);
+    expect(unavailable.status).toBe(503);
+    expect((await unavailable.json()).code).toBe('DEPENDENCY_UNAVAILABLE');
+  } finally {process.env['CAREGIVER_DRAFT_COMMIT_KEY']=key;}
 });

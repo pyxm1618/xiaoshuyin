@@ -113,6 +113,10 @@ const FROZEN_DOCS = [
     path: join(ROOT, 'specs', '036-caregiver-case-closure', 'contracts', 'withdrawal-history-api.openapi.yaml'),
   },
   {
+    label: '037-case-recurrence-source-read',
+    path: join(ROOT, 'specs', '037-case-recurrence', 'contracts', 'case-recurrence-source-read.openapi.yaml'),
+  },
+  {
     label: '037-case-recurrence',
     path: join(ROOT, 'specs', '037-case-recurrence', 'contracts', 'case-recurrence-api.openapi.yaml'),
   },
@@ -680,7 +684,7 @@ export function compareSubset(frozen, generated, label, collidingSchemaNames, op
     if (f.operationId !== g.operationId) {
       fail(`[${label}] ${key}: operationId differs (${f.operationId} vs ${g.operationId})`);
     }
-    const strictContract = label === '035-referral-foundation' || label === '037-case-recurrence';
+    const strictContract = label === '035-referral-foundation' || label === '037-case-recurrence' || label === '037-case-recurrence-source-read';
     if (strictContract && !equal(f.security, g.security)) {
       fail(`[${label}] ${key}: security differs`);
     }

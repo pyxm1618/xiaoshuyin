@@ -19,3 +19,7 @@ export const CaseRecurrenceError = z.strictObject({
 export const CaseRecurrenceNotFound = CaseRecurrenceError.extend({
   code: z.literal('CASE_NOT_FOUND'),
 });
+
+/** GET is indexed by the new round; the existing POST is indexed by the old one. */
+export const CaseRecurrenceSourceQuery = z.strictObject({ view: z.literal('SOURCE') });
+export const CaseRecurrenceSourceReceipt = z.strictObject({ view: z.literal('SOURCE'), sourceCaseId: z.uuid() });

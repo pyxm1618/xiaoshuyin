@@ -10,7 +10,7 @@
 
 import { CaregiverCaseClosure, CloseCaseReceipt, CloseCaseRequest } from '../../../../packages/contracts/src/case-closure-schemas.js';
 import {
-  CaseRecurrenceError, CaseRecurrenceNotFound, CreateCaseRecurrenceReceipt, CreateCaseRecurrenceRequest,
+  CaseRecurrenceSourceReceipt, CaseRecurrenceError, CaseRecurrenceNotFound, CreateCaseRecurrenceReceipt, CreateCaseRecurrenceRequest,
 } from '../../../../packages/contracts/src/case-recurrence-schemas.js';
 import { z } from 'zod';
 import {
@@ -316,6 +316,7 @@ export function buildOpenApiDocument() {
     CloseCaseRequest: toJsonSchema(CloseCaseRequest),
     CloseCaseReceipt: toJsonSchema(CloseCaseReceipt),
     CaregiverCaseClosure: toJsonSchema(CaregiverCaseClosure),
+    CaseRecurrenceSourceReceipt: toJsonSchema(CaseRecurrenceSourceReceipt),
     CreateCaseRecurrenceRequest: toJsonSchema(CreateCaseRecurrenceRequest),
     CreateCaseRecurrenceReceipt: toJsonSchema(CreateCaseRecurrenceReceipt),
     CaseRecurrenceError: toJsonSchema(CaseRecurrenceError),
@@ -987,6 +988,24 @@ export function buildOpenApiDocument() {
       },
     },
     '/api/v1/cases/{id}/recurrences': {
+      get: {
+        tags: ['case'],
+        operationId: 'getOwnCaseRecurrenceSource',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'view', in: 'query', required: true, schema: { type: 'string', const: 'SOURCE' } },
+        ],
+        responses: {
+          '200': recurrenceResponse('仅本人有权查看的直接上一轮。', 'CaseRecurrenceSourceReceipt'),
+          '401': recurrenceResponse('UNAUTHENTICATED'),
+          '404': recurrenceResponse('CASE_NOT_FOUND', 'CaseRecurrenceNotFound'),
+          '409': recurrenceResponse('CURRENT_FAMILY_AMBIGUOUS'),
+          '422': recurrenceResponse('VALIDATION_ERROR'),
+          '500': recurrenceResponse('Transaction, storage or authority verification failure.'),
+          '503': recurrenceResponse('Required dependency unavailable.'),
+        },
+      },
       post: {
         tags: ['case'],
         operationId: 'createCaseRecurrence',

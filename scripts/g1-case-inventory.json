@@ -1172,10 +1172,11 @@
   "tests/architecture/case-caregiver-closure-boundary.test.ts": { "sourceSha256": "89dd1618951fd5e42e084261bb5ba9ce63480c51006255cf346b0f013507bdbe", "cases": [
     ["Slice 36 Case closure contract","publishes one authenticated closure operation with a strict request and limited receipt"]
   ] },
-  "tests/architecture/case-recurrence-boundary.test.ts": { "sourceSha256": "7302bd9b147f39e2235df12c7856902636bdcd8d0079a7623b3b388c0976548c", "cases": [
+  "tests/architecture/case-recurrence-boundary.test.ts": { "sourceSha256": "bbbaea68a69d2d1dd9e245c0d3e9fd1dc957c227ff2834c100df7a3eecc7537e", "cases": [
     ["frozen case recurrence DTOs","keeps masked resource errors bounded to the public DTO"],
     ["frozen case recurrence DTOs","limits the receipt to linked identities and creation-time values"],
     ["frozen case recurrence DTOs","requires a standalone explicit recurrence intent"],
+    ["limits the SOURCE read to precisely the caller-visible old-case reference"],
     ["publishes exactly one POST and requires intent, source version and idempotency key"]
   ] },
   "tests/architecture/common-core-goal-confirmgoal-authority.test.ts": { "sourceSha256": "ab921ce7b4961f5c70be9b5b3c1179a11ad61d04571af649d5cd135a2a0d5e14", "cases": [
@@ -1666,7 +1667,8 @@
     ["shared CHECK vocabulary (S7-II-H01)","idempotency key representation stays text-only for participation and bytea-only for switch/Safety commands"],
     ["shared CHECK vocabulary (S7-II-H01)","idempotency_keys.command_type preserves the exact vocabulary of the applied migrations"]
   ] },
-  "tests/db/case-recurrence.test.ts": { "sourceSha256": "25b5fbc6a8c2b159e24ca092a07ec0775cb209adbd68a41a1f26505a775dcc99", "cases": [
+  "tests/db/case-recurrence.test.ts": { "sourceSha256": "1bfcc3769bdff618d154f8f676d603994722dffff7969ae3788464913c5a15e7", "cases": [
+    ["exposes exactly one narrow 117 reader and no direct relation access to ordinary runtime"],
     ["keeps closure and links private, with an exact protected recurrence entry"]
   ] },
   "tests/db/case-return-read.test.ts": { "sourceSha256": "c3746d7cad13f81043863cddc9bc1c63f66198bd8da8a698a203e9078917c72e", "cases": [
@@ -2219,7 +2221,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "901f88e3df90692385d6f283c04e7a677dc8a9b691dec92b4fb24b9f38d5dcf6", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "c613a289cdc14f4f5ca79ab16366a7a366f0c21afeb468583b4bde4b54588b25", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies 116 once to the exact 115 predecessor ledger and rejects changed reader signature or access"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
@@ -2239,6 +2241,7 @@
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back 104 on ledger failure and applies it exactly once after all other migrations"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back the 102 private tables and partition on ledger failure, then upgrades 101 exactly once"],
     ["Migration Execution Atomicity (E1 Finding #16)","rolls back the exact Referral migration on registration failure, then applies it once on retry"],
+    ["Migration Execution Atomicity (E1 Finding #16)","upgrades 116 to 117 once without changing the prior ledger or underlying recurrence ACLs"],
     ["Migration Execution Atomicity (E1 Finding #16)","upgrades the exact pre-073 migration history without changing earlier ledger rows"]
   ] },
   "tests/db/migration-case-primary-switch-upgrade.test.ts": { "sourceSha256": "b164284c18521811d96a68b2cec383499256796baf7617f400fcc5958a7b678b", "cases": [
@@ -4251,16 +4254,24 @@
     ["Finding #6 SwitchPrimary status semantics","promotes a WAITING Case to primary without touching status or phase"],
     ["Finding #6 SwitchPrimary status semantics","still denies SAFETY_HOLD and CLOSED targets"]
   ] },
-  "tests/integration/case-recurrence.test.ts": { "sourceSha256": "7055bf9ac49e5e6c89d04f46fca7ac70130ace8533fe6e70aac68d1ae8504e4a", "cases": [
+  "tests/integration/case-recurrence.test.ts": { "sourceSha256": "833b101c39173bc8861c15dcd0504ed67b577a464580ba85a5f38810e6cbcffe", "cases": [
     ["allows a PostgreSQL-effective adult on a slow application clock for close"],
     ["allows a PostgreSQL-effective adult on a slow application clock for recurrence"],
+    ["cold login from the new case reads only its original case without replaying a write"],
     ["creates one linked Case after real closure and keeps an incumbent if present (false)"],
     ["creates one linked Case after real closure and keeps an incumbent if present (true)"],
+    ["distinguishes genuinely ambiguous current family or signer unavailability from absent historical data"],
     ["keeps a Safety-held incumbent and its risk history when a new candidate is recorded"],
     ["masks a PostgreSQL-future adult profile on a fast application clock for close"],
     ["masks a PostgreSQL-future adult profile on a fast application clock for recurrence"],
     ["masks foreign and no longer authorized sources before any receipt can be released"],
+    ["masks missing, unrelated, foreign and physically removed history identically; invalid selectors are 422"],
+    ["orders protected source reads behind a committed profile-revoked change"],
+    ["orders protected source reads behind a committed session-expires change"],
+    ["reads the direct retained parent only, even when the new case is not primary or has since closed"],
     ["rejects CLOSED history when its exact private Closure proof is absent"],
+    ["requires original account and person even if another adult now has genuine CASE_READ on both cases"],
+    ["requires the approved exact read purpose, physical transaction, subject, current epoch and live envelope"],
     ["rolls back all recurrence effects on a real audit write fault"],
     ["rolls back all recurrence effects on a real event write fault"],
     ["rolls back all recurrence effects on a real receipt write fault"],
@@ -4269,7 +4280,8 @@
     ["settles one actual round after ACK_LOST"],
     ["settles one actual round after COMMIT_REJECTED"],
     ["shares the decision fence with actual closure of the incumbent"],
-    ["shares the primary decision fence with an ordinary Case creation"]
+    ["shares the primary decision fence with an ordinary Case creation"],
+    ["withholds a retained link when the exact closed source proof is no longer retained"]
   ] },
   "tests/integration/case-return-read.test.ts": { "sourceSha256": "0db35e89dd0917f04bd935f5be518f0c055d57ca319481cddebb090504047c97", "cases": [
     ["enforces real DB 55P03 retry & exhaustion 500, post-commit exp (401) & non-protected valid_until (409) short-circuit, and lock-wait releaseAt sampling"],
@@ -5930,7 +5942,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "9ea815f88be5cec18c606dfb884a73a40b8267d7b877e63f6f380df1fce070bc", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "b557a705ae60401c0d94b740e4093ac747466bc886f070ea830033071d2d1339", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -5956,6 +5968,7 @@
     ["Generated OpenAPI — Case operations (T078)","每个 operation 声明 frozen operationId 与 bearerAuth"],
     ["enforces the strict A2001 continue-after-advice write envelope and explicit choice"],
     ["publishes only the authenticated exact Case withdrawal receipt and canonical errors"],
+    ["publishes only the direct-source opt-in read without changing the recurrence write"],
     ["publishes opt-in return choices without changing the seven required fields"],
     ["publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D11, T1304)"],
     ["publishes the strict authorized A2001 after-advice Scene view and Zod validation"]
