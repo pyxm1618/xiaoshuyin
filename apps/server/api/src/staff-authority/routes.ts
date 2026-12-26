@@ -5,7 +5,7 @@ import { readIdempotencyKey } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
 import { createStaffAuthorityCommands } from './commands.js';
 import {
-  staffGrantRequest, staffMeResponse, staffMutationHeaders, staffMutationResponse, staffRevokeParams,
+  professionalCandidateQuery, professionalCandidateList, staffGrantRequest, staffMeResponse, staffMutationHeaders, staffMutationResponse, staffRevokeParams,
 } from './schemas.js';
 
 const tags = ['staff'];
@@ -31,6 +31,7 @@ function mapStaffCommandError(error: unknown): never {
     case 'UNAUTHENTICATED':
       throw toHttpError('UNAUTHENTICATED');
     case '42501':
+      if (error.message === 'PROFESSIONAL_REVIEW_ASSIGNMENT_REQUIRED') throw toHttpError('FORBIDDEN');
       if (error.message === 'STAFF_AUTHORITY_SELF_GRANT_DENIED') {
         throw toHttpError('FORBIDDEN', 'Self-grant is forbidden');
       }
@@ -66,6 +67,20 @@ function mapStaffCommandError(error: unknown): never {
 export function registerStaffAuthorityRoutes(app: FastifyInstance, pool: pg.Pool, sessionSecret: string): void {
   const commands = createStaffAuthorityCommands(pool, sessionSecret);
   const onRequest = app.authenticate;
+
+  app.get<{ Querystring: { after?: string } }>('/api/v1/staff/professional-knowledge/candidates', {
+    onRequest: async (req, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      await app.authenticate(req);
+    },
+    schema: { operationId: 'listStaffProfessionalKnowledgeCandidates', tags, security,
+      querystring: professionalCandidateQuery,
+      response: { ...errors, 200: professionalCandidateList, 403: ErrorSchema, 422: ErrorSchema } },
+  }, async req => {
+    if (!req.actor?.personId) throw toHttpError('UNAUTHENTICATED');
+    return commands.listProfessionalCandidates(requestSession(req), req.actor.personId, req.query.after ?? null)
+      .catch(mapStaffCommandError);
+  });
 
   app.get('/api/v1/staff/me', {
     onRequest,

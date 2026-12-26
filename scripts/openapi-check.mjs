@@ -20,6 +20,7 @@ import { compareReviewCompleteOpenApi } from './lib/review-openapi-equivalence.m
 const ROOT = new URL('..', import.meta.url).pathname;
 const GENERATED = join(ROOT, 'packages', 'generated', 'openapi.json');
 const FROZEN_DOCS = [
+  { label: '017-staff-professional-candidate-list', path: join(ROOT, 'specs', '017-professional-knowledge-foundation', 'candidate-list', 'contracts', 'candidate-list.openapi.json') },
   {
     label: '038-own-confirmed-return-export',
     path: join(ROOT, 'specs', '038-data-rights-request-intake', 'own-confirmed-return-export', 'contracts',
@@ -901,6 +902,16 @@ function main() {
     unionSchemas.add(name);
   }
   for (const doc of frozenDocs) {
+    if (doc.label === '017-staff-professional-candidate-list') {
+      const path = '/api/v1/staff/professional-knowledge/candidates';
+      if (!equal(doc.spec.paths[path], generated.paths[path])) fail('Professional candidate metadata contract differs');
+      for (const [name, schema] of Object.entries(doc.spec.components.schemas)) {
+        if (!equal(schema, generated.components.schemas[name])) fail('Professional candidate error contract differs: ' + name);
+        unionSchemas.add(name);
+      }
+      unionOps.add('GET ' + path);
+      continue;
+    }
     if (doc.label === 'phase4-caregiver-review-open-read') {
       let result;
       try {

@@ -30,6 +30,7 @@ import {
   getProfessionalKnowledgePredecessorId,
   getProfessionalKnowledgeCreatorIdentity,
   lockProfessionalKnowledgeVersion,
+  listProfessionalCandidateMetadata,
   runInternalPublicationUse,
   type InternalPublicationUseBinding,
   markProfessionalKnowledgeVersionSuperseded,
@@ -2237,4 +2238,43 @@ export async function withIntakeQuestionPublicationTransaction<T>(
     throw failure;
   }
   return result as T;
+}
+
+/** Caller resolves the staff grant from the authenticated account's self projection.
+ * The actual authorization is the original 017 lock/context, not that discovery result.
+ * Locks last through COMMIT; the final time check does not claim to freeze future revocations.
+ */
+export async function readProfessionalCandidateMetadata(
+  pool: pg.Pool, actor: { accountId: string; personId: string; epoch: number; exp: number },
+  grant: { id: string; validUntil: string | null }, after: string | null,
+) {
+  const unauthenticated = () => Object.assign(new Error('Authentication required'), { statusCode: 401, code: 'UNAUTHENTICATED' });
+  const forbidden = () => Object.assign(new Error('Forbidden'), { statusCode: 403, code: 'FORBIDDEN' });
+  const result = await withIdentityTransaction(pool, { accountId: actor.accountId, purpose: 'SELF_IDENTITY' }, async tx => {
+    await assertIdentityContextMatches(tx, { ...actor, purpose: 'SELF_IDENTITY' });
+    // Stabilize both session epoch and the underlying Account→Person association.
+    const principal = await tx.query(
+      `SELECT a.status, a.session_epoch FROM accounts a JOIN persons p ON p.account_id=a.id
+       WHERE a.id=$1 AND p.id=$2 FOR SHARE OF a,p`, [actor.accountId,actor.personId]);
+    const current = principal.rows[0];
+    if (current?.status !== 'ACTIVE' || current.session_epoch !== actor.epoch) throw unauthenticated();
+    await tx.query('SELECT app.set_identity_context($1, $2)', [actor.accountId, 'PROFESSIONAL_KNOWLEDGE_ADMIN']);
+    await assertIdentityContextMatches(tx, { ...actor, purpose: 'PROFESSIONAL_KNOWLEDGE_ADMIN' });
+    await setProfessionalKnowledgeAdminContext(tx, grant.id);
+    const currentAccess = async () => {
+      const { rows } = await tx.query<{ session_ok:boolean; staff_ok:boolean }>(
+        `SELECT clock_timestamp() < to_timestamp($1) AS session_ok,
+           app.validate_professional_review_assignment($2,$3,$4) AS staff_ok`,
+        [actor.exp,grant.id,actor.accountId,actor.personId]);
+      if (rows[0]?.session_ok !== true) throw unauthenticated();
+      if (rows[0]?.staff_ok !== true) throw forbidden();
+    };
+    await currentAccess();
+    const page = await listProfessionalCandidateMetadata(tx, after);
+    await currentAccess();
+    return page;
+  });
+  if (Date.now() >= actor.exp * 1000) throw unauthenticated();
+  if (grant.validUntil !== null && Date.now() >= Date.parse(grant.validUntil)) throw forbidden();
+  return result;
 }

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 2,
+  "changeId": "017-c3-staff-professional-candidate-list",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "017-professional-knowledge-foundation",
+      "specPath": "specs/017-professional-knowledge-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/services/professional-knowledge.ts",
+        "packages/domain/src/professional-knowledge-repository.ts"
+      ]
+    },
+    {
+      "feature": "phase5-c3-staff-assignment-control-plane",
+      "specPath": "specs/phase5-c3-staff-assignment-control-plane",
+      "implementationPaths": [
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/staff-authority/commands.ts",
+        "apps/server/api/src/staff-authority/routes.ts",
+        "apps/server/api/src/staff-authority/schemas.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}
