@@ -245,3 +245,16 @@ export async function readOwnReturnReceipts(tx: pg.PoolClient, familyId: string,
     [familyId, id, before?.submittedAt ?? null, before?.id ?? null, limit]);
   return rows;
 }
+
+// No EXECUTE on the verification command is granted here. The protected
+// read enforces that original privilege under the database login identity.
+export async function readStaffScopeVerificationReceipt(
+  tx: pg.PoolClient, session: StaffDataRightsSession, requestId: string, key: Buffer, requestHash: string,
+) {
+  const { rows: [row] } = await tx.query<{ receipt: unknown }>(
+    'SELECT app.read_staff_own_scope_verification($1,$2,$3,$4,$5,$6,$7,$8) AS receipt',
+    [session.caseId, requestId, session.epoch, session.expiresAt, session.assignmentId, session.parentGrantId,
+      key, requestHash]);
+  if (!row) throw new Error('MISSING_VERIFICATION_RECEIPT_QUERY_RESULT');
+  return row.receipt;
+}
