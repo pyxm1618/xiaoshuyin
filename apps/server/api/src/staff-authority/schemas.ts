@@ -68,3 +68,14 @@ export const staffMeResponse = z.strictObject({
     parentGrantId: uuid.nullable(),
   })),
 });
+
+export const professionalCandidateQuery = z.strictObject({ after: uuid.optional() });
+export const professionalCandidateList = z.strictObject({
+  reviewEligibility: z.literal('NOT_ASSESSED'),
+  items: z.array(z.strictObject({
+    knowledgeId: uuid, versionId: uuid, semanticVersion: z.string(),
+    revision: z.number().int().positive(), reviewState: z.enum(['PENDING', 'NEEDS_REVIEW']),
+    updatedAt: z.iso.datetime({ precision: 3 }), sourceCount: z.number().int().nonnegative(),
+  })).max(20),
+  nextAfter: uuid.nullable(),
+});

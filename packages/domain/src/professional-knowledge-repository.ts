@@ -8,6 +8,7 @@
 import type { Tx } from './repository.js';
 import {
   hashProfessionalKnowledgeApprovalBinding,
+  hashProfessionalKnowledgeSourceSet,
   hasValidProfessionalQualificationTimestamps,
 } from './professional-knowledge.js';
 import type {
@@ -1112,4 +1113,43 @@ export async function runInternalPublicationUse<T>(
   );
   if (fence?.valid !== true) throw new Error('PROFESSIONAL_PUBLICATION_USE_EXPIRED');
   return result;
+}
+
+/** Staff administrative metadata, not a review task or authorization to inspect content. */
+export async function listProfessionalCandidateMetadata(tx: Tx, after: string | null) {
+  const { rows } = await tx.query<{
+    knowledge_id: string; id: string; semantic_version: string; revision: number;
+    review_state: 'PENDING' | 'NEEDS_REVIEW'; updated_at: Date;
+    source_count: number; declared_empty_sources: boolean; has_more: boolean;
+  }>(`WITH candidates AS MATERIALIZED (
+       SELECT knowledge_id, id, semantic_version, revision, review_state, updated_at,
+              source_set_hash = $2::text AS declared_empty_sources
+       FROM professional_knowledge_versions
+       WHERE lifecycle_status = 'CANDIDATE' AND review_state IN ('PENDING','NEEDS_REVIEW')
+         AND ($1::uuid IS NULL OR id > $1::uuid)
+       ORDER BY id LIMIT 21
+     ), page AS (SELECT * FROM candidates ORDER BY id LIMIT 20)
+     SELECT p.*, (EXISTS (SELECT 1 FROM candidates OFFSET 20)) AS has_more,
+       (SELECT count(*)::integer FROM professional_knowledge_sources s
+         WHERE s.knowledge_version_id = p.id AND s.knowledge_revision =
+            (SELECT max(snap.knowledge_revision) FROM professional_knowledge_sources snap
+             WHERE snap.knowledge_version_id = p.id AND snap.knowledge_revision <= p.revision)) AS source_count
+     FROM page p ORDER BY p.id`, [after, hashProfessionalKnowledgeSourceSet([])]);
+  // The native 017 write contract verifies its source digest against the
+  // effective revision snapshot. A known zero/nonzero contradiction is a data
+  // failure, not a legitimately empty registration count. Compare only a
+  // boolean inside this projection; no actual digest or source data is read
+  // out of the query or disclosed as metadata.
+  if (rows.some(r => r.declared_empty_sources !== (r.source_count === 0))) {
+    throw new Error('PROFESSIONAL_KNOWLEDGE_SOURCE_COUNT_INCONSISTENT');
+  }
+  return {
+    reviewEligibility: 'NOT_ASSESSED' as const,
+    items: rows.map(r => ({
+      knowledgeId: r.knowledge_id, versionId: r.id, semanticVersion: r.semantic_version,
+      revision: r.revision, reviewState: r.review_state, updatedAt: r.updated_at.toISOString(),
+      sourceCount: r.source_count,
+    })),
+    nextAfter: rows[0]?.has_more ? rows[rows.length - 1]!.id : null,
+  };
 }

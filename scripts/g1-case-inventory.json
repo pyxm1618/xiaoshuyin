@@ -6059,7 +6059,7 @@
     ["U18 checks four exact original export history timestamps and disjoint READY / UNAVAILABLE shapes"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "264e0886f134481f8528a27c0463fb22d824407843832da0d93da42f90927516", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "70bdf6c47be0d26c775e52ee097b470e6d2702b96b535e56b306a2d37186bfd9", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -6904,13 +6904,27 @@
     ["C3 Staff Assignment Control Plane","serializes live GLOBAL revoke with ResolveRisk in either order"],
     ["C3 Staff Assignment Control Plane","validates graph, identity, vocabulary, scope and window; replays exact operations and audits only actual mutations"]
   ] },
-  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "9fa8b6682cc417f1457e11dd7973df3ff454bfd3c1e3cc09ab8c12279d731f33", "cases": [
+  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "d32bbc0d0832a6b153d0f4e90b3f3a5f1ec822b34a4322ff9758b1a4ab49088a", "cases": [
     ["C3 production Staff routes","grants and revokes through buildApp, preserving exact replay, audit and CASE parent semantics"],
     ["C3 production Staff routes","projects only the current Account’s active Staff assignments"],
     ["C3 production Staff routes","registers the three C3 and four Referral Staff operations with matching OpenAPI schemas"],
     ["C3 production Staff routes","requires a current session for GRANT commit and replay"],
     ["C3 production Staff routes","requires a current session for REVOKE commit and replay"],
     ["C3 production Staff routes","requires an authenticated session and current SERVICE_CONTROL for both mutations"]
+  ] },
+  "tests/integration/staff-professional-knowledge-candidate-list.test.ts": { "sourceSha256": "cd06228b4b194746b398136cff6c95539d37d79f596c41866bb2b332c9a649a3", "cases": [
+    ["Staff professional knowledge candidate administrative list","checks session and grant clocks again after a blocked read, and holds authority during the accepted read"],
+    ["Staff professional knowledge candidate administrative list","does not write source, candidate, evidence, assignment, audit, or idempotency records"],
+    ["Staff professional knowledge candidate administrative list","preserves native domain behavior when editing a previously nonempty candidate to an empty source set"],
+    ["Staff professional knowledge candidate administrative list","reads actual stored metadata using an authenticated HTTP session, without qualification or source disclosure"],
+    ["Staff professional knowledge candidate administrative list","reports a contradictory nonempty source digest without effective registrations as a generic error"],
+    ["Staff professional knowledge candidate administrative list","reports a real database timeout as an error, never an authorized empty page"],
+    ["Staff professional knowledge candidate administrative list","reports an empty source digest with actual effective registrations as a generic error"],
+    ["Staff professional knowledge candidate administrative list","returns an empty authorized upper page, exact twenty plus real lookahead, and no content, even across same-version ties"],
+    ["Staff professional knowledge candidate administrative list","separates authentication, global staff capability and family membership; every next page rechecks grants"],
+    ["Staff professional knowledge candidate administrative list","strictly rejects malformed, repeated and unrecognized query parameters"],
+    ["Staff professional knowledge candidate administrative list","uses real locks: revocation already holding the authority lock wins before disclosure"],
+    ["Staff professional knowledge candidate administrative list","uses the current effective 017 snapshot, not the latest ever or cumulative source count"]
   ] },
   "tests/integration/transaction-boundary.test.ts": { "sourceSha256": "b027755f62d24297975f8c0581e1e5a1e880055bed66dd94713e0b3cb290d76f", "cases": [
     ["Family transaction boundary (F7)","GET /consents: one transaction (no second RLS transaction)"],

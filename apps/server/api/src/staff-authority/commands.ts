@@ -1,3 +1,5 @@
+import { readProfessionalCandidateMetadata } from '../services/professional-knowledge.js';
+import { toHttpError } from '../plugins/error-handler.js';
 import type pg from 'pg';
 import { hashPayload } from '@xiaoshuyin/domain';
 import { verifyToken } from '../auth/session-token.js';
@@ -69,6 +71,25 @@ export function createStaffAuthorityCommands(pool: pg.Pool, sessionSecret: strin
   }
 
   return {
+    async listProfessionalCandidates(session: string, personId: string, after: string | null) {
+      const token = verifyToken(session, sessionSecret, -1);
+      if (!token || Date.now() >= token.exp * 1000) throw toHttpError('UNAUTHENTICATED');
+      const grant = await withIdentityTransaction(pool, { accountId: token.accountId, purpose: 'SELF_IDENTITY' }, async tx => {
+        const { rows } = await tx.query<{ id: string; valid_until: string | null }>(
+          `SELECT result->>'id' AS id, result->>'valid_until' AS valid_until
+           FROM app.staff_authority_projection($1,$2,NULL) AS result
+           WHERE result->>'account_id'=$1::text AND result->>'person_id'=$2::text
+             AND result->>'status'='ACTIVE' AND result->>'capability'='PROFESSIONAL_REVIEW'
+             AND result->>'scope_type'='GLOBAL' AND result->>'family_id' IS NULL
+             AND result->>'case_id' IS NULL AND result->>'capability_grant_id' IS NULL LIMIT 2`,
+          [token.accountId,personId]);
+        if (!rows.length) throw toHttpError('FORBIDDEN');
+        if (rows.length !== 1) throw new Error('Inconsistent effective staff grants');
+        return { id: rows[0]!.id, validUntil: rows[0]!.valid_until };
+      });
+      return readProfessionalCandidateMetadata(pool, { ...token, personId }, grant, after);
+    },
+
     async readSelf(actor: { accountId: string; personId: string }) {
       return withIdentityTransaction(pool, { accountId: actor.accountId, purpose: 'SELF_IDENTITY' }, async (tx) => {
         const { rows } = await tx.query<{ result: unknown }>(

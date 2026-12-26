@@ -35,7 +35,7 @@ import {
   CaregiverCurrentPlanTasks, CaregiverCurrentConfirmedReturn, CaregiverConfirmedReturnReviewEntry, CaregiverCurrentResumedReturn, CaregiverFeedbackCaseEtag, caregiverExecutionFeedbackSchemas, caregiverReviewSchemas,
 } from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
-  staffGrantRequest, staffMeResponse, staffMutationResponse,
+  professionalCandidateQuery, professionalCandidateList, staffGrantRequest, staffMeResponse, staffMutationResponse,
 } from './staff-authority/schemas.js';
 import { CurrentGoalResponse } from './routes/goals.js';
 import {
@@ -209,6 +209,10 @@ function dataRightsResponse(response: ReturnType<typeof jsonResponse>, required 
 
 const dataRightsError = (required = true) =>
   dataRightsResponse(refResponse('Data request error', 'ErrorResponse'), required);
+
+function noStoreStaffCandidateResponse<T>(response: T) {
+  return { ...response, headers: { 'Cache-Control': { required: true, schema: { type: 'string', const: 'private, no-store' } } } };
+}
 
 function recurrenceResponse(description: string, schemaName = 'CaseRecurrenceError') {
   return {
@@ -674,6 +678,20 @@ export function buildOpenApiDocument() {
           '200': dataRightsResponse(jsonResponse('Verified scope and online deadline', toJsonSchema(StaffDataRequestVerification))),
           '401': dataRightsError(), '404': dataRightsError(), '409': dataRightsError(), '422': dataRightsError(),
           '503': dataRightsError(), '500': dataRightsError(),
+        },
+      },
+    },
+    '/api/v1/staff/professional-knowledge/candidates': {
+      get: {
+        tags: ['staff'], operationId: 'listStaffProfessionalKnowledgeCandidates', security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'after', in: 'query', required: false,
+          schema: toJsonSchema(professionalCandidateQuery.shape.after.unwrap()) }],
+        responses: {
+          '200': noStoreStaffCandidateResponse(jsonResponse('Professional candidate metadata; review eligibility not assessed', toJsonSchema(professionalCandidateList))),
+          '401': noStoreStaffCandidateResponse(refResponse('Authentication required', 'UnauthenticatedError')),
+          '403': noStoreStaffCandidateResponse(refResponse('Forbidden', 'Error')),
+          '422': noStoreStaffCandidateResponse(refResponse('Invalid query', 'Error')),
+          '500': noStoreStaffCandidateResponse(refResponse('Internal error', 'InternalError')),
         },
       },
     },
