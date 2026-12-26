@@ -3396,6 +3396,19 @@
           "037-case-recurrence"
         ]
       }
+    },
+    {
+      "id": "data-rights-staff-verify-receipt-migration-118",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/118_data_rights_staff_verify_receipt_read.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "038-data-rights-request-intake"
+        ]
+      }
     }
   ]
 }
