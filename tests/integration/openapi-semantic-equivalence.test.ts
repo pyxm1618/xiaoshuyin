@@ -484,6 +484,8 @@ const scopeVerificationSchemas = [
   timestampSpec.components.schemas.DataRequestProgress,
   timestampSpec.components.schemas.DataRequestProgressWithClaim,
   verificationResponse,
+  timestampSpec.paths['/api/v1/staff/cases/{caseId}/data-requests/{requestId}/verify-scope']
+    .get.responses['200'].content['application/json'].schema,
 ];
 const scopeVerificationTimes = scopeVerificationSchemas.flatMap(schema => [
   schema.properties.verifiedAt, schema.properties.onlineDueAt,

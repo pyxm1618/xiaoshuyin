@@ -1,0 +1,6 @@
+# 待办与实测设计
+私有候审；下列全部未执行。暂按 T3864–3867（当前 038 可见最大 T3863，冻结前复核未占号）。独立 A1 后的开发仍须所有者授权。
+- [ ] T3864 [REQ:U18 V1-C20/C21/C31 R1–R3] 固定 spec→独立 A1；实际核旧 POST 一条已结与未结时的语义、正式库无纯读等权限入口。 [VERIFY:真实 accepted 文件/行、引用 blob 与 guard，包括 092、099、111，注册无需重复何物。Mode B 分离单 EXACT 与产品，真实生效后方能消费。]
+- [ ] T3865 [REQ:U18 V1-C21/C27/C33 R1] PG18.6 只用合成专库，普通 NOBYPASSRLS 用户连接和真实 HTTP。成年本人正常 A2001→本人申请→C3 Staff 真实分派和首次认领→单窗测试库合法临时显式允许原核定→POST 真实提交，客户端不接收响应但保留 case/request/key→退出重登、确认旧 token 失效→GET 连取两次。 [VERIFY:扩 tests/integration/data-request-own-message-scope.test.ts 正常夹具，返回与见证端原核定结果严格相同，6位 UTC，七天原时刻不动；DB 独立见证 GET 前后业务申请、原键/原结果、核定和审计/传播/停用行数及内容不变；管理员只负责合成预设与见证，不能冒充实际运行角色。]
+- [ ] T3866 [REQ:U18 V1-C20/C21/C28/C31 R2–R3] 无槽、未提交/回滚、他键/他案/错请求、同案另一 Staff、同人换父 grant/assignment、重新授予、撤权、到期、家长及无效身份；已合法结算后撤原核定 EXECUTE 即便 reader 有 EXECUTE 也一律无回执。 [VERIFY:实际普通角色 DB/HTTP、固定 owner/search_path/函数范围、直接读原槽与通用改写仍拒绝；初次 GET 不能写任何登记。两连接控制并发，未提交不得返回成功，单次成功的另一连接提交后才可查；最后再次授权/激活前失权不回旧结果。锁与连接故障保留 5xx，不能伪业务空态。]
+- [ ] T3867 [REQ:U18 V1-C27/C31/C33 R1–R3] 原 POST 首次/同键重放/异键冲突原样；原已核从 111 消失、本人详情原样；GET 不接 body/query/重复 header，HEAD 与其它未授权 method 不能读，成功/失败缓存和日志无键或正文。 [VERIFY:原 receipt schema、严格 OpenAPI/实际路由与 Typescript 仅加一个 GET，普通 PG/HTTP/迁移定向正反、既有所有相关 guard、G1 准确库存。私有耐久真实源、独立 A2、正式 exact-head 6 CI、唯一合并窗和合后六绿分开；不宣称生产激活/清除完成。]

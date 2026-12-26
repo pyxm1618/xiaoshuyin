@@ -7,7 +7,7 @@ import {
   getAccountById, getCaseForUpdate, getPersonByAccountId, getSelfDataRequest, hashPayload, hasOwnDialogueSource,
   listOwnA2001SourceChoices, listSelfDataRequests, lockFamilyForPrimaryDecision, lockFamilyMemberForRead, lockPersonForRead,
   recordOrFindDataRequest, sampleDatabaseReleaseClock, setDataRequestReadContext, setDataRequestSubmitContext,
-  getSelfVerificationClock, getVerifiedSubmission, verifyStaffDataRequestScope,
+  getSelfVerificationClock, getVerifiedSubmission, verifyStaffDataRequestScope, readStaffScopeVerificationReceipt,
   claimStaffDataRightsRequest, getSelfDataRequestClaimTime, listStaffDataRightsRequests, readStaffDataRightsScope,
   type DataRequestCursor, type DataRequestRow, type StaffDataRightsSession,
 } from '@xiaoshuyin/domain';
@@ -276,6 +276,9 @@ const staffPurpose = 'DATA_RIGHTS_STAFF_REVIEW';
 async function executeStaffDataRights<T>(
   pool: pg.Pool, input: SessionInput, caseId: string, action: 'DATA_REQUEST_STAFF_LIST' | 'DATA_REQUEST_STAFF_CLAIM' | 'DATA_REQUEST_STAFF_VERIFY_SCOPE',
   operation: (tx: pg.PoolClient, session: StaffDataRightsSession) => Promise<T>,
+  // For a read with a physical response-release gate only. Commands retain
+  // their existing second authorization check and are never called twice.
+  readRelease?: (reread: () => Promise<T>) => void,
 ) {
   const actor = input.actor;
   const token = input.authorization?.startsWith('Bearer ')
@@ -308,22 +311,34 @@ async function executeStaffDataRights<T>(
       return run(tx);
     });
 
-  try {
+  const checked = async <R>(run: () => Promise<R>) => {
+    try {
+      const result = await run();
+      if (Date.now() >= session.expiresAt.getTime()) fail('UNAUTHENTICATED');
+      return result;
+    } catch (error) {
+      switch ((error as { code?: string }).code) {
+        case 'P9201': fail('UNAUTHENTICATED');
+        case 'P9204': fail('DATA_RIGHTS_CASE_UNAVAILABLE');
+        case 'P9290': fail('IDEMPOTENCY_PAYLOAD_MISMATCH');
+        case 'P9291': fail('DATA_REQUEST_CLAIM_CONFLICT');
+        case '55P03':
+        case '40P01': fail('DEPENDENCY_UNAVAILABLE');
+      }
+      throw error;
+    }
+  };
+  if (readRelease) {
+    const reread = () => checked(() => inCurrentScope(tx => operation(tx, session)));
+    const first = await reread();
+    readRelease(reread);
+    return first;
+  }
+  return checked(async () => {
     const result = await inCurrentScope(tx => operation(tx, session));
     await inCurrentScope(async () => undefined);
-    if (Date.now() >= session.expiresAt.getTime()) fail('UNAUTHENTICATED');
     return result;
-  } catch (error) {
-    switch ((error as { code?: string }).code) {
-      case 'P9201': fail('UNAUTHENTICATED');
-      case 'P9204': fail('DATA_RIGHTS_CASE_UNAVAILABLE');
-      case 'P9290': fail('IDEMPOTENCY_PAYLOAD_MISMATCH');
-      case 'P9291': fail('DATA_REQUEST_CLAIM_CONFLICT');
-      case '55P03':
-      case '40P01': fail('DEPENDENCY_UNAVAILABLE');
-    }
-    throw error;
-  }
+  });
 }
 
 export function listDataRightsWorkItems(
@@ -357,6 +372,19 @@ export function verifyDataRightsWorkItem(
     if (receipt === null) fail('DATA_RIGHTS_CASE_UNAVAILABLE');
     return StaffDataRequestVerification.parse(receipt);
   });
+}
+
+export function recoverStaffVerificationReceipt(
+  pool: pg.Pool, input: SessionInput, caseId: string, requestId: string, key: string,
+  onRelease: (read: () => Promise<z.infer<typeof StaffDataRequestVerification>>) => void,
+) {
+  const bytes = caseIdempotencyKeyBytes(key);
+  const hash = hashPayload({ caseId, requestId });
+  return executeStaffDataRights(pool, input, caseId, 'DATA_REQUEST_STAFF_VERIFY_SCOPE', async (tx, session) => {
+    const receipt = await readStaffScopeVerificationReceipt(tx, session, requestId, bytes, hash);
+    if (receipt === null) fail('DATA_RIGHTS_CASE_UNAVAILABLE');
+    return StaffDataRequestVerification.parse(receipt);
+  }, onRelease);
 }
 
 type ReturnOperation = { body: z.infer<typeof CreateOwnReturnExport>; idempotencyKey: string; ttlMs: number | undefined }

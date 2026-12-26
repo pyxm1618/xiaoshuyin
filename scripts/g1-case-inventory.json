@@ -2221,7 +2221,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "c613a289cdc14f4f5ca79ab16366a7a366f0c21afeb468583b4bde4b54588b25", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "9e7871cc7622a3813d7092bacebc739a3395878090bae09be57e839d3ca7cfda", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies 116 once to the exact 115 predecessor ledger and rejects changed reader signature or access"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
@@ -2230,6 +2230,7 @@
     ["Migration Execution Atomicity (E1 Finding #16)","existing database upgrade preserves 001-003 applied timestamps and transitions legacy rows to LEGACY_BASELINE"],
     ["Migration Execution Atomicity (E1 Finding #16)","fresh database rebuild applies every checked-in migration with correct checksums, and replay is 0 new"],
     ["Migration Execution Atomicity (E1 Finding #16)","future migration transaction guard enforces fail-closed on transaction control statements"],
+    ["Migration Execution Atomicity (E1 Finding #16)","installs only the bounded 118 reader after 117; failed registration leaves the original activation unchanged"],
     ["Migration Execution Atomicity (E1 Finding #16)","migration SQL failure through real production runner rolls back DDL and records no metadata"],
     ["Migration Execution Atomicity (E1 Finding #16)","real legacy migration stripping path rolls back schema effects when metadata insert fails deterministically"],
     ["Migration Execution Atomicity (E1 Finding #16)","replaces only the installed Complete writer at 105 and restores it on ledger failure"],
@@ -4659,8 +4660,10 @@
     ["gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes"],
     ["serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REVIEW preservation, old-F binding separation, no HEAD, and zero business writes"]
   ] },
-  "tests/integration/data-request-own-message-scope.test.ts": { "sourceSha256": "0122229f4738e69568ff89ab0e894f99afce7c35616bb3345bbfdad764563d68", "cases": [
+  "tests/integration/data-request-own-message-scope.test.ts": { "sourceSha256": "29f9bb3a3db77dc17a33769dd9d5f8424c6452870d7727f18bcc490f01f2320c", "cases": [
     ["denies stopped receipt replay, run recovery and current metadata without reopening the answer slot"],
+    ["does not observe uncommitted verification or start settlement after a rolled back command"],
+    ["reads only the previously settled verify receipt after a cold Staff login"],
     ["recovers the claimed request after Staff logout before verification (revoke false)"],
     ["recovers the claimed request after Staff logout before verification (revoke true)"],
     ["requires explicit verification and preserves receipts (recurrence false)"],
@@ -5998,7 +6001,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "f9265874cb43ce1b3a4ccf2212390c1d6c48ce7ccd0f43a4b66fa2ea5846e527", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "9d8787a7f24940369a627e8fd6230db26f57c276585c24e7a12cec313006fd77", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -6059,7 +6062,7 @@
     ["U18 checks four exact original export history timestamps and disjoint READY / UNAVAILABLE shapes"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "70bdf6c47be0d26c775e52ee097b470e6d2702b96b535e56b306a2d37186bfd9", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "6bc77ad2433e7260d85e230db250af75b1b8ecf44424d07bfa88243b8aefbccb", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -6904,7 +6907,7 @@
     ["C3 Staff Assignment Control Plane","serializes live GLOBAL revoke with ResolveRisk in either order"],
     ["C3 Staff Assignment Control Plane","validates graph, identity, vocabulary, scope and window; replays exact operations and audits only actual mutations"]
   ] },
-  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "d32bbc0d0832a6b153d0f4e90b3f3a5f1ec822b34a4322ff9758b1a4ab49088a", "cases": [
+  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "fa1fc5b5dd5ce03b76405e70ae517915f97daf6af8a6ee6e9e14a74998e6370e", "cases": [
     ["C3 production Staff routes","grants and revokes through buildApp, preserving exact replay, audit and CASE parent semantics"],
     ["C3 production Staff routes","projects only the current Account’s active Staff assignments"],
     ["C3 production Staff routes","registers the three C3 and four Referral Staff operations with matching OpenAPI schemas"],

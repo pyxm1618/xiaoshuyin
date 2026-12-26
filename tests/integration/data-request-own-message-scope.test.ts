@@ -1,8 +1,11 @@
 import { withIdentityTransaction } from '../../apps/server/api/src/db/tx.js';
-import { verifyToken } from '../../apps/server/api/src/auth/session-token.js';
+import { caseIdempotencyKeyBytes, hashPayload } from '../../packages/domain/src/index.js';
+import { signToken, verifyToken } from '../../apps/server/api/src/auth/session-token.js';
 import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
 import { readCurrentA2001FirstAnswerMetadata } from '../../apps/server/api/src/services/digital-use-assessment.js';
 import { intakeTestConsumer, prepareIntakeFixture, readIntakePublicationRef } from '../support/intake-publication.js';
+import { request as tcpRequest } from 'node:http';
+import { Writable } from 'node:stream';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -32,6 +35,10 @@ const client = { inject(input: { method: string; url: string; headers?: Record<s
   return http(input.method, input.url, input.headers, input.payload);
 } } as unknown as FastifyInstance;
 
+// Test-only boundary: real DB changes *after* handler read, before onSend.
+let beforeVerifyRelease: (() => Promise<void>) | undefined;
+const logNeedles = new Set<string>();
+let observedLogLeak = false;
 let closeDatabase: (() => Promise<void>) | undefined;
 beforeAll(async () => {
   closeDatabase = await createGoalResponsibilityTestDatabase();
@@ -45,7 +52,20 @@ beforeAll(async () => {
   vi.stubEnv('CAREGIVER_DRAFT_COMMIT_KEY', env['CAREGIVER_DRAFT_COMMIT_KEY']);
   await admin.query('INSERT INTO app.caregiver_draft_commit_keys(key_id, secret) VALUES ($1,$2)',
     [env['CAREGIVER_DRAFT_COMMIT_KEY_ID'], key]);
-  app = await buildApp({ env, intakePublication: intakeTestConsumer(() => intakeFixture) });
+  app = await buildApp({ env: { ...env, LOG_LEVEL: 'info' },
+    loggerStream: new Writable({ write(chunk, _encoding, done) {
+      if ([...logNeedles].some(value => chunk.toString().includes(value))) observedLogLeak = true;
+      done();
+    } }),
+    onRoute(route) {
+      if (route.method === 'GET' && route.url.endsWith('/data-requests/:requestId/verify-scope')) {
+        route.preSerialization = async (_req: unknown, _reply: unknown, payload: unknown) => {
+          const action = beforeVerifyRelease; beforeVerifyRelease = undefined;
+          if (action) await action();
+          return payload;
+        };
+      }
+    }, intakePublication: intakeTestConsumer(() => intakeFixture) });
   origin = await app.listen({ host: '127.0.0.1', port: 0 });
   const appPool = new pg.Pool({ connectionString: env['DATABASE_URL'] });
   try {
@@ -549,4 +569,188 @@ it('denies stopped receipt replay, run recovery and current metadata without reo
   } finally {
     await pool.end();
   }
+});
+
+const verifySignature = 'app.verify_staff_own_message_scope(uuid,uuid,integer,timestamptz,uuid,uuid,bytea,text)';
+const readerSignature = 'app.read_staff_own_scope_verification(uuid,uuid,integer,timestamptz,uuid,uuid,bytea,text)';
+const toggleVerification = (allow: boolean) => admin.query(
+  allow ? `GRANT EXECUTE ON FUNCTION ${verifySignature} TO xiaoshuyin_app` :
+    `REVOKE EXECUTE ON FUNCTION ${verifySignature} FROM xiaoshuyin_app`);
+type ScopeFixture = Awaited<ReturnType<typeof claimFirstAnswer>>;
+const grantStaffScope = async (f: ScopeFixture, who: ScopeFixture['staff']) => {
+  const issue = (extra: object) => http('POST', '/api/v1/staff/capability-grants',
+    commandHeaders(f.operator.token, 'receipt-grant'), { accountId:who.accountId,personId:who.personId,
+      capability:'DATA_RIGHTS',validFrom:new Date(Date.now()-10_000).toISOString(),validUntil:null,...extra });
+  const parent = await issue({scope:'GLOBAL'}); expect(parent.statusCode).toBe(200);
+  const child = await issue({scope:'CASE',familyId:f.familyId,caseId:f.caseId,parentGrantId:parent.json().id});
+  expect(child.statusCode).toBe(200);
+  return {parent:parent.json().id,child:child.json().id};
+};
+const snapshotReceiptState = async (f: ScopeFixture) => (await admin.query(`SELECT to_jsonb(r) AS request,
+  (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.id) FROM public.idempotency_keys i WHERE i.actor_account_id=$2 AND i.command_type='DATA_REQUEST_VERIFY_SCOPE') AS slots,
+  (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM public.business_audit_events a WHERE a.resource_id=r.id) AS audits,
+  (SELECT jsonb_agg(to_jsonb(p) ORDER BY p.category,p.reference_kind,p.reference_id) FROM app.own_message_propagation p WHERE p.request_id=r.id) AS propagation,
+  (SELECT rights_stopped FROM public.dialogue_messages m WHERE m.id=r.message_id) AS stopped
+  FROM public.data_requests r WHERE r.id=$1`,[f.requestId,f.staff.accountId])).rows[0];
+const noReceipt = async (result: Awaited<ReturnType<typeof http>>, status=404) => {
+  expect(result.statusCode).toBe(status);
+  expect(result.headers.get('cache-control')).toBe('private, no-store');
+  expect(Object.keys(result.json()).sort()).toEqual(['code','message']);
+  if (status===404) expect(result.json().code).toBe('DATA_RIGHTS_CASE_UNAVAILABLE');
+};
+function rawGet(path: string, headers: Record<string, string|string[]>, body?: string) {
+  return new Promise<number>((resolve,reject) => {
+    const req=tcpRequest(new URL(path,origin),{method:'GET',headers},res=>{
+      res.resume();res.on('end',()=>resolve(res.statusCode!));
+    }); req.on('error',reject); req.end(body);
+  });
+}
+
+it('reads only the previously settled verify receipt after a cold Staff login', async () => {
+  const f=await claimFirstAnswer(false);
+  const {staff,staffCode,requestPath,requestId,parent}=f;
+  const path=requestPath+'/verify-scope';
+  const headers=commandHeaders(staff.token,'original-settlement');
+  const key=headers['idempotency-key']!;
+  logNeedles.add(key);
+  const get=(token=staff.token,k=key,target=path) => http('GET',target,{...auth(token),'idempotency-key':k});
+  const ancient=await snapshotReceiptState(f);
+  await noReceipt(await get());
+  await toggleVerification(true);
+  try {
+    // The operator has not sent a command yet. Checking must not start it.
+    await noReceipt(await get()); expect(await snapshotReceiptState(f)).toEqual(ancient);
+    const committed=await http('POST',path,headers,{});
+    expect(committed.statusCode).toBe(200);
+    // Simulated lost response: don't pass its body to the next client; the
+    // audit witness is the real immutable slot, with physical microsecond times.
+    const stored=await snapshotReceiptState(f);
+    expect(stored.slots).toHaveLength(1); expect(stored.stopped).toBe(true);
+    expect(stored.propagation.length).toBeGreaterThan(0);
+    const receipt=stored.slots[0].response_body;
+    expect(receipt).toEqual({requestId,verifiedAt:expect.stringMatching(/\.\d{6}Z$/),onlineDueAt:expect.stringMatching(/\.\d{6}Z$/)});
+    expect(committed.json()).toEqual(receipt);
+    expect((await http('POST','/api/v1/auth/logout',auth(staff.token))).statusCode).toBe(204);
+    const fresh=await login(client,staffCode); expect(fresh.accountId).toBe(staff.accountId);
+    await noReceipt(await get(),401);
+    const other=await login(client,randomUUID()); await grantStaffScope(f,other);
+    const listed=await http('GET',requestPath.slice(0,requestPath.lastIndexOf('/'))+'?view=MY_CLAIMED_PENDING_SCOPE',auth(fresh.token));
+    expect(listed.json()).toEqual({items:[],nextCursor:null});
+    for (let n=0;n<2;n++) {
+      const got=await get(fresh.token);
+      expect(got.statusCode).toBe(200); expect(got.json()).toEqual(receipt);
+      expect(got.headers.get('cache-control')).toBe('private, no-store');
+    }
+    await noReceipt(await get(fresh.token,key+'x'));
+    await noReceipt(await get(fresh.token,key,path.replace(requestId,randomUUID())));
+    await noReceipt(await get(fresh.token,key,path.replace(f.caseId,randomUUID())));
+    await noReceipt(await get(other.token)); await noReceipt(await get(parent.token));
+    await noReceipt(await http('GET',path,auth(fresh.token)),422);
+    await noReceipt(await get(fresh.token,'short'),422);
+    await noReceipt(await get(fresh.token,key,path+'?invalid='+key),422);
+    expect(await rawGet(path,{...auth(fresh.token),'idempotency-key':[key,key]})).toBe(422);
+    expect(await rawGet(path,{...auth(fresh.token),'idempotency-key':key,'content-length':'2','content-type':'application/json'},'{}')).toBe(422);
+    for (const method of ['HEAD','PATCH','DELETE','PUT']) {
+      expect((await fetch(new URL(path,origin),{method, headers:{...auth(fresh.token),'idempotency-key':key}})).status).toBe(404);
+    }
+    expect(await snapshotReceiptState(f)).toEqual(stored);
+    // The raw slot remains inaccessible even while the ordinary login has the
+    // original command privilege. It is not made generally readable by 118.
+    const pool=new pg.Pool({connectionString:process.env['DATABASE_URL']});
+    try {
+      await withIdentityTransaction(pool,{accountId:staff.accountId,purpose:'DATA_RIGHTS_STAFF_REVIEW'},async tx=>{
+        expect((await tx.query(`SELECT session_user AS login,(SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname=session_user) AS elevated`)).rows)
+          .toEqual([{login:'xiaoshuyin_app',elevated:false}]);
+        expect((await tx.query("SELECT response_body FROM idempotency_keys WHERE actor_account_id=$1 AND command_type='DATA_REQUEST_VERIFY_SCOPE'",[staff.accountId])).rows).toEqual([]);
+      });
+    } finally { await pool.end(); }
+    // Revalidate the release point under a genuine row lock: this is a
+    // dependency failure (503), not a fabricated unknown receipt (404).
+    const lock=await admin.connect();
+    try {
+      beforeVerifyRelease=async()=>{
+        await lock.query('BEGIN');
+        await lock.query('SELECT id FROM public.accounts WHERE id=$1 FOR UPDATE',[staff.accountId]);
+      };
+      await noReceipt(await get(fresh.token),503);
+    } finally { await lock.query('ROLLBACK'); lock.release(); }
+    const payload=verifyToken(fresh.token,process.env['SESSION_SECRET']!,-1)!;
+    const expired=signToken({...payload,exp:Math.floor(Date.now()/1000)-1},process.env['SESSION_SECRET']!);
+    await noReceipt(await get(expired),401);
+    // Even an already-read response is withheld when the original activation is
+    // removed between the first read and the actual final response hook.
+    beforeVerifyRelease=async()=>{ await toggleVerification(false); };
+    await noReceipt(await get(fresh.token)); expect(beforeVerifyRelease).toBeUndefined();
+    expect((await admin.query("SELECT has_function_privilege('xiaoshuyin_app',$1,'EXECUTE') AS reader,has_function_privilege('xiaoshuyin_app',$2,'EXECUTE') AS active",[readerSignature,verifySignature])).rows)
+      .toEqual([{reader:true,active:false}]);
+    await noReceipt(await get(fresh.token)); await toggleVerification(true);
+    const granted=await get(fresh.token); expect(granted.json()).toEqual(receipt);
+    // Same account freshly authorized under a different parent/assignment is
+    // not the original claimant chain; it cannot use that chain's receipt.
+    beforeVerifyRelease=async()=>{
+      const revoked=await http('POST',`/api/v1/staff/capability-grants/${f.grantId}/revoke`,commandHeaders(f.operator.token,'withdraw'));
+      expect(revoked.statusCode).toBe(200);
+    };
+    await noReceipt(await get(fresh.token)); await grantStaffScope(f,staff);
+    await noReceipt(await get(fresh.token));
+    expect(await snapshotReceiptState(f)).toEqual(stored);
+    expect(observedLogLeak).toBe(false);
+  } finally { beforeVerifyRelease=undefined; logNeedles.delete(key); await toggleVerification(false); }
+});
+
+it('does not observe uncommitted verification or start settlement after a rolled back command', async () => {
+  const f=await claimFirstAnswer(false);
+  const path=f.requestPath+'/verify-scope';
+  const headers=commandHeaders(f.staff.token,'pending-verification');
+  const key=headers['idempotency-key']!;
+  const authz=verifyToken(f.staff.token,process.env['SESSION_SECRET']!,-1)!;
+  const session=(await http('GET','/api/v1/staff/me',auth(f.staff.token))).json();
+  const assignment=session.assignments.find((a:{scope:string;caseId:string})=>a.scope==='CASE' && a.caseId===f.caseId);
+  const tx=new pg.Client({connectionString:process.env['DATABASE_URL']});
+  await tx.connect();
+  const args=[f.caseId,f.requestId,authz.epoch,new Date(authz.exp*1000),assignment.id,assignment.parentGrantId,
+    caseIdempotencyKeyBytes(key),hashPayload({caseId:f.caseId,requestId:f.requestId})];
+  const read='SELECT app.read_staff_own_scope_verification($1,$2,$3,$4,$5,$6,$7,$8) AS receipt';
+  const snapshot=await snapshotReceiptState(f);
+  await toggleVerification(true);
+  try {
+    // A real ordinary writer stages a valid original command, including its slot;
+    // another DB connection cannot see it. Hold the original authorization lock
+    // until the HTTP reader is actually waiting, then roll back the command.
+    await tx.query('BEGIN');
+    await tx.query("SELECT app.set_identity_context($1,'DATA_RIGHTS_STAFF_REVIEW')",[f.staff.accountId]);
+    expect((await tx.query('SELECT app.verify_staff_own_message_scope($1,$2,$3,$4,$5,$6,$7,$8) AS receipt',args)).rows[0].receipt.requestId).toBe(f.requestId);
+    expect(await snapshotReceiptState(f)).toEqual(snapshot);
+    const pid=(await tx.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    const pending=http('GET',path,headers);
+    try {
+      await expect.poll(async()=>Number((await admin.query(`SELECT count(*) FROM pg_stat_activity
+        WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))`,[pid])).rows[0].count),{timeout:3000}).toBeGreaterThan(0);
+    } finally { await tx.query('ROLLBACK'); }
+    await noReceipt(await pending);
+    expect(await snapshotReceiptState(f)).toEqual(snapshot);
+
+    const actual=await http('POST',path,headers,{}); expect(actual.statusCode).toBe(200);
+    const stored=await snapshotReceiptState(f);
+    await tx.query('BEGIN');
+    await tx.query("SELECT app.set_identity_context($1,'DATA_RIGHTS_STAFF_REVIEW')",[f.staff.accountId]);
+    expect((await tx.query(read,args)).rows[0].receipt).toEqual(actual.json());
+    expect((await tx.query(read,[...args.slice(0,7),'0'.repeat(64)])).rows[0].receipt).toBe(null);
+    expect((await tx.query(read,[...args.slice(0,6),caseIdempotencyKeyBytes(key+'x'),args[7]])).rows[0].receipt).toBe(null);
+    await expect(tx.query(read,[...args.slice(0,3),new Date(Date.now()-1000),...args.slice(4)])).rejects.toMatchObject({code:'P9201'});
+    await tx.query('ROLLBACK');
+    await toggleVerification(false);
+    await tx.query('BEGIN');
+    await tx.query("SELECT app.set_identity_context($1,'DATA_RIGHTS_STAFF_REVIEW')",[f.staff.accountId]);
+    await expect(tx.query(read,args)).rejects.toMatchObject({code:'P9204'});
+    await tx.query('ROLLBACK');
+    const elevated=await admin.connect();
+    try {
+      // SET ROLE is not a new login; the original definer must never lend its
+      // privilege to an administrative test client or another session_user.
+      await elevated.query('BEGIN'); await elevated.query('SET LOCAL ROLE xiaoshuyin_app');
+      await expect(elevated.query(read,args)).rejects.toMatchObject({code:'P9204'});
+    } finally { await elevated.query('ROLLBACK'); elevated.release(); }
+    expect(await snapshotReceiptState(f)).toEqual(stored);
+  } finally { await tx.query('ROLLBACK'); await tx.end(); await toggleVerification(false); }
 });

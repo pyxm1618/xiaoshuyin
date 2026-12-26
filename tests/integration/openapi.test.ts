@@ -322,6 +322,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/data-requests/{id}',
       'GET /api/v1/staff/cases/{caseId}/data-requests',
       'POST /api/v1/staff/cases/{caseId}/data-requests/{requestId}/claim',
+      'GET /api/v1/staff/cases/{caseId}/data-requests/{requestId}/verify-scope',
       'POST /api/v1/staff/cases/{caseId}/data-requests/{requestId}/verify-scope',
       'GET /api/v1/service-entry',
       'GET /api/v1/staff/me',

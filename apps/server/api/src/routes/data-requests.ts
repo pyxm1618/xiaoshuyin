@@ -10,7 +10,7 @@ import {
   DataRequestProgress, DataRequestProgressWithClaim, StaffDataRequestVerification,
   StaffDataRequestClaimReceipt, StaffDataRequestList, StaffDataRequestListQuery,
 } from '../../../../../packages/contracts/src/data-request-schemas.js';
-import { getOwnReturnHistoryDetail, verifyDataRightsWorkItem, accessSelfReturnFile, checkOwnReturnRelease, claimDataRightsWorkItem, createSelfDataRequest, getSelfDataRequestDetails, listDataRightsWorkItems } from '../services/data-requests.js';
+import { recoverStaffVerificationReceipt, getOwnReturnHistoryDetail, verifyDataRightsWorkItem, accessSelfReturnFile, checkOwnReturnRelease, claimDataRightsWorkItem, createSelfDataRequest, getSelfDataRequestDetails, listDataRightsWorkItems } from '../services/data-requests.js';
 
 export function setPrivateDataRequestCache(reply: FastifyReply): void {
   reply.header('Cache-Control', DataRequestCacheControl.value);
@@ -96,6 +96,45 @@ export function registerDataRequestRoutes(app: FastifyInstance, pool: pg.Pool, s
     }, async (req) => listDataRightsWorkItems(pool, {
       actor: req.actor, authorization: req.headers.authorization, sessionSecret,
     }, req.params.caseId.toLowerCase(), req.query));
+  const verificationReleases = new WeakMap<FastifyReply, {
+    first: z.infer<typeof StaffDataRequestVerification>;
+    readAgain: () => Promise<z.infer<typeof StaffDataRequestVerification>>;
+  }>();
+  app.get<{ Params: z.infer<typeof StaffDataRequestClaimParams> }>(
+    '/api/v1/staff/cases/:caseId/data-requests/:requestId/verify-scope', {
+      ...prepare, exposeHeadRoute: false,
+      // Rejected URLs may themselves contain private query values. Log the route
+      // template only; never log the key, raw URL, headers, or denial details.
+      logSerializers: { req: (req) => ({ method: req.method, route: req.routeOptions?.url, requestId: req.id }) },
+      preValidation: async (req) => {
+        const raw = req.raw.rawHeaders;
+        const keyCount = raw.filter((entry, index) => index % 2 === 0 && entry.toLowerCase() === 'idempotency-key').length;
+        if (keyCount !== 1 || req.headers['transfer-encoding'] !== undefined ||
+          (req.headers['content-length'] !== undefined && req.headers['content-length'] !== '0') ||
+          req.raw.url?.includes('?')) throw toHttpError('VALIDATION_ERROR');
+      },
+      onSend: async (_req, reply, payload) => {
+        if (reply.statusCode !== 200) return payload;
+        const gate = verificationReleases.get(reply);
+        verificationReleases.delete(reply);
+        if (!gate) throw toHttpError('INTERNAL_ERROR');
+        const now = await gate.readAgain();
+        if (now.requestId !== gate.first.requestId || now.verifiedAt !== gate.first.verifiedAt ||
+            now.onlineDueAt !== gate.first.onlineDueAt) throw toHttpError('INTERNAL_ERROR');
+        return payload;
+      },
+      schema: { operationId: 'getStaffDataRequestScopeVerificationReceipt', security, params: StaffDataRequestClaimParams,
+        headers: z.object({ 'idempotency-key': DataRequestKey }), response: { ...staffErrors, 200: StaffDataRequestVerification } },
+    }, async (req, reply) => {
+      let readAgain: (() => Promise<z.infer<typeof StaffDataRequestVerification>>) | undefined;
+      const first = await recoverStaffVerificationReceipt(pool, {
+        actor: req.actor, authorization: req.headers.authorization, sessionSecret,
+      }, req.params.caseId.toLowerCase(), req.params.requestId.toLowerCase(), DataRequestKey.parse(req.headers['idempotency-key']),
+      (read) => { readAgain = read; });
+      if (!readAgain) throw toHttpError('INTERNAL_ERROR');
+      verificationReleases.set(reply, { first, readAgain });
+      return first;
+    });
   app.post<{ Params: z.infer<typeof StaffDataRequestClaimParams> }>(
     '/api/v1/staff/cases/:caseId/data-requests/:requestId/claim', {
       ...prepare,
