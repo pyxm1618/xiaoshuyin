@@ -4,8 +4,9 @@ import { ErrorSchema, InternalError, UnauthenticatedError } from '@xiaoshuyin/co
 import { readIdempotencyKey } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
 import { createStaffAuthorityCommands } from './commands.js';
+import { listStaffTargets, type StaffTargetSelectionSource } from './target-selection.js';
 import {
-  professionalCandidateQuery, professionalCandidateList, staffGrantRequest, staffMeResponse, staffMutationHeaders, staffMutationResponse, staffRevokeParams,
+  professionalCandidateQuery, professionalCandidateList, staffGrantRequest, staffMeResponse, staffMutationHeaders, staffMutationResponse, staffRevokeParams, staffTargetSelectionResponse,
 } from './schemas.js';
 
 const tags = ['staff'];
@@ -64,7 +65,7 @@ function mapStaffCommandError(error: unknown): never {
   throw error;
 }
 
-export function registerStaffAuthorityRoutes(app: FastifyInstance, pool: pg.Pool, sessionSecret: string): void {
+export function registerStaffAuthorityRoutes(app: FastifyInstance, pool: pg.Pool, sessionSecret: string, targetSource?: StaffTargetSelectionSource): void {
   const commands = createStaffAuthorityCommands(pool, sessionSecret);
   const onRequest = app.authenticate;
 
@@ -89,6 +90,24 @@ export function registerStaffAuthorityRoutes(app: FastifyInstance, pool: pg.Pool
     const actor = req.actor;
     if (!actor?.personId) throw toHttpError('UNAUTHENTICATED');
     return commands.readSelf({ accountId: actor.accountId, personId: actor.personId });
+  });
+
+  app.get('/api/v1/staff/capability-grants/targets', {
+    exposeHeadRoute: false,
+    onRequest: async (req, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      await app.authenticate(req);
+    },
+    schema: { operationId: 'listStaffCapabilityGrantTargets', tags, security,
+      response: { ...errors, 200: staffTargetSelectionResponse, 400: ErrorSchema,
+        403: ErrorSchema, 422: ErrorSchema, 503: ErrorSchema } },
+  }, async req => {
+    if (!req.actor?.personId) throw toHttpError('UNAUTHENTICATED');
+    if (req.url.includes('?') || req.body !== undefined ||
+        (req.headers['content-length'] && req.headers['content-length'] !== '0') || req.headers['transfer-encoding']) {
+      throw toHttpError('VALIDATION_ERROR');
+    }
+    return listStaffTargets(pool, sessionSecret, requestSession(req), req.actor.personId, targetSource);
   });
 
   app.post('/api/v1/staff/capability-grants', {
