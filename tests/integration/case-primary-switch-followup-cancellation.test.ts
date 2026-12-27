@@ -739,6 +739,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
   const primarySwitchMigration = '081_phase4_primary_switch_followups.sql';
   const memoryPolicyMigration = '082_family_memory_reader_policy_currentness.sql';
   const familyAllianceEvidenceMigration = '094_family_alliance_assertion_bodies.sql';
+  const firstGoalBaselineIntentMigration = '120_goal_baseline_message_intent.sql';
   const migrationLedger = async () => (await admin.query<{ row: { filename: string } }>(
     'SELECT to_jsonb(m) AS row FROM schema_migrations m ORDER BY filename',
   )).rows;
@@ -802,12 +803,16 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       const allMigrations = readdirSync('db/migrations').filter(file => file.endsWith('.sql'));
       expect(allMigrations).toContain(primarySwitchMigration);
       expect(allMigrations).toContain(familyAllianceEvidenceMigration);
+      expect(allMigrations).toContain(firstGoalBaselineIntentMigration);
       if (installedSuccessor) expect(allMigrations).toContain(installedSuccessor);
-      // The current HTTP runtime needs the Evidence schema from 094 on both
-      // sides of the independent 081 migration edge.
+      // The current HTTP runtime needs Evidence 094 on both sides of the 081
+      // edge and the 120 binding reader even for ordinary Goal SAVE. Install
+      // the actual empty-intent runtime prerequisite on both sides; neither
+      // the 081/082 edge nor the independent 099 -> 100 edge is moved.
       for (const file of allMigrations.filter(file =>
-        installedSuccessor === dispatchMigration ? file <= dispatchMigration :
-          file <= primarySwitchMigration || file === installedSuccessor || file === familyAllianceEvidenceMigration
+        file === firstGoalBaselineIntentMigration ||
+        (installedSuccessor === dispatchMigration ? file <= dispatchMigration :
+          file <= primarySwitchMigration || file === installedSuccessor || file === familyAllianceEvidenceMigration)
       )) {
         const source = join('db/migrations', file);
         cpSync(source, join(upgrade, file));
@@ -824,7 +829,17 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       await connect(env);
       const { rows: [{ jit }] } = await pool.query('SHOW jit');
       expect(jit).toBe('off');
+      const intentPrerequisite = (await migrationLedger()).filter(({ row }) => row.filename === firstGoalBaselineIntentMigration);
+      expect(intentPrerequisite).toEqual([{ row: expect.objectContaining({
+        filename: firstGoalBaselineIntentMigration,
+        content_checksum: createHash('sha256').update(readFileSync(join('db/migrations', firstGoalBaselineIntentMigration))).digest('hex'),
+        checksum_origin: 'APPLIED',
+      }) }]);
+      const emptyIntents = async () => (await admin.query('SELECT count(*)::integer AS count FROM app.goal_baseline_message_intents')).rows;
+      expect(await emptyIntents()).toEqual([{ count: 0 }]);
       await run(runScript);
+      expect((await migrationLedger()).filter(({ row }) => row.filename === firstGoalBaselineIntentMigration)).toEqual(intentPrerequisite);
+      expect(await emptyIntents()).toEqual([{ count: 0 }]);
     } finally {
       const scratch = connections();
       ({ app, api, base, admin, pool, migrator, policyIds } = original);
@@ -985,7 +1000,9 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
   it('upgrades 099 and settles exact due follow-ups under a restricted login without sending', async () => {
     await withPredecessor(async runScript => {
       const previous = await migrationLedger();
-      expect(previous.at(-1)?.row.filename).toBe('099_data_rights_own_message_scope.sql');
+      expect(previous.slice(-2).map(({ row }) => row.filename)).toEqual([
+        '099_data_rights_own_message_scope.sql', firstGoalBaselineIntentMigration,
+      ]);
       await admin.query(`CREATE FUNCTION public.fail_dispatch_ledger() RETURNS trigger LANGUAGE plpgsql AS $f$
         BEGIN RAISE EXCEPTION 'TEST_ONLY_DISPATCH_LEDGER'; END $f$;
         CREATE TRIGGER fail_dispatch_ledger BEFORE INSERT ON schema_migrations
@@ -996,9 +1013,14 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       await admin.query('DROP TRIGGER fail_dispatch_ledger ON schema_migrations; DROP FUNCTION public.fail_dispatch_ledger()');
       await runScript('scripts/db-migrate.mjs');
       const applied = await migrationLedger();
-      expect(applied.slice(0,-1)).toEqual(previous);
-      expect(applied.at(-1)?.row).toMatchObject({ filename: dispatchMigration,
-        content_checksum: createHash('sha256').update(readFileSync(join('db/migrations',dispatchMigration))).digest('hex') });
+      expect(applied.slice(-3).map(({ row }) => row.filename)).toEqual([
+        '099_data_rights_own_message_scope.sql', dispatchMigration, firstGoalBaselineIntentMigration,
+      ]);
+      expect(applied.filter(({ row }) => row.filename !== dispatchMigration)).toEqual(previous);
+      expect(applied.filter(({ row }) => row.filename === dispatchMigration)).toEqual([{
+        row: expect.objectContaining({ filename: dispatchMigration,
+          content_checksum: createHash('sha256').update(readFileSync(join('db/migrations',dispatchMigration))).digest('hex') }),
+      }]);
       await runScript('scripts/db-migrate.mjs');
       expect(await migrationLedger()).toEqual(applied);
       // An isolated observer records a local receipt only. The real command

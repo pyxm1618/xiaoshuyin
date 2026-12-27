@@ -1,0 +1,8 @@
+# U07 首个目标：找回本人明确记录的现况起点｜R1 拟冻结
+状态：仅限私有规划。小树荫掌门提出、依当前 V1 权威裁定；不是实体集成、生产、专业意见或已审计一。独立 A1 必须真实核验下列技术权源才可实施。
+旧事实：在当前同案 GOALS，人在面板先明确“记录”，尚未“保存第1版目标”，退出重登。普通角色+两个真实原生宿主进程已验证同原话确已提交，但原 GET goals/current 合法 ABSENT，页面看不到这句话。旧请求只有 content；绝不迁移/猜既有 generic 消息，不从最近一条、日志、时间、文字相似或 A2001推断。新功能只对以后明确记录的观察生效。
+依据：产品§2.6、§17/17.1/17.3、§18、C02/C05；技术§9、§28.11。003 FR010/021、evidence-domain §3/9 与 Goal GRR002/004/008、case-read-release 全保。CASE_READ、同家庭、作者身份、监护关系或单个 UUID 都不是披露正文的授权。现有通用目标读取永不返回原话。
+[U07-1] 页面记录前明确：“这段话将作为当前问题此版理解的目标起点。只有你本人在仍获授权时可回看原话，并自行决定是否用于目标。”此用途/可见性随这次明确提交由后端锁定，不是新Consent、新角色、另一次同意操作、新证据事实或孩子的陈述。
+[U07-2] 沿既有 POST /api/v1/cases/:id/messages 加唯一严格选择：{mode:"FIRST_GOAL_BASELINE",expectedCaseVersion,formulationId,formulationVersion,content}。禁客户端另传actor、audience、权限或已有messageId。内容沿已准 CaseMessageContent（不截断/润色），原Idempotency-Key。仍是201 {id,caseId,recordedAt}，不回正文。原generic、INITIAL_PROBLEM_STATEMENT、DIALOGUE、首答不变。
+[U07-3] 003 专用 GET /api/v1/cases/:id/messages/first-goal-baseline-receipt；Bearer，没旧键/旧ID，无body/query，无自动HEAD，no-store。严格联合：{state:"AVAILABLE",caseId,caseVersion,formulationId,formulationVersion,messageId,recordedAt,content} 或仅 {state:"UNAVAILABLE"}。前者仅向同成年 Account+Person、同当前Family/Case、OPEN PRIMARY GOALS、原可SAVE但尚无Goal、当前F CONFIRMED/CURRENT、原F及其精确可见/有效的来源与当前处理许可均成立时，披露这次以“仅本人”标记的唯一、真实已提交、仍可用原message的原文。caseVersion为本次锁定Case版本，recordedAt为实际原服务端时间，不回写时CaseVersion或其他私有字段。没有原可见性/用途证明不能靠“同一人”补齐。根失权/无案按原404；无会话401，既有歧义/输入/系统错误沿原边界，不能以空掩盖故障。对合法根的未标记、无符合者、两条以上、仅部分可核、原源停止等一律 UNAVAILABLE；不返回计数/ETag/其他ids/文本。未声称ABSENT，更不由此放行首次创建；原首次目标流程独立原授权不变。
+[U07-4] FE以人可辨识的原话（转义文字、不解释）、原时间及对应F标识显示；本人明确选择“继续用原记录”后沿原六项输入，另点原SAVE；读取、选择、页面装载、冷登不写Goal/不确认。未持久的目标字段不还原。已SAVE/待CONFIRM继续原GET，禁止当作新起点。原通用Goal GET/POST wire、已有已保存/修订/确认及其授权不改，不新增Goal变更动作。

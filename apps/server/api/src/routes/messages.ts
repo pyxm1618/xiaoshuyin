@@ -26,6 +26,8 @@ import {
   CaseMessageResponse,
   CaseResponse,
   InitialProblemStatementReceiptResponse,
+  FirstGoalBaselineReceipt,
+  type FirstGoalBaselineRequestType,
   A2001FirstAnswerUnavailableError,
   type CaseMessageResponseType,
   type InitialProblemStatementRequestType,
@@ -37,6 +39,10 @@ import {
   getAccountById,
   getCaseById,
   getCaseForUpdate,
+  lockCurrentProblemFormulation,
+  lockFamilyMemberForRead,
+  lockPersonForRead,
+  sampleDatabaseReleaseClock,
   getCurrentPrimaryForUpdate,
   getIdempotencyKey,
   getReservedIdempotency,
@@ -52,6 +58,9 @@ import {
 // writer surface stays exactly the four frozen writers.
 import {
   getDialogueMessageReceipt,
+  firstGoalBinding,
+  firstGoalOriginal,
+  recordFirstGoalBaselineMessage,
   hasInitialProblemStatement,
   recordDialogueMessage,
 } from '../../../../../packages/domain/src/internal/message-writer.js';
@@ -61,6 +70,8 @@ import {
   withIdentityTransaction,
   withRlsTransaction,
 } from '../db/tx.js';
+import { firstGoalBaselineBasis } from '../services/goals.js';
+import { withAuthorizedCaseRead } from '../auth/case-read-release.js';
 import { requireCurrentFamily } from '../family-context.js';
 import { lockA2001ModelPurpose } from '../services/a2001-model-purpose.js';
 import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
@@ -431,9 +442,53 @@ async function recordDialogueAdmission(
   }
 }
 
+function baselineUnavailable() {
+  return Object.assign(new Error('First Goal baseline is unavailable'),{statusCode:409,code:'CASE_PHASE_CONFLICT'});
+}
+
+async function recordFirstGoalBaseline(pool:pg.Pool,ctx:CaseContext,session:TokenPayload,
+  idempotencyKey:string,body:FirstGoalBaselineRequestType) {
+  const cmd={accountId:ctx.accountId,personId:ctx.personId,purpose:PURPOSE,commandType:COMMAND,idempotencyKey,
+    requestHash:hashPayload({...ctx,purpose:PURPOSE,body})};
+  return withRlsTransaction(pool,{...ctx,purpose:PURPOSE},async tx=>{
+    await lockIdempotentCommandInTransaction(tx,cmd);
+    await requireCurrentMessageAccount(tx,ctx,session,true);
+    const person=await lockPersonForRead(tx,ctx.personId);
+    if (!person || person.account_id!==ctx.accountId) throw toHttpError('UNAUTHENTICATED');
+    if (!await lockFamilyForPrimaryDecision(tx,ctx.familyId) || !await lockFamilyMemberForRead(tx,ctx.familyId,ctx.personId)
+      || await requireCurrentFamily(tx,ctx.personId)!==ctx.familyId) throw caseNotFound();
+    await requireAuthorizedCase(tx,ctx);
+    const kase=await getCaseForUpdate(tx,ctx.caseId,{nowait:true});
+    if(!kase || kase.family_id!==ctx.familyId) throw caseNotFound();
+    if(kase.version!==body.expectedCaseVersion) throw baselineUnavailable();
+    const f=await lockCurrentProblemFormulation(tx,ctx.caseId);
+    if(!f || f.id!==body.formulationId.toLowerCase() || f.version!==body.formulationVersion) throw baselineUnavailable();
+    const basis=await firstGoalBaselineBasis(tx,ctx,kase,f,(await sampleDatabaseReleaseClock(tx)).releaseAt);
+    if(!basis) throw baselineUnavailable();
+    const outcome=await runLockedIdempotentCommandInTransaction(tx,cmd, async client=>{
+      const msg=await recordFirstGoalBaselineMessage(client,{...ctx,actorAccountId:ctx.accountId,
+        actorPersonId:ctx.personId,purpose:PURPOSE},body);
+      return {status:201,body:{id:msg.id,caseId:kase.id,recordedAt:msg.recordedAt.toISOString()}};
+    });
+    if(outcome.action==='REPLAY') {
+      const receipt=CaseMessageResponse.parse(outcome.body);
+      if(outcome.status!==201 || receipt.caseId!==kase.id) throw new Error('Invalid explicit baseline receipt');
+      const binding=await firstGoalBinding(tx,kase.id,f.id,f.version,receipt.id);
+      const original = binding.disposition==='BOUND' && binding.source_id===receipt.id ?
+        await firstGoalOriginal(tx,{...ctx,actorAccountId:ctx.accountId,actorPersonId:ctx.personId,purpose:PURPOSE},receipt.id) : null;
+      if(!original || original.recordedAt!==receipt.recordedAt || original.content!==body.content) throw baselineUnavailable();
+    }
+    const at=(await sampleDatabaseReleaseClock(tx)).releaseAt.getTime();
+    if(at>=session.exp*1000) throw toHttpError('UNAUTHENTICATED');
+    if(basis.earliestEvidenceExpiry && at>=basis.earliestEvidenceExpiry.getTime()) throw baselineUnavailable();
+    return outcome;
+  });
+}
+
 export function registerMessageRoutes(
   app: FastifyInstance,
   pool: pg.Pool,
+  sessionSecret: string,
   firstAnswerAuthority?: A2001FirstAnswerAuthority
 ) {
   app.post(
@@ -491,6 +546,10 @@ export function registerMessageRoutes(
       try {
         if ('mode' in parsed.data) {
           const session = authenticatedMessageSession(req.headers.authorization, accountId);
+          if(parsed.data.mode==='FIRST_GOAL_BASELINE') {
+            reply.header('Cache-Control','no-store');
+            return sendCommandOutcome(reply,await recordFirstGoalBaseline(pool,ctx,session,idempotencyKey,parsed.data));
+          }
           if (parsed.data.mode === 'DIALOGUE') {
             const outcome = await recordDialogueAdmission(
               pool, ctx, session, idempotencyKey, content,
@@ -578,6 +637,37 @@ export function registerMessageRoutes(
       }
     }
   );
+  app.get('/api/v1/cases/:id/messages/first-goal-baseline-receipt',{
+    exposeHeadRoute:false,onRequest:[async (_req, reply) => { reply.header('Cache-Control','no-store'); },app.authenticate],schema:{
+      operationId:'getFirstGoalBaselineReceipt',summary:'Recover one explicitly recorded original baseline for its author',
+      tags:['case'],security:BEARER_SECURITY,params:CaseIdParams,querystring:z.strictObject({}),
+      response:{200:FirstGoalBaselineReceipt,401:ErrorSchema,404:ErrorSchema,409:ErrorSchema,422:ErrorSchema,500:ErrorSchema}
+    }
+  },async(req,reply)=>{
+    reply.header('Cache-Control','no-store');
+    const caseId=(req.params as {id:string}).id.toLowerCase();
+    if(!UUID_PATTERN.test(caseId)) throw caseNotFound();
+    const body=await withAuthorizedCaseRead({pool,actor:req.actor,caseId,sessionSecret,
+      authorizationHeader:req.headers.authorization,callback:async ctx=>{
+        const unavailable={state:'UNAVAILABLE' as const};
+        const {tx,actor,caseRow:kase,familyId}=ctx;
+        if(!kase.is_primary || kase.status!=='OPEN' || kase.phase!=='GOALS') return unavailable;
+        const f=await lockCurrentProblemFormulation(tx,kase.id);
+        if(!f || f.status!=='CONFIRMED' || f.review_state!=='CURRENT') return unavailable;
+        const bound=await firstGoalBinding(tx,kase.id,f.id,f.version,null);
+        if(bound.disposition!=='BOUND' || !bound.source_id) return unavailable;
+        const basis=await firstGoalBaselineBasis(tx,actor,kase,f,(await sampleDatabaseReleaseClock(tx)).releaseAt);
+        if(!basis) return unavailable;
+        const row=await firstGoalOriginal(tx,{actorAccountId:actor.accountId,actorPersonId:actor.personId,
+          familyId,caseId:kase.id,purpose:PURPOSE},bound.source_id);
+        if(!row) return unavailable;
+        if(basis.earliestEvidenceExpiry && (await ctx.sampleReleaseClock()).releaseAt>=basis.earliestEvidenceExpiry) return unavailable;
+        ctx.registerNonProtectedExpiry(basis.earliestEvidenceExpiry);
+        return {state:'AVAILABLE' as const,caseId:kase.id,caseVersion:kase.version,
+          formulationId:f.id,formulationVersion:f.version,...row};
+      }});
+    return reply.status(200).send(body);
+  });
   app.get(
     '/api/v1/ai-runs/:id',
     {

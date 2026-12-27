@@ -123,6 +123,7 @@ const FROZEN_SCHEMAS = [
   'CreateCaseMessageRequest',
   'CreateCaseMessageResponse',
   'InitialProblemStatementConflictError',
+  'FirstGoalBaselineReceipt',
   'InitialProblemStatementReceiptResponse',
   'CreateCaseRequest',
   'CreateConsentRequestRequest',
@@ -345,6 +346,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'POST /api/v1/cases/{id}/goals',
       'POST /api/v1/cases/{id}/interventions/{code}/select',
       'POST /api/v1/cases/{id}/messages',
+      'GET /api/v1/cases/{id}/messages/first-goal-baseline-receipt',
       'GET /api/v1/cases/{id}/messages/initial-statement-receipt',
       'POST /api/v1/cases/{id}/participation-invites',
       'POST /api/v1/cases/{id}/plans/propose',
@@ -563,6 +565,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       '/api/v1/identity-bindings/pairing-decision',
       // Slice 3 (003-evidence-core) — the approved message POST and W2 receipt GET.
       '/api/v1/cases/{id}/messages',
+      '/api/v1/cases/{id}/messages/first-goal-baseline-receipt',
       '/api/v1/cases/{id}/messages/initial-statement-receipt',
       // Common Core Goal runtime — single SAVE / CONFIRM surface + FE-006 current read.
       '/api/v1/cases/{id}/goals/current',

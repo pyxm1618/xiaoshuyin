@@ -416,7 +416,7 @@ function literalCodes(schema: any): string[] {
 }
 
 describe('Generated OpenAPI — Case operations (T078)', () => {
-  it('contains the real Case paths and exactly 44 Case business operations including frozen caregiver feedback, Review, current Goal read, and Case return summary', () => {
+  it('contains the real Case paths and exactly 47 Case business operations including frozen caregiver feedback, Review, current Goal read, and Case return summary', () => {
     const casePaths = Object.keys(spec.paths).filter(
       (p) => p === CASE_PATH_PREFIX || p.startsWith(`${CASE_PATH_PREFIX}/`)
     );
@@ -431,6 +431,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       '/api/v1/cases/{id}/referrals/{referralId}/accept',
       '/api/v1/cases/{id}/referrals/{referralId}/decline',
       '/api/v1/cases/{id}/messages',
+      '/api/v1/cases/{id}/messages/first-goal-baseline-receipt',
       '/api/v1/cases/{id}/messages/initial-statement-receipt',
       '/api/v1/cases/{id}/goals',
       '/api/v1/cases/{id}/goals/current',
@@ -508,6 +509,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'GET /api/v1/cases/{id}/reviews',
       'POST /api/v1/cases/{id}/reviews',
       'POST /api/v1/cases/{id}/messages',
+      'GET /api/v1/cases/{id}/messages/first-goal-baseline-receipt',
       'GET /api/v1/cases/{id}/messages/initial-statement-receipt',
       'POST /api/v1/cases/{id}/assessments',
       'GET /api/v1/cases/{id}/scene',
@@ -533,7 +535,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate',
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select',
     ].sort());
-    expect(priorOperations).toHaveLength(46);
+    expect(priorOperations).toHaveLength(47);
   });
 
   it('每个 operation 声明 frozen operationId 与 bearerAuth', () => {
@@ -551,6 +553,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'post /api/v1/cases/{id}/referrals/{referralId}/accept': { op: 'acceptReferral' },
       'post /api/v1/cases/{id}/referrals/{referralId}/decline': { op: 'declineReferral' },
       'post /api/v1/cases/{id}/messages': { op: 'createCaseMessage' },
+      'get /api/v1/cases/{id}/messages/first-goal-baseline-receipt': { op: 'getFirstGoalBaselineReceipt' },
       'get /api/v1/cases/{id}/messages/initial-statement-receipt': { op: 'getInitialProblemStatementReceipt' },
       'get /api/v1/cases/{id}/goals/current': { op: 'getCurrentGoal' },
       'post /api/v1/cases/{id}/goals': { op: 'mutateGoal' },

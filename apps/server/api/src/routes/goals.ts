@@ -365,6 +365,7 @@ export function registerGoalRoutes(
             caseId,
             expectedCaseVersion,
             idempotencyKey,
+            markedSourceSession: {authorization:req.headers.authorization,secret:sessionSecret},
             contract: {
               problemFormulationId: body.problemFormulationId,
               problemFormulationVersion: body.problemFormulationVersion,

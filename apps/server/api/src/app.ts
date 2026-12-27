@@ -1303,7 +1303,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   registerCaseRoutes(app, pool, runtime.sessionSecret);
   registerCaseClosureRoute(app, pool, runtime.sessionSecret);
   registerCaseRecurrenceRoute(app, pool, runtime.sessionSecret);
-  registerMessageRoutes(app, pool, firstAnswerAuthority);
+  registerMessageRoutes(app, pool, runtime.sessionSecret, firstAnswerAuthority);
   registerProblemFormulationRoutes(app, pool, runtime.sessionSecret);
   registerGoalRoutes(app, pool, runtime.sessionSecret);
   registerReferralRoutes(app, pool, runtime.sessionSecret, options.referral);
