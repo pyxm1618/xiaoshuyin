@@ -9,7 +9,18 @@ import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibili
 // its own migrated database, without changing those fixtures or the production
 // list. All pools and the actual server must capture the isolated URLs.
 let closeDatabase:(()=>Promise<void>)|undefined;
-beforeAll(async()=>{closeDatabase=await createGoalResponsibilityTestDatabase();});
+beforeAll(async()=>{
+  closeDatabase=await createGoalResponsibilityTestDatabase();
+  // Exercise the server's normal JIT-on connection default, even when the
+  // integration root database or a local test cluster deliberately disables it.
+  // The helper owns this unique, newly migrated synthetic database only.
+  const admin=createAdminPool();
+  try{
+    const db=(await admin.query<{name:string}>('SELECT current_database() AS name')).rows[0]?.name;
+    if(!db||!/^xsy_goal_responsibility_[0-9a-f]{32}$/.test(db))throw new Error('C3 requires its own synthetic database');
+    await admin.query(`ALTER DATABASE "${db}" SET jit TO on`);
+  }finally{await admin.end();}
+});
 afterAll(async()=>{await closeDatabase?.();});
 
 const targetPath='/api/v1/staff/capability-grants/targets';
@@ -168,6 +179,61 @@ describe('C3 real selected deployment proof, authority and zero-write boundaries
     expect(source.calls).toBe(calls);
     expect((await body(await get(other),503)).code).toBe('DEPENDENCY_UNAVAILABLE');
     expect(await body(await get(),200)).toEqual({items:[]});expect(await observe()).toEqual(before);expect(source.liveLeases).toBe(0);
+  });
+  it('bounded final SQL disables JIT only locally and the same real ordinary connection restores its default after commit and rollback',async()=>{
+    source.setPermits([]);
+    const before=await observe();
+    const ordinaryPool=new pg.Pool({connectionString:process.env.DATABASE_URL});
+    try{expect((await ordinaryPool.query('SHOW jit')).rows).toEqual([{jit:'on'}]);}finally{await ordinaryPool.end();}
+    const original=pg.Client.prototype.query;
+    const forward=(client:pg.Client,args:unknown[]):Promise<any>=>Reflect.apply(original,client,args) as Promise<any>;
+    let invalidateAfterRead=false;
+    const matched=new Map<pg.Client,number>();
+    const decisions:Array<{pid:number;jit:string;statementMs:number;transactionMs:number;role:string}>=[];
+    const settled:Array<{pid:number;command:string;jit:string;locks:number}>=[];
+    pg.Client.prototype.query=function(this:pg.Client,...args:unknown[]){
+      if(this.user!=='xiaoshuyin_app'||typeof args[0]!=='string')return forward(this,args);
+      if(args[0].startsWith('WITH pairs AS MATERIALIZED')){
+        return (async()=>{
+          const row=(await forward(this,[`SELECT pg_backend_pid()::int AS pid,current_setting('jit') AS jit,current_user AS role,
+            (SELECT setting::int FROM pg_settings WHERE name='statement_timeout') AS "statementMs",
+            (SELECT setting::int FROM pg_settings WHERE name='transaction_timeout') AS "transactionMs"`])).rows[0];
+          decisions.push(row);matched.set(this,row.pid);
+          const result=await forward(this,args);
+          // Invalidate the real synthetic source only after the exact SQL has
+          // executed; the original service must roll back and fail closed.
+          if(invalidateAfterRead)source.revision++;
+          return result;
+        })();
+      }
+      const command=args[0];
+      if(matched.has(this)&&(command==='COMMIT'||command==='ROLLBACK')){
+        return (async()=>{
+          const result=await forward(this,args);
+          const row=(await forward(this,[`SELECT pg_backend_pid()::int AS pid,current_setting('jit') AS jit,
+            (SELECT count(*)::int FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory') AS locks`])).rows[0];
+          settled.push({...row,command});matched.delete(this);
+          return result;
+        })();
+      }
+      return forward(this,args);
+    } as typeof pg.Client.prototype.query;
+    try{
+      expect(await body(await get(),200)).toEqual({items:[]});
+      invalidateAfterRead=true;
+      expect((await body(await get(),503)).code).toBe('DEPENDENCY_UNAVAILABLE');
+    }finally{pg.Client.prototype.query=original;}
+    expect(decisions).toHaveLength(2);
+    for(const row of decisions){
+      expect(row).toMatchObject({jit:'off',role:'xiaoshuyin_app'});
+      expect(row.statementMs).toBeGreaterThan(0);expect(row.statementMs).toBeLessThanOrEqual(2000);
+      expect(row.transactionMs).toBeGreaterThan(0);expect(row.transactionMs).toBeLessThanOrEqual(2000);
+    }
+    expect(settled).toEqual([
+      {pid:decisions[0]!.pid,command:'COMMIT',jit:'on',locks:0},
+      {pid:decisions[1]!.pid,command:'ROLLBACK',jit:'on',locks:0},
+    ]);
+    expect(matched.size).toBe(0);expect(source.liveLeases).toBe(0);expect(await observe()).toEqual(before);
   });
   it('expired, revoked, non-control and CASE-only Staff cannot query the deployment selector; old epoch also fails before source',async()=>{
     const exp=await login('expired-operator'),rev=await login('revoked-operator'),caseOnly=await login('case-only-operator'),staff=await login('plain-staff');

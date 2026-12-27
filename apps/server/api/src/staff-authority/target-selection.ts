@@ -285,6 +285,13 @@ export async function listStaffTargets(pool:pg.Pool,secret:string,session:string
     const result=await boundedTx(pool,performance.now()+limit,async(tx,step)=>{
       await prepareTx(tx,actor,targets,step);
       if(!lease!.isCurrent())throw unavailable();
+      // The bounded source has at most 20 permissions, but PostgreSQL's generic
+      // set-returning-function estimates inflate the batched query's cost. LLVM
+      // compilation alone can exhaust this read's physical deadline, even for
+      // an empty authorized scope. Disable only JIT in this final transaction:
+      // retain the exact SQL, common decision clock, locks and original limits.
+      // SET LOCAL is restored by the shared COMMIT/ROLLBACK lifecycle.
+      await step();await tx.query('SET LOCAL jit = off');
       await step();const q=await tx.query<{session_ok:boolean;actor_ids:string[];actor_until_ms:string|null;source_current:boolean;identity_consistent:boolean;revoke_consistent:boolean;affected_consistent:boolean;intents_unique:boolean;items:unknown}>(finalSql,[actor.epoch,actor.accountId,actor.personId,actor.exp,JSON.stringify(snapshot)]);
       const r=q.rows[0];if(q.rows.length!==1||!r)throw unavailable();if(!r.session_ok)throw unauthenticated();
       if(r.actor_ids.length===0||!r.actor_ids.includes(grant))throw forbidden();if(r.actor_ids.length!==1||!r.source_current||!r.identity_consistent||!r.revoke_consistent||!r.affected_consistent||!r.intents_unique||!lease!.isCurrent())throw unavailable();
