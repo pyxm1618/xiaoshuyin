@@ -1,3 +1,4 @@
+import { installHttpObservability } from './http-observability.js';
 import Fastify from 'fastify';
 import helmet from '@fastify/helmet';
 import pg from 'pg';
@@ -1208,6 +1209,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   });
 
   const app = Fastify({ logger: buildLoggerOptions(env, options.loggerStream) });
+  installHttpObservability(app, env);
 
   // Test-only: capture real route schemas before any route is registered.
   if (options.onRoute) app.addHook('onRoute', options.onRoute);

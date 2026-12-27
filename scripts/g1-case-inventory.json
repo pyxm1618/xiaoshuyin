@@ -6543,6 +6543,15 @@
     ["rolls back resume effects and receipt when the real queue insert fails, then retries the same command"],
     ["serializes competing requests and rejects a different body under an existing decision key"]
   ] },
+  "tests/integration/phase5-e-http-observability.test.ts": { "sourceSha256": "8c69657ae7773e7e33bb6712c8972fecec7ccf365417d33c003401be1d2f45d2", "cases": [
+    ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","bounds physical export lifetime even when a receiver drips bytes and the ordinary HTTP path continues"],
+    ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","counts completed real TCP requests, classifies by trusted template and socket, bounds percentiles and discloses no injected fields"],
+    ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","counts direct router errors, ordinary responses and reuse exactly once; unfinished responses remain excluded"],
+    ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","distinguishes real idle zero, restart, wrong epoch, partial source and unknown methods without cross-instance attribution"],
+    ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","is disabled for missing/bad endpoint and unsafe exporter environment; blocked, partial and redirect never establish a good window"],
+    ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","limits real series growth: SDK overflow prevents precise windows without changing request success"],
+    ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","uses the existing full application and real HTTP, without adding a metrics endpoint or changing access"]
+  ] },
   "tests/integration/problem-formulation-review-state-authority.test.ts": { "sourceSha256": "b2cacbc9f42ae9cd83586e97fb3f07192ba3a674d9cfef7e525d10ca39a4af50", "cases": [
     ["AUTH-006 — Problem Formulation lifecycle / review-state separation","Case A — normal confirmed formulation is lifecycle CONFIRMED + review CURRENT"],
     ["AUTH-006 — Problem Formulation lifecycle / review-state separation","Case B — Evidence correction marks review without changing lifecycle"],

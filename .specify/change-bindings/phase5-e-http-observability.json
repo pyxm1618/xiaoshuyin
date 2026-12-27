@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 2,
+  "changeId": "phase5-e-http-observability",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "exemptionClass": "BUILD_TOOLING",
+  "paths": ["bun.lock"],
+  "featureBindings": [
+    {
+      "feature": "phase5-production-readiness-e",
+      "specPath": "specs/phase5-production-readiness-e",
+      "implementationPaths": [
+        "apps/server/api/package.json",
+        "apps/server/api/src/app.ts",
+        "apps/server/api/src/http-observability.ts"
+      ]
+    }
+  ]
+}
