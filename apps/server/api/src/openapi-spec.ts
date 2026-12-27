@@ -92,6 +92,7 @@ import {
   DialogueRunReceiptResponse,
   CaseMessageResponse,
   InitialProblemStatementReceiptResponse,
+  FirstGoalBaselineReceipt,
   A2001FirstAnswerUnavailableError,
   InitialProblemStatementConflictError,
   SwitchPrimaryCaseRequest,
@@ -334,6 +335,7 @@ export function buildOpenApiDocument() {
     DialogueRunReceiptResponse: toJsonSchema(DialogueRunReceiptResponse),
     CaseMessageResponse: toJsonSchema(CaseMessageResponse),
     InitialProblemStatementReceiptResponse: toJsonSchema(InitialProblemStatementReceiptResponse),
+    FirstGoalBaselineReceipt: toJsonSchema(FirstGoalBaselineReceipt),
     A2001FirstAnswerUnavailableError: toJsonSchema(A2001FirstAnswerUnavailableError),
     InitialProblemStatementConflictError: toJsonSchema(InitialProblemStatementConflictError),
     SwitchPrimaryCaseRequest: toJsonSchema(SwitchPrimaryCaseRequest),
@@ -1344,6 +1346,7 @@ export function buildOpenApiDocument() {
                 ref('IdempotencyPayloadMismatchError'),
                 ref('InitialProblemStatementConflictError'),
                 ref('A2001FirstAnswerUnavailableError'),
+                ref('CasePhaseConflictError'),
               ],
             }
           ),
@@ -1366,6 +1369,27 @@ export function buildOpenApiDocument() {
             oneOf: [ref('CurrentFamilyNotFoundError'), ref('CaseNotFoundError')],
           }),
           '409': refResponse('`CURRENT_FAMILY_AMBIGUOUS`', 'CurrentFamilyAmbiguousError'),
+          '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
+        },
+      },
+    },
+    '/api/v1/cases/{id}/messages/first-goal-baseline-receipt': {
+      get: {
+        tags: ['case'], operationId: 'getFirstGoalBaselineReceipt',
+        summary: 'Recover one explicitly recorded original baseline for its author',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          '200': { ...refResponse('Current own settled original or unavailable', 'FirstGoalBaselineReceipt'),
+            headers: { 'Cache-Control': { required: true, schema: { type: 'string', const: 'no-store' } } } },
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '404': jsonResponse('`CURRENT_FAMILY_NOT_FOUND` / `CASE_NOT_FOUND`', {
+            oneOf: [ref('CurrentFamilyNotFoundError'), ref('CaseNotFoundError')],
+          }),
+          '409': jsonResponse('`CURRENT_FAMILY_AMBIGUOUS` / `CASE_PHASE_CONFLICT`', {
+            oneOf: [ref('CurrentFamilyAmbiguousError'), ref('CasePhaseConflictError')],
+          }),
+          '422': refResponse('`VALIDATION_ERROR`', 'ValidationError'),
           '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
         },
       },

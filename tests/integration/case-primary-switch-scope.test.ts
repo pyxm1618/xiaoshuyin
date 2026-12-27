@@ -37,6 +37,7 @@ const BASE_CASE_OPERATION_IDS = [
 
 /** The reviewed W2 receipt operation. */
 const W2_ADDED_OPERATION_IDS = ['getInitialProblemStatementReceipt'] as const;
+const EXPLICIT_BASELINE_READ_IDS = ['getFirstGoalBaselineReceipt'] as const;
 
 /** The only Case business operation Slice 7 adds. */
 const SLICE7_ADDED_OPERATION_IDS = ['switchPrimaryCase'] as const;
@@ -108,6 +109,7 @@ const KNOWN_CASE_PATHS = [
   '/api/v1/cases/{id}/referrals/{referralId}/accept',
   '/api/v1/cases/{id}/referrals/{referralId}/decline',
   '/api/v1/cases/{id}/messages',
+  '/api/v1/cases/{id}/messages/first-goal-baseline-receipt',
   '/api/v1/cases/{id}/messages/initial-statement-receipt',
   '/api/v1/cases/{id}/goals',
   '/api/v1/cases/{id}/goals/current',
@@ -187,7 +189,7 @@ describe('case primary switch scope (T730)', () => {
     await admin.end();
   });
 
-  it('keeps the exact 49 approved Case business operations', () => {
+  it('keeps the exact 50 approved Case business operations', () => {
     // Path layer: every real Case path is present, and nothing unexpected was added.
     const paths = casePathKeys();
     expect(paths.sort()).toEqual([...KNOWN_CASE_PATHS].sort());
@@ -224,6 +226,7 @@ describe('case primary switch scope (T730)', () => {
         'GET /api/v1/cases/{id}/reviews',
         'POST /api/v1/cases/{id}/reviews',
         'POST /api/v1/cases/{id}/messages',
+        'GET /api/v1/cases/{id}/messages/first-goal-baseline-receipt',
         'GET /api/v1/cases/{id}/messages/initial-statement-receipt',
         'POST /api/v1/cases/{id}/participation-invites',
         'POST /api/v1/cases/{id}/switch-primary',
@@ -279,6 +282,7 @@ describe('case primary switch scope (T730)', () => {
         ...FE003_R2_RETURN_OPERATION_IDS,
         ...REFERRAL_CASE_OPERATION_IDS,
         ...W2_ADDED_OPERATION_IDS,
+        ...EXPLICIT_BASELINE_READ_IDS,
         ...SLICE7_ADDED_OPERATION_IDS,
         ...SLICE36_ADDED_OPERATION_IDS,
         ...SLICE37_ADDED_OPERATION_IDS,
@@ -291,7 +295,7 @@ describe('case primary switch scope (T730)', () => {
         ...PHASE4_REVIEW_OPERATION_IDS,
       ].sort()
     );
-    expect(businessOperationIds).toHaveLength(49);
+    expect(businessOperationIds).toHaveLength(50);
 
     // Slice 7 delta = exactly 1.
     const slice7Delta = businessOperationIds.filter(
@@ -300,6 +304,7 @@ describe('case primary switch scope (T730)', () => {
         !(FE003_R2_RETURN_OPERATION_IDS as readonly string[]).includes(id) &&
         !(REFERRAL_CASE_OPERATION_IDS as readonly string[]).includes(id) &&
         !(W2_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(EXPLICIT_BASELINE_READ_IDS as readonly string[]).includes(id) &&
         !(SLICE8_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE12_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHONE_CONTRACT_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
@@ -319,6 +324,7 @@ describe('case primary switch scope (T730)', () => {
         !(FE003_R2_RETURN_OPERATION_IDS as readonly string[]).includes(id) &&
         !(REFERRAL_CASE_OPERATION_IDS as readonly string[]).includes(id) &&
         !(W2_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(EXPLICIT_BASELINE_READ_IDS as readonly string[]).includes(id) &&
         !(SLICE7_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE12_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHONE_CONTRACT_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
@@ -338,6 +344,7 @@ describe('case primary switch scope (T730)', () => {
         !(FE003_R2_RETURN_OPERATION_IDS as readonly string[]).includes(id) &&
         !(REFERRAL_CASE_OPERATION_IDS as readonly string[]).includes(id) &&
         !(W2_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(EXPLICIT_BASELINE_READ_IDS as readonly string[]).includes(id) &&
         !(SLICE7_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE8_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHONE_CONTRACT_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
@@ -372,6 +379,7 @@ describe('case primary switch scope (T730)', () => {
         !(FE003_R2_RETURN_OPERATION_IDS as readonly string[]).includes(id) &&
         !(REFERRAL_CASE_OPERATION_IDS as readonly string[]).includes(id) &&
         !(W2_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(EXPLICIT_BASELINE_READ_IDS as readonly string[]).includes(id) &&
         !(SLICE7_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE8_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE12_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&

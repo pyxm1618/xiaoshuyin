@@ -2221,7 +2221,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "73b8c5ade13caafe4940cb808ad0fe51c489c643ac03b19d7efc845a763a1e00", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "a3205c5311047a15aa4ab2cc641ac6e374d57296d1ed17c183d246fe12a95335", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies 116 once to the exact 115 predecessor ledger and rejects changed reader signature or access"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
@@ -4247,11 +4247,11 @@
     ["switch-primary reason persistence (S7-II-M01)","persists a legal Unicode reason unchanged in both events and audit"],
     ["switch-primary reason persistence (S7-II-M01)","rejects U+0000 and isolated surrogates with 422 and zero writes"]
   ] },
-  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "f8fc5cd10492b6d68010268e826677d9b842b028223d3928fce2e78a3e0a8a94", "cases": [
+  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "c7250c7d545e4413195089dc87ee505b5911dcd489d5e12e8eb378c44752f6bc", "cases": [
     ["case primary switch scope (T730)","does not create out-of-scope tables or columns"],
     ["case primary switch scope (T730)","does not register any out-of-scope Case path"],
     ["case primary switch scope (T730)","keeps exactly one primary index per Family"],
-    ["case primary switch scope (T730)","keeps the exact 49 approved Case business operations"]
+    ["case primary switch scope (T730)","keeps the exact 50 approved Case business operations"]
   ] },
   "tests/integration/case-primary-switch-waiting.test.ts": { "sourceSha256": "9742ae6e35562076bde8f3f68157b39c663bf39ae0e607e201dfe199d5233cfc", "cases": [
     ["Finding #6 SwitchPrimary status semantics","promotes a WAITING Case to primary without touching status or phase"],
@@ -5435,6 +5435,15 @@
     ["FE002 service entry and bounded consent recovery","notice: anonymous callers receive the exact body and evidence statements"],
     ["FE002 service entry and bounded consent recovery","revocation and superseded grants restore the current REVOKED fact, not a historical grant"]
   ] },
+  "tests/integration/first-goal-baseline-recovery.test.ts": { "sourceSha256": "1d11e3ff2e51464e36b677fe86b1b60b67ee01278c92546ab8e3ab501202a185", "cases": [
+    ["F package binding must authorize recording, replay, original reading and selected SAVE"],
+    ["each actual processing subject, including the valid minor target, must have effective age authority now"],
+    ["new credentials, Case/F, adult and cutoff are independently required; a marked source never falls back to ordinary SAVE"],
+    ["one new prospective original survives real logout and relogin; GET and selection do not SAVE or confirm"],
+    ["same-household non-manager and missing or inapplicable processing authority do not reveal or adopt an original"],
+    ["top and RELEASEd child markers cannot be recovered until physical COMMIT; rollback and ACL leave no provenance"],
+    ["two committed marks stay ambiguous even when the current source RLS hides the other, and hard deletion does not choose a survivor"]
+  ] },
   "tests/integration/goal-self-responsibility.test.ts": { "sourceSha256": "41971d03f8f269bbe71f4551773524e7a2748febbb5c322ffc83caaf98c4152d", "cases": [
     ["records and retracts an active minor’s explicit Goal responsibility while preserving ordinary replies"]
   ] },
@@ -5953,7 +5962,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "57e4538923da9408e193c4c9f9c803d8f983da006ab63b9afa86aef89964a114", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "ec78e8620df4bac2f440c727afc3cb0511e1119d7a9ad8e8e3e1827065d53aad", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -5966,7 +5975,7 @@
     ["Generated OpenAPI — Case operations (T078)","CreateCaseRequest preserves the strict empty body and exposes only the strict ordinary-start mode"],
     ["Generated OpenAPI — Case operations (T078)","POST 422 is the frozen VALIDATION_ERROR shape"],
     ["Generated OpenAPI — Case operations (T078)","all pre-Slice-7 Case operations declare the real 409 status (MEDIUM-01)"],
-    ["Generated OpenAPI — Case operations (T078)","contains the real Case paths and exactly 44 Case business operations including frozen caregiver feedback, Review, current Goal read, and Case return summary"],
+    ["Generated OpenAPI — Case operations (T078)","contains the real Case paths and exactly 47 Case business operations including frozen caregiver feedback, Review, current Goal read, and Case return summary"],
     ["Generated OpenAPI — Case operations (T078)","create declares the Idempotency-Key header parameter"],
     ["Generated OpenAPI — Case operations (T078)","create/list 403 carries the CASE_ACCESS_DENIED literal"],
     ["Generated OpenAPI — Case operations (T078)","detail 404 carries CASE_NOT_FOUND and CURRENT_FAMILY_NOT_FOUND"],
@@ -5984,11 +5993,11 @@
     ["publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D11, T1304)"],
     ["publishes the strict authorized A2001 after-advice Scene view and Zod validation"]
   ] },
-  "tests/integration/openapi-evidence.test.ts": { "sourceSha256": "897340b62a868c2591f81580ff5975a666f774b3de25fc8f77e12c2d80929087", "cases": [
+  "tests/integration/openapi-evidence.test.ts": { "sourceSha256": "0a85ed643b873dba8dd98b8e84d9566b7f8cf69a2819ac35939af7e2181db89a", "cases": [
     ["Generated OpenAPI — Message operation (T028)","contains exactly the approved message path and operationId"],
     ["Generated OpenAPI — Message operation (T028)","declares the uuid path parameter and required 8..128 Idempotency-Key header"],
     ["Generated OpenAPI — Message operation (T028)","exposes no generic Evidence / FACT route"],
-    ["Generated OpenAPI — Message operation (T028)","keeps the strict legacy and W2 requests and adds explicit dialogue only"],
+    ["Generated OpenAPI — Message operation (T028)","keeps all three prior requests and adds only the explicit first Goal baseline"],
     ["Generated OpenAPI — Message operation (T028)","mechanically fixes the error codes and the 404 / 409 oneOf sets"],
     ["Generated OpenAPI — Message operation (T028)","preserves the exact legacy receipt and exposes a strict terminal dialogue receipt without content"],
     ["Generated OpenAPI — Message operation (T028)","provides exactly a read-only authenticated receipt projection and requires the original key"]
@@ -6073,7 +6082,7 @@
     ["U18 checks four exact original export history timestamps and disjoint READY / UNAVAILABLE shapes"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "a01b7ce556881146e7ac61f226c956bdbcb9e80a5550e80bca091d42984893bf", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "0d177f8eac82a10d524b518881fcb560ba6a2f41117ebc1dbe8faa06e9f7aac6", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],

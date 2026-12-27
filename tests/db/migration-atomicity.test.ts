@@ -52,6 +52,7 @@ import {
 } from '../setup/phase4-migration-inventory.js';
 
 const processingMigration = '119_data_rights_staff_verified_processing_read.sql';
+const baselineIntentMigration = '120_goal_baseline_message_intent.sql';
 const verifyReceiptMigration = '118_data_rights_staff_verify_receipt_read.sql';
 const sourceReadMigration = '117_case_recurrence_source_read.sql';
 const ROOT = new URL('../..', import.meta.url).pathname;
@@ -697,6 +698,17 @@ async function assertFinding15SecurityDefinerPosture(
     expect(rows).toEqual([{args:'uuid, integer, timestamp with time zone, uuid, uuid, timestamp with time zone, uuid',
       owner:migratorRole,returns_set:true,result:'record'}]);
   }
+  if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1',[baselineIntentMigration])).rowCount === 1) {
+    expectedDefiners['app.record_first_goal_baseline'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+    expectedDefiners['app.first_goal_baseline_binding'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
+    const {rows} = await client.query(`SELECT proname, oidvectortypes(proargtypes) AS args, prorettype::regtype::text AS result,
+      proowner::regrole::text AS owner FROM pg_proc WHERE pronamespace='app'::regnamespace
+      AND proname IN ('record_first_goal_baseline','first_goal_baseline_binding') ORDER BY proname`);
+    expect(rows).toEqual([
+      {proname:'first_goal_baseline_binding',args:'uuid, uuid, integer, uuid',result:'record',owner:migratorRole},
+      {proname:'record_first_goal_baseline',args:'uuid, integer, uuid, integer, text',result:'record',owner:migratorRole},
+    ]);
+  }
   if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1',[verifyReceiptMigration])).rowCount === 1) {
     expectedDefiners['app.read_staff_own_scope_verification'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
     const sig = await client.query(`SELECT oidvectortypes(p.proargtypes) AS args,p.prorettype::regtype::text AS result,
@@ -1034,7 +1046,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== currentConfirmedReturnMigration &&
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== familyMemoryAttemptMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
-      filename !== returnHistoryMigration && filename !== sourceReadMigration && filename !== verifyReceiptMigration && filename !== processingMigration &&
+      filename !== returnHistoryMigration && filename !== sourceReadMigration && filename !== verifyReceiptMigration && filename !== processingMigration && filename !== baselineIntentMigration &&
       !modelPurposeMigrations.includes(filename) &&
       filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
       filename !== a2001AdmissionMigration);
@@ -1089,7 +1101,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration &&
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== familyMemoryAttemptMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
-      filename !== returnHistoryMigration && filename !== sourceReadMigration && filename !== verifyReceiptMigration && filename !== processingMigration &&
+      filename !== returnHistoryMigration && filename !== sourceReadMigration && filename !== verifyReceiptMigration && filename !== processingMigration && filename !== baselineIntentMigration &&
       !modelPurposeMigrations.includes(filename) &&
       filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
       filename !== a2001AdmissionMigration);

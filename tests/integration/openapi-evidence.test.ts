@@ -64,10 +64,13 @@ describe('Generated OpenAPI — Message operation (T028)', () => {
     expect(header.schema).toMatchObject({ type: 'string', minLength: 8, maxLength: 128 });
   });
 
-  it('keeps the strict legacy and W2 requests and adds explicit dialogue only', () => {
+  it('keeps all three prior requests and adds only the explicit first Goal baseline', () => {
     const schema = resolveRef(spec.paths[PATH].post.requestBody.content['application/json'].schema);
-    expect(schema.anyOf).toHaveLength(3);
-    const [legacy, initial, dialogue] = schema.anyOf;
+    expect(schema.anyOf).toHaveLength(4);
+    const [legacy, initial, dialogue, baseline] = schema.anyOf;
+    expect(baseline.additionalProperties).toBe(false);
+    expect(baseline.required).toEqual(['mode','expectedCaseVersion','formulationId','formulationVersion','content']);
+    expect(baseline.properties.mode.const).toBe('FIRST_GOAL_BASELINE');
     expect(legacy.additionalProperties).toBe(false);
     expect(Object.keys(legacy.properties)).toEqual(['content']);
     expect(legacy.required).toEqual(['content']);
@@ -126,6 +129,7 @@ describe('Generated OpenAPI — Message operation (T028)', () => {
     expect(literalCodes(schemaOf(op, '401'))).toEqual(['UNAUTHENTICATED']);
     expect(literalCodes(schemaOf(op, '409')).sort()).toEqual([
       'A2001_FIRST_ANSWER_UNAVAILABLE',
+      'CASE_PHASE_CONFLICT',
       'CURRENT_FAMILY_AMBIGUOUS',
       'IDEMPOTENCY_PAYLOAD_MISMATCH',
       'INITIAL_STATEMENT_ALREADY_RECORDED',

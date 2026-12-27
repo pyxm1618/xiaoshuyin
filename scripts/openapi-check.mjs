@@ -895,6 +895,21 @@ function main() {
     fail('A4011 private feedback schema differs');
   }
   const unionSchemas = new Set(['A4011FeedbackRequest', 'A4011FeedbackView', 'HistoricalProblemPrimary']);
+  // Validate the opt-in delta exactly before comparing the complete original
+  // 003 document. Retain media types, wrappers, statuses and original branches.
+  const messagePath = '/api/v1/cases/{id}/messages';
+  const baselinePath = messagePath + '/first-goal-baseline-receipt';
+  const baseline = JSON.parse(readFileSync(join(ROOT,'specs/003-evidence-core/first-goal-baseline/contract.openapi.json'),'utf8'));
+  const original003 = structuredClone(generated);
+  const variants = original003.components.schemas.CreateCaseMessageRequest.anyOf;
+  const conflicts = original003.paths[messagePath].post.responses['409'].content['application/json'].schema.oneOf;
+  if (!equal(generated.paths[baselinePath],baseline.receiptOperation)
+      || !equal(feedback.FirstGoalBaselineReceipt,baseline.receipt)
+      || variants.length !== 4 || !equal(variants.pop(),baseline.explicitRecord)
+      || conflicts.length !== 5 || !equal(conflicts.pop(),baseline.phaseConflict))
+    fail('Original author first Goal baseline contract differs');
+  unionOps.add('GET '+baselinePath);
+  unionSchemas.add('FirstGoalBaselineReceipt');
   const verifyPath = '/api/v1/staff/cases/{caseId}/data-requests/{requestId}/verify-scope';
   const verify = structuredClone(generated.paths[verifyPath.replace('verify-scope', 'claim')].post);
   verify.operationId = 'verifyStaffDataRequestScope';
@@ -978,7 +993,7 @@ function main() {
     }
     const result = compareSubset(
       doc.spec,
-      generated,
+      doc.label === '003-evidence-core' ? original003 : generated,
       doc.label,
       collidingSchemaNames,
       doc.label === '007-case-primary-switch' || doc.label === '036-caregiver-withdrawal-history' ||

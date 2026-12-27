@@ -6,7 +6,15 @@
  * owner of GOALS -> PLANNING.
  */
 import type pg from 'pg';
+import { firstGoalBinding } from '../../../../../packages/domain/src/internal/message-writer.js';
+import { verifyToken } from '../auth/session-token.js';
+import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
+import { requireCurrentFamily } from '../family-context.js';
 import {
+  getAccountById,
+  lockFamilyMemberForRead,
+  lockPersonForRead,
+  type CaseRow,
   GoalRuntimeError,
   ProblemFormulationError,
   assertCaseGuards,
@@ -52,6 +60,8 @@ import {
 import {
   assertMinorProcessingAllowed,
   CURRENT_GUARDIAN_CONSENT_POLICY_VERSION,
+  getComplianceProfileForCaseAuthorization,
+  hasKnownAgeAuthority,
   getComplianceProfileForUpdate,
   getConsentRecordForGate,
   getCurrentNoticeHash,
@@ -60,7 +70,7 @@ import {
   type AgeBand,
 } from '@xiaoshuyin/compliance';
 import { withAuthorizedCaseRead } from '../auth/case-read-release.js';
-import { withRlsTransaction } from '../db/tx.js';
+import { assertIdentityContextMatches, setFamilyContext, withRlsTransaction } from '../db/tx.js';
 import { decideFamilyAction, isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
 import {
   runIdempotentCommandInTransaction,
@@ -92,6 +102,7 @@ export interface SaveGoalInput {
   expectedCaseVersion: number;
   idempotencyKey: string;
   contract: GoalContractInput;
+  markedSourceSession?: {authorization: string | undefined; secret: string};
 }
 
 export interface ConfirmGoalInput {
@@ -190,10 +201,17 @@ const CONSENT_REASONS = new Set([
 
 async function assertGoalCompliance(
   tx: pg.PoolClient,
-  personIds: readonly string[]
+  personIds: readonly string[],
+  holdGuardianConsent = false,
+  requireEffectiveProfile = false
 ): Promise<void> {
   for (const personId of [...new Set(personIds)].sort()) {
     const profileRow = await getComplianceProfileForUpdate(tx, personId);
+    // Explicit first-baseline processing requires a current effective profile for
+    // every actual subject. Already hold the same row lock as the original gate.
+    if (requireEffectiveProfile &&
+        !(await getComplianceProfileForCaseAuthorization(tx,personId))?.is_effective)
+      throw httpError('COMPLIANCE_BLOCKED');
     const profile = profileRow
       ? {
           ageBand: profileRow.age_band as AgeBand,
@@ -207,6 +225,10 @@ async function assertGoalCompliance(
         }
       : null;
 
+    if (holdGuardianConsent && profile?.guardianConsentRecordId) {
+      const chain = await lockGuardianConsentChainHead(tx, profile.guardianConsentRecordId);
+      if (!chain || chain.target.id !== chain.head.id) throw httpError('CONSENT_BLOCKED');
+    }
     const consentRow =
       profile?.guardianConsentRecordId
         ? await getConsentRecordForGate(tx, profile.guardianConsentRecordId)
@@ -608,6 +630,74 @@ function commandResult(outcome: CommandOutcome): GoalCommandResult {
   return { status: outcome.status, body: outcome.body, etag };
 }
 
+/** Same currently executable and actually disclosable F used by the original Goal
+ * surface. This read by itself is never permission to disclose message content. */
+export async function firstGoalBaselineBasis(tx: pg.PoolClient, actor: GoalServiceActor, kase: CaseRow,
+  formulation: Awaited<ReturnType<typeof lockCurrentProblemFormulation>>, asOf: Date,
+  allowExisting = false) {
+  if (kase.status!=='OPEN' || !kase.is_primary || kase.phase!=='GOALS' || !formulation ||
+      !isProblemFormulationAuthoritativeExecutionBasis(formulation)) return null;
+  if (!await isFamilyGoalActionAllowed(tx,{...actor,familyId:kase.family_id,caseId:kase.id,action:'CASE_SAVE_GOAL'})) return null;
+  if (!allowExisting && await lockActiveGoal(tx,kase.id)) return null;
+  const view = await readCurrentFormulationDisclosure(tx, {caseId:kase.id,row:formulation,releaseAt:asOf});
+  if (view.state !== 'AVAILABLE' || !view.executionBasisUsable) return null;
+  try {
+    const refs = canonicalEvidenceRefs([...formulation.evidence_refs, ...formulation.dependency_refs.flatMap(
+      d => d.type === 'EVIDENCE' ? [d.evidence] : [])]);
+    const resolved = await resolveEvidenceRefs(tx, kase.id, refs, asOf);
+    if (resolved.missing.length || [...resolved.members.values()].some(m => !m.usable)) return null;
+    const subjects = await resolveGoalProcessingPersonIds(tx, {
+      actorPersonId:actor.personId, caseId:kase.id, caseCreatorPersonId:kase.created_by_person_id,
+    });
+    await assertGoalPackageDependencies(tx,kase.id,formulation.dependency_refs.filter(d=>d.type==='PACKAGE'));
+    await assertGoalCompliance(tx, [...subjects, ...[...resolved.members.values()].flatMap(m => m.personIds)], true, true);
+    const profile = await getComplianceProfileForCaseAuthorization(tx,actor.personId);
+    if (!profile?.is_effective || profile.age_band!=='ADULT' || profile.minor_mode ||
+        !hasKnownAgeAuthority({ageBand:profile.age_band,verifiedSource:profile.verified_source})) return null;
+    await assertGoalDependencyConsents(tx,formulation.dependency_refs.filter(d=>d.type==='CONSENT'));
+    return view;
+  } catch(error) {
+    if (!isExpectedBusinessRejection(error)) throw error;
+    return null;
+  }
+}
+
+async function assertExplicitGoalSources(tx: pg.PoolClient,input:SaveGoalInput,kase:CaseRow,
+    formulation: NonNullable<Awaited<ReturnType<typeof lockCurrentProblemFormulation>>>,active:GoalRow|null) {
+  let bound=false;
+  for(const ref of canonicalEvidenceRefs(input.contract.baselineRefs)) {
+    if(ref.type!=='DIALOGUE_MESSAGE') continue;
+    const binding=await firstGoalBinding(tx,kase.id,formulation.id,formulation.version,ref.id);
+    if(binding.disposition==='ORDINARY') continue;
+    if(binding.disposition!=='BOUND' || binding.source_id!==ref.id.toLowerCase() ||
+       (active && !(active.saved_by_person_id===input.actor.personId &&
+         active.baseline_refs.some(r=>r.type==='DIALOGUE_MESSAGE' && r.id.toLowerCase()===ref.id.toLowerCase()))))
+      throw httpError('CASE_PHASE_CONFLICT','Explicit original baseline is unavailable');
+    bound=true;
+  }
+  if (!bound) return null;
+  const auth=input.markedSourceSession;
+  const session=auth?.authorization?.startsWith('Bearer ') ?
+    verifyToken(auth.authorization.slice(7),auth.secret,-1):null;
+  if (!session || session.accountId!==input.actor.accountId) throw httpError('UNAUTHENTICATED');
+  await tx.query("SELECT app.set_identity_context($1,'SELF_IDENTITY')",[input.actor.accountId]);
+  await assertIdentityContextMatches(tx,{...input.actor,purpose:'SELF_IDENTITY'});
+  const account=await getAccountById(tx,input.actor.accountId,'FOR SHARE');
+  const person=await lockPersonForRead(tx,input.actor.personId);
+  if(!account || !person || person.account_id!==account.id ||
+    !hasAuthenticatedSessionAuthority({status:account.status,sessionEpoch:account.session_epoch},session.epoch))
+    throw httpError('UNAUTHENTICATED');
+  await setFamilyContext(tx,input.familyId,input.actor.personId,'FAMILY_MANAGEMENT');
+  if(!await lockFamilyMemberForRead(tx,input.familyId,input.actor.personId) ||
+     await requireCurrentFamily(tx,input.actor.personId)!==input.familyId) throw httpError('CASE_NOT_FOUND');
+  await requireFamilyAction(tx,{...input.actor,familyId:input.familyId,caseId:kase.id,action:'CASE_READ',purpose:'FAMILY_MANAGEMENT',
+    resource:{type:'CASE',familyId:input.familyId,caseId:kase.id}});
+  const {releaseAt}=await sampleDatabaseReleaseClock(tx);
+  const basis=await firstGoalBaselineBasis(tx,input.actor,kase,formulation,releaseAt,active!==null);
+  if(!basis) throw httpError('CASE_PHASE_CONFLICT','Explicit original baseline is unavailable');
+  return Math.min(session.exp*1000,basis.earliestEvidenceExpiry?.getTime()??Infinity);
+}
+
 export async function saveGoal(
   pool: pg.Pool,
   input: SaveGoalInput
@@ -686,6 +776,7 @@ export async function saveGoal(
               );
             }
 
+            const baselineExpiry = await assertExplicitGoalSources(tx,input,caseRow,formulation,active);
             const nextVersion = active ? active.version + 1 : 1;
             if (nextVersion > 2147483647) {
               throw httpError(
@@ -731,6 +822,8 @@ export async function saveGoal(
               },
             });
 
+            if (baselineExpiry!==null && (await sampleDatabaseReleaseClock(tx)).releaseAt.getTime()>=baselineExpiry)
+              throw httpError('CASE_PHASE_CONFLICT','Explicit original baseline expired');
             return {
               status: 201,
               body: {

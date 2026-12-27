@@ -476,6 +476,25 @@ const InitialProblemStatementRequest = z.strictObject({
 });
 export type InitialProblemStatementRequestType = z.infer<typeof InitialProblemStatementRequest>;
 
+const FirstGoalBaselineRequest = z.strictObject({
+  mode: z.literal('FIRST_GOAL_BASELINE'),
+  expectedCaseVersion: z.number().int().min(1).max(2147483647),
+  formulationId: z.string().uuid(),
+  formulationVersion: z.number().int().min(1).max(2147483647),
+  content: CaseMessageContent,
+});
+export type FirstGoalBaselineRequestType = z.infer<typeof FirstGoalBaselineRequest>;
+
+export const FirstGoalBaselineReceipt = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('UNAVAILABLE') }),
+  z.strictObject({
+    state: z.literal('AVAILABLE'),
+    caseId: z.string().uuid(), caseVersion: z.number().int().min(1).max(2147483647),
+    formulationId: z.string().uuid(), formulationVersion: z.number().int().min(1).max(2147483647),
+    messageId: z.string().uuid(), recordedAt: z.iso.datetime(), content: CaseMessageContent,
+  }),
+]);
+
 export const CreateCaseMessageRequest = z.union([
   z.strictObject({ content: CaseMessageContent }),
   InitialProblemStatementRequest,
@@ -484,6 +503,7 @@ export const CreateCaseMessageRequest = z.union([
     content: CaseMessageContent,
     firstAnswerChallenge: z.string().min(1).max(128).optional(),
   }),
+  FirstGoalBaselineRequest,
 ]);
 export type CreateCaseMessageRequestType = z.infer<typeof CreateCaseMessageRequest>;
 
