@@ -33791,10 +33791,11 @@
           "schema": {
             "type": "string",
             "enum": [
-              "CURRENT_CAREGIVER_PLAN"
+              "CURRENT_CAREGIVER_PLAN",
+              "OWN_CLOSED_EXECUTION_REFERENCE"
             ]
           },
-          "description": "Current caregiver Plan with exact Tasks and feedback. Forbidden with planVersionId."
+          "description": "Current caregiver Plan and feedback, or own withdrawn Case single confirmed historical reference. Forbidden with planVersionId."
         }
       ],
       "get": {
@@ -33807,10 +33808,10 @@
             "bearerAuth": []
           }
         ],
-        "description": "Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid.",
+        "description": "Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid. OWN_CLOSED_EXECUTION_REFERENCE returns only a reference or neutral unavailable, without ETag; a later exact GET independently checks current disclosure.",
         "responses": {
           "200": {
-            "description": "Exact Tasks and caregiver feedback, or the current caregiver Plan",
+            "description": "Exact Tasks and caregiver feedback, current caregiver Plan, or one authorized own closed execution reference",
             "content": {
               "application/json": {
                 "schema": {
@@ -34061,6 +34062,52 @@
                             "checkins",
                             "view",
                             "state"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "view": {
+                              "type": "string",
+                              "const": "OWN_CLOSED_EXECUTION_REFERENCE"
+                            },
+                            "state": {
+                              "type": "string",
+                              "const": "UNAVAILABLE"
+                            }
+                          },
+                          "required": [
+                            "view",
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "view": {
+                              "type": "string",
+                              "const": "OWN_CLOSED_EXECUTION_REFERENCE"
+                            },
+                            "state": {
+                              "type": "string",
+                              "const": "AVAILABLE"
+                            },
+                            "planVersionId": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            }
+                          },
+                          "required": [
+                            "view",
+                            "state",
+                            "planVersionId"
                           ],
                           "additionalProperties": false
                         }

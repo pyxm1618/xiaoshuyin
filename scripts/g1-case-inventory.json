@@ -6318,6 +6318,17 @@
     ["T007 real network caregiver execution feedback","rolls back the entire report when idempotency_keys insertion fails"],
     ["T007 real network caregiver execution feedback","rolls back the real Safety command when related schedule suppression fails"]
   ] },
+  "tests/integration/phase4-caregiver-own-closed-execution-reference.test.ts": { "sourceSha256": "3883374394f023cbfb898b5792cd047462c755e53bede47b2f558df13f9d3e53", "cases": [
+    ["same-owner withdrawn execution reference and independent closed history disclosure","after actual independent Goal consent revocation conceals the same exact known original even without consulting a locator"],
+    ["same-owner withdrawn execution reference and independent closed history disclosure","does not choose the first or newest own version; a real unconfirmed successor also blocks discovery"],
+    ["same-owner withdrawn execution reference and independent closed history disclosure","does not claim absence or a version from an actual owner withdrawal with no saved plan"],
+    ["same-owner withdrawn execution reference and independent closed history disclosure","does not reinterpret a real OPEN plan or a closed unconfirmed draft as archived execution"],
+    ["same-owner withdrawn execution reference and independent closed history disclosure","does not release a stale consent decision when an actual revocation wins the queued database lock"],
+    ["same-owner withdrawn execution reference and independent closed history disclosure","history remains read-only when original execution/professional authority is no longer current but disclosure is intact"],
+    ["same-owner withdrawn execution reference and independent closed history disclosure","really cold-discovers one objectively confirmed original withdrawal and its exact original own feedback"],
+    ["same-owner withdrawn execution reference and independent closed history disclosure","rejects contradictory immutable-source evidence without adding locator restrictions to the exact historical reader"],
+    ["same-owner withdrawn execution reference and independent closed history disclosure","requires the original actor, version and current lawful adult authority; no hidden reference, no extra query or HEAD"]
+  ] },
   "tests/integration/phase4-caregiver-relogin.test.ts": { "sourceSha256": "ef87f0be68bd3ed6e4163dd246fb1b5541c59cf608d0dd25ac6b5382ef758243", "cases": [
     ["T007 caregiver relogin execution and review over TCP","AP1 distinguishes a verified empty Task collection from an unavailable Plan"],
     ["T007 caregiver relogin execution and review over TCP","AP1 rediscovers the actually activated Plan and exact Task after logging out and back in"],

@@ -1343,8 +1343,8 @@ export interface paths {
             query?: {
                 /** @description Exact Plan version. Required when view is absent; forbidden when view is present. */
                 planVersionId?: components["schemas"]["CaregiverFeedbackId"];
-                /** @description Current caregiver Plan with exact Tasks and feedback. Forbidden with planVersionId. */
-                view?: "CURRENT_CAREGIVER_PLAN";
+                /** @description Current caregiver Plan and feedback, or own withdrawn Case single confirmed historical reference. Forbidden with planVersionId. */
+                view?: "CURRENT_CAREGIVER_PLAN" | "OWN_CLOSED_EXECUTION_REFERENCE";
             };
             header?: never;
             path: {
@@ -1352,7 +1352,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid. */
+        /** @description Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid. OWN_CLOSED_EXECUTION_REFERENCE returns only a reference or neutral unavailable, without ETag; a later exact GET independently checks current disclosure. */
         get: operations["listCaregiverPlanTasks"];
         put?: never;
         post?: never;
@@ -21979,8 +21979,8 @@ export interface operations {
             query?: {
                 /** @description Exact Plan version. Required when view is absent; forbidden when view is present. */
                 planVersionId?: components["schemas"]["CaregiverFeedbackId"];
-                /** @description Current caregiver Plan with exact Tasks and feedback. Forbidden with planVersionId. */
-                view?: "CURRENT_CAREGIVER_PLAN";
+                /** @description Current caregiver Plan and feedback, or own withdrawn Case single confirmed historical reference. Forbidden with planVersionId. */
+                view?: "CURRENT_CAREGIVER_PLAN" | "OWN_CLOSED_EXECUTION_REFERENCE";
             };
             header?: never;
             path: {
@@ -21990,7 +21990,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Exact Tasks and caregiver feedback, or the current caregiver Plan */
+            /** @description Exact Tasks and caregiver feedback, current caregiver Plan, or one authorized own closed execution reference */
             200: {
                 headers: {
                     ETag?: string;
@@ -22052,6 +22052,18 @@ export interface operations {
                         view: "CURRENT_CAREGIVER_PLAN";
                         /** @constant */
                         state: "AVAILABLE";
+                    }) | ({
+                        /** @constant */
+                        view: "OWN_CLOSED_EXECUTION_REFERENCE";
+                        /** @constant */
+                        state: "UNAVAILABLE";
+                    } | {
+                        /** @constant */
+                        view: "OWN_CLOSED_EXECUTION_REFERENCE";
+                        /** @constant */
+                        state: "AVAILABLE";
+                        /** Format: uuid */
+                        planVersionId: string;
                     });
                 };
             };

@@ -10,7 +10,7 @@ import {
   type CaregiverPlanConfirmationRequest, type CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse,
   type CaregiverPlanVersion, CaregiverPlanVersionResponse,
   type CaregiverCheckin, CaregiverCheckinRequest, CaregiverCheckinReceipt,
-  CaregiverExecutionTaskCollection, CaregiverCurrentPlanTasks, CaregiverExecutionFollowupCollection, type CaregiverCurrentConfirmedReturn, CaregiverCurrentResumedReturn, type CaregiverConfirmedReturnReviewEntry,
+  CaregiverExecutionTaskCollection, CaregiverCurrentPlanTasks, CaregiverOwnClosedExecutionReference, CaregiverExecutionFollowupCollection, type CaregiverCurrentConfirmedReturn, CaregiverCurrentResumedReturn, type CaregiverConfirmedReturnReviewEntry,
   CaregiverOpenReviewRequest, CaregiverReviewOpenView, CaregiverReviewCollection, CaregiverReviewSourceIndexEntry,
   CaregiverReviewPlanSnapshot, type CaregiverReviewSnapshot,
   CaregiverMaintenanceRequest, CaregiverMaintenanceView, CaregiverCompleteReviewRequest, CaregiverReviewCompletedView,
@@ -35,13 +35,14 @@ import {
   type InterventionGateState,
 } from '@xiaoshuyin/domain';
 import { checkCaregiverPlanConfirmation, decideCaregiverPlanFeasibility, caregiverOwnsDraftBaseline, readExactCaregiverDraft, readCaregiverDraftSelection, latestCaregiverDraftVersion, writeCaregiverDraft,
-  readActiveCaregiverPlanId, readCaregiverExecution, readCaregiverFollowups, readCaregiverCurrentConfirmedReturn, resolveCaregiverFeedbackSources, writeCaregiverCheckin,
+  readActiveCaregiverPlanId, readSingletonOwnCaregiverPlanId, readOwnCaregiverPlanActivation, readCaregiverExecution, readCaregiverFollowups, readCaregiverCurrentConfirmedReturn, resolveCaregiverFeedbackSources, writeCaregiverCheckin,
   readCaregiverReviewSourceIndex, readCaregiverCaseReviews, writeCaregiverCaseReview,
   readPendingCaregiverCaseReview, readCaregiverCaseReviewReservation, lockCaregiverReviewCompletion, writeCaregiverReviewCompletion,
   readCaregiverReviewWait, commitCaregiverReviewWait, finishCaregiverReviewWaitResume,
   readCaregiverVoluntaryDecision, commitCaregiverVoluntaryDecision, readCaregiverResumedVersion, lockCaregiverVoluntaryDecision,
   decideCaregiverReviewCompletion,
   type CaregiverFeedbackSourceRef } from '../../../../../packages/domain/src/caregiver-action-plan.js';
+import { readCaregiverWithdrawalHistory } from '../../../../../packages/domain/src/caregiver-withdrawal-history.js';
 import { pinInterventionProtectedActorBinding } from '../../../../../packages/domain/src/intervention-protected-binding.js';
 import { getProblemFormulationByVersion, toProblemFormulationDto, resolveConflictGroup, resolveEvidenceRefs,
   listFormulationAccessibleEvidenceRefs, type EvidenceRef } from '../../../../../packages/domain/src/problem-formulations.js';
@@ -1713,6 +1714,80 @@ async function requireFeedbackGoalDisclosure(client: pg.PoolClient, scope: Draft
   await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: plan.id }, goal.baseline_refs, []);
 }
 
+// The original T007 exact historical read requires current disclosure, even
+// though the original clinical execution basis and its facts may now be old.
+// Hold the existing consent predecessor/head and source-owner locks through
+// settlement; never treat a received locator (or a stored checkin) as consent.
+async function requireClosedFeedbackDisclosure(client: pg.PoolClient, scope: DraftScope,
+  plan: ExactCaregiverPlan, collection: ExecutionTasks) {
+  const goal = await readAuthorizedDraftGoal(client, scope, { goalId: plan.goal_id, goalVersion: plan.goal_version });
+  if (!goal) caseNotFound();
+  const feedbackScope = { ...scope, planVersionId: plan.id };
+  const refs = [...goal.baseline_refs, ...collection.checkins.flatMap(report => report.sourceRefs)];
+  const sources = await resolveCaregiverFeedbackSources(client, feedbackScope, refs, collection.checkins);
+  const goalEvidence = [...new Map(goal.dependency_refs.flatMap(dep => dep.type === 'EVIDENCE' ? [dep.evidence] : [])
+    .map(ref => [ref.type + ':' + ref.id.toLowerCase(), ref])).values()];
+  const grants = new Set(goal.dependency_refs.flatMap(dep => dep.type === 'CONSENT' ? [dep.id] : []));
+  for (const subject of new Set(sources.map(source => source.subjectPersonId))) {
+    if (!subject || subject === scope.personId) continue;
+    const profile = await getComplianceProfileForUpdate(client, subject);
+    if (!profile) caseNotFound();
+    // The actual age/processing authority decides whether a consent record is
+    // necessary. Do not invent an UNDER_14 condition for lawful older minors.
+    if (profile.guardian_consent_record_id) grants.add(profile.guardian_consent_record_id);
+  }
+  for (const id of [...grants].sort()) {
+    const chain = await lockGuardianConsentChainHead(client, id);
+    if (!chain || chain.target.id !== chain.head.id) caseNotFound();
+  }
+  await reviewConsentDisclosure(client, goal.dependency_refs);
+  if ((await listFormulationAccessibleEvidenceRefs(client, scope.caseId, goalEvidence)).length !== goalEvidence.length) caseNotFound();
+  // Recheck the author/source and processing decision after waiting for the
+  // applicable consent locks, not the old clinical fact/proof expiry.
+  await resolveCaregiverFeedbackSources(client, feedbackScope, refs, collection.checkins);
+}
+
+export function locateOwnClosedExecutionReference(
+  pool: pg.Pool, input: Omit<ExecutionReadInput, 'planVersionId'>,
+  protectedUseLedger?: ProtectedInterventionUseLedger,
+) {
+  const unavailable = { view: 'OWN_CLOSED_EXECUTION_REFERENCE', state: 'UNAVAILABLE' } as const;
+  return withCaregiverExecutionScope(pool, input, 'CASE_READ', async (client, scope, kase) => {
+    try {
+      if (!await readCaregiverWithdrawalHistory(client, kase, scope) ||
+          !await pinInterventionProtectedActorBinding(client, scope) ||
+          await requireCurrentFamily(client, scope.personId) !== scope.familyId) return unavailable;
+      // Choose nothing from a filtered or recently updated collection. Inspect
+      // all own scoped Plan formats/statuses BEFORE testing any source or proof.
+      const id = await readSingletonOwnCaregiverPlanId(client, scope);
+      if (!id) return unavailable;
+      const plan = await readExactCaregiverDraft(client, { id, familyId: scope.familyId, ownerPersonId: scope.personId });
+      if (!plan || plan.case_id !== scope.caseId || plan.status === 'DRAFT' || plan.status === 'PENDING_CONFIRMATION') return unavailable;
+      const validation = await readPlanValidation(client, id);
+      const result = CaregiverPlanFeasibilityResponse.safeParse(validation?.validation_result);
+      const confirmation = CaregiverPlanVersionResponse.shape.confirmation.safeParse(validation?.parent_confirmation);
+      if (!validation || !result.success || result.data.answer !== 'CAN_EXECUTE' ||
+          result.data.outcome !== 'READY_TO_CONFIRM' || result.data.version !== plan.version ||
+          result.data.contentHash !== plan.content_hash || !confirmation.success ||
+          confirmation.data?.actorPersonId !== scope.personId) return unavailable;
+
+      const observed = await readOwnCaregiverPlanActivation(client, scope, id);
+      const event = z.strictObject({ caseId: z.uuid(), planVersionId: z.uuid(), version: z.number().int(),
+        contentHash: z.string(), validationId: z.uuid(), supersededPlanVersionId: z.uuid().nullable() }).safeParse(observed);
+      if (!event.success || event.data.caseId !== scope.caseId || event.data.planVersionId !== id ||
+          event.data.version !== plan.version || event.data.contentHash !== plan.content_hash ||
+          event.data.validationId !== validation.validation_id || event.data.supersededPlanVersionId !== null) return unavailable;
+      const collection = await readFeedbackCollection(client, scope, id);
+      if (collection.items.length === 0 || collection.items.length !== plan.tasks.length) return unavailable;
+      await requireClosedFeedbackDisclosure(client, scope, plan, collection);
+      return CaregiverOwnClosedExecutionReference.parse({ view: 'OWN_CLOSED_EXECUTION_REFERENCE', state: 'AVAILABLE', planVersionId: id });
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === 'CASE_NOT_FOUND') return unavailable;
+      throw error;
+    }
+  }, protectedUseLedger);
+}
+
 function requireCurrentExecutionCase(kase: CaseRow) {
   const progression = decideOrdinaryProgression(kase.status);
   if (!progression.allowed && progression.code === 'SAFETY_HOLD_BLOCKED') {
@@ -1816,9 +1891,13 @@ export function listCaregiverPlanTasks(
       }
       plan = exactPlan;
       collection = lockedCollection ?? await readFeedbackCollection(client, scope, plan.id);
-      await requireFeedbackGoalDisclosure(client, scope, plan, currentView);
-      const refs = collection.checkins.flatMap(report => report.sourceRefs);
-      await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: plan.id }, refs, collection.checkins);
+      if (!currentView && kase.status === 'CLOSED') {
+        await requireClosedFeedbackDisclosure(client, scope, plan, collection);
+      } else {
+        await requireFeedbackGoalDisclosure(client, scope, plan, currentView);
+        const refs = collection.checkins.flatMap(report => report.sourceRefs);
+        await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: plan.id }, refs, collection.checkins);
+      }
     } catch (error) {
       if (currentView && (error as { code?: unknown } | null)?.code === 'CASE_NOT_FOUND') return unavailable;
       throw error;
