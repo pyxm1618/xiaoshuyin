@@ -2,17 +2,26 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { createAdminPool } from '../setup/db.js';
+import { createGoalResponsibilityTestDatabase } from '../setup/goal-responsibility-database.js';
+
+// The existing authorized 017 candidate list intentionally fails closed on
+// incompatible legacy fixtures in other suites. Test this entire C3 chain in
+// its own migrated database, without changing those fixtures or the production
+// list. All pools and the actual server must capture the isolated URLs.
+let closeDatabase:(()=>Promise<void>)|undefined;
+beforeAll(async()=>{closeDatabase=await createGoalResponsibilityTestDatabase();});
+afterAll(async()=>{await closeDatabase?.();});
 
 const targetPath='/api/v1/staff/capability-grants/targets';
 const prefix=`c3_target_${randomUUID().slice(0,8)}_`;
 describe('C3 target selection true TCP and ordinary database authorization',()=>{
-  const admin=createAdminPool();
+  let admin:pg.Pool;
   let app:Awaited<ReturnType<typeof buildApp>>;
   let origin:string;
   let actor:{token:string;accountId:string;personId:string};
   const headers=()=>({authorization:`Bearer ${actor.token}`});
   beforeAll(async()=>{
-    app=await buildApp();
+    admin=createAdminPool();app=await buildApp();
     origin=await app.listen({host:'127.0.0.1',port:0});
     const r=await fetch(`${origin}/api/v1/auth/wechat`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:prefix+'operator'})});
     expect(r.status).toBe(200);
@@ -21,9 +30,8 @@ describe('C3 target selection true TCP and ordinary database authorization',()=>
     await admin.query(`INSERT INTO staff_assignments(account_id,person_id,capability,scope_type,granted_by_account_id,valid_from) VALUES($1,$2,'SERVICE_CONTROL','GLOBAL',$1,clock_timestamp()-interval '1 minute')`,[actor.accountId,actor.personId]);
   });
   afterAll(async()=>{
-    if(actor) await admin.query('DELETE FROM staff_assignments WHERE account_id=$1',[actor.accountId]);
-    if(app) await app.close();
-    await admin.end();
+    try{if(actor) await admin.query('DELETE FROM staff_assignments WHERE account_id=$1',[actor.accountId]);}
+    finally{try{if(app) await app.close();}finally{await admin?.end();}}
   });
   it('T013 missing deployment source fails closed 503 for a currently authorized operator',async()=>{
     const r=await fetch(origin+targetPath,{headers:headers()});
@@ -122,7 +130,7 @@ const revokePermit=(target:Actor,label:string,id:string,cap:Permit['target']['ca
 });
 
 describe('C3 real selected deployment proof, authority and zero-write boundaries',()=>{
-  const admin=createAdminPool();
+  let admin:pg.Pool;
   let app:Awaited<ReturnType<typeof buildApp>>,source:SyntheticDeployment,origin:string;
   let a:Actor,b:Actor,c:Actor,ordinary:Actor,other:Actor,controlId:string,caseOne:{familyId:string;caseId:string},caseTwo:{familyId:string;caseId:string};
   const ids:string[]=[];
@@ -142,14 +150,14 @@ describe('C3 real selected deployment proof, authority and zero-write boundaries
     r=await post(who,'/api/v1/cases',{});expect(r.status).toBe(201);return {familyId:fam,caseId:(await r.json() as any).id};
   }
   beforeAll(async()=>{
-    source=new SyntheticDeployment(admin);app=await buildApp({staffTargetSelectionSource:source});origin=await app.listen({host:'127.0.0.1',port:0});
+    admin=createAdminPool();source=new SyntheticDeployment(admin);app=await buildApp({staffTargetSelectionSource:source});origin=await app.listen({host:'127.0.0.1',port:0});
     a=await login('main-operator');b=await login('target-b');c=await login('target-c');ordinary=await login('family');other=await login('other-operator');
     controlId=await seed(a,'SERVICE_CONTROL');source.operator={...identity(a),controlGrantId:controlId};source.registered.set(b.accountId,b);source.registered.set(c.accountId,c);await seed(other,'SERVICE_CONTROL');
     caseOne=await makeCase(ordinary,'case-one');const managerTwo=await login('family-two');caseTwo=await makeCase(managerTwo,'case-two');source.cases.set(caseOne.caseId,caseOne);source.cases.set(caseTwo.caseId,caseTwo);
     const ordinaryPool=new pg.Pool({connectionString:process.env.DATABASE_URL});try{expect((await ordinaryPool.query(`SELECT session_user,current_user,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user`)).rows).toEqual([{session_user:'xiaoshuyin_app',current_user:'xiaoshuyin_app',rolsuper:false,rolbypassrls:false}]);}finally{await ordinaryPool.end();}
   });
   afterEach(()=>{source.beforeAcquire=undefined;source.afterProof=undefined;source.beforeRelease=undefined;source.afterRelease=undefined;source.corrupt=()=>{};source.available=true;});
-  afterAll(async()=>{if(app)await app.close();await admin.end();});
+  afterAll(async()=>{try{if(app)await app.close();}finally{await admin?.end();}});
   it('requires actual global authority; ordinary, different operator, input and HEAD do not disclose or call unauthorized source',async()=>{
     source.setPermits([]);const before=await observe(),calls=source.calls;
     expect((await fetch(origin+targetPath)).status).toBe(401);
