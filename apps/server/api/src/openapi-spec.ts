@@ -20,7 +20,7 @@ import {
   DataRequestKey, DataRequestReceipt, DataRequestReceiptItem, DataRequestSourceChoiceView, DataRequestView,
   MeWithDataRequestReceiptsResponse, MeWithDataRequestSourceChoicesResponse,
   DataRequestProgress, DataRequestProgressWithClaim, StaffDataRequestVerification,
-  StaffDataRequestClaimBody, StaffDataRequestClaimReceipt, StaffDataRequestList, StaffDataRequestListQuery,
+  StaffDataRequestClaimBody, StaffDataRequestClaimReceipt, StaffDataRequestList, StaffDataRequestListQuery, StaffWorkLists,
 } from '../../../../packages/contracts/src/data-request-schemas.js';
 
 import {
@@ -641,7 +641,7 @@ export function buildOpenApiDocument() {
           { name: 'view', in: 'query', required: false, schema: toJsonSchema(StaffDataRequestListQuery.shape.view.unwrap()) },
         ],
         responses: {
-          '200': dataRightsResponse(jsonResponse('Pending scope review requests', toJsonSchema(StaffDataRequestList))),
+          '200': dataRightsResponse(jsonResponse('Pending scope review or verified processing requests', toJsonSchema(StaffWorkLists))),
           '401': dataRightsError(), '404': dataRightsError(), '422': dataRightsError(),
           '503': dataRightsError(), '500': dataRightsError(),
         },

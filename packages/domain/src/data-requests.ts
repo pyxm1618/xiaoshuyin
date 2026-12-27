@@ -151,6 +151,16 @@ export async function listStaffDataRightsRequests(
   return rows;
 }
 
+export async function listStaffVerifiedProcessing(
+  tx: pg.PoolClient, session: StaffDataRightsSession, cursor: DataRequestCursor | null,
+) {
+  const { rows } = await tx.query<{ requestId: string; status: string; verifiedAt: string; onlineDueAt: string; pendingCategories: string[] }>(
+    'SELECT * FROM app.list_staff_own_verified_processing($1,$2,$3,$4,$5,$6,$7)',
+    [session.caseId, session.epoch, session.expiresAt, session.assignmentId, session.parentGrantId,
+      cursor?.submittedAt ?? null, cursor?.id ?? null]);
+  return rows;
+}
+
 export async function claimStaffDataRightsRequest(
   tx: pg.PoolClient, session: StaffDataRightsSession, requestId: string, key: Buffer, requestHash: string,
 ) {

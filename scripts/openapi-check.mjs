@@ -373,7 +373,7 @@ function compareCaregiverReloginGet(frozen, generated, path, followups) {
   }
 }
 
-function compareDataRequestContract(frozen, generated, label) {
+export function compareDataRequestContract(frozen, generated, label) {
   // External identity and error schemas remain checked by the existing contracts.
   // Resolve the new components while keeping the identity refs explicit.
   const names = ['MeResponse', 'PersonSummary', 'ErrorResponse', 'Error',
@@ -412,11 +412,24 @@ function compareDataRequestContract(frozen, generated, label) {
     }
     if (label === '038-staff-scope-review-claim' &&
         key === 'GET /api/v1/staff/cases/{caseId}/data-requests' && actual) {
-      // FR-01 adds exactly one optional selector to the historical queue.
-      const view = { name: 'view', in: 'query', required: false,
-        schema: { type: 'string', const: 'MY_CLAIMED_PENDING_SCOPE' } };
-      if (!equal(actual.parameters?.at(-1), view)) fail(`[${label}] ${key}: pending scope view differs`);
-      actual = { ...actual, parameters: actual.parameters.slice(0, -1) };
+      // Verify the two exact opt-ins; then compare the original queue against its
+      // frozen contract, without ignoring any response, header or parameter.
+      const view = {name:'view',in:'query',required:false,
+        schema:{type:'string',enum:['MY_CLAIMED_PENDING_SCOPE','MY_VERIFIED_PENDING_PROCESSING']}};
+      if (!equal(actual.parameters?.at(-1),view)) fail(`[${label}] ${key}: processing selector differs`);
+      const success=actual.responses['200'], schema=success.content['application/json'].schema;
+      const { StaffDataRequestList:original,StaffDataRequestVerification:receipt,DataRequestProgress:progress } = generated.components.schemas;
+      const item={type:'object',additionalProperties:false,
+        properties:{requestId:receipt.properties.requestId,status:progress.properties.status,
+          verifiedAt:receipt.properties.verifiedAt,onlineDueAt:receipt.properties.onlineDueAt,
+          pendingCategories:{...progress.properties.pendingCategories,uniqueItems:true}},
+        required:['requestId','status','verifiedAt','onlineDueAt','pendingCategories']};
+      const page={type:'object',additionalProperties:false,required:['items','nextCursor'],
+        properties:{items:{type:'array',maxItems:50,items:item},
+          nextCursor:{anyOf:[{type:'string',maxLength:128,minLength:5,pattern:'^vp1\\.[A-Za-z0-9_-]+$'},{type:'null'}]}}};
+      if (!equal(schema,{anyOf:[original,page]})) fail(`[${label}] ${key}: verified-processing branches differ`);
+      actual = { ...actual,parameters:actual.parameters.slice(0,-1),responses:{...actual.responses,
+        '200':{...success,content:{...success.content,'application/json':{...success.content['application/json'],schema:original}}}}};
     }
     if (key === 'POST /api/v1/data-requests' && actual) {
       const branch = label === '038-own-confirmed-return-export' ? 1 : 0;

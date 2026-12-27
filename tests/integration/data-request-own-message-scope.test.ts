@@ -1,3 +1,4 @@
+import { presentVerifiedProcessingPage } from '../../apps/server/api/src/services/data-requests.js';
 import { withIdentityTransaction } from '../../apps/server/api/src/db/tx.js';
 import { caseIdempotencyKeyBytes, hashPayload } from '../../packages/domain/src/index.js';
 import { signToken, verifyToken } from '../../apps/server/api/src/auth/session-token.js';
@@ -7,6 +8,7 @@ import { intakeTestConsumer, prepareIntakeFixture, readIntakePublicationRef } fr
 import { request as tcpRequest } from 'node:http';
 import { Writable } from 'node:stream';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
@@ -36,6 +38,7 @@ const client = { inject(input: { method: string; url: string; headers?: Record<s
 } } as unknown as FastifyInstance;
 
 // Test-only boundary: real DB changes *after* handler read, before onSend.
+let beforeProcessingRelease: (() => Promise<void>) | undefined;
 let beforeVerifyRelease: (() => Promise<void>) | undefined;
 const logNeedles = new Set<string>();
 let observedLogLeak = false;
@@ -58,6 +61,13 @@ beforeAll(async () => {
       done();
     } }),
     onRoute(route) {
+      if (route.method === 'GET' && route.url === '/api/v1/staff/cases/:caseId/data-requests') {
+        route.preSerialization = async (_req: unknown,_reply: unknown,payload: unknown) => {
+          const action=beforeProcessingRelease; beforeProcessingRelease=undefined;
+          if (action) await action();
+          return payload;
+        };
+      }
       if (route.method === 'GET' && route.url.endsWith('/data-requests/:requestId/verify-scope')) {
         route.preSerialization = async (_req: unknown, _reply: unknown, payload: unknown) => {
           const action = beforeVerifyRelease; beforeVerifyRelease = undefined;
@@ -753,4 +763,265 @@ it('does not observe uncommitted verification or start settlement after a rolled
     } finally { await elevated.query('ROLLBACK'); elevated.release(); }
     expect(await snapshotReceiptState(f)).toEqual(stored);
   } finally { await tx.query('ROLLBACK'); await tx.end(); await toggleVerification(false); }
+});
+
+const categories119 = ['SOURCE','EVIDENCE','CASE_PLAN_TASK','AI_RUN_CONTEXT_CACHE','MEMORY_EMBEDDING_INDEX','SCHEDULE_JOB','EXPORT','OBSERVABILITY','CONTROLLED_OBJECT'];
+const list119 = 'SELECT * FROM app.list_staff_own_verified_processing($1,$2,$3,$4,$5,$6,$7)';
+const noPage119={items:[],nextCursor:null};
+
+it('119 releases only currently authorized committed same-claim processing, including onSend', async () => {
+  const f=await claimFirstAnswer(false);
+  const list=f.requestPath.slice(0,f.requestPath.lastIndexOf('/'));
+  const path=list+'?view=MY_VERIFIED_PENDING_PROCESSING';
+  const get=(token:string,extra='')=>http('GET',path+extra,auth(token));
+  await noReceipt(await get(f.staff.token));
+  await toggleVerification(true);
+  try {
+    expect((await get(f.staff.token)).json()).toEqual(noPage119);
+    const key=commandHeaders(f.staff.token,'processing');
+    let posted: Awaited<ReturnType<typeof http>> | undefined;
+    beforeProcessingRelease=async()=>{posted=await http('POST',f.requestPath+'/verify-scope',key,{});};
+    // A verified item appears after an authorized empty first read: do not release stale empty.
+    await noReceipt(await get(f.staff.token),503);
+    if (!posted) throw new Error('missing original command');
+    const settled=posted;
+    expect(settled.statusCode).toBe(200);
+    expect((await http('POST','/api/v1/auth/logout',auth(f.staff.token))).statusCode).toBe(204);
+    const fresh=await login(client,f.staffCode);
+    const who=await http('GET','/api/v1/staff/me',auth(fresh.token));
+    const current=who.json().assignments.find((a:{scope:string;capability:string})=>a.scope==='CASE'&&a.capability==='DATA_RIGHTS');
+    // Only use the cold Staff session's own assignment for discovery.
+    const cold='/api/v1/staff/cases/'+current.caseId+'/data-requests?view=MY_VERIFIED_PENDING_PROCESSING';
+    const raw=await http('GET',cold,auth(fresh.token));
+    expect(raw.statusCode).toBe(200);
+    expect(raw.headers.get('cache-control')).toBe('private, no-store');
+    const {verifiedAt,onlineDueAt}=settled.json();
+    expect(raw.json()).toEqual({items:[{requestId:f.requestId,status:'IN_PROGRESS',verifiedAt,onlineDueAt,pendingCategories:categories119}],nextCursor:null});
+    const before=await snapshotReceiptState(f);
+    const other=await login(client,randomUUID()); await grantStaffScope(f,other);
+    expect((await get(other.token)).json()).toEqual(noPage119);
+    await noReceipt(await get(f.staff.token),401);
+    await noReceipt(await get(f.parent.token));
+    await noReceipt(await http('GET',cold.replace(current.caseId,randomUUID()),auth(fresh.token)));
+    expect((await http('GET',list,auth(fresh.token))).json()).toEqual(noPage119);
+    expect((await http('GET',list+'?view=MY_CLAIMED_PENDING_SCOPE',auth(fresh.token))).json()).toEqual(noPage119);
+    const coords=Buffer.from(verifiedAt+'/'+f.requestId).toString('base64url');
+    for (const extra of ['&cursor='+coords,'&cursor=vp1.garbage','&cursor=vp1.'+coords+'%3D','&next=yes',
+      '&view=MY_VERIFIED_PENDING_PROCESSING','&cursor=x&cursor=y','&status=FAILED']) await noReceipt(await get(fresh.token,extra),422);
+    expect((await get(fresh.token,'&cursor=vp1.'+coords)).json()).toEqual(noPage119);
+    await noReceipt(await http('GET',list+'?cursor=vp1.'+coords,auth(fresh.token)),422);
+    expect((await fetch(new URL(cold,origin),{method:'HEAD',headers:auth(fresh.token)})).status).toBe(404);
+    expect(await rawGet(cold,{...auth(fresh.token),'content-type':'application/json','content-length':'2'},'{}')).toBe(422);
+    // Simulate a malfunctioning source in this disposable DB, not an access grant
+    // or fabricated application state: hide one mandatory marker while retaining
+    // other rows for the same category. The entire page must fail closed.
+    beforeProcessingRelease=async()=>{await admin.query(`CREATE POLICY fault119_missing ON app.own_message_propagation
+      AS RESTRICTIVE FOR SELECT TO xiaoshuyin_migrator USING (category<>'EVIDENCE' OR reference_kind<>'CATEGORY')`);};
+    try { await noReceipt(await get(fresh.token),503); }
+    finally {await admin.query('DROP POLICY IF EXISTS fault119_missing ON app.own_message_propagation');}
+    expect(await snapshotReceiptState(f)).toEqual(before);
+    beforeProcessingRelease=async()=>{await toggleVerification(false);};
+    await noReceipt(await get(fresh.token)); expect(beforeProcessingRelease).toBeUndefined();
+    await toggleVerification(true);
+    beforeProcessingRelease=async()=>{expect((await http('POST','/api/v1/staff/capability-grants/'+f.grantId+'/revoke',commandHeaders(f.operator.token,'processing-revoke'))).statusCode).toBe(200);};
+    await noReceipt(await get(fresh.token));
+    await grantStaffScope(f,fresh);
+    expect((await get(fresh.token)).json()).toEqual(noPage119);
+    expect(await snapshotReceiptState(f)).toEqual(before);
+  } finally {beforeProcessingRelease=undefined;await toggleVerification(false);}
+});
+
+it('119 itself refuses uncommitted top and subtransaction tuples, only a true physical commit can release them', async () => {
+  const f=await claimFirstAnswer(false);
+  const token=verifyToken(f.staff.token,process.env['SESSION_SECRET']!,-1)!;
+  const me=await http('GET','/api/v1/staff/me',auth(f.staff.token));
+  const a=me.json().assignments.find((r:{scope:string;caseId:string})=>r.scope==='CASE'&&r.caseId===f.caseId);
+  const args=[f.caseId,token.epoch,new Date(token.exp*1000),a.id,a.parentGrantId,null,null];
+  const writeargs=[f.caseId,f.requestId,token.epoch,new Date(token.exp*1000),a.id,a.parentGrantId,
+    caseIdempotencyKeyBytes('real-committed-processing'),hashPayload({caseId:f.caseId,requestId:f.requestId})];
+  const tx=new pg.Client({connectionString:process.env['DATABASE_URL']});
+  const other=new pg.Client({connectionString:process.env['DATABASE_URL']}); await tx.connect();await other.connect();
+  const boot=async (db:pg.Client, isolation: 'READ COMMITTED'|'REPEATABLE READ'|'SERIALIZABLE'='READ COMMITTED')=>{
+    await db.query('BEGIN ISOLATION LEVEL '+isolation);
+    await db.query("SELECT app.set_identity_context($1,'DATA_RIGHTS_STAFF_REVIEW')",[f.staff.accountId]);
+  };
+  const write=()=>tx.query('SELECT app.verify_staff_own_message_scope($1,$2,$3,$4,$5,$6,$7,$8) AS receipt',writeargs);
+  const denied=async()=>{await tx.query('SAVEPOINT before_read');await expect(tx.query(list119,args)).rejects.toMatchObject({code:'P9292'});
+    await tx.query('ROLLBACK TO before_read');await tx.query('RELEASE before_read');};
+  const before=await snapshotReceiptState(f);
+  await toggleVerification(true);
+  try {
+    expect((await tx.query('SELECT current_user AS who,rolbypassrls OR rolsuper AS elevated FROM pg_roles WHERE rolname=current_user')).rows)
+      .toEqual([{who:'xiaoshuyin_app',elevated:false}]);
+    await boot(tx);await tx.query('SAVEPOINT original_write');
+    expect((await write()).rows[0].receipt.requestId).toBe(f.requestId);
+    await denied();await tx.query('ROLLBACK TO original_write');expect((await tx.query(list119,args)).rows).toEqual([]);
+    await tx.query('RELEASE original_write');await tx.query('ROLLBACK');
+    await boot(tx);await tx.query('CREATE TEMP TABLE local_subxid_probe(n int) ON COMMIT DROP');
+    // Exceed PG18's usual 64 cached subxids, then verify in another real
+    // child: RELEASE is not top-level COMMIT even after cache overflow.
+    for (let i=0;i<66;i++) {
+      await tx.query('SAVEPOINT overflow_probe');
+      await tx.query('INSERT INTO local_subxid_probe VALUES($1)',[i]);
+      await tx.query('RELEASE overflow_probe');
+    }
+    await tx.query('SAVEPOINT original_child');expect((await write()).rows[0].receipt.requestId).toBe(f.requestId);
+    await tx.query('RELEASE original_child');await denied();
+    // No existing rule is loosened to make a genuine subtransaction settle.
+    await expect(tx.query('COMMIT')).rejects.toMatchObject({code:'23514'});
+    expect(await snapshotReceiptState(f)).toEqual(before);
+    await boot(tx);expect((await write()).rows[0].receipt.requestId).toBe(f.requestId);
+    await tx.query('SET CONSTRAINTS ALL IMMEDIATE');await denied();
+    await boot(other);
+    await other.query("SET LOCAL lock_timeout='150ms'");
+    await expect(other.query(list119,args)).rejects.toMatchObject({code:'55P03'});await other.query('ROLLBACK');
+    expect(await snapshotReceiptState(f)).toEqual(before);
+    await tx.query('ROLLBACK');await boot(other);expect((await other.query(list119,args)).rows).toEqual([]);await other.query('COMMIT');
+    // Force the real write to execute inside the SAME SQL statement before
+    // the VOLATILE read, through a dependent LATERAL input. A separate HTTP
+    // transaction is not the evidence for the protected 119 boundary.
+    for (const isolation of ['READ COMMITTED','REPEATABLE READ','SERIALIZABLE'] as const) {
+      await boot(tx,isolation);
+      const coupled=`WITH verified AS MATERIALIZED (
+          SELECT app.verify_staff_own_message_scope($1,$2,$3,$4,$5,$6,$7,$8) AS receipt
+        ) SELECT p.* FROM verified w CROSS JOIN LATERAL
+          app.list_staff_own_verified_processing(
+            CASE WHEN w.receipt->>'requestId'=$2::text THEN $1 ELSE NULL END,
+            $3,$4,$5,$6,NULL,NULL) p`;
+      await expect(tx.query(coupled,writeargs)).rejects.toMatchObject({code:'P9292'});
+      await tx.query('ROLLBACK');
+      expect(await snapshotReceiptState(f)).toEqual(before);
+    }
+    await boot(tx);const r=(await write()).rows[0].receipt;await denied();await tx.query('COMMIT');
+    const stored=await snapshotReceiptState(f);
+    await boot(other);expect((await other.query(list119,args)).rows)
+      .toEqual([{...r,status:'IN_PROGRESS',pendingCategories:categories119}]);await other.query('COMMIT');
+    expect(await snapshotReceiptState(f)).toEqual(stored);
+    // Real PostgreSQL FREEZE can leave a raw low-32-bit xmin on the tuple.
+    // Observe the actual request, its audit event and each propagation row,
+    // without changing any facts or claiming an epoch wrap actually occurred.
+    const tupleXmins=async()=> (await admin.query(`SELECT
+      r.xmin::text AS request,
+      (SELECT a.xmin::text FROM public.business_audit_events a
+        WHERE a.resource_id=r.id AND a.event_type='DATA_REQUEST_SCOPE_VERIFIED') AS event,
+      (SELECT array_agg(p.xmin::text ORDER BY p.category,p.reference_kind,p.reference_id)
+        FROM app.own_message_propagation p WHERE p.request_id=r.id) AS facts
+      FROM public.data_requests r WHERE r.id=$1`,[f.requestId])).rows[0];
+    const frozenSource=await tupleXmins();
+    expect(frozenSource.request).toMatch(/^\d+$/);
+    expect(frozenSource.event).toMatch(/^\d+$/);
+    expect(frozenSource.facts.length).toBeGreaterThan(8);
+    for(const table of ['public.data_requests','public.business_audit_events','app.own_message_propagation']) {
+      await admin.query('VACUUM (FREEZE, ANALYZE) '+table);
+    }
+    expect(await tupleXmins()).toEqual(frozenSource);
+    for(const isolation of ['READ COMMITTED','REPEATABLE READ','SERIALIZABLE'] as const) {
+      await boot(other,isolation);
+      expect((await other.query(list119,args)).rows).toEqual([{...r,status:'IN_PROGRESS',pendingCategories:categories119}]);
+      await other.query('COMMIT');
+    }
+    expect((await http('POST','/api/v1/auth/logout',auth(f.staff.token))).statusCode).toBe(204);
+    const fresh=await login(client,f.staffCode);
+    const current=(await http('GET','/api/v1/staff/me',auth(fresh.token))).json().assignments
+      .find((a:{scope:string;capability:string})=>a.scope==='CASE'&&a.capability==='DATA_RIGHTS');
+    const read=await http('GET','/api/v1/staff/cases/'+current.caseId+'/data-requests?view=MY_VERIFIED_PENDING_PROCESSING',auth(fresh.token));
+    expect(read.statusCode).toBe(200);
+    expect(read.json()).toEqual({items:[{...r,status:'IN_PROGRESS',pendingCategories:categories119}],nextCursor:null});
+    expect(await snapshotReceiptState(f)).toEqual(stored);
+  } finally {await tx.query('ROLLBACK');await other.query('ROLLBACK');await tx.end();await other.end();await toggleVerification(false);}
+});
+
+
+it('119 potential-current-child proof rejects ring ambiguity and never claims a historical tuple epoch', async () => {
+  // Execute the actual guard block (not a rewritten Javascript model) with
+  // synthetic numeric ring coordinates in a temporary ordinary-role helper.
+  // The production function supplies real SELECT-visible tuples and a real
+  // live top XID. This test does NOT insert fabricated business tuples or
+  // claim that the real server traversed four billion transactions.
+  const migration=readFileSync(new URL('../../db/migrations/119_data_rights_staff_verified_processing_read.sql',import.meta.url),'utf8');
+  const start=migration.indexOf('    FOREACH v IN ARRAY versions LOOP');
+  const end=migration.indexOf('    "requestId" :=',start);
+  expect(start).toBeGreaterThan(-1); expect(end).toBeGreaterThan(start);
+  const conn=new pg.Client({connectionString:process.env['DATABASE_URL']});
+  const other=new pg.Client({connectionString:process.env['DATABASE_URL']});
+  await conn.connect();await other.connect();
+  try {
+    await conn.query('BEGIN');
+    // Instantiate our own session's temporary schema; no business DDL or
+    // grants are required to execute the extracted deterministic predicate.
+    await conn.query('CREATE TEMP TABLE xid_proof_probe(n int) ON COMMIT DROP');
+    await conn.query(`CREATE FUNCTION pg_temp.probe_current_family(anchor numeric,versions xid[]) RETURNS boolean
+      LANGUAGE plpgsql AS $probe$ DECLARE v xid;distance numeric;possible_child numeric;
+      BEGIN ${migration.slice(start,end)} RETURN true;
+      EXCEPTION WHEN SQLSTATE 'P9292' THEN RETURN false; END $probe$`);
+    const check=async(anchor:string,xmin:string|null)=> (await conn.query(
+      'SELECT pg_temp.probe_current_family($1,ARRAY[$2::xid]) AS passed',[anchor,xmin])).rows[0].passed;
+
+    const top=(await conn.query('SELECT pg_current_xact_id()::text AS full')).rows[0].full;
+    const ring=4294967296n;
+    const low=(id:string)=>(BigInt(id)%ring).toString();
+    // Keep hypothetical coordinates ahead of this actual server, regardless
+    // of the epoch in a developer's isolated integration database.
+    const syntheticEpoch=(BigInt(top)/ring)+2n;
+    const syntheticTop=(syntheticEpoch*ring+4070n).toString();
+    // Simulated anchor after a wrap: raw 4066 could be ancient or from the
+    // recent epoch. The latter is also BEFORE top; if the actual tuple is
+    // MVCC-visible, neither can be a current child. Do not try to read its
+    // guessed historical CLOG or invent an original full-XID.
+    expect(await check(syntheticTop,'4066')).toBe(true);
+    // Equal low-bit, exact half-ring, future candidate, invalid and unknown.
+    expect(await check(syntheticTop,'4070')).toBe(false);
+    expect(await check(syntheticTop,'2147487718')).toBe(false);
+    expect(await check(syntheticTop,'4072')).toBe(false);
+    expect(await check(syntheticTop,'2')).toBe(false);
+    expect(await check(syntheticTop,null)).toBe(false);
+    // Cross-ring positive direction may be a child: no known committed
+    // status for this synthetic candidate, so never publish on coincidence.
+    expect(await check(((syntheticEpoch+1n)*ring-3n).toString(),'3')).toBe(false);
+    expect(await check(top,low(top))).toBe(false);
+    await conn.query('SAVEPOINT real_child');
+    await conn.query('INSERT INTO xid_proof_probe VALUES(1)');
+    const child=(await conn.query('SELECT xmin::text AS low FROM xid_proof_probe WHERE n=1')).rows[0].low;
+    expect(await check(top,child)).toBe(false);
+    await conn.query('RELEASE real_child');
+    expect(await check(top,child)).toBe(false);
+    // Positive distance with a real committed other transaction is not our
+    // family; a real aborted transaction is still treated as unavailable.
+    await other.query('BEGIN');
+    const committed=(await other.query('SELECT pg_current_xact_id()::text AS full')).rows[0].full;
+    await other.query('COMMIT');
+    expect(BigInt(committed)).toBeGreaterThan(BigInt(top));
+    expect(await check(top,low(committed))).toBe(true);
+    await other.query('BEGIN');
+    const aborted=(await other.query('SELECT pg_current_xact_id()::text AS full')).rows[0].full;
+    await other.query('ROLLBACK');
+    expect(await check(top,low(aborted))).toBe(false);
+  } finally {
+    await conn.query('ROLLBACK');await other.query('ROLLBACK');await conn.end();await other.end();
+  }
+});
+
+it('119 preserves persisted states/UTC microseconds and pages by the final delivered tuple at ties', async () => {
+  // Synthetic coordinates only: exercise the same PostgreSQL tuple ordering and real page presenter.
+  // No administrative insertion or invented PARTIAL/FAILED producer into the actual business tables.
+  const appPool=new pg.Pool({connectionString:process.env['DATABASE_URL']});
+  const sql=`WITH coords AS (SELECT lpad(to_hex(n),8,'0')||'-0000-4000-8000-000000000000' AS id,
+      '2026-12-06T12:34:56.123456Z'::timestamptz AS at FROM generate_series(1,52) g(n))
+    SELECT id AS "requestId", to_char(at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "verifiedAt",
+      '2026-12-13T12:34:56.123456Z'::text AS "onlineDueAt",'IN_PROGRESS'::text AS status,ARRAY['SOURCE'] AS "pendingCategories"
+    FROM coords WHERE ($1::timestamptz IS NULL OR (at,id::uuid)<($1::timestamptz,$2::uuid))
+    ORDER BY at DESC,id::uuid DESC LIMIT 51`;
+  try {
+    const {rows}=await appPool.query(sql,[null,null]);expect(rows).toHaveLength(51);
+    const first=presentVerifiedProcessingPage(rows);expect(first.items).toHaveLength(50);
+    const coordinates=Buffer.from(first.nextCursor!.slice(4),'base64url').toString().split('/');
+    expect(coordinates).toEqual([first.items[49]!.verifiedAt,first.items[49]!.requestId]);
+    const onward=presentVerifiedProcessingPage((await appPool.query(sql,coordinates)).rows);
+    expect(onward.items).toHaveLength(2);expect(onward.nextCursor).toBe(null);
+    expect(new Set([...first.items,...onward.items].map(row=>row.requestId)).size).toBe(52);
+    for (const status of ['IN_PROGRESS','PARTIAL','FAILED']) expect(presentVerifiedProcessingPage([{...rows[0],status}]).items[0]!.status).toBe(status);
+    for (const change of [{status:'COMPLETE'},{status:'PENDING'},{verifiedAt:'2026-12-06T12:34:56.123Z'},
+      {pendingCategories:['SOURCE','SOURCE']},{pendingCategories:['EVIDENCE','SOURCE']},{pendingCategories:[]},{extra:'private'}])
+      expect(()=>presentVerifiedProcessingPage([{...rows[0],...change}])).toThrow();
+  } finally {await appPool.end();}
 });

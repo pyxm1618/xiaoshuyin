@@ -2221,7 +2221,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "9e7871cc7622a3813d7092bacebc739a3395878090bae09be57e839d3ca7cfda", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "73b8c5ade13caafe4940cb808ad0fe51c489c643ac03b19d7efc845a763a1e00", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies 116 once to the exact 115 predecessor ledger and rejects changed reader signature or access"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
@@ -2231,6 +2231,7 @@
     ["Migration Execution Atomicity (E1 Finding #16)","fresh database rebuild applies every checked-in migration with correct checksums, and replay is 0 new"],
     ["Migration Execution Atomicity (E1 Finding #16)","future migration transaction guard enforces fail-closed on transaction control statements"],
     ["Migration Execution Atomicity (E1 Finding #16)","installs only the bounded 118 reader after 117; failed registration leaves the original activation unchanged"],
+    ["Migration Execution Atomicity (E1 Finding #16)","installs only the bounded 119 reader after 118; failed registration leaves the original activation unchanged"],
     ["Migration Execution Atomicity (E1 Finding #16)","migration SQL failure through real production runner rolls back DDL and records no metadata"],
     ["Migration Execution Atomicity (E1 Finding #16)","real legacy migration stripping path rolls back schema effects when metadata insert fails deterministically"],
     ["Migration Execution Atomicity (E1 Finding #16)","replaces only the installed Complete writer at 105 and restores it on ledger failure"],
@@ -4661,7 +4662,11 @@
     ["gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes"],
     ["serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REVIEW preservation, old-F binding separation, no HEAD, and zero business writes"]
   ] },
-  "tests/integration/data-request-own-message-scope.test.ts": { "sourceSha256": "29f9bb3a3db77dc17a33769dd9d5f8424c6452870d7727f18bcc490f01f2320c", "cases": [
+  "tests/integration/data-request-own-message-scope.test.ts": { "sourceSha256": "b1f0e324121d9af65027e78795f544427135d26bd87871289b3607e7124d09f9", "cases": [
+    ["119 itself refuses uncommitted top and subtransaction tuples, only a true physical commit can release them"],
+    ["119 potential-current-child proof rejects ring ambiguity and never claims a historical tuple epoch"],
+    ["119 preserves persisted states/UTC microseconds and pages by the final delivered tuple at ties"],
+    ["119 releases only currently authorized committed same-claim processing, including onSend"],
     ["denies stopped receipt replay, run recovery and current metadata without reopening the answer slot"],
     ["does not observe uncommitted verification or start settlement after a rolled back command"],
     ["reads only the previously settled verify receipt after a cold Staff login"],
@@ -6004,7 +6009,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "8c85e12b0a70f47173e945493535efe05b5e1bed28d3a6cebc5dc02905444064", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "ce00372a9f69f5f0a4afe1b8bb8e1cbfc07b4892c353f4255aef4631b63a4d82", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -6034,6 +6039,7 @@
     ["035 CONTACT_SELECTION exact additive frozen comparator","rejects zero-events without applying a broad old-contract exception"],
     ["096 confirmed return export timestamp integrity","binds the selection and downloaded dueAt to the exact 088 UTC microsecond contract"],
     ["099 verification and progress require UTC microseconds for both scope timestamps"],
+    ["119 preserves the frozen Staff queue and admits only the narrow original-claim verified processing projection"],
     ["A2001 keeps offset-aware detail times separate from exact UTC microsecond discovery"],
     ["A2001 source choice UTC second timestamps","checks the frozen exact recordedAt branches and non-null nextCursor individually"],
     ["Caregiver COMPLETE nextReview.dueAt timestamp patterns","keeps OPEN and completed history timestamps UTC-only"],
