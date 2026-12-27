@@ -301,83 +301,128 @@ describe('C3 real selected deployment proof, authority and zero-write boundaries
     const safeUuid=(x:string)=>{expect(x).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);return `'${x}'::uuid`;};
     const namespace=Number.parseInt(randomUUID().slice(0,7),16)+1;
     const ddl=async(sql:string)=>{const c=await admin.connect();try{await c.query('BEGIN');await c.query(sql);await c.query('COMMIT');}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}};
-    const gates=await admin.connect();let held1=false,held2=false,installed=false,settled=false;let reading:Promise<Response>|undefined;
+    const gates=await admin.connect();let held=false,installed=false,settled=false,sourceReady=false,queryHook=false;let reading:Promise<Response>|undefined;
+    const originalQuery=pg.Client.prototype.query;
+    const forward=(client:pg.Client,args:unknown[])=>Reflect.apply(originalQuery,client,args);
     let arm!: (expiry:string)=>void;const armed=new Promise<string>(r=>{arm=r;});let armedState:Awaited<ReturnType<typeof observe>>;
-    const unlock=async(n:number)=>{expect((await gates.query<{ok:boolean}>('SELECT pg_advisory_unlock($1::int,$2::int) AS ok',[namespace,n])).rows[0]?.ok).toBe(true);};
+    let readyPid:number|undefined,actualBudget=0,armRemaining=0,armWindow=0;
+    const unlock=async()=>{expect((await gates.query<{ok:boolean}>('SELECT pg_advisory_unlock($1::int,2) AS ok',[namespace])).rows[0]?.ok).toBe(true);};
     try{
       await ddl(`ALTER FUNCTION ${signature} RENAME TO c3_test_original_read_staff_authority;
         CREATE FUNCTION app.read_staff_authority(p_epoch integer,p_account uuid,p_person uuid,p_case uuid) RETURNS SETOF jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,public,pg_temp AS $c3_test$
-        DECLARE target_index int;step_no int;expected_id uuid;matched int:=0;fact jsonb;
+        DECLARE target_index int;step_no int;expected_id uuid;matched int:=0;fact jsonb;entered_at timestamptz;boundary timestamptz;offset_ms int;
         BEGIN
+          IF NULLIF(current_setting('xsy_test.c3_probe_expiry',true),'') IS NULL THEN
+            RETURN QUERY SELECT app.c3_test_original_read_staff_authority(p_epoch,p_account,p_person,p_case);RETURN; END IF;
           IF p_account=${safeUuid(b.accountId)} THEN target_index:=1;expected_id:=${safeUuid(idB)};
           ELSIF p_account=${safeUuid(c.accountId)} THEN target_index:=2;expected_id:=${safeUuid(idC)};
           ELSE RETURN QUERY SELECT app.c3_test_original_read_staff_authority(p_epoch,p_account,p_person,p_case);RETURN; END IF;
           IF current_user<>'xiaoshuyin_app' OR session_user<>'xiaoshuyin_app' THEN RAISE EXCEPTION 'C3 timing probe requires ordinary caller'; END IF;
+          boundary:=current_setting('xsy_test.c3_probe_expiry')::timestamptz;
           step_no:=COALESCE(NULLIF(current_setting('xsy_test.c3_fact_step',true),''),'0')::int+1;
           IF step_no NOT IN (1,2) THEN RAISE EXCEPTION 'C3 unexpected repeated fact read'; END IF;
           PERFORM set_config('xsy_test.c3_fact_step',step_no::text,true);
+          entered_at:=clock_timestamp();
           FOR fact IN SELECT app.c3_test_original_read_staff_authority(p_epoch,p_account,p_person,p_case) LOOP
             IF (fact->>'id')::uuid=expected_id THEN
               matched:=matched+1;
-              IF (step_no=1 AND fact->>'status' IS DISTINCT FROM 'ACTIVE') OR (step_no=2 AND fact->>'status' IS DISTINCT FROM 'EXPIRED') THEN
+              IF (fact->>'valid_until')::timestamptz IS DISTINCT FROM boundary THEN RAISE EXCEPTION 'C3 actual row deadline differs from common fixture timestamp'; END IF;
+              IF (step_no=1 AND (fact->>'status' IS DISTINCT FROM 'ACTIVE' OR entered_at>=boundary)) OR
+                 (step_no=2 AND (fact->>'status' IS DISTINCT FROM 'EXPIRED' OR entered_at<boundary)) THEN
                 RAISE EXCEPTION 'C3 real per-function status did not cross shared expiry'; END IF;
             END IF;
             RETURN NEXT fact;
           END LOOP;
           IF matched<>1 THEN RAISE EXCEPTION 'C3 target actual fact missing or duplicated'; END IF;
+          offset_ms:=floor(extract(epoch FROM(entered_at-boundary))*1000)::int;
+          IF offset_ms NOT BETWEEN -10000 AND 10000 THEN RAISE EXCEPTION 'C3 actual clock outside fixture evidence range'; END IF;
+          -- Both evidence locks survive to the same protected transaction's
+          -- second observable gate; offsets come from actual DB clocks.
           PERFORM pg_advisory_xact_lock(${namespace},100+step_no*10+target_index);
-          PERFORM pg_advisory_xact_lock(${namespace},step_no);
+          PERFORM pg_advisory_xact_lock(${namespace},1000000+step_no*100000+10000+offset_ms);
+          IF step_no=1 THEN
+            -- The first ORIGINAL function has returned its actual ACTIVE fact.
+            -- Cross the exact stored expiry here on the real DB connection;
+            -- neither an observer round trip nor a guessed sleep determines t.
+            PERFORM pg_sleep(GREATEST(0,extract(epoch FROM(boundary-clock_timestamp())))::double precision+0.005);
+            IF clock_timestamp()<boundary THEN RAISE EXCEPTION 'C3 common expiry not reached'; END IF;
+          ELSE PERFORM pg_advisory_xact_lock(${namespace},2); END IF;
         END $c3_test$;
         REVOKE ALL ON FUNCTION ${signature} FROM PUBLIC; GRANT EXECUTE ON FUNCTION ${signature} TO xiaoshuyin_app;`);installed=true;
       expect(await descriptor(renamed)).toEqual(original);expect((await descriptor(signature))?.definer).toBe(false);
-      await gates.query('SELECT pg_advisory_lock($1::int,1)',[namespace]);held1=true;await gates.query('SELECT pg_advisory_lock($1::int,2)',[namespace]);held2=true;
-      // Arm the exact common timestamp after the initial real HTTP guard and
-      // source proof, immediately before the final protected transaction.
-      source.afterProof=async()=>{
-        const boundary=await admin.query<{expiry:string}>(`WITH d AS MATERIALIZED (SELECT clock_timestamp()+interval '900 milliseconds' AS expiry)
-          UPDATE staff_assignments sa SET valid_until=d.expiry FROM d WHERE sa.id=ANY($1::uuid[]) RETURNING sa.valid_until::text AS expiry`,[rowIds]);
-        expect(boundary.rowCount).toBe(2);expect(new Set(boundary.rows.map(row=>row.expiry)).size).toBe(1);
-        armedState=await observe();source.afterProof=undefined;arm(boundary.rows[0]!.expiry);
-      };
+      // Warm the actual ordinary route, connection and genuine functions with
+      // the probe disabled. All expensive source/whole-business observations
+      // precede arming and are not deducted from the actual expiry window.
+      expect((await body(await get(),200)).items.map((x:any)=>x.grantId)).toEqual(rowIds);expect(await observe()).toEqual(originalState);
+      await gates.query('SELECT pg_advisory_lock($1::int,2)',[namespace]);held=true;
+      // A pass-through test-only synchronization point at the original final
+      // transaction's FIRST global lock, before forwarding that unchanged SQL.
+      // The source has completed, real ordinary BEGIN/timeout setup has run,
+      // but no protected business fact or lock has been acquired. Arm the two
+      // synthetic rows through a separate ADMIN transaction (original triggers
+      // active) and commit before letting the legitimate read proceed.
+      source.afterProof=async()=>{sourceReady=true;source.afterProof=undefined;};
+      pg.Client.prototype.query=function(this:pg.Client,...args:unknown[]){
+        if(!sourceReady||this.user!=='xiaoshuyin_app'||args[0]!=='SELECT pg_try_advisory_xact_lock(hashtextextended($1::text,0)) AS ok'||!Array.isArray(args[1])||args[1][0]!=='STAFF_AUTHORITY_CONTROL_MUTATION')return forward(this,args);
+        sourceReady=false;
+        return (async()=>{
+          const readied=(await forward(this,[`WITH b AS MATERIALIZED (SELECT setting::int AS ms FROM pg_settings WHERE name='transaction_timeout'),d AS MATERIALIZED (SELECT clock_timestamp() AS t)
+            SELECT pg_backend_pid()::int AS pid,b.ms AS budget,(a.xact_start+b.ms*interval '1 millisecond')::text AS deadline,
+            current_user AS role,session_user AS login_role,current_setting('transaction_isolation') AS isolation,
+            (SELECT count(*)::int FROM pg_locks l WHERE l.pid=a.pid AND l.locktype='advisory') AS advisory_locks,
+            (SELECT count(*)::int FROM pg_locks l WHERE l.pid=a.pid AND l.relation=ANY(ARRAY['public.staff_assignments'::regclass,'public.accounts'::regclass,'public.persons'::regclass])) AS business_locks
+            FROM pg_stat_activity a CROSS JOIN b CROSS JOIN d WHERE a.pid=pg_backend_pid()`])).rows[0];
+          expect(readied).toMatchObject({role:'xiaoshuyin_app',login_role:'xiaoshuyin_app',isolation:'read committed',advisory_locks:0,business_locks:0});expect(readied.budget).toBeGreaterThan(0);expect(readied.budget).toBeLessThanOrEqual(2000);readyPid=readied.pid;actualBudget=readied.budget;
+          // Use the ACTUAL transaction timeout and database time, not a fixed
+          // 900ms from a prior source stage. Leave a third of remaining time
+          // for the second fact, observer, and normal completion; do not extend
+          // the service budget. The single RETURNING supplies the exact allowed
+          // fixture row changes, so no post-arm full-state query eats the window.
+          const boundary=await admin.query<{id:string;row:unknown;expiry:string;remaining_ms:number;window_ms:number}>(`WITH t AS MATERIALIZED (SELECT clock_timestamp() AS now,$2::timestamptz AS deadline),d AS MATERIALIZED (SELECT now+(deadline-now)*(2.0/3.0) AS expiry,
+            floor(extract(epoch FROM(deadline-now))*1000)::int AS remaining_ms,floor(extract(epoch FROM(deadline-now))*1000*(2.0/3.0))::int AS window_ms FROM t)
+            UPDATE staff_assignments sa SET valid_until=d.expiry FROM d WHERE sa.id=ANY($1::uuid[]) RETURNING sa.id::text AS id,to_jsonb(sa) AS row,sa.valid_until::text AS expiry,d.remaining_ms,d.window_ms`,[rowIds,readied.deadline]);
+          expect(boundary.rowCount).toBe(2);expect(new Set(boundary.rows.map(row=>row.expiry)).size).toBe(1);expect(boundary.rows.map(row=>row.id).sort()).toEqual([...rowIds].sort());
+          const actual=boundary.rows[0]!;armRemaining=actual.remaining_ms;armWindow=actual.window_ms;expect(armWindow).toBeGreaterThan(0);expect(armWindow).toBeLessThan(armRemaining);expect(armRemaining).toBeLessThanOrEqual(actualBudget);
+          const returned=new Map(boundary.rows.map(row=>[row.id,row.row]));armedState=structuredClone(originalState);
+          armedState!.staff=armedState!.staff.map((row:any)=>returned.has(row.id)?returned.get(row.id):row);
+          expect(armedState!.staff.filter((row:any)=>returned.has(row.id))).toHaveLength(2);
+          await forward(this,[`SELECT set_config('xsy_test.c3_probe_expiry',$1,true)`,[actual.expiry]]);arm(actual.expiry);
+          return forward(this,args);
+        })();
+      } as typeof originalQuery;queryHook=true;
       const start=performance.now();reading=get().then(r=>{settled=true;return r;},e=>{settled=true;throw e;});
-      const instant=await Promise.race([armed,reading.then(()=>{throw new Error('C3 read finished before common expiry was armed');})]);
-      const evidence=async(step:number)=>{
+      const instant=await Promise.race([armed,reading.then(()=>{throw new Error('C3 read finished before final transaction was armed');})]);
+      // Observe both actual per-function markers together in the in-flight
+      // transaction after the DB-clock crossover. A late observer cannot turn
+      // a true first ACTIVE fact into an apparent missed race.
+      const evidence=async()=>{
         while(!settled&&performance.now()-start<4400){
-          const q=await admin.query<{pid:number;marker:number;before:boolean;offset_ms:number}>(`WITH d AS MATERIALIZED (SELECT clock_timestamp() AS t)
-            SELECT w.pid,m.objid::int AS marker,d.t<$3::timestamptz AS before,round(extract(epoch FROM(d.t-$3::timestamptz))*1000)::int AS offset_ms
+          const q=await admin.query<{pid:number;markers:number[];after:boolean}>(`WITH d AS MATERIALIZED (SELECT clock_timestamp() AS t)
+            SELECT w.pid,array_agg(m.objid::int ORDER BY m.objid::int) AS markers,d.t>=$2::timestamptz AS after
             FROM pg_locks w JOIN pg_locks m ON m.pid=w.pid CROSS JOIN d
-            WHERE w.locktype='advisory' AND w.classid=$1::oid AND w.objsubid=2 AND w.objid=$2::oid AND NOT w.granted
-              AND m.locktype='advisory' AND m.classid=w.classid AND m.objsubid=2 AND m.granted AND m.objid=ANY($4::oid[])`,[namespace,step,instant,[100+step*10+1,100+step*10+2]]);
-          if(q.rows.length){expect(q.rows).toHaveLength(1);return q.rows[0]!;}
-          await new Promise(r=>setTimeout(r,5));
+            WHERE w.locktype='advisory' AND w.classid=$1::oid AND w.objsubid=2 AND w.objid=2 AND NOT w.granted
+              AND m.locktype='advisory' AND m.classid=w.classid AND m.objsubid=2 AND m.granted GROUP BY w.pid,d.t`,[namespace,instant]);
+          if(q.rows.length){expect(q.rows).toHaveLength(1);return q.rows[0]!;}await new Promise(r=>setTimeout(r,5));
         }
-        throw new Error(`C3 actual target fact barrier ${step} was not observed in the in-flight read`);
+        throw new Error('C3 both actual target facts were not observed in the in-flight read');
       };
-      const before=await evidence(1);expect(before.before).toBe(true);expect(settled).toBe(false);
-      // The first function has returned genuine ACTIVE facts and is held by
-      // an observable database lock. Release it only after the real DB clock
-      // crosses the shared timestamp, then observe the second genuine read.
-      await admin.query('SELECT pg_sleep(GREATEST(0,EXTRACT(EPOCH FROM ($1::timestamptz-clock_timestamp())))::double precision+0.01)',[instant]);
-      expect(await phase()).toEqual({total:2,windows:1,effective:0,expiry:instant});
-      await unlock(1);held1=false;
-      const after=await evidence(2);expect(after.before).toBe(false);expect(after.pid).toBe(before.pid);expect(after.marker%10).not.toBe(before.marker%10);expect(settled).toBe(false);
-      await unlock(2);held2=false;const crossing=await reading;
-      // The per-function projected statuses differed by construction. The
-      // actual common DB decision occurs after both reads and returns neither.
-      expect(await body(crossing,200)).toEqual({items:[]});const elapsed=performance.now()-start;expect(elapsed).toBeLessThan(4500);expect(source.liveLeases).toBe(0);expect(await observe()).toEqual(armedState!);
-      console.log('C3 common-clock crossing',JSON.stringify({sameBackend:true,distinctTargets:true,firstProjection:'ACTIVE',firstOffsetMs:before.offset_ms,secondProjection:'EXPIRED',secondOffsetMs:after.offset_ms,elapsedMs:Math.round(elapsed),selectedCount:0,liveLeases:source.liveLeases,unchanged:true}));
+      const facts=await evidence();expect(facts.pid).toBe(readyPid);expect(facts.after).toBe(true);expect(facts.markers).toHaveLength(4);expect(settled).toBe(false);
+      const target1=facts.markers.find(n=>n===111||n===112),target2=facts.markers.find(n=>n===121||n===122);expect(target1).toBeDefined();expect(target2).toBeDefined();expect(target1!%10).not.toBe(target2!%10);
+      const firstOffset=facts.markers.find(n=>n>=1100000&&n<=1120000)!-1110000,secondOffset=facts.markers.find(n=>n>=1200000&&n<=1220000)!-1210000;
+      expect(Number.isFinite(firstOffset)).toBe(true);expect(Number.isFinite(secondOffset)).toBe(true);expect(firstOffset).toBeLessThan(0);expect(secondOffset).toBeGreaterThanOrEqual(0);
+      await unlock();held=false;const crossing=await reading;
+      expect(await body(crossing,200)).toEqual({items:[]});const elapsed=performance.now()-start;expect(elapsed).toBeLessThan(4500);expect(source.liveLeases).toBe(0);expect(await phase()).toEqual({total:2,windows:1,effective:0,expiry:instant});expect(await observe()).toEqual(armedState!);
+      console.log('C3 common-clock crossing',JSON.stringify({sameBackend:true,distinctTargets:true,preArmBusinessLocks:0,preArmAdvisoryLocks:0,actualBudgetMs:actualBudget,armRemainingMs:armRemaining,armWindowMs:armWindow,firstProjection:'ACTIVE',firstOffsetMs:firstOffset,secondProjection:'EXPIRED',secondOffsetMs:secondOffset,elapsedMs:Math.round(elapsed),selectedCount:0,liveLeases:source.liveLeases,unchanged:true}));
     }finally{
-      source.afterProof=undefined;
-      try{if(held1)await unlock(1);if(held2)await unlock(2);}
+      source.afterProof=undefined;sourceReady=false;
+      try{if(held)await unlock();}
       finally{
-        // Discard only this test's gate session even on assertion/query
-        // failure, so no advisory lock can survive in the shared test pool.
         gates.release(true);
         try{if(reading)await reading.catch(()=>undefined);}
-        finally{if(installed)await ddl(`DROP FUNCTION ${signature};ALTER FUNCTION ${renamed} RENAME TO read_staff_authority;`);}
+        finally{if(queryHook)pg.Client.prototype.query=originalQuery;if(installed)await ddl(`DROP FUNCTION ${signature};ALTER FUNCTION ${renamed} RENAME TO read_staff_authority;`);}
       }
     }
-    expect(await descriptor(signature)).toEqual(original);expect(await descriptor(renamed)).toBeUndefined();
+    expect(pg.Client.prototype.query).toBe(originalQuery);expect(await descriptor(signature)).toEqual(original);expect(await descriptor(renamed)).toBeUndefined();
     expect((await admin.query<{count:number}>(`SELECT count(*)::int AS count FROM pg_locks WHERE locktype='advisory' AND classid=$1::oid AND objsubid=2`,[namespace])).rows[0]?.count).toBe(0);
     expect(await body(await get(),200)).toEqual({items:[]});expect(await observe()).toEqual(armedState!);expect(source.liveLeases).toBe(0);
   });
