@@ -278,19 +278,50 @@ describe('C3 real selected deployment proof, authority and zero-write boundaries
     }finally{source.afterProof=undefined;if(!released)await blocker.query('ROLLBACK');blocker.release();}expect(source.liveLeases).toBe(0);
   });
   it('two real target windows with the exact same expiry never produce a mixed batch around the common decision clock',async()=>{
-    const instant=asDate(450);const idB=await seed(b,'SAFETY_REVIEW',{validFrom:asDate(-30_000),validUntil:instant});const idC=await seed(c,'SAFETY_REVIEW',{validFrom:asDate(-30_000),validUntil:instant});
+    // Establish both real rows with one DB-derived, comfortably valid window;
+    // setup latency must not silently consume the boundary being tested.
+    const initial=(await admin.query<{validFrom:string;validUntil:string}>(`WITH d AS MATERIALIZED (SELECT clock_timestamp() AS t) SELECT (d.t-interval '30 seconds')::text AS "validFrom",(d.t+interval '5 minutes')::text AS "validUntil" FROM d`)).rows[0]!;
+    const setupStarted=performance.now();await admin.query('SELECT pg_sleep(0.65)');expect(performance.now()-setupStarted).toBeGreaterThan(450);
+    const idB=await seed(b,'SAFETY_REVIEW',initial),idC=await seed(c,'SAFETY_REVIEW',initial);const rowIds=[idB,idC];
+    const phase=async()=>(await admin.query<{total:number;windows:number;effective:number;expiry:string}>(`WITH d AS MATERIALIZED (SELECT clock_timestamp() AS t)
+      SELECT count(*)::int AS total,count(DISTINCT valid_until)::int AS windows,count(*) FILTER(WHERE revoked_at IS NULL AND valid_from<=d.t AND d.t<valid_until)::int AS effective,min(valid_until)::text AS expiry
+      FROM staff_assignments CROSS JOIN d WHERE id=ANY($1::uuid[])`,[rowIds])).rows[0]!;
+    const before=await phase();expect(before).toEqual({total:2,windows:1,effective:2,expiry:initial.validUntil});
     source.setPermits([revokePermit(b,'Clock-B',idB,'SAFETY_REVIEW'),revokePermit(c,'Clock-C',idC,'SAFETY_REVIEW')]);
-    const sizes:number[]=[];const deadline=Date.parse(instant)+120;while(Date.now()<deadline){const x=await body(await get(),200);sizes.push(x.items.length);if(Date.now()>=Date.parse(instant))break;await new Promise(r=>setTimeout(r,12));}
-    await new Promise(r=>setTimeout(r,120));sizes.push((await body(await get(),200)).items.length);expect(sizes).toContain(2);expect(sizes).toContain(0);expect(sizes.every(x=>x===0||x===2)).toBe(true);expect(source.liveLeases).toBe(0);
+    const first=(await body(await get(),200)).items;expect(first.map((x:any)=>x.grantId)).toEqual(rowIds);expect((await phase()).effective).toBe(2);
+    // Arm the common real expiry only after the positive read, in one fixture
+    // statement. A request may cross the boundary; either complete batch is
+    // legal, but the production single decision clock must never mix them.
+    const boundary=await admin.query<{expiry:string}>(`WITH d AS MATERIALIZED (SELECT clock_timestamp()+interval '250 milliseconds' AS expiry)
+      UPDATE staff_assignments sa SET valid_until=d.expiry FROM d WHERE sa.id=ANY($1::uuid[]) RETURNING sa.valid_until::text AS expiry`,[rowIds]);
+    expect(boundary.rowCount).toBe(2);expect(new Set(boundary.rows.map(row=>row.expiry)).size).toBe(1);const instant=boundary.rows[0]!.expiry;
+    const middle=(await body(await get(),200)).items;expect([0,2]).toContain(middle.length);if(middle.length)expect(middle.map((x:any)=>x.grantId)).toEqual(rowIds);
+    // Wait against the actual stored database timestamp, not a JS-side poll
+    // deadline, and independently prove that both assignments have expired.
+    await admin.query('SELECT pg_sleep(GREATEST(0,EXTRACT(EPOCH FROM ($1::timestamptz-clock_timestamp())))::double precision+0.01)',[instant]);
+    expect(await phase()).toEqual({total:2,windows:1,effective:0,expiry:instant});
+    expect(await body(await get(),200)).toEqual({items:[]});expect(source.liveLeases).toBe(0);
   });
   it('release acknowledgement past the whole deadline is 503 even for a proven empty scope, with late completion unable to publish',async()=>{
     source.setPermits([]);const before=await observe();let seen:AbortSignal|undefined;let completed=false;
-    source.afterRelease=async signal=>{seen=signal;await new Promise(r=>setTimeout(r,4300));completed=true;};
-    const start=performance.now();const response=await get();const elapsed=performance.now()-start;
-    expect(await body(response,503)).toMatchObject({code:'DEPENDENCY_UNAVAILABLE'});expect(elapsed).toBeLessThan(4500);
-    expect(seen?.aborted).toBe(true);expect(completed).toBe(false);expect(source.liveLeases).toBe(0);
-    const cleanupDeadline=performance.now()+1500;while(!completed&&performance.now()<cleanupDeadline)await new Promise(r=>setTimeout(r,10));
-    expect(completed).toBe(true);expect(await observe()).toEqual(before);source.afterRelease=undefined;expect(await body(await get(),200)).toEqual({items:[]});
+    let acknowledge!:()=>void,notifyCompletion!:()=>void;
+    const lateAcknowledgement=new Promise<void>(r=>{acknowledge=r;}),completion=new Promise<void>(r=>{notifyCompletion=r;});
+    source.afterRelease=async signal=>{seen=signal;await lateAcknowledgement;completed=true;notifyCompletion();};
+    // Safety watchdog is for the test fixture only. A broken production
+    // deadline still fails the unchanged HTTP/status/time assertions.
+    const watchdog=setTimeout(acknowledge,10_000);
+    try{
+      const start=performance.now();const response=await get();const elapsed=performance.now()-start;
+      expect(await body(response,503)).toMatchObject({code:'DEPENDENCY_UNAVAILABLE'});expect(elapsed).toBeLessThan(4500);
+      expect(seen?.aborted).toBe(true);expect(completed).toBe(false);expect(source.liveLeases).toBe(0);
+      // Deliberately hold the acknowledgement past the old 1500ms cleanup
+      // window. Physical release and the 503 must already be final; completion
+      // has no deadline contract after cancellation and cannot publish a result.
+      const heldAt=performance.now();await new Promise(r=>setTimeout(r,1600));expect(performance.now()-heldAt).toBeGreaterThan(1500);
+      expect(completed).toBe(false);expect(source.liveLeases).toBe(0);expect(await observe()).toEqual(before);
+      acknowledge();await completion;expect(completed).toBe(true);expect(response.status).toBe(503);expect(source.liveLeases).toBe(0);
+      expect(await observe()).toEqual(before);source.afterRelease=undefined;expect(await body(await get(),200)).toEqual({items:[]});expect(source.liveLeases).toBe(0);
+    }finally{clearTimeout(watchdog);acknowledge();if(seen)await completion;source.afterRelease=undefined;}
   });
   it('deadline aborts a stalled release holding a real source lock; cleanup is independent of acknowledgement and a late rejection is consumed',async()=>{
     source.setPermits([permit(b,'Release-proof-B','SERVICE_CONTROL')]);const before=await observe();let seen:AbortSignal|undefined;let fail!:(e:Error)=>void;let notified=false,lockedBefore=false,releaseCalls=0;
