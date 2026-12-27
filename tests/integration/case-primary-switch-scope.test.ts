@@ -56,6 +56,7 @@ const SLICE8_ADDED_OPERATION_IDS = [
 /** Common Core Goal runtime adds two reviewed Case business operations (write + FE-006 current Goal read). */
 const GOAL_RUNTIME_ADDED_OPERATION_IDS = ['getCurrentGoal', 'mutateGoal'] as const;
 const PHASE4_ENTRY_OPERATION_IDS = [
+  'getCurrentOwnCaregiverDraft',
   'listCaregiverInterventionOptions',
   'selectCaregiverIntervention',
   'proposeCaregiverActionPlan',
@@ -112,6 +113,7 @@ const KNOWN_CASE_PATHS = [
   '/api/v1/cases/{id}/interventions',
   '/api/v1/cases/{id}/interventions/{code}/select',
   '/api/v1/cases/{id}/plans/propose',
+  '/api/v1/cases/{id}/plans/current-draft',
   '/api/v1/cases/{id}/tasks',
   '/api/v1/cases/{id}/checkins',
   '/api/v1/cases/{id}/followups',
@@ -183,7 +185,7 @@ describe('case primary switch scope (T730)', () => {
     await admin.end();
   });
 
-  it('keeps the exact 47 approved Case business operations', () => {
+  it('keeps the exact 48 approved Case business operations', () => {
     // Path layer: every real Case path is present, and nothing unexpected was added.
     const paths = casePathKeys();
     expect(paths.sort()).toEqual([...KNOWN_CASE_PATHS].sort());
@@ -212,6 +214,7 @@ describe('case primary switch scope (T730)', () => {
         'GET /api/v1/cases/{id}/interventions',
         'POST /api/v1/cases/{id}/interventions/{code}/select',
         'POST /api/v1/cases/{id}/plans/propose',
+        'GET /api/v1/cases/{id}/plans/current-draft',
         'GET /api/v1/cases/{id}/tasks',
         'POST /api/v1/cases/{id}/checkins',
         'GET /api/v1/cases/{id}/followups',
@@ -285,7 +288,7 @@ describe('case primary switch scope (T730)', () => {
         ...PHASE4_REVIEW_OPERATION_IDS,
       ].sort()
     );
-    expect(businessOperationIds).toHaveLength(47);
+    expect(businessOperationIds).toHaveLength(48);
 
     // Slice 7 delta = exactly 1.
     const slice7Delta = businessOperationIds.filter(

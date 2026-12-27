@@ -434,6 +434,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       '/api/v1/cases/{id}/messages/initial-statement-receipt',
       '/api/v1/cases/{id}/goals',
       '/api/v1/cases/{id}/goals/current',
+      '/api/v1/cases/{id}/plans/current-draft',
       '/api/v1/cases/{id}/interventions',
       '/api/v1/cases/{id}/interventions/{code}/select',
       '/api/v1/cases/{id}/plans/propose',
@@ -494,6 +495,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases',
       'POST /api/v1/cases/{id}/close',
       'GET /api/v1/cases/{id}/goals/current',
+      'GET /api/v1/cases/{id}/plans/current-draft',
       'POST /api/v1/cases/{id}/goals',
       'GET /api/v1/cases/{id}/interventions',
       'POST /api/v1/cases/{id}/interventions/{code}/select',
@@ -529,7 +531,7 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate',
       'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select',
     ].sort());
-    expect(priorOperations).toHaveLength(44);
+    expect(priorOperations).toHaveLength(45);
   });
 
   it('每个 operation 声明 frozen operationId 与 bearerAuth', () => {
