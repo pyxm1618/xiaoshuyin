@@ -48,6 +48,21 @@
         "@ai-sdk/openai-compatible": "3.0.100"
       },
       "addDevDependencies": {}
+    },
+    {
+      "id": "G-SDK-Phase5-E-http-observability",
+      "feature": "phase5-production-readiness-e",
+      "manifest": "apps/server/api/package.json",
+      "lockfile": "bun.lock",
+      "previousLockBlobSha": "fcf25aa87985447a6b550a666d41f23a2af1541a",
+      "admittedLockBlobSha": "00c2199161dbdbf1e306d3a68d5fc5b5a4b90dae",
+      "addDependencies": {
+        "@opentelemetry/api": "1.10.0",
+        "@opentelemetry/sdk-metrics": "3.2.0",
+        "@opentelemetry/resources": "3.2.0",
+        "@opentelemetry/exporter-metrics-otlp-http": "0.303.0"
+      },
+      "addDevDependencies": {}
     }
   ]
 }
