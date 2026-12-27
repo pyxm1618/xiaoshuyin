@@ -98,6 +98,11 @@ const caregiverFeasibilityAnswer = z.enum(['CAN_EXECUTE', 'NEEDS_ADJUSTMENT', 'U
 const exactPlan = { version, contentHash };
 const constraintNote = z.string().min(1).max(2000).regex(/\S/).optional();
 
+export const CaregiverCurrentOwnDraft = z.union([
+  z.strictObject({ state: z.literal('AVAILABLE'), caseId: z.string().uuid(), id: z.string().uuid(), version, contentHash }),
+  z.strictObject({ state: z.literal('UNAVAILABLE') }),
+]);
+export const CaregiverCurrentDraftView = z.literal('CURRENT_DRAFT');
 export const CaregiverPlanFeasibilityRequest = z.strictObject({
   ...exactPlan,
   answer: caregiverFeasibilityAnswer,

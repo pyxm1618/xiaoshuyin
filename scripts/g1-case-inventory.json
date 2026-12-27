@@ -4245,11 +4245,11 @@
     ["switch-primary reason persistence (S7-II-M01)","persists a legal Unicode reason unchanged in both events and audit"],
     ["switch-primary reason persistence (S7-II-M01)","rejects U+0000 and isolated surrogates with 422 and zero writes"]
   ] },
-  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "fb34f48dc9803e301449bd2328b8c43828122bd600fb56c65ca4d7b82669abed", "cases": [
+  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "9a495b700321a39f133d4e1dd48f22c8fcef481cbb6c5bd57f5474ff681e6c2c", "cases": [
     ["case primary switch scope (T730)","does not create out-of-scope tables or columns"],
     ["case primary switch scope (T730)","does not register any out-of-scope Case path"],
     ["case primary switch scope (T730)","keeps exactly one primary index per Family"],
-    ["case primary switch scope (T730)","keeps the exact 47 approved Case business operations"]
+    ["case primary switch scope (T730)","keeps the exact 48 approved Case business operations"]
   ] },
   "tests/integration/case-primary-switch-waiting.test.ts": { "sourceSha256": "9742ae6e35562076bde8f3f68157b39c663bf39ae0e607e201dfe199d5233cfc", "cases": [
     ["Finding #6 SwitchPrimary status semantics","promotes a WAITING Case to primary without touching status or phase"],
@@ -4391,7 +4391,7 @@
     ["Case create rollback (A13)","business_audit_events insert failure rolls the whole command back"],
     ["Case create rollback (A13)","case_events insert failure rolls the whole command back"]
   ] },
-  "tests/integration/cases-scope.test.ts": { "sourceSha256": "9716ebeed7bfa3c77709af607ec7d959147b4173b454b2b71c601f24e2253a4d", "cases": [
+  "tests/integration/cases-scope.test.ts": { "sourceSha256": "a263fa79adea8feadf8982cbb50aa0460ecd44b77787506923d5b4792ce27906", "cases": [
     ["Case scope guard (T031)","case_events exposes only the frozen event vocabulary and no read-audit vocabulary"],
     ["Case scope guard (T031)","cases carries none of the forbidden content columns"],
     ["Case scope guard (T031)","database contains none of the out-of-scope tables"],
@@ -5945,7 +5945,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "b557a705ae60401c0d94b740e4093ac747466bc886f070ea830033071d2d1339", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "00d7ba1d741927e3bb9ce128f6439f65bd8cf2db7c04793f50713737c265dbc3", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -6062,7 +6062,7 @@
     ["U18 checks four exact original export history timestamps and disjoint READY / UNAVAILABLE shapes"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "6bc77ad2433e7260d85e230db250af75b1b8ecf44424d07bfa88243b8aefbccb", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "f41928c4eb16a4572ef816f0886174031e6dd1bfe27da6054454a437475c7930", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -6233,6 +6233,24 @@
     ["T007 current confirmed caregiver return over TCP","RR1 finds only the resumed schedule with its original microseconds and time zone after logout and fresh login"],
     ["T007 current confirmed caregiver return over TCP","RR2 does not relabel activation, a later CONTINUE, or a cancelled old RESUME as a current resumed arrangement"],
     ["T007 current confirmed caregiver return over TCP","RR3 rejects ambiguous selectors, holds the safety boundary and never turns provider/read errors into no appointment"]
+  ] },
+  "tests/integration/phase4-caregiver-current-own-draft.test.ts": { "sourceSha256": "c68ac602e6f07c02338f78191df224737a0c5f872850bbfd4c62f628fdfab9b8", "cases": [
+    ["U09 current own DRAFT recovery over TCP","blocks a revoked goal grant in strict mode without changing the held draft tuple"],
+    ["U09 current own DRAFT recovery over TCP","cannot discover another manager’s case or exact draft, including from the same family"],
+    ["U09 current own DRAFT recovery over TCP","does not infer ABSENT from an invisible but real foreign-owned root"],
+    ["U09 current own DRAFT recovery over TCP","does not publish an expired proof or session, or translate an unexpected provider error to no draft"],
+    ["U09 current own DRAFT recovery over TCP","fails both current reads without references on a malformed stored feasibility result"],
+    ["U09 current own DRAFT recovery over TCP","holds the read-before-write head until settlement; a new GET sees the actual later version"],
+    ["U09 current own DRAFT recovery over TCP","keeps opt-in strict and leaves no-view exact history alone"],
+    ["U09 current own DRAFT recovery over TCP","pins reader-first authority through settlement before a competing change of adult effectiveness"],
+    ["U09 current own DRAFT recovery over TCP","reads same-version replacement, never disguises unavailable evidence as unanswered"],
+    ["U09 current own DRAFT recovery over TCP","reports no draft on non-primary or Safety-hold case without granting new operations; ambiguous family is not a 200"],
+    ["U09 current own DRAFT recovery over TCP","requires current effective trusted adulthood even on otherwise unavailable branches"],
+    ["U09 current own DRAFT recovery over TCP","restores the same draft and the exact original NEEDS_ADJUSTMENT result after two logins"],
+    ["U09 current own DRAFT recovery over TCP","restores the same draft and the exact original UNANSWERED result after two logins"],
+    ["U09 current own DRAFT recovery over TCP","restores the same draft and the exact original UNSURE result after two logins"],
+    ["U09 current own DRAFT recovery over TCP","selects only the current contiguous version, ignores prior preserved drafts and approved plans"],
+    ["U09 current own DRAFT recovery over TCP","serializes all-format head insertion and prevents cross-owner, duplicate-root and skipped-version chains"]
   ] },
   "tests/integration/phase4-caregiver-execution-feedback.test.ts": { "sourceSha256": "7f1d9f2a9d5248fc16e66a713aad15fab8b1da087785fe9f7839b2d2337d7818", "cases": [
     ["T007 real network caregiver execution feedback","EF11 rejects correctly signed contradictory raw JSON, types, scope, expiry and cross-domain MACs"],

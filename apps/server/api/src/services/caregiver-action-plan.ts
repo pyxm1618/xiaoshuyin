@@ -3,7 +3,7 @@ import { createHash, createHmac } from 'node:crypto';
 import type pg from 'pg';
 import { z } from 'zod';
 import { sql } from 'drizzle-orm';
-import { getComplianceProfileForCaseAuthorization, getComplianceProfileForUpdate, getConsentRecordForGate, hasKnownAgeAuthority } from '@xiaoshuyin/compliance';
+import { getComplianceProfileForCaseAuthorization, getComplianceProfileForUpdate, getConsentRecordForGate, hasKnownAgeAuthority, lockGuardianConsentChainHead } from '@xiaoshuyin/compliance';
 import {
   type CaregiverDraftVersion, CaregiverDraftVersionResponse, type CaregiverInterventionOptions,
   type CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, type CaregiverPlanProposalRequest,
@@ -42,6 +42,7 @@ import { checkCaregiverPlanConfirmation, decideCaregiverPlanFeasibility, caregiv
   readCaregiverVoluntaryDecision, commitCaregiverVoluntaryDecision, readCaregiverResumedVersion, lockCaregiverVoluntaryDecision,
   decideCaregiverReviewCompletion,
   type CaregiverFeedbackSourceRef } from '../../../../../packages/domain/src/caregiver-action-plan.js';
+import { pinInterventionProtectedActorBinding } from '../../../../../packages/domain/src/intervention-protected-binding.js';
 import { getProblemFormulationByVersion, toProblemFormulationDto, resolveConflictGroup, resolveEvidenceRefs,
   listFormulationAccessibleEvidenceRefs, type EvidenceRef } from '../../../../../packages/domain/src/problem-formulations.js';
 import { ProblemFormulation } from '@xiaoshuyin/contracts';
@@ -1221,9 +1222,12 @@ function requireOrdinaryPlanCase(kase: CaseRow) {
 
 async function projectCaregiverPlan(
   client: pg.PoolClient, scope: DraftScope, kase: CaseRow, plan: ExactCaregiverPlan,
-  { protectiveFacts, checkedValidation, sessionExpiresAt, session, protectedUse, releaseOnly = false }: {
+  { protectiveFacts, checkedValidation, strictDraft, sessionExpiresAt, session, protectedUse, releaseOnly = false }: {
     protectiveFacts: CaregiverProtectiveFactsResolver | undefined;
     checkedValidation?: StoredValidation;
+    // Only the independently authorized current-DRAFT read supplies an exact
+    // snapshot. It still goes through normal matching, liveness and projection.
+    strictDraft?: { current: Awaited<ReturnType<typeof resolveCurrentPlanBasis>>; validation: StoredValidation | null };
     session?: PlanCommandInput['session'];
     releaseOnly?: boolean;
     sessionExpiresAt?: Date;
@@ -1231,14 +1235,14 @@ async function projectCaregiverPlan(
   },
 ): Promise<CaregiverPlanVersion> {
   const snapshot = await projectCaregiverDraft(client, scope, kase.version, plan);
-  const validation = checkedValidation ?? await readPlanValidation(client, plan.id);
+  const validation = strictDraft ? strictDraft.validation : checkedValidation ?? await readPlanValidation(client, plan.id);
   let feasibility = checkedValidation?.validation_result;
   let interventionReviewState: CaregiverPlanVersion['intervention']['reviewState'] =
     checkedValidation ? plan.intervention_review_state : 'NEEDS_REVIEW';
   const mayDiscloseFeasibility = validation && (plan.status === 'DRAFT' || plan.review_state === 'CURRENT');
-  let isLatest = false;
-  let current: Awaited<ReturnType<typeof resolveCurrentPlanBasis>> | undefined;
-  if (!checkedValidation && protectedUse && (mayDiscloseFeasibility || plan.intervention_review_state === 'CURRENT') &&
+  let isLatest = strictDraft !== undefined;
+  let current: Awaited<ReturnType<typeof resolveCurrentPlanBasis>> | undefined = strictDraft?.current;
+  if (!strictDraft && !checkedValidation && protectedUse && (mayDiscloseFeasibility || plan.intervention_review_state === 'CURRENT') &&
       kase.is_primary && kase.status === 'OPEN' && (kase.phase === 'PLANNING' || kase.phase === 'EXECUTION')) {
     const latest = mayDiscloseFeasibility ? await latestCaregiverDraftVersion(client, scope) : null;
     isLatest = latest?.id === plan.id;
@@ -1520,7 +1524,7 @@ const protectiveProof = z.strictObject({
 });
 
 async function withCaregiverExecutionScope<T>(
-  pool: pg.Pool, input: Pick<CaregiverCommandInput, 'actor' | 'session' | 'caseId'>,
+  pool: pg.Pool, input: Pick<CaregiverCommandInput, 'actor' | 'session'> & ({ caseId: string } | { currentDraftId: string }),
   action: 'CASE_READ' | 'CASE_RECORD_REVIEW_PROTECTION_OBSERVATION' | 'CASE_RECORD_EXECUTION' | 'CASE_OPEN_REVIEW' | 'CASE_COMPLETE_REVIEW' | 'CASE_ENTER_MAINTENANCE' | VoluntaryPlanAction | ReviewWaitAction,
   run: (client: pg.PoolClient, scope: DraftScope, kase: CaseRow, sessionExpiresAt: Date,
     protectedScope: CaregiverProtectedUseScope, tx: SafetyDrizzleTx) => Promise<T>,
@@ -1537,15 +1541,21 @@ async function withCaregiverExecutionScope<T>(
     await tx.execute(sql`SELECT app.set_family_context(${familyId}, ${input.actor.personId}, 'FAMILY_MANAGEMENT')`);
     if (!await lockFamilyForPrimaryDecision(client, familyId) ||
         await requireCurrentFamily(client, input.actor.personId) !== familyId) caseNotFound();
-    const scope = { ...input.actor, familyId, caseId: input.caseId };
+    // In strict exact-detail mode the ID is only a scoped hint to the Case lock;
+    // the current head and exact row will be read again *after* that lock.
+    const caseId = 'caseId' in input ? input.caseId : (await readExactCaregiverDraft(client, {
+      id: input.currentDraftId, familyId, ownerPersonId: input.actor.personId,
+    }))?.case_id;
+    if (!caseId) caseNotFound();
+    const scope = { ...input.actor, familyId, caseId };
     try {
       await requireFamilyAction(client, { ...scope, action, purpose: 'FAMILY_MANAGEMENT',
-        resource: { type: 'CASE', familyId, caseId: input.caseId } });
+        resource: { type: 'CASE', familyId, caseId } });
     } catch (error) {
       if (isKnownAuthorizationDenial(error)) caseNotFound();
       throw error;
     }
-    const kase = await getCaseForUpdate(client, input.caseId);
+    const kase = await getCaseForUpdate(client, caseId);
     if (!await draftDeadlineIsCurrent(client, sessionExpiresAt)) throwUnauthenticated();
     if (!kase || kase.family_id !== familyId) caseNotFound();
     // The SQL reader/writer independently repeats the verified adult perimeter.
@@ -1560,6 +1570,127 @@ async function withCaregiverExecutionScope<T>(
         (error as { code?: unknown } | null)?.code === '55P03')) draftConflict('STALE_CASE_VERSION');
     throw error;
   });
+}
+
+type CurrentDraftRead = Pick<CaregiverCommandInput, 'actor' | 'session'> & ({ caseId: string } | { currentDraftId: string });
+
+async function pinCurrentDraftReader(client: pg.PoolClient, scope: DraftScope) {
+  const profile = await getComplianceProfileForCaseAuthorization(client, scope.personId);
+  if (!profile?.is_effective || profile.age_band !== 'ADULT' || profile.minor_mode ||
+      !hasKnownAgeAuthority({ ageBand: profile.age_band, verifiedSource: profile.verified_source }) ||
+      !await pinInterventionProtectedActorBinding(client, scope) ||
+      await requireCurrentFamily(client, scope.personId) !== scope.familyId) caseNotFound();
+}
+
+async function pinCurrentDraftSources(client: pg.PoolClient, scope: DraftScope, plan: ExactCaregiverPlan,
+    goal: NonNullable<Awaited<ReturnType<typeof readAuthorizedDraftGoal>>>) {
+  const formulation = await originalReviewFormulation(client, scope, plan);
+  const deps = [...goal.dependency_refs, ...formulation.dependencyRefs];
+  // The Formulation's own evidence visibility is not a claim that every
+  // underlying source was authored by this caregiver. Only the Plan's
+  // actually disclosed baseline is subject to caregiver source ownership.
+  const formulationRefs = await reviewFormulationSources(client, scope, formulation);
+  const goalEvidence = [...new Map(goal.dependency_refs.flatMap(d => d.type === 'EVIDENCE' ? [d.evidence] : [])
+    .map(ref => [ref.type + ':' + ref.id, ref])).values()];
+  if ((await listFormulationAccessibleEvidenceRefs(client, scope.caseId, goalEvidence)).length !== goalEvidence.length) caseNotFound();
+  const sources = await resolveCaregiverFeedbackSources(client, { ...scope, planVersionId: plan.id }, goal.baseline_refs, []);
+  const grants = new Set(deps.flatMap(d => d.type === 'CONSENT' ? [d.id] : []));
+  for (const subject of new Set(sources.map(s => s.subjectPersonId))) {
+    if (!subject || subject === scope.personId) continue;
+    const profile = await getComplianceProfileForUpdate(client, subject);
+    if (!profile?.guardian_consent_record_id) caseNotFound();
+    grants.add(profile.guardian_consent_record_id);
+  }
+  for (const id of [...grants].sort()) {
+    const chain = await lockGuardianConsentChainHead(client, id);
+    if (!chain || chain.target.id !== chain.head.id) caseNotFound();
+  }
+  await reviewConsentDisclosure(client, deps);
+  const {rows:[clock]} = await client.query<{at: Date}>('SELECT clock_timestamp() AS at');
+  if (!clock) throw new Error('CAREGIVER_PLAN_CLOCK_UNAVAILABLE');
+  const resolution = await resolveEvidenceRefs(client, scope.caseId, [...goal.baseline_refs, ...goalEvidence, ...formulationRefs], clock.at);
+  if (resolution.missing.length) caseNotFound();
+  let deadline = Infinity;
+  for (const source of resolution.members.values()) {
+    if (!source.usable || source.familyId !== scope.familyId) caseNotFound();
+    if (source.validUntil) deadline = Math.min(deadline, source.validUntil.getTime());
+  }
+  return deadline;
+}
+
+// No plan IDs or feasibility values leave this transaction unless both source
+// authorization and storage truth are established under the same protected use.
+async function currentOwnDraft(pool: pg.Pool, input: CurrentDraftRead,
+  protectiveFacts?: CaregiverProtectiveFactsResolver, ledger?: ProtectedInterventionUseLedger) {
+  const read = (caseOnly: boolean) => withCaregiverExecutionScope(pool, input, 'CASE_READ', async (
+    client, scope, kase, sessionExpiresAt, protectedScope,
+  ) => {
+    await pinCurrentDraftReader(client, scope);
+    const none = { caseVersion: kase.version, plan: null };
+    if (caseOnly || !kase.is_primary || kase.status !== 'OPEN' || kase.phase !== 'PLANNING') return none;
+    const latest = await latestCaregiverDraftVersion(client, scope);
+    if (!latest?.legacy_projection || ('currentDraftId' in input && latest.id !== input.currentDraftId)) return none;
+    const plan = await readExactCaregiverDraft(client, { id: latest.id, familyId: scope.familyId, ownerPersonId: scope.personId });
+    if (!plan || plan.case_id !== kase.id || plan.version !== latest.version || plan.status !== 'DRAFT') return none;
+    return withProtectedUse(client, protectedScope, { actor: scope, familyId: scope.familyId, caseId: scope.caseId,
+      sessionExpiresAt, definition: planRelease(plan) }, async use => {
+      try {
+        const current = await resolveCurrentPlanBasis(client, scope, kase, plan, protectiveFacts, use);
+        const sourceDeadline = await pinCurrentDraftSources(client, scope, plan, current.goal);
+        if (Number.isFinite(sourceDeadline)) use.boundary.restrictTo(new Date(sourceDeadline).toISOString());
+        use.boundary.restrictTo(sessionExpiresAt.toISOString());
+        if (Number.isFinite(current.proofDeadline)) use.boundary.restrictTo(new Date(current.proofDeadline).toISOString());
+        // 045 reader and 062 exact full validation reader share the same locked
+        // actor/family predicate. Here (only here) zero rows means truly unanswered.
+        const validation = await readPlanValidation(client, plan.id);
+        // Both new reads promise the same usable, exact persisted feedback.
+        // A damaged stored result is a server invariant failure, not absence
+        // or authorization denial. Check before either response is released.
+        if (validation && !CaregiverPlanFeasibilityResponse.safeParse(validation.validation_result).success) {
+          throw new Error('CAREGIVER_PLAN_VALIDATION_RESULT_INVALID');
+        }
+        if (validation && (validation.parent_confirmation !== null || validation.followup !== null ||
+            validation.validation_result.version !== plan.version || validation.validation_result.contentHash !== plan.content_hash ||
+            !matchesCurrentValidation(validation, current.basis, kase, plan))) throw new ProtectedInterventionUseDenied('PROTECTED_USE_SOURCE_UNAVAILABLE');
+        const result = await projectCaregiverPlan(client, scope, kase, plan, { protectiveFacts, sessionExpiresAt,
+          session: input.session, protectedUse: use, strictDraft: { current, validation } });
+        if (validation && !result.feasibility) return use.boundary.reject(new ProtectedInterventionUseDenied('PROTECTED_USE_SOURCE_UNAVAILABLE'));
+        await pinCurrentDraftReader(client, scope);
+        await use.boundary();
+        return { caseVersion: kase.version, plan: result };
+      } catch (error) {
+        // Only existing source predicates become neutral; SQL/transport,
+        // malformed persisted contracts and unknown errors remain failures.
+        const failed = error as { statusCode?: number; code?: string } | null;
+        if ((failed?.statusCode === 404 && failed.code === 'CASE_NOT_FOUND') ||
+            (failed?.statusCode === 409 && ['FORMULATION_NOT_CURRENT','GOAL_NOT_CURRENT','SCENE_PACKAGE_UNAVAILABLE',
+              'ELIGIBILITY_UNVERIFIED','ELIGIBILITY_BLOCKED','PLAN_EXECUTION_BASIS_UNAVAILABLE'].includes(failed.code ?? ''))) {
+          return use.boundary.reject(new ProtectedInterventionUseDenied('PROTECTED_USE_SOURCE_UNAVAILABLE'));
+        }
+        throw error;
+      }
+    });
+  }, ledger);
+  try { return await read(false); }
+  catch (error) {
+    if ((error as {code?: string} | null)?.code === '55P03') draftConflict('STALE_CASE_VERSION');
+    if (!(error instanceof ProtectedInterventionUseDenied) || !hasConfirmedProtectedRollback(error)) throw error;
+    if ('currentDraftId' in input) caseNotFound();
+    return read(true); // New authorization & current ETag, never historical fallback.
+  }
+}
+
+export async function locateCurrentOwnDraft(pool: pg.Pool, input: Pick<CaregiverCommandInput, 'actor' | 'session' | 'caseId'>,
+  facts?: CaregiverProtectiveFactsResolver, ledger?: ProtectedInterventionUseLedger) {
+  const { caseVersion, plan } = await currentOwnDraft(pool, input, facts, ledger);
+  return { caseVersion, collection: plan ? { state: 'AVAILABLE' as const, caseId: plan.caseId, id: plan.id,
+    version: plan.version, contentHash: plan.contentHash } : { state: 'UNAVAILABLE' as const } };
+}
+export async function getStrictCurrentOwnDraft(pool: pg.Pool, input: Pick<CaregiverCommandInput, 'actor' | 'session'> & { currentDraftId: string },
+  facts?: CaregiverProtectiveFactsResolver, ledger?: ProtectedInterventionUseLedger) {
+  const { plan } = await currentOwnDraft(pool, input, facts, ledger);
+  if (!plan) caseNotFound();
+  return plan;
 }
 
 async function readFeedbackCollection(client: pg.PoolClient, scope: DraftScope, planVersionId: string): Promise<ExecutionTasks> {

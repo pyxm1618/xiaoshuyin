@@ -218,7 +218,7 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
 
   async function activeFixture(withGoalHistory = false, isolatedPublication = false,
     initialDeadline?: 'APPROVAL' | 'PROTECTION', withGoalConsent = false, immediateReviewFixture = false,
-    scenario?: 'linked' | 'unrelated' | { guardian: boolean; conditions: string[]; assessment?: 'linked' | 'unrelated' }): Promise<ActiveFixture> {
+    scenario?: 'linked' | 'unrelated' | { guardian: boolean; conditions: string[]; assessment?: 'linked' | 'unrelated' }, stopAfterPropose = false): Promise<ActiveFixture> {
     const protection = typeof scenario === 'object' ? scenario : undefined;
     const assessment = typeof scenario === 'string' ? scenario : protection?.assessment;
     const signInCode = `t007-complete-${randomUUID()}`;
@@ -337,6 +337,11 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
       interventionInstanceId: selected.json().interventionInstanceId, goal, caregiverExecution: { triggerOrCadence: '每晚本人回应前', burden: '一分钟', barrierPlan: '困难时先留记录' },
       reviewAt: new Date(Date.now() + 8 * 86400000).toISOString() } });
     expect(proposed.statusCode, proposed.body).toBe(201);
+    if (stopAfterPropose) {
+      authority.plan = { id: proposed.json().id, contentHash: proposed.json().contentHash };
+      return { correctAssessment: status => submitAssessment('NO', status), assertion, manager, signInCode, familyId, caseId, childId,
+        messageId: message.json().id, plan: proposed.json(), ...(consentId ? { consentId } : {}), authority, release, interventionCode };
+    }
     const exact = { version: proposed.json().version, contentHash: proposed.json().contentHash };
     const feasible = await sendPlanCommand({ method: 'POST', url: `/api/v1/plans/${proposed.json().id}/feasibility`, headers: h(), payload: { ...exact, answer: 'CAN_EXECUTE' } });
     expect(feasible.statusCode, feasible.body).toBe(200); expect(feasible.json().outcome).toBe('READY_TO_CONFIRM');
@@ -394,7 +399,8 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
 
   const followups = (f: ActiveFixture) => request({ url: `/api/v1/cases/${f.caseId}/followups?planVersionId=${f.plan.id}`, headers: auth(f.manager.token) });
 
-  return { activeFixture, request, headers, mutate, history, open, completeBody, effects, independentEffects, followups, publishFixtureRelease,
+  const draftFixture = (withGoalConsent = false) => activeFixture(false, false, undefined, withGoalConsent, false, undefined, true);
+  return { activeFixture, draftFixture, request, headers, mutate, history, open, completeBody, effects, independentEffects, followups, publishFixtureRelease,
     get api() { return api; }, get admin() { return admin; }, get pool() { return pool; }, get migrator() { return migrator; },
     get base() { return base; }, set base(value: string) { base = value; } };
 }

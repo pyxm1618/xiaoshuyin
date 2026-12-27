@@ -7,7 +7,7 @@ import { verifyToken } from '../auth/session-token.js';
 import { readIdempotencyKey } from '../idempotency.js';
 import { errorHandler, toHttpError } from '../plugins/error-handler.js';
 import {
-  CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
+  CaregiverCurrentOwnDraft, CaregiverCurrentDraftView, CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
   CaregiverPlanConfirmationRequest, CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse, CaregiverPlanVersionResponse,
   CaregiverCheckinRequest, CaregiverCheckinReceipt, CaregiverExecutionTaskCollection, CaregiverExecutionFollowupCollection,
@@ -17,7 +17,7 @@ import {
   CaregiverReviewNotFound, CaregiverReviewInvalid, CaregiverReviewConflict,
   CaregiverReviewUnauthenticated, CaregiverReviewInternalError,
 } from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
-import { confirmCaregiverActionPlan, getCaregiverDraftVersion, listCaregiverInterventionOptions, proposeCaregiverActionPlan,
+import { confirmCaregiverActionPlan, getCaregiverDraftVersion, getStrictCurrentOwnDraft, locateCurrentOwnDraft, listCaregiverInterventionOptions, proposeCaregiverActionPlan,
   recordCaregiverPlanFeasibility, selectCaregiverIntervention, type CaregiverProtectiveFactsResolver,
   recordCaregiverPlanCheckin, listCaregiverPlanTasks, listCaregiverPlanFollowups, readCurrentConfirmedCaregiverReturn, readCurrentResumedCaregiverReturn,
   openCaregiverPlanReview, completeCaregiverPlanReview, listCaregiverPlanReviews, readCaregiverMaintenance,
@@ -164,11 +164,27 @@ export function registerCaregiverActionPlanRoutes(
     return reply.header('ETag', caseVersionEtag(active.caseVersion))
       .header('Cache-Control', 'no-store').send(active);
   });
+  const invalidDraftRead = () => { const e = toHttpError('VALIDATION_ERROR', 'Invalid current draft request'); throw Object.assign(new Error(e.message), e); };
+  function requireNoDraftBody(req: FastifyRequest) {
+    if (req.body !== undefined || req.headers['transfer-encoding'] !== undefined ||
+        (req.headers['content-length'] !== undefined && req.headers['content-length'] !== '0')) invalidDraftRead();
+  }
+  app.get('/api/v1/cases/:id/plans/current-draft', {
+    onRequest: app.authenticate, exposeHeadRoute: false,
+    schema: { operationId: 'getCurrentOwnCaregiverDraft', tags: ['case'], security: [{ bearerAuth: [] }],
+      params: planParams, querystring: z.strictObject({}), response: { 200: CaregiverCurrentOwnDraft, ...planResponseErrors } },
+  }, async (request, reply) => {
+    requireNoDraftBody(request);
+    const { id: caseId } = request.params as z.infer<typeof planParams>;
+    const result = await locateCurrentOwnDraft(pool, { ...readCaregiverSession(request, sessionSecret), caseId }, protectiveFacts, protectedUseLedger);
+    return reply.header('ETag', caseVersionEtag(result.caseVersion)).header('Cache-Control', 'no-store').send(result.collection);
+  });
   app.get('/api/v1/plans/:id', {
     onRequest: app.authenticate,
     exposeHeadRoute: false,
     schema: {
       operationId: 'getCaregiverActionPlanVersion',
+      querystring: z.looseObject({ view: CaregiverCurrentDraftView.optional() }),
       summary: 'Read an authorized exact caregiver Plan version',
       tags: ['case'],
       security: [{ bearerAuth: [] }],
@@ -179,6 +195,13 @@ export function registerCaregiverActionPlanRoutes(
   }, async (request, reply) => {
     const identity = readCaregiverSession(request, sessionSecret);
     const planVersionId = (request.params as { id: string }).id.toLowerCase();
+    const query = new URL(request.raw.url!, 'http://localhost').searchParams;
+    if (query.has('view')) {
+      requireNoDraftBody(request);
+      if (query.size !== 1 || !CaregiverCurrentDraftView.safeParse(query.get('view')).success) invalidDraftRead();
+      const current = await getStrictCurrentOwnDraft(pool, { ...identity, currentDraftId: planVersionId }, protectiveFacts, protectedUseLedger);
+      return reply.header('Cache-Control', 'no-store').send(current);
+    }
     const version = await getCaregiverDraftVersion(pool, { ...identity, planVersionId }, protectiveFacts, protectedUseLedger);
     return reply.header('Cache-Control', 'no-store').send(version);
   });

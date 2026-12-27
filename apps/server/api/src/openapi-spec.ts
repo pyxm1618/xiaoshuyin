@@ -29,7 +29,7 @@ import {
 } from '../../../../packages/contracts/src/referral-schemas.js';
 import { A4011FeedbackRequest, A4011FeedbackView, A1001Response, Assessment01002Answer, Assessment01003Answer, CompleteDigitalUseNodeRequest, CompleteDigitalUseNodeAfterAdviceRequest, DigitalUseAssessmentAfterAdviceAvailableResponse, DigitalUseAssessmentAfterAdviceUnavailableResponse } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
 import {
-  CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
+  CaregiverCurrentOwnDraft, CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
   CaregiverPlanConfirmationRequest, CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse, CaregiverPlanVersionResponse,
   CaregiverCurrentPlanTasks, CaregiverCurrentConfirmedReturn, CaregiverConfirmedReturnReviewEntry, CaregiverCurrentResumedReturn, CaregiverFeedbackCaseEtag, caregiverExecutionFeedbackSchemas, caregiverReviewSchemas,
@@ -2142,12 +2142,30 @@ export function buildOpenApiDocument() {
         },
       },
     },
+    '/api/v1/cases/{id}/plans/current-draft': {
+      get: {
+        tags: ['case'],
+        operationId: 'getCurrentOwnCaregiverDraft',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: toJsonSchema(z.string().uuid()) }],
+        responses: {
+          '200': { ...refResponse('Exact current draft reference or unavailable', 'CaregiverCurrentOwnDraft'), headers: feedbackSuccessHeaders },
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '404': refResponse('Current Family, Case or Plan version unavailable', 'Error'),
+          '409': refResponse('Current Family is ambiguous', 'Error'),
+          '422': refResponse('Strict request validation failure', 'Error'),
+          '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
+        },
+      },
+    },
     '/api/v1/plans/{id}': {
       get: {
         tags: ['case'],
         operationId: 'getCaregiverActionPlanVersion',
         security: [{ bearerAuth: [] }],
-        parameters: [{ name: 'id', in: 'path', required: true, schema: toJsonSchema(z.string().uuid()) }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: toJsonSchema(z.string().uuid()) },
+          { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['CURRENT_DRAFT'] },
+            description: 'Strict current own draft only, no historical fallback. When present no other query or body is accepted.' }],
         responses: {
           '200': refResponse('Exact authorized caregiver Plan version', 'CaregiverPlanVersion'),
           '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
@@ -2504,6 +2522,7 @@ export function buildOpenApiDocument() {
 
       },
       schemas: {
+        CaregiverCurrentOwnDraft: toJsonSchema(CaregiverCurrentOwnDraft),
         CaregiverPlanVersion: toJsonSchema(CaregiverPlanVersionResponse),
         CaregiverPlanFeasibility: toJsonSchema(CaregiverPlanFeasibilityResponse),
         CurrentGoalResponse: toJsonSchema(CurrentGoalResponse),

@@ -1258,6 +1258,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cases/{id}/plans/current-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getCurrentOwnCaregiverDraft"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/plans/{id}": {
         parameters: {
             query?: never;
@@ -1458,6 +1474,19 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        CaregiverCurrentOwnDraft: {
+            /** @constant */
+            state: "AVAILABLE";
+            /** Format: uuid */
+            caseId: string;
+            /** Format: uuid */
+            id: string;
+            version: number;
+            contentHash: string;
+        } | {
+            /** @constant */
+            state: "UNAVAILABLE";
+        };
         CaregiverPlanVersion: {
             /** Format: uuid */
             caseId: string;
@@ -21499,9 +21528,81 @@ export interface operations {
             };
         };
     };
-    getCaregiverActionPlanVersion: {
+    getCurrentOwnCaregiverDraft: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Exact current draft reference or unavailable */
+            200: {
+                headers: {
+                    ETag?: string;
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverCurrentOwnDraft"];
+                };
+            };
+            /** @description `UNAUTHENTICATED` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthenticatedError"];
+                };
+            };
+            /** @description Current Family, Case or Plan version unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Current Family is ambiguous */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Strict request validation failure */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalError"];
+                };
+            };
+        };
+    };
+    getCaregiverActionPlanVersion: {
+        parameters: {
+            query?: {
+                /** @description Strict current own draft only, no historical fallback. When present no other query or body is accepted. */
+                view?: "CURRENT_DRAFT";
+            };
             header?: never;
             path: {
                 id: string;
