@@ -1855,7 +1855,8 @@
         "features": [
           "phase4-caregiver-action-plan",
           "031-ai-task-runtime-foundation",
-          "029-context-builder-foundation"
+          "029-context-builder-foundation",
+          "phase5-production-readiness-e"
         ]
       }
     },
@@ -3407,6 +3408,19 @@
         "kind": "FEATURE",
         "features": [
           "038-data-rights-request-intake"
+        ]
+      }
+    },
+    {
+      "id": "phase5-e-http-observability-module",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/http-observability.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase5-production-readiness-e"
         ]
       }
     }

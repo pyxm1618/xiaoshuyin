@@ -745,11 +745,11 @@ for (const scenario of [
     let detail = "";
     try {
       const registry = JSON.parse(fs.readFileSync(path.join(repoRoot, admissionPath), "utf8"));
-      const [aiSdkAdmission, openaiCompatAdmission, tokenizerAdmission, compositionAdmission] = registry.admissions ?? [];
+      const [aiSdkAdmission, openaiCompatAdmission, tokenizerAdmission, compositionAdmission, metricsAdmission] = registry.admissions ?? [];
       productionOk =
         registry.schemaVersion === 1 &&
         Array.isArray(registry.admissions) &&
-        registry.admissions.length === 4 &&
+        registry.admissions.length === 5 &&
         aiSdkAdmission.id === "G-SDK-031-ai-sdk7" &&
         aiSdkAdmission.feature === sdkFeature &&
         aiSdkAdmission.manifest === "apps/server/api/package.json" &&
@@ -785,14 +785,30 @@ for (const scenario of [
         compositionAdmission.admittedLockBlobSha === "fcf25aa87985447a6b550a666d41f23a2af1541a" &&
         Object.keys(compositionAdmission.addDependencies ?? {}).length === 1 &&
         compositionAdmission.addDependencies["@ai-sdk/openai-compatible"] === "3.0.100" &&
-        Object.keys(compositionAdmission.addDevDependencies ?? {}).length === 0;
+        Object.keys(compositionAdmission.addDevDependencies ?? {}).length === 0 &&
+        Object.keys(metricsAdmission).length === 8 &&
+        metricsAdmission.id === "G-SDK-Phase5-E-http-observability" &&
+        metricsAdmission.feature === "phase5-production-readiness-e" &&
+        metricsAdmission.manifest === "apps/server/api/package.json" &&
+        metricsAdmission.lockfile === "bun.lock" &&
+        metricsAdmission.previousLockBlobSha === compositionAdmission.admittedLockBlobSha &&
+        metricsAdmission.admittedLockBlobSha === "00c2199161dbdbf1e306d3a68d5fc5b5a4b90dae" &&
+        Object.keys(metricsAdmission.addDependencies).length === 4 &&
+        metricsAdmission.addDependencies["@opentelemetry/api"] === "1.10.0" &&
+        metricsAdmission.addDependencies["@opentelemetry/sdk-metrics"] === "3.2.0" &&
+        metricsAdmission.addDependencies["@opentelemetry/resources"] === "3.2.0" &&
+        metricsAdmission.addDependencies["@opentelemetry/exporter-metrics-otlp-http"] === "0.303.0" &&
+        !!metricsAdmission.addDevDependencies &&
+        !Array.isArray(metricsAdmission.addDevDependencies) &&
+        typeof metricsAdmission.addDevDependencies === "object" &&
+        Object.keys(metricsAdmission.addDevDependencies).length === 0;
       if (!productionOk) detail = JSON.stringify(registry);
     } catch (error) {
       productionOk = false;
       detail = error instanceof Error ? error.message : String(error);
     }
     results.push({
-      name: "G1-SDK production admissions pin exactly four SDK and tokenizer transitions, including 031 after 029 S2",
+      name: "G1-SDK production admissions pin exactly five SDK, tokenizer and HTTP metrics transitions, including 031 after 029 S2",
       expected: "finite grant",
       actual: productionOk ? "finite grant" : "invalid",
       marker: "",
