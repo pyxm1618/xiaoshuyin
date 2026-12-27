@@ -3436,6 +3436,19 @@
           "038-data-rights-request-intake"
         ]
       }
+    },
+    {
+      "id": "evidence-core-first-goal-baseline-message-intent-migration-120",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/120_goal_baseline_message_intent.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "003-evidence-core"
+        ]
+      }
     }
   ]
 }
