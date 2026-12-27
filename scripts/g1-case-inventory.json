@@ -3951,7 +3951,12 @@
     ["Provenance Provider Validation (T051)","member relay + valid family provider → 201"],
     ["Provenance Provider Validation (T051)","no-account ADULT SELF_STATEMENT about self → 201"]
   ] },
-  "tests/integration/ai-task-expiry.test.ts": { "sourceSha256": "aea9d62571fed00e32be9622afde998da707f575cbb3b557e84e4885a0031e7c", "cases": [
+  "tests/integration/ai-task-expiry.test.ts": { "sourceSha256": "eb8f6e7cada3f248f02e80f4e053cdf1546e8be96e4f769e4af16f7263a547c3", "cases": [
+    ["WH1 a blocked second PG statement cannot advance the last success; graceful and failed terminals remain distinct"],
+    ["WH1 exporter is single-attempt; a genuine reserved run is settled once despite a retryable sink"],
+    ["WH1 preserves real in-flight PG settlement on SIGTERM; failed SQL is not a zero successful sweep"],
+    ["WH1 snapshots belong to settled original PG cycles and replay cannot renew a killed process"],
+    ["WH1 unavailable transport, hanging ACK and disabled/ambient config cannot delay original worker or leak"],
     ["denies unrelated and privileged logins, including inherited access, with FORCE RLS active"],
     ["recovers a dead execution process on the next tick without a second attempt"],
     ["restricts recovery to the isolated login and bounded sweeps"],
