@@ -6,6 +6,7 @@
  * reconstructed here; they fail closed with the exact missing content list.
  */
 import {
+  A3000_SELF_ASSESSMENT_CONTENT_V2,
   FAMILY_ALLIANCE_CONTENT_NODE_CODES,
   FAMILY_ALLIANCE_CONTENT_VERSION,
   resolveFamilyAllianceContent,
@@ -118,6 +119,19 @@ export const DIGITAL_USE_TARGET_SELECTION_CONTENT = Object.freeze({
       )
     ),
   }),
+});
+
+// The original purpose paragraph from the same registered product snapshot.
+// Keep the exported v1 asset (and all target-selection command semantics) intact.
+const A3002_CONTENT_VERSION = 'digital-use-a3002-content-v2' as const;
+const A3002_TARGET_SELECTION_CONTENT_V2 = Object.freeze({
+  ...DIGITAL_USE_TARGET_SELECTION_CONTENT,
+  contentVersion: A3002_CONTENT_VERSION,
+  provenance: Object.freeze({
+    ...DIGITAL_USE_TARGET_SELECTION_CONTENT.provenance,
+    contentVersion: A3002_CONTENT_VERSION,
+  }),
+  body: "目标清单的作用：\n\n分析孩子“过度使用手机”这一行为背后的心理需求、动机和获益，在满足心理需求的前提下进行“行为”的替代，简单来说就是如果孩子不用手机，那么家长希望他在多余出来的这些时间做些什么",
 });
 
 // Family-facing triage content is bound to the frozen V1 table at registration.
@@ -433,10 +447,12 @@ export type DigitalUseNodeContentDefinition =
 function helpContent(
   nodeCode: FamilyAllianceContentNodeCode
 ): DigitalUseAvailableNodeContent {
-  const asset = resolveFamilyAllianceContent(nodeCode);
+  const asset = nodeCode === 'A3000' ? A3000_SELF_ASSESSMENT_CONTENT_V2 : resolveFamilyAllianceContent(nodeCode);
+  const contentVersion = asset.contentVersion === FAMILY_ALLIANCE_CONTENT_VERSION
+    ? DIGITAL_USE_NODE_CONTENT_VERSION : asset.contentVersion;
   return Object.freeze({
     nodeCode: asset.nodeCode,
-    contentVersion: DIGITAL_USE_NODE_CONTENT_VERSION,
+    contentVersion,
     availability: 'AVAILABLE' as const,
     authorityKind: 'PRODUCT_FROZEN' as const,
     provenance: Object.freeze({
@@ -444,7 +460,7 @@ function helpContent(
       authorityDocumentVersion: asset.authorityDocumentVersion,
       sourceBlob: asset.sourceBlob,
       sectionHeading: asset.sectionHeading,
-      contentVersion: DIGITAL_USE_NODE_CONTENT_VERSION,
+      contentVersion,
     }),
     body: asset.body,
     question: null,
@@ -462,7 +478,7 @@ export function resolveDigitalUseNodeContent(
 ): DigitalUseNodeContentDefinition | null {
   if (nodeCode === 'A1001') return resolveA1001ProductFacts(a1001Binding);
   if (nodeCode === 'A4001') return CONTRACT_COMPREHENSION_CONTENT;
-  if (nodeCode === 'A3002') return DIGITAL_USE_TARGET_SELECTION_CONTENT;
+  if (nodeCode === 'A3002') return A3002_TARGET_SELECTION_CONTENT_V2;
   if (nodeCode === 'A2001') return GENERAL_ADVICE_INVITATION;
   if (nodeCode === 'A2002') return FURTHER_ASSESSMENT_CONTENT;
   if (nodeCode === 'A2003') return FAMILY_EXPECTATIONS_CONTENT;

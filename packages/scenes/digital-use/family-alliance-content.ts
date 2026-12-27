@@ -123,6 +123,26 @@ const FAMILY_ALLIANCE_CONTENT = Object.freeze({
   }),
 } satisfies Record<FamilyAllianceContentNodeCode, FamilyAllianceContentAsset>);
 
+// A separate display projection: old self-assessment receipts still resolve
+// their recorded family-alliance-product-v1 asset without these additions.
+// The six original entries follow the existing answer-key order. Continuation
+// paragraphs belong to their entry (in particular, answers 3 and 6).
+const A3000_ORIGINAL_HINTS = [
+  "1.  情绪是沟通的基础。家长不仅要关注表面上的情绪，还要关注表面情绪背后的深层情绪。比如说家长和孩子商量事情的时候，孩子表现的不耐烦。不耐烦只是表面的情绪，更深层的可能是孩子对困难的担忧。解决的方法是多听少说，尽量让孩子多说。孩子如果不愿意说，通常是处于对家长的不信任，认为说了也没有用。",
+  "    2）制订计划的时候需要取得孩子的同意。如果孩子不同意怎么办： 第一种方案是商量和折中，各让一步；第二种方案是使用奖励措施；第三种方案是暂时搁置，以后再说",
+  "    3）如何判断孩子的同意是一种敷衍还是一种认真的同意：尽量把事情说得更具体，具体的时间、具体的做法。\n\n    对家长的试探：有时候孩子会故意试探家长的底线，试探的方式就是“言行不一”，先答应下来，然后又不去做。所以家长一定要保持自身的言行一致，说到做到。不要说大话，不要给出虚假承诺，不要滥用缓兵之计，不要威胁，也不要诱惑。",
+  "    4）家庭成员需要协调一致。达成一致比争论谁对谁错更重要。无法达成一致时可以暂时搁置，以后再说。",
+  "    5）保持言行一致，保持情绪的稳定，如果家长经常受到自身情绪的干扰，可以参考我们的情绪模块。",
+  "    6）说到做不到的后果：如果家长答应了孩子一些事情，事后又变卦，这还不如答应，如果做不到就不要承诺，在做出决定之前要充分评估自己能否做到，以及如何去做，具体的措施，越具体越好。\n\n    一码事归一码事，不要追加条件。例1，家长答应了孩子写完作业就可以玩手机，孩子写完作业了，家长一看时间还早，就要求孩子先做家务，做完家务再玩手机。这就是典型的说到没做到。“做家务”是一个追加的条件。\n\n    例2：家长答应孩子每天背诵半小时语文，奖励暑假旅游。孩子坚持了一学期每天背诵，但是期末考试语文成绩不好，家长一气之下取消了旅游。这是典型的说到没做到。如果孩子做到了，而家长一开始的时候就没有提出把考试成绩作为条件，那么就应该兑现奖励。\n\n    注意：家长对孩子提出要求时，要尽量具体到行为，而不要把成绩（结果）作为要求。因为结果有不确定性，而行为有更多可控性。结果和好的行为习惯不一定有必然关联（有的人会作弊投机取巧），但是具体的行为是养成好的行为习惯的基础。",
+] as const;
+
+export const A3000_SELF_ASSESSMENT_CONTENT_V2 = Object.freeze({
+  ...FAMILY_ALLIANCE_CONTENT.A3000,
+  contentVersion: 'digital-use-a3000-content-v2' as const,
+  sectionHeading: '家庭手机使用联盟',
+  body: FAMILY_ALLIANCE_CONTENT.A3000.body + '\n\n自我评估提示：\n\n' + A3000_ORIGINAL_HINTS.join('\n\n'),
+});
+
 export function resolveFamilyAllianceContent(
   nodeCode: string,
   contentVersion: string = FAMILY_ALLIANCE_CONTENT_VERSION

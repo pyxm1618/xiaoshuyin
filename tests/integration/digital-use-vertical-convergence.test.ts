@@ -2,6 +2,7 @@ import { runIdempotentCommandInTransaction } from '../../apps/server/api/src/ide
 import { intakeTestConsumer, prepareIntakeFixture, readIntakePublicationRef } from '../support/intake-publication.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../../apps/server/api/src/app.js';
@@ -15,6 +16,7 @@ import {
   commandHeaders,
   createFamily,
   createMember,
+  login,
   loginWithLabel,
   type LoginResult,
 } from '../setup/api.js';
@@ -304,9 +306,10 @@ describe('Digital Use vertical convergence', () => {
 
   async function fixture(
     label: string,
-    targetApp: FastifyInstance = app
+    targetApp: FastifyInstance = app,
+    knownManager?: LoginResult
   ): Promise<Fixture> {
-    const manager = await loginWithLabel(targetApp, `du-vertical-${label}`);
+    const manager = knownManager ?? await loginWithLabel(targetApp, `du-vertical-${label}`);
     const family = await createFamily(targetApp, manager.token, `du-vertical-${label}`);
     expect(family.statusCode, family.body).toBe(201);
     const familyId = family.json().id as string;
@@ -1118,6 +1121,97 @@ describe('Digital Use vertical convergence', () => {
     const draftPrerequisites = await app.inject(draftRequest);
     expect(draftPrerequisites.statusCode, draftPrerequisites.body).toBe(409);
     expect(draftPrerequisites.json().code).toBe('PHONE_USE_CONTRACT_ILLEGAL_ENTRY');
+  });
+
+  it('A3000 serves six original v2 hints on first and cold reads without writing or gating the six answers', async () => {
+    const code = `t_du_v2_${crypto.randomUUID()}`;
+    const manager = await login(productionBoundaryApp, code);
+    const f = await fixture('a3000-original-hints', productionBoundaryApp, manager);
+    const reader = await buildApp();
+    const origin = await reader.listen({ port: 0, host: '127.0.0.1' });
+    const nodeUrl = origin + `/api/v1/cases/${f.caseId}/scene/nodes/A3000`;
+    const read = (token?: string) => fetch(nodeUrl, { headers: token ? auth(token) : {} });
+    // Compare the actual scoped rows, not just counts: reads may not mutate an existing row either.
+    const snapshot = async () => (await admin.query(`SELECT
+      (SELECT to_jsonb(c) FROM cases c WHERE c.id=$1) AS kase,
+      (SELECT jsonb_agg(to_jsonb(n) ORDER BY n.id) FROM scene_node_states n WHERE n.case_id=$1) AS nodes,
+      (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM scene_artifacts a WHERE a.case_id=$1) AS artifacts,
+      (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM case_events e WHERE e.case_id=$1) AS events,
+      (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.id) FROM dialogue_messages m WHERE m.case_id=$1) AS messages,
+      (SELECT jsonb_agg(to_jsonb(b) ORDER BY b.id) FROM business_audit_events b WHERE b.resource_id::text=$1::text) AS audit,
+      (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.id) FROM idempotency_keys k WHERE k.actor_account_id=$2) AS receipts`,
+      [f.caseId, manager.accountId])).rows[0];
+    const expectDenied = async (token: string | undefined, expected: number) => {
+      const response = await read(token);
+      expect(response.status).toBe(expected);
+      const body = await response.json() as Record<string,unknown>;
+      expect(body).not.toHaveProperty('content');
+      expect(JSON.stringify(body)).not.toContain('自我评估提示');
+    };
+    try {
+      await expectDenied(manager.token, 409); // Not yet materialized; reading cannot start the lane.
+      await advanceToParallelLanes(f, productionBoundaryApp);
+      const before = await snapshot();
+      const first = await read(manager.token);
+      expect(first.status).toBe(200);
+      const content = (await first.json() as { content: { body: string } }).content;
+      const v2 = 'digital-use-a3000-content-v2';
+      expect(content).toMatchObject({ nodeCode: 'A3000', contentVersion: v2, availability: 'AVAILABLE',
+        authorityKind: 'PRODUCT_FROZEN', question: null, missing: [],
+        provenance: { contentVersion: v2, authorityDocument: 'Docs/V1产品需求.md',
+          authorityDocumentVersion: 'v3.9', sourceBlob: '8eb660cd905d8fba4b52fe0f74bbc214b3113117',
+          sectionHeading: '家庭手机使用联盟' } });
+      expect(Buffer.byteLength(content.body, 'utf8')).toBe(3948);
+      expect(createHash('sha256').update(content.body).digest('hex'))
+        .toBe('4a7393e8f38c7e23c24d4290c9f10bf106d7b8412c4751ce7063c2e6dfd24075');
+      expect(await snapshot()).toEqual(before);
+
+      const allYes = familySelfAssessment();
+      const allNo = { kind: allYes.kind, answers: Object.fromEntries(Object.keys(allYes.answers).map(k => [k, 'NO'])) };
+      for (const answers of [allNo, allYes]) {
+        const result = await respondNode(f, 'A3000', answers, {}, productionBoundaryApp);
+        expect(result.nodes).toEqual(expect.arrayContaining([
+          expect.objectContaining({ nodeCode: 'A3001' }), expect.objectContaining({ nodeCode: 'A3002' }),
+        ]));
+      }
+      const artifacts = await admin.query(`SELECT revision, data FROM scene_artifacts
+        WHERE case_id=$1 AND artifact_type='FAMILY_ALLIANCE_SELF_ASSESSMENT' ORDER BY revision`, [f.caseId]);
+      expect(artifacts.rows.map(a => a.revision)).toEqual([1, 2]);
+      for (const { data } of artifacts.rows) {
+        expect(data).toMatchObject({ blockingResult: false, contentRef: {
+          nodeCode: 'A3000', contentVersion: 'family-alliance-product-v1', sourceBlob: '8eb660cd905d8fba4b52fe0f74bbc214b3113117' } });
+        expect(data.displayProjection.map((item: {key: string}) => item.key)).toEqual(Object.keys(allYes.answers));
+      }
+      expect((await fetch(origin + '/api/v1/auth/logout', { method: 'POST', headers: auth(manager.token) })).status).toBe(204);
+      await expectDenied(manager.token, 401);
+      const relogin = await fetch(origin + '/api/v1/auth/wechat', { method: 'POST', headers: {'content-type':'application/json'},
+        body: JSON.stringify({ code }) });
+      expect(relogin.status).toBe(200);
+      const actor = await relogin.json() as { accountId:string; person:{id:string}; sessionToken:string };
+      expect(actor.accountId).toBe(manager.accountId);
+      expect(actor.person.id).toBe(manager.personId);
+      expect(actor.sessionToken).not.toBe(manager.token);
+      const outsider = await loginWithLabel(reader, 'original-hints-outsider');
+      expect((await createFamily(reader, outsider.token, 'original-hints-outsider')).statusCode).toBe(201);
+      const afterAnswers = await snapshot();
+      const repeat = await read(actor.sessionToken);
+      expect(repeat.status).toBe(200);
+      expect((await repeat.json() as {content:unknown}).content).toEqual(content);
+      await expectDenied(outsider.token, 404);
+      await expectDenied(undefined, 401);
+      expect(await snapshot()).toEqual(afterAnswers);
+      // The fixture removes only this synthetic actor's current manager fact. This is NOT a transfer API.
+      const adult = await createMember(reader, actor.sessionToken, f.familyId, 'original-hints-adult',
+        { ageBand: 'ADULT', ageBandSource: 'OTHER_MEMBER_RELAY' });
+      expect(adult.statusCode, adult.body).toBe(201);
+      expect((await admin.query('UPDATE families SET created_by_person_id=$3 WHERE id=$1 AND created_by_person_id=$2',
+        [f.familyId, manager.personId, adult.json().personId])).rowCount).toBe(1);
+      const withdrawn = await snapshot();
+      await expectDenied(actor.sessionToken, 404);
+      expect(await snapshot()).toEqual(withdrawn);
+    } finally {
+      await reader.close();
+    }
   });
 
   it('Golden E2E reaches real authority boundary without business-state fabrication', async () => {

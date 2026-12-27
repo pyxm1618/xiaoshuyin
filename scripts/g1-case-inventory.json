@@ -2922,8 +2922,9 @@
     ["T1207 Assessment start/resume decision","fails closed on non-primary, stale, held, closed and later phases"],
     ["T1207 Assessment start/resume decision","starts only from INTAKE and resumes only from ASSESSMENT"]
   ] },
-  "tests/domain/digital-use-family-alliance-content.test.ts": { "sourceSha256": "5e06ad730b9e676ce2dfd60b7039bbd7672fc1bfde9b97df4b64e7e5754981fe", "cases": [
+  "tests/domain/digital-use-family-alliance-content.test.ts": { "sourceSha256": "96bcab781108b2df6c39715c8e1a7377a0e8ff33b735cdbd1e84fb4840b1eedb", "cases": [
     ["Family Alliance product-authority content","Finding #4: Family Alliance compliance gate binds to target child","requires target child resolution and fails closed when target is missing"],
+    ["Family Alliance product-authority content","delivers the six original explanations only on the current A3000 projection, preserving v1 and every other help node"],
     ["Family Alliance product-authority content","fails closed for stale versions or nodes without an authoritative body"],
     ["Family Alliance product-authority content","resolves every A3000/help content reference to a real frozen authority body"],
     ["Family Alliance product-authority content","retains verbatim authority text rather than metadata-only placeholder content"]
@@ -4978,13 +4979,14 @@
     ["Slice 12 canonical no-model production orchestration","supersedes an unconfirmed Goal version and rejects confirmation of the stale predecessor"],
     ["Slice 12 canonical no-model production orchestration","withholds a multi-candidate catalog when its release source can certify only one item at a time"]
   ] },
-  "tests/integration/digital-use-content-contract.test.ts": { "sourceSha256": "87c6824dc4ddcdb9756e867adbc2fd40af67b833278bbb3d42449d9c99ad6711", "cases": [
+  "tests/integration/digital-use-content-contract.test.ts": { "sourceSha256": "cca951fbcfde07381a05195d8ff63f692510cb220d305087fbd853b65bdfcae7", "cases": [
     ["R07 Digital Use node content & mandatory target delivery","B04-38-A/D/F reads and submits generated A1001 facts over real TCP, retaining source and replay"],
     ["R07 Digital Use node content & mandatory target delivery","B04-38-B actual resolver rejects registration null through the PG-backed HTTP read"],
     ["R07 Digital Use node content & mandatory target delivery","B04-38-B actual resolver rejects registration {\"authorityDocument\":\"Docs/V1产品需求.md\",\"authorityDocumentVersion\":\"v3.9\",\"sourceBlob\":\"139cbe39153fcc5303b46a9d0f2b77e37a547030\",\"sectionHeading\":\"原始需求正文镜像 / A1001\",\"contentVersion\":\"mismatch\"} through the PG-backed HTTP read"],
     ["R07 Digital Use node content & mandatory target delivery","B04-38-B actual resolver rejects registration {} through the PG-backed HTTP read"],
     ["R07 Digital Use node content & mandatory target delivery","B04-38-E/F rejects invented professional answers and unknown devices without partial writes"],
     ["R07 Digital Use node content & mandatory target delivery","B04-38-F content availability does not bypass current Case, node, package or target mutation checks"],
+    ["R07 Digital Use node content & mandatory target delivery","R07 A3002 purpose reads are authorized, stable on cold login and never choose targets"],
     ["R07 Digital Use node content & mandatory target delivery","R07-AUTH-01 denies the enriched node read to a non-member"],
     ["R07 Digital Use node content & mandatory target delivery","R07-CAT-01 delivers the ten canonical targets with a Case-specific mandatory judgment"],
     ["R07 Digital Use node content & mandatory target delivery","R07-CAT-02 guides unselected mandatory targets and clears guidance after a legal selection"],
@@ -5215,7 +5217,8 @@
     ["T1218 Digital Use runtime hardening","serializes duplicate TIMELINE artifact revisions under concurrent inserts"],
     ["T1218 Digital Use runtime hardening","serializes mutually-exclusive A2004 branch responses to exactly one legal next node"]
   ] },
-  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "d48db76dfb527712d4eb076d415b52a1861ab22c090af562572f8330955160df", "cases": [
+  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "59ba5035d7fe98d927c0b107f85badd292223957d304dedf34ef5c4da16f27fc", "cases": [
+    ["Digital Use vertical convergence","A3000 serves six original v2 hints on first and cold reads without writing or gating the six answers"],
     ["Digital Use vertical convergence","Golden E2E reaches real authority boundary without business-state fabrication"],
     ["Digital Use vertical convergence","T1 canonical deterministic E2E reaches PLANNING only through formal ConfirmGoal"],
     ["Digital Use vertical convergence","exposes every formal Phone Contract / Roleplay runtime route in canonical OpenAPI and keeps malformed requests at 422"],
@@ -7457,7 +7460,7 @@
     ["Slice 11 current Digital Use authority regression","keeps purpose-separated duration and functional evidence instead of one total-duration gate"],
     ["Slice 11 current Digital Use authority regression","refuses total-duration-only and historical-band-only triage regardless of proposed outcome"]
   ] },
-  "tests/scenes/digital-use/digital-use-node-content.test.ts": { "sourceSha256": "3bee394b8b64ed75db949aa8c8ae2f20b39d6bdb053cee769e4f4a779aa9e71c", "cases": [
+  "tests/scenes/digital-use/digital-use-node-content.test.ts": { "sourceSha256": "dd8197a1b0ac75100e1d532b16e2623770e64eb397ccdb9884e35dc6d97808a9", "cases": [
     ["R07 Digital Use node content registry","B04-38-A serves only the frozen A1001 product facts with exact provenance"],
     ["R07 Digital Use node content registry","B04-38-B rejects invalid A1001 registration \"bad\""],
     ["R07 Digital Use node content registry","B04-38-B rejects invalid A1001 registration null"],
