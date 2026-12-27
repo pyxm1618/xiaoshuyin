@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { components } from '../../packages/generated/openapi.js';
 
@@ -29,6 +30,7 @@ import {
   commandHeaders,
   createFamily,
   createMember,
+  login,
   loginWithLabel,
   type LoginResult,
 } from '../setup/api.js';
@@ -171,9 +173,10 @@ describe('R07 Digital Use node content & mandatory target delivery', () => {
       family?: string;
       withEvidence?: boolean;
       seedNodes?: readonly string[];
+      knownManager?: LoginResult;
     } = {}
   ): Promise<Fixture> {
-    const manager = await loginWithLabel(app, `r07-${label}`);
+    const manager = options.knownManager ?? await loginWithLabel(app, `r07-${label}`);
     const family = await createFamily(app, manager.token, `r07-${label}`);
     expect(family.statusCode, family.body).toBe(201);
     const familyId = family.json().id as string;
@@ -482,8 +485,20 @@ describe('R07 Digital Use node content & mandatory target delivery', () => {
       nodeCode: 'A3002',
       availability: 'AVAILABLE',
       authorityKind: 'PRODUCT_FROZEN',
-      body: null,
+      contentVersion: 'digital-use-a3002-content-v2',
+      provenance: {
+        contentVersion: 'digital-use-a3002-content-v2',
+        authorityDocument: 'Docs/V1产品需求.md',
+        authorityDocumentVersion: 'v3.9',
+        sectionHeading: '## 目标清单',
+      },
     });
+    expect(Buffer.byteLength(content.body)).toBe(287);
+    expect(createHash('sha256').update(content.body).digest('hex'))
+      .toBe('7dc853d006b7e15650c20410d57d198d4e9086ac10eb3ec9deb985ba6f8700b7');
+    expect(Buffer.byteLength(content.question.text)).toBe(180);
+    expect(createHash('sha256').update(content.question.text).digest('hex'))
+      .toBe('64420c0b2ba49e64cc981213e092194b93f8d786c89903b021179e25b3ce331e');
     expect(content.provenance.sourceBlob).toBe(
       '379cb8cfb377924cd21ccfe55baa5aecdf207f5e'
     );
@@ -507,6 +522,116 @@ describe('R07 Digital Use node content & mandatory target delivery', () => {
       'EMOTION_REGULATION_2',
     ]);
     expect(content.missing).toEqual([]);
+  });
+
+  it('R07 A3002 purpose reads are authorized, stable on cold login and never choose targets', async () => {
+    const loginCode = `t_r07_purpose_${crypto.randomUUID()}`;
+    const manager = await login(app, loginCode);
+    const f = await fixture('purpose-tcp', { emotion: ['B'], family: 'D', knownManager: manager });
+    const url = `${baseUrl}/api/v1/cases/${f.caseId}/scene/nodes/A3002`;
+    const read = async (token?: string) => fetch(url, { headers: token ? auth(token) : {} });
+    const snapshot = async () => (await admin.query(`SELECT
+      (SELECT to_jsonb(c) FROM cases c WHERE c.id=$1) AS kase,
+      (SELECT jsonb_agg(to_jsonb(n) ORDER BY n.id) FROM scene_node_states n WHERE n.case_id=$1) AS nodes,
+      (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM digital_use_target_items t WHERE t.case_id=$1) AS targets,
+      (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM assertions a WHERE a.case_id=$1) AS assertions,
+      (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM scene_artifacts a WHERE a.case_id=$1) AS artifacts,
+      (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM case_events e WHERE e.case_id=$1) AS events,
+      (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM business_audit_events e WHERE e.resource_id::text=$1::text) AS audits,
+      (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.id) FROM dialogue_messages m WHERE m.case_id=$1) AS messages,
+      (SELECT jsonb_agg(to_jsonb(k) ORDER BY k.id) FROM idempotency_keys k WHERE k.actor_account_id=$2) AS receipts,
+      (SELECT jsonb_agg(to_jsonb(cr) ORDER BY cr.id) FROM consent_records cr WHERE cr.family_id=$3) AS consents`,
+      [f.caseId, manager.accountId, f.familyId])).rows[0];
+    const denied = async (token: string | undefined, expected: number) => {
+      const response = await read(token);
+      expect(response.status).toBe(expected);
+      const payload = await response.json();
+      expect(payload).not.toHaveProperty('content');
+      expect(JSON.stringify(payload)).not.toContain('目标清单的作用');
+    };
+    const beforeEntry = await snapshot();
+    await denied(manager.token, 409);
+    expect(await snapshot()).toEqual(beforeEntry);
+    // Exercise the original non-blocking, real A3000 command. Do not inject an A3002 fixture row.
+    await completeA3000(f);
+
+    const before = await snapshot();
+    const first = await read(manager.token);
+    expect(first.status).toBe(200);
+    const initial = await first.json() as any;
+    const version = 'digital-use-a3002-content-v2';
+    expect(initial.content).toMatchObject({ contentVersion: version, availability: 'AVAILABLE',
+      authorityKind: 'PRODUCT_FROZEN', provenance: { contentVersion: version, sourceBlob: '379cb8cfb377924cd21ccfe55baa5aecdf207f5e',
+        authorityDocument: 'Docs/V1产品需求.md', authorityDocumentVersion: 'v3.9', sectionHeading: '## 目标清单' },
+      missing: [] });
+    expect(createHash('sha256').update(initial.content.body).digest('hex'))
+      .toBe('7dc853d006b7e15650c20410d57d198d4e9086ac10eb3ec9deb985ba6f8700b7');
+    expect(createHash('sha256').update(initial.content.question.text).digest('hex'))
+      .toBe('64420c0b2ba49e64cc981213e092194b93f8d786c89903b021179e25b3ce331e');
+    expect(initial.targetCatalog.targets).toHaveLength(10);
+    expect(initial.targetCatalog.mandatoryStatus).toBe('RESOLVED');
+    expect(initial.targetCatalog.guidance.missingMandatoryTargets)
+      .toEqual(['EMOTION_REGULATION_1', 'TIME_MANAGEMENT', 'FAMILY_RELATIONSHIP']);
+    expect(initial.targetCatalog.selectionRevision).toBe(0);
+    expect(initial.targetCatalog.targets.every((t: any) => !t.selected && t.targetRevision === null)).toBe(true);
+    expect(await snapshot()).toEqual(before);
+
+    expect((await fetch(baseUrl + '/api/v1/auth/logout', { method: 'POST', headers: auth(manager.token) })).status)
+      .toBe(204);
+    await denied(manager.token, 401);
+    const relogin = await fetch(baseUrl + '/api/v1/auth/wechat', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: loginCode }),
+    });
+    expect(relogin.status).toBe(200);
+    const actor = await relogin.json() as { accountId: string; person: { id: string }; sessionToken: string };
+    expect(actor.accountId).toBe(manager.accountId);
+    expect(actor.person.id).toBe(manager.personId);
+    expect(actor.sessionToken).not.toBe(manager.token);
+    const newToken = actor.sessionToken;
+    const outsider = await loginWithLabel(app, 'a3002-purpose-outsider');
+    expect((await createFamily(app, outsider.token, 'a3002-purpose-outsider')).statusCode).toBe(201);
+
+    const coldBefore = await snapshot();
+    const cold = await read(newToken);
+    expect(cold.status).toBe(200);
+    const restored = await cold.json() as any;
+    expect(restored.content).toEqual(initial.content);
+    expect(restored.targetCatalog).toEqual(initial.targetCatalog);
+    await denied(outsider.token, 404);
+    await denied(undefined, 401);
+    expect(await snapshot()).toEqual(coldBefore);
+
+    // A read grants no additional ability to write. Exercise the existing live command and original mandatory rule.
+    const resumed = { ...f, manager: { ...manager, token: newToken } };
+    const blocked = await respond(resumed, 'A3002',
+      { kind: 'TARGET_SELECTION', confirmed: true, selectedTargets: ['SLEEP'] }, { expectedSelectionRevision: 0 });
+    expect(blocked.statusCode).toBe(422);
+    expect(blocked.json().code).toBe('TARGET_SELECTION_INVALID');
+    expect(await snapshot()).toEqual(coldBefore);
+    const saved = await respond(resumed, 'A3002', { kind: 'TARGET_SELECTION', confirmed: true,
+      selectedTargets: ['SLEEP', 'EMOTION_REGULATION_1', 'TIME_MANAGEMENT', 'FAMILY_RELATIONSHIP'] },
+      { expectedSelectionRevision: 0 });
+    expect(saved.statusCode).toBe(200);
+    const postWrite = await snapshot();
+    const afterSave = await read(newToken);
+    expect(afterSave.status).toBe(200);
+    const chosen = await afterSave.json() as any;
+    expect(chosen.content).toEqual(initial.content);
+    expect(chosen.targetCatalog.guidance).toBeNull();
+    expect(chosen.targetCatalog.selectionRevision).toBeGreaterThan(0);
+    expect(chosen.targetCatalog.targets.filter((t: any) => t.selected).map((t:any) => t.code))
+      .toEqual(['SLEEP', 'EMOTION_REGULATION_1', 'TIME_MANAGEMENT', 'FAMILY_RELATIONSHIP']);
+    expect(await snapshot()).toEqual(postWrite);
+    // Isolated test fixture removes this actor's actual present manager authorization.
+    // This is not an API or a new transfer/permission feature; a different adult is created only for the fixture.
+    const other = await createMember(app, newToken, f.familyId, 'a3002-fixture-adult',
+      { ageBand: 'ADULT', ageBandSource: 'OTHER_MEMBER_RELAY' });
+    expect(other.statusCode).toBe(201);
+    expect((await admin.query('UPDATE families SET created_by_person_id=$3 WHERE id=$1 AND created_by_person_id=$2',
+      [f.familyId, manager.personId, other.json().personId])).rowCount).toBe(1);
+    const withdrawn = await snapshot();
+    await denied(newToken, 404);
+    expect(await snapshot()).toEqual(withdrawn);
   });
 
   it('R07-CONTENT-02 delivers the ten target pages from frozen product text', async () => {

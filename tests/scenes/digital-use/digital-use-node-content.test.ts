@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -6,6 +7,7 @@ import {
   DIGITAL_USE_PRODUCT_AUTHORITY,
   DIGITAL_USE_TARGET_CATALOG_VERSION,
   DIGITAL_USE_TARGET_OPTIONS,
+  DIGITAL_USE_TARGET_SELECTION_CONTENT,
   resolveDigitalUseNodeContent,
 } from '@xiaoshuyin/scenes/digital-use';
 
@@ -56,8 +58,20 @@ describe('R07 Digital Use node content registry', () => {
     const content = resolveDigitalUseNodeContent('A3002');
     expect(content).not.toBeNull();
     if (content === null || content.availability !== 'AVAILABLE') throw new Error('unexpected');
-    expect(content.contentVersion).toBe(DIGITAL_USE_NODE_CONTENT_VERSION);
-    expect(content.provenance.contentVersion).toBeDefined();
+    const legacy = DIGITAL_USE_TARGET_SELECTION_CONTENT;
+    expect(legacy).toMatchObject({ contentVersion: DIGITAL_USE_NODE_CONTENT_VERSION, body: null,
+      provenance: { contentVersion: 'family-alliance-product-v1', sourceBlob: FROZEN_AUTHORITY_SNAPSHOT } });
+    const version = 'digital-use-a3002-content-v2';
+    expect(content.contentVersion).toBe(version);
+    expect(content.provenance).toEqual({ ...legacy.provenance, contentVersion: version });
+    const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+    expect(content.question).toBe(legacy.question);
+    expect(sha(legacy.question.text)).toBe('64420c0b2ba49e64cc981213e092194b93f8d786c89903b021179e25b3ce331e');
+    const section = authorityText().split('## 目标清单\n\n')[1]!;
+    const purpose = section.slice(0, section.indexOf('\n\n目标清单以选项'));
+    expect(content.body).toBe(purpose);
+    expect(Buffer.byteLength(purpose)).toBe(287);
+    expect(sha(purpose)).toBe('7dc853d006b7e15650c20410d57d198d4e9086ac10eb3ec9deb985ba6f8700b7');
     expect(content.question?.options.map((option) => option.value)).toEqual([
       ...CANONICAL_TARGETS,
     ]);

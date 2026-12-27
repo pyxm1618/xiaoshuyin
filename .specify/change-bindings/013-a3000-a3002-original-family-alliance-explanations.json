@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "changeId": "013-a3000-a3002-original-family-alliance-explanations",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "013-digital-use-family-alliance-runtime",
+      "specPath": "specs/013-digital-use-family-alliance-runtime",
+      "implementationPaths": [
+        "packages/scenes/digital-use/digital-use-node-content.ts",
+        "packages/scenes/digital-use/family-alliance-content.ts"
+      ]
+    }
+  ]
+}
