@@ -32,7 +32,7 @@ import {
   CaregiverCurrentOwnDraft, CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
   CaregiverPlanConfirmationRequest, CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse, CaregiverPlanVersionResponse,
-  CaregiverCurrentPlanTasks, CaregiverCurrentConfirmedReturn, CaregiverConfirmedReturnReviewEntry, CaregiverCurrentResumedReturn, CaregiverFeedbackCaseEtag, caregiverExecutionFeedbackSchemas, caregiverReviewSchemas,
+  CaregiverCurrentPlanTasks, CaregiverOwnClosedExecutionReference, CaregiverCurrentConfirmedReturn, CaregiverConfirmedReturnReviewEntry, CaregiverCurrentResumedReturn, CaregiverFeedbackCaseEtag, caregiverExecutionFeedbackSchemas, caregiverReviewSchemas,
 } from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   professionalCandidateQuery, professionalCandidateList, staffGrantRequest, staffMeResponse, staffMutationResponse, staffTargetSelectionResponse,
@@ -2241,13 +2241,13 @@ export function buildOpenApiDocument() {
         { name: 'id', in: 'path', required: true, schema: ref('CaregiverFeedbackId') },
         { name: 'planVersionId', in: 'query', required: false, schema: ref('CaregiverFeedbackId'),
           description: 'Exact Plan version. Required when view is absent; forbidden when view is present.' },
-        { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['CURRENT_CAREGIVER_PLAN'] },
-          description: 'Current caregiver Plan with exact Tasks and feedback. Forbidden with planVersionId.' },
+        { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['CURRENT_CAREGIVER_PLAN', 'OWN_CLOSED_EXECUTION_REFERENCE'] },
+          description: 'Current caregiver Plan and feedback, or own withdrawn Case single confirmed historical reference. Forbidden with planVersionId.' },
       ],
       get: { operationId: 'listCaregiverPlanTasks', tags: ['case'], security: [{ bearerAuth: [] }],
-        description: 'Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid.',
-        responses: { '200': { ...jsonResponse('Exact Tasks and caregiver feedback, or the current caregiver Plan',
-          { oneOf: [ref('CaregiverExecutionTaskCollection'), toJsonSchema(CaregiverCurrentPlanTasks)] }),
+        description: 'Send exactly one of planVersionId and view. Repeated or unknown query parameters are invalid. OWN_CLOSED_EXECUTION_REFERENCE returns only a reference or neutral unavailable, without ETag; a later exact GET independently checks current disclosure.',
+        responses: { '200': { ...jsonResponse('Exact Tasks and caregiver feedback, current caregiver Plan, or one authorized own closed execution reference',
+          { oneOf: [ref('CaregiverExecutionTaskCollection'), toJsonSchema(CaregiverCurrentPlanTasks), toJsonSchema(CaregiverOwnClosedExecutionReference)] }),
           headers: feedbackSuccessHeaders }, ...feedbackErrors } },
     },
     '/api/v1/cases/{id}/checkins': {

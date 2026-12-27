@@ -11,7 +11,7 @@ import {
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
   CaregiverPlanConfirmationRequest, CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse, CaregiverPlanVersionResponse,
   CaregiverCheckinRequest, CaregiverCheckinReceipt, CaregiverExecutionTaskCollection, CaregiverExecutionFollowupCollection,
-  CaregiverCurrentPlanTasks, CaregiverCurrentConfirmedReturn, CaregiverCurrentResumedReturn, CaregiverConfirmedReturnReviewEntry, CaregiverFeedbackCaseEtag, CaregiverFeedbackError, CaregiverFeedbackUnauthenticated, CaregiverFeedbackInternalError,
+  CaregiverCurrentPlanTasks, CaregiverOwnClosedExecutionReference, CaregiverCurrentConfirmedReturn, CaregiverCurrentResumedReturn, CaregiverConfirmedReturnReviewEntry, CaregiverFeedbackCaseEtag, CaregiverFeedbackError, CaregiverFeedbackUnauthenticated, CaregiverFeedbackInternalError,
   CaregiverOpenReviewRequest, CaregiverReviewOpenView, CaregiverReviewCollection,
   CaregiverReviewMutationRequest, CaregiverReviewMutationResponse, CaregiverReviewReadResponse, CaregiverReviewHistoryQuery,
   CaregiverReviewNotFound, CaregiverReviewInvalid, CaregiverReviewConflict,
@@ -19,7 +19,7 @@ import {
 } from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import { confirmCaregiverActionPlan, getCaregiverDraftVersion, getStrictCurrentOwnDraft, locateCurrentOwnDraft, listCaregiverInterventionOptions, proposeCaregiverActionPlan,
   recordCaregiverPlanFeasibility, selectCaregiverIntervention, type CaregiverProtectiveFactsResolver,
-  recordCaregiverPlanCheckin, listCaregiverPlanTasks, listCaregiverPlanFollowups, readCurrentConfirmedCaregiverReturn, readCurrentResumedCaregiverReturn,
+  recordCaregiverPlanCheckin, listCaregiverPlanTasks, locateOwnClosedExecutionReference, listCaregiverPlanFollowups, readCurrentConfirmedCaregiverReturn, readCurrentResumedCaregiverReturn,
   openCaregiverPlanReview, completeCaregiverPlanReview, listCaregiverPlanReviews, readCaregiverMaintenance,
   listCaregiverVoluntaryPause, mutateCaregiverVoluntaryPlan, listCaregiverReviewWait, mutateCaregiverReviewWait, reviewProtectionObservations,
   type CaregiverReviewRulesResolver } from '../services/caregiver-action-plan.js';
@@ -213,16 +213,22 @@ export function registerCaregiverActionPlanRoutes(
     500: CaregiverFeedbackInternalError,
   };
   const executionQuery = z.strictObject({ planVersionId: z.string().uuid().toLowerCase() });
-  const tasksQuery = z.union([executionQuery, z.strictObject({ view: z.literal('CURRENT_CAREGIVER_PLAN') })]);
+  const tasksQuery = z.union([executionQuery, z.strictObject({ view: z.enum(['CURRENT_CAREGIVER_PLAN', 'OWN_CLOSED_EXECUTION_REFERENCE']) })]);
   app.get('/api/v1/cases/:id/tasks', {
     onRequest: app.authenticate, exposeHeadRoute: false,
     schema: { operationId: 'listCaregiverPlanTasks', tags: ['case'], security: [{ bearerAuth: [] }],
       params: planParams, querystring: tasksQuery,
-      response: { 200: z.union([CaregiverExecutionTaskCollection, CaregiverCurrentPlanTasks]), ...feedbackErrors } },
+      response: { 200: z.union([CaregiverExecutionTaskCollection, CaregiverCurrentPlanTasks, CaregiverOwnClosedExecutionReference]), ...feedbackErrors } },
   }, async (request, reply) => {
     const { id: caseId } = request.params as z.infer<typeof planParams>;
     const query = request.query as z.infer<typeof tasksQuery>;
-    const result = await listCaregiverPlanTasks(pool, { ...readCaregiverSession(request, sessionSecret), caseId, ...query },
+    const input = { ...readCaregiverSession(request, sessionSecret), caseId };
+    if ('view' in query && query.view === 'OWN_CLOSED_EXECUTION_REFERENCE') {
+      const result = await locateOwnClosedExecutionReference(pool, input, protectedUseLedger);
+      return reply.header('Cache-Control', 'no-store').send(result);
+    }
+    const result = await listCaregiverPlanTasks(pool, 'planVersionId' in query
+      ? { ...input, planVersionId: query.planVersionId } : { ...input, view: 'CURRENT_CAREGIVER_PLAN' },
       protectiveFacts, protectedUseLedger);
     return reply.header('ETag', caseVersionEtag(result.caseVersion)).header('Cache-Control', 'no-store').send(result.collection);
   });

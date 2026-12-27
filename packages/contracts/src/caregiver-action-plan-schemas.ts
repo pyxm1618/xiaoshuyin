@@ -255,6 +255,12 @@ export const CaregiverCurrentPlanTasks = z.union([
   CaregiverExecutionTaskCollection.extend({ view: currentCaregiverPlanView, state: z.literal('AVAILABLE') }),
 ]);
 
+const ownClosedExecutionReferenceView = z.literal('OWN_CLOSED_EXECUTION_REFERENCE');
+export const CaregiverOwnClosedExecutionReference = z.union([
+  z.strictObject({ view: ownClosedExecutionReferenceView, state: z.literal('UNAVAILABLE') }),
+  z.strictObject({ view: ownClosedExecutionReferenceView, state: z.literal('AVAILABLE'), planVersionId: commandUuid }),
+]);
+
 const CaregiverExecutionFollowupView = z.strictObject({
   id: commandUuid,
   planVersionId: commandUuid,

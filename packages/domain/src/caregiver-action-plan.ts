@@ -374,6 +374,30 @@ export async function readActiveCaregiverPlanId(tx: PoolClient, scope: {
   return plan?.id ?? null;
 }
 
+/** No filtering by state, format, or source: own history must actually be singular. */
+export async function readSingletonOwnCaregiverPlanId(tx: PoolClient, scope: {
+  caseId: string; familyId: string; personId: string;
+}): Promise<string | null> {
+  const { rows } = await tx.query<{ id: string }>(
+    'SELECT id FROM plan_versions WHERE case_id=$1 AND family_id=$2 AND owner_person_id=$3 LIMIT 2',
+    [scope.caseId, scope.familyId, scope.personId],
+  );
+  return rows.length === 1 ? rows[0]!.id : null;
+}
+
+/** Original same-case 075 activation evidence, not a grant or an event history API. */
+export async function readOwnCaregiverPlanActivation(tx: PoolClient, scope: {
+  caseId: string; familyId: string; accountId: string;
+}, planVersionId: string): Promise<unknown | null> {
+  const { rows } = await tx.query<{ actor_account_id: string; metadata: unknown }>(
+    `SELECT actor_account_id, metadata FROM case_events
+      WHERE case_id=$1 AND family_id=$2 AND event_type='CAREGIVER_PLAN_ACTIVATED'
+        AND (actor_account_id=$3 OR metadata->>'planVersionId'=$4)
+      LIMIT 2`, [scope.caseId, scope.familyId, scope.accountId, planVersionId],
+  );
+  return rows.length === 1 && rows[0]!.actor_account_id === scope.accountId ? rows[0]!.metadata : null;
+}
+
 export async function latestCaregiverDraftVersion(tx: PoolClient, scope: {
   caseId: string;
   familyId: string;

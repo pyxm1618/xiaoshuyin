@@ -308,7 +308,7 @@ function compareCaregiverReloginGet(frozen, generated, path, followups) {
   const candidate = generated.paths[path];
   const [caseId, planVersionId] = baseline.parameters.map(param => resolveLocalRef(param, frozen));
   const views = followups
-    ? ['CURRENT_CONFIRMED_RETURN', 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY', 'CURRENT_RESUMED_RETURN'] : ['CURRENT_CAREGIVER_PLAN'];
+    ? ['CURRENT_CONFIRMED_RETURN', 'CURRENT_CONFIRMED_RETURN_REVIEW_ENTRY', 'CURRENT_RESUMED_RETURN'] : ['CURRENT_CAREGIVER_PLAN', 'OWN_CLOSED_EXECUTION_REFERENCE'];
   const expectedQueries = [caseId, { ...planVersionId, required: false },
     { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: views } }];
   const actualQueries = candidate.parameters?.map(({ description, ...param }) => param);
@@ -324,6 +324,11 @@ function compareCaregiverReloginGet(frozen, generated, path, followups) {
   const projectedViews = views.map(name => {
     const view = { type: 'string', const: name };
     const unavailable = strictResponseBranch({ view, state: { type: 'string', const: 'UNAVAILABLE' } });
+    if (name === 'OWN_CLOSED_EXECUTION_REFERENCE') {
+      const available = strictResponseBranch({ view, state: { type: 'string', const: 'AVAILABLE' },
+        planVersionId: frozen.components.schemas.CaregiverFeedbackId });
+      return { anyOf: [unavailable, available] };
+    }
     if (!followups) {
       const collection = resolveLocalRef(exact, frozen);
       const available = strictResponseBranch({ ...collection.properties, view, state: { type: 'string', const: 'AVAILABLE' } });
