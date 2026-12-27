@@ -1,0 +1,49 @@
+# Local isolation only. Render these two placeholders in a fresh private
+# directory by the verifier; never enable as a production listener.
+receivers:
+  otlp:
+    protocols:
+      http:
+        transport: unix
+        endpoint: "@@OWN_PRIVATE_SHORT_DIR@@/ingress.sock"
+processors:
+  filter/h01:
+    error_mode: propagate
+    metrics:
+      metric:
+        - 'resource.attributes["service.name"] != "xiaoshuyin-api" or Len(resource.attributes) != 1'
+        - 'scope.name != "xiaoshuyin.server.http" or scope.version != "" or Len(scope.attributes) != 0'
+        - 'resource.schema_url != "" or scope.schema_url != ""'
+        - 'metric.name != "http.server.request.duration" and metric.name != "xiaoshuyin.http.server.completed"'
+        - 'metric.description != "" or Len(metric.metadata) != 0'
+        - 'metric.name == "http.server.request.duration" and metric.unit != "s"'
+        - 'metric.name == "xiaoshuyin.http.server.completed" and metric.unit != "{request}"'
+        - 'metric.name == "http.server.request.duration" and metric.type != METRIC_DATA_TYPE_HISTOGRAM'
+        - 'metric.name == "xiaoshuyin.http.server.completed" and metric.type != METRIC_DATA_TYPE_SUM'
+      datapoint:
+        - 'Len(datapoint.exemplars) != 0'
+        - 'metric.name == "xiaoshuyin.http.server.completed" and Len(datapoint.attributes) != 0'
+        - 'metric.name == "http.server.request.duration" and (Len(datapoint.attributes) < 3 or Len(datapoint.attributes) > 5)'
+        - 'metric.name == "http.server.request.duration" and datapoint.attributes["http.response.status_code"] == nil'
+        - 'metric.name == "http.server.request.duration" and datapoint.attributes["http.request.method"] == nil'
+        - 'metric.name == "http.server.request.duration" and datapoint.attributes["url.scheme"] != "http" and datapoint.attributes["url.scheme"] != "https"'
+
+exporters:
+  otlp_grpc:
+    endpoint: "passthrough:///127.0.0.1:@@DESTINATION_PORT@@"
+    tls: {insecure: true}
+    compression: none
+    balancer_name: pick_first
+    wait_for_ready: false
+    timeout: 800ms
+    sending_queue: {enabled: false}
+    retry_on_failure: {enabled: false}
+service:
+  telemetry:
+    metrics: {level: none, readers: []}
+    logs: {level: error}
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [filter/h01]
+      exporters: [otlp_grpc]
