@@ -4245,11 +4245,11 @@
     ["switch-primary reason persistence (S7-II-M01)","persists a legal Unicode reason unchanged in both events and audit"],
     ["switch-primary reason persistence (S7-II-M01)","rejects U+0000 and isolated surrogates with 422 and zero writes"]
   ] },
-  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "9a495b700321a39f133d4e1dd48f22c8fcef481cbb6c5bd57f5474ff681e6c2c", "cases": [
+  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "f8fc5cd10492b6d68010268e826677d9b842b028223d3928fce2e78a3e0a8a94", "cases": [
     ["case primary switch scope (T730)","does not create out-of-scope tables or columns"],
     ["case primary switch scope (T730)","does not register any out-of-scope Case path"],
     ["case primary switch scope (T730)","keeps exactly one primary index per Family"],
-    ["case primary switch scope (T730)","keeps the exact 48 approved Case business operations"]
+    ["case primary switch scope (T730)","keeps the exact 49 approved Case business operations"]
   ] },
   "tests/integration/case-primary-switch-waiting.test.ts": { "sourceSha256": "9742ae6e35562076bde8f3f68157b39c663bf39ae0e607e201dfe199d5233cfc", "cases": [
     ["Finding #6 SwitchPrimary status semantics","promotes a WAITING Case to primary without touching status or phase"],
@@ -4391,7 +4391,7 @@
     ["Case create rollback (A13)","business_audit_events insert failure rolls the whole command back"],
     ["Case create rollback (A13)","case_events insert failure rolls the whole command back"]
   ] },
-  "tests/integration/cases-scope.test.ts": { "sourceSha256": "a263fa79adea8feadf8982cbb50aa0460ecd44b77787506923d5b4792ce27906", "cases": [
+  "tests/integration/cases-scope.test.ts": { "sourceSha256": "3018f201c46051ba20324bb0454704d1080ebf236634a83d03b2eb83b6f79005", "cases": [
     ["Case scope guard (T031)","case_events exposes only the frozen event vocabulary and no read-audit vocabulary"],
     ["Case scope guard (T031)","cases carries none of the forbidden content columns"],
     ["Case scope guard (T031)","database contains none of the out-of-scope tables"],
@@ -5945,7 +5945,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "00d7ba1d741927e3bb9ce128f6439f65bd8cf2db7c04793f50713737c265dbc3", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "57e4538923da9408e193c4c9f9c803d8f983da006ab63b9afa86aef89964a114", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -6001,7 +6001,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "9d8787a7f24940369a627e8fd6230db26f57c276585c24e7a12cec313006fd77", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "8c85e12b0a70f47173e945493535efe05b5e1bed28d3a6cebc5dc02905444064", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -6022,6 +6022,8 @@
     ["035 CONTACT_SELECTION exact additive frozen comparator","rejects new-missing-required without applying a broad old-contract exception"],
     ["035 CONTACT_SELECTION exact additive frozen comparator","rejects new-unknown-fields without applying a broad old-contract exception"],
     ["035 CONTACT_SELECTION exact additive frozen comparator","rejects oneOf without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects outcome-extra-field without applying a broad old-contract exception"],
+    ["035 CONTACT_SELECTION exact additive frozen comparator","rejects outcome-missing-group without applying a broad old-contract exception"],
     ["035 CONTACT_SELECTION exact additive frozen comparator","rejects required-selector without applying a broad old-contract exception"],
     ["035 CONTACT_SELECTION exact additive frozen comparator","rejects unexpected-status without applying a broad old-contract exception"],
     ["035 CONTACT_SELECTION exact additive frozen comparator","rejects weakened-bounds without applying a broad old-contract exception"],
@@ -6062,7 +6064,7 @@
     ["U18 checks four exact original export history timestamps and disjoint READY / UNAVAILABLE shapes"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "d267568a42708e66f0234b85b5042c311e2f8cef6dc402a9fcf0a3ed01dbcad5", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "a01b7ce556881146e7ac61f226c956bdbcb9e80a5550e80bca091d42984893bf", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -6086,6 +6088,19 @@
     ["T3816 confirmed return attachment over TCP","requires a configured lifetime even when the selection is current"],
     ["T3816 confirmed return attachment over TCP","rolls back a failed settlement and converges racing requests without extending the lifetime"],
     ["T3816 confirmed return attachment over TCP","skips locked expiry, retries a failed sweep on the registered interval, and preserves the original review"]
+  ] },
+  "tests/integration/own-observed-member-names.test.ts": { "sourceSha256": "aeed1a663fe8fb583373bf2ffd87e088f39c273c96dcbbe5274d48e791defa89", "cases": [
+    ["U03 exact own observation (ordinary app role, loopback TCP)","a real source from another family involving exactly the same person and account cannot be re-used under new family context"],
+    ["U03 exact own observation (ordinary app role, loopback TCP)","a warm snapshot echo or deleted source does not prove authorship; a retained older than 90d receipt still does"],
+    ["U03 exact own observation (ordinary app role, loopback TCP)","actual concurrent warm replacement invalidates an in-flight conditional edit without superseding the replacement"],
+    ["U03 exact own observation (ordinary app role, loopback TCP)","cold same person with no cached child, value or idempotency key gets original, changes it exactly once then cold-reads new reference"],
+    ["U03 exact own observation (ordinary app role, loopback TCP)","entered request whose real test session expires behind a target lock cannot release a name or commit a conditional write"],
+    ["U03 exact own observation (ordinary app role, loopback TCP)","foreign author on same source, ambiguous current rows and a different source on the same target never become owned names"],
+    ["U03 exact own observation (ordinary app role, loopback TCP)","malformed tags, extra field, other actor/family or future adult source fail closed; unknown inputs never acquire identifiers"],
+    ["U03 exact own observation (ordinary app role, loopback TCP)","missing or malformed settled 204 proof never restarts an edit or makes the current successor visible"],
+    ["U03 exact own observation (ordinary app role, loopback TCP)","page limit is based only on 21 eligible observations; same labels never collapse, authority is revalidated on the next page"],
+    ["U03 exact own observation (ordinary app role, loopback TCP)","same-key concurrency, cross-protocol mismatch, later warm supersession, session revoke deny zero more writes"],
+    ["U03 exact own observation (ordinary app role, loopback TCP)","target future age, unknown provenance or target binding returns no material and denies cold edit"]
   ] },
   "tests/integration/participations-accept-concurrency.test.ts": { "sourceSha256": "bdf374e63616a1394e15dbfbb442d328f5e1c51be0f838f70cf3008639561752", "cases": [
     ["Slice 4 participation concurrency","accept vs decline has exactly one successful state transition"],
@@ -6251,6 +6266,23 @@
     ["U09 current own DRAFT recovery over TCP","restores the same draft and the exact original UNSURE result after two logins"],
     ["U09 current own DRAFT recovery over TCP","selects only the current contiguous version, ignores prior preserved drafts and approved plans"],
     ["U09 current own DRAFT recovery over TCP","serializes all-format head insertion and prevents cross-owner, duplicate-root and skipped-version chains"]
+  ] },
+  "tests/integration/phase4-caregiver-current-own-pending-confirmation.test.ts": { "sourceSha256": "6e5016467650f15d8c54c72c874210e64b185c3a303946056d5c1c49a9e2aefc", "cases": [
+    ["U09 current own pending confirmation recovery over TCP","denies revoked/changed protected proof and late session expiry, does not mask unexpected failure"],
+    ["U09 current own pending confirmation recovery over TCP","distinguishes malformed persisted feedback from neutral unavailable same-version mismatch or absent row"],
+    ["U09 current own pending confirmation recovery over TCP","does not disclose a pending version on non-primary or safety hold case, or ambiguous family"],
+    ["U09 current own pending confirmation recovery over TCP","does not disclose to another adult manager, same-family non-manager, or stale session"],
+    ["U09 current own pending confirmation recovery over TCP","does not select a prior pending version after an actual newer proposal"],
+    ["U09 current own pending confirmation recovery over TCP","does not treat genuine PAUSED and SUPERSEDED versions as pending"],
+    ["U09 current own pending confirmation recovery over TCP","keeps DRAFT, pending and separate explicit activation distinct"],
+    ["U09 current own pending confirmation recovery over TCP","pins the actual read before a competing write; subsequent detail cannot reuse stale pending eligibility"],
+    ["U09 current own pending confirmation recovery over TCP","preserves strict route grammar, no view behavior and minimal response union"],
+    ["U09 current own pending confirmation recovery over TCP","preserves the full source boundary when Consent is really withdrawn"],
+    ["U09 current own pending confirmation recovery over TCP","rejects expiration of the original physical review_at while protected read is in flight"],
+    ["U09 current own pending confirmation recovery over TCP","rejects future or untrusted adult facts, actual underage/unknown, and impossible minor-mode state"],
+    ["U09 current own pending confirmation recovery over TCP","restores exactly the same ready original feedback after two real cold logins without writes or activation"],
+    ["U09 current own pending confirmation recovery over TCP","waits for a writer-first same-version feasibility transition instead of returning a stale pending reference"],
+    ["U09 current own pending confirmation recovery over TCP","will not pick an earlier pending plan when the real all-format head is not a narrow action plan"]
   ] },
   "tests/integration/phase4-caregiver-execution-feedback.test.ts": { "sourceSha256": "7f1d9f2a9d5248fc16e66a713aad15fab8b1da087785fe9f7839b2d2337d7818", "cases": [
     ["T007 real network caregiver execution feedback","EF11 rejects correctly signed contradictory raw JSON, types, scope, expiry and cross-domain MACs"],
@@ -6713,14 +6745,14 @@
     ["Phase 5 / Production Readiness E — Startup & WeChat fail-closed boundary","keeps WeChat login strictly fail-closed on upstream failure in production"],
     ["Phase 5 / Production Readiness E — Startup & WeChat fail-closed boundary","matches Dockerfile runner Node patch version with root package.json and CI baseline"]
   ] },
-  "tests/integration/referral-openapi.test.ts": { "sourceSha256": "933d09ab1bb7389831bd3f445eec70268981d46d3d29ee102ddbf572e4357f33", "cases": [
+  "tests/integration/referral-openapi.test.ts": { "sourceSha256": "001bb4f707804bbc7d28b66b9dbba5849a918ce7624ffb4adbab66297b1b5458", "cases": [
     ["Slice 35 Referral route surface","binds each Staff route to its strict locator schema and response statuses"],
     ["Slice 35 Referral route surface","declares only strict bodies and the frozen response statuses"],
     ["Slice 35 Referral route surface","registers the seven existing operations and the assigned Staff GET"],
     ["Slice 35 Referral route surface","uses strict Staff schemas without prescribing attempt counts"],
     ["Slice 35 Referral route surface","validates the assigned Staff response as strict four-field work items"]
   ] },
-  "tests/integration/referral.test.ts": { "sourceSha256": "e5248d914faf2e326eefb879db42d24c31d3ee4cf1e24fceebc16bae34cfde5b", "cases": [
+  "tests/integration/referral.test.ts": { "sourceSha256": "dec42b499260e3a8c4e4d5af9a55e8b18b9c78891bc77e4cbf84cfdfe50dddce", "cases": [
     ["Slice 35 Group I user Referral HTTP","allows a currently admitted Referral while Safety Hold keeps the Case unchanged"],
     ["Slice 35 Group I user Referral HTTP","creates, reads, accepts and declines with truthful receipts and ETags"],
     ["Slice 35 Group I user Referral HTTP","decline remains lawful after refusal and does not resurrect or duplicate events"],
@@ -6741,6 +6773,7 @@
     ["Slice 35 Group I user Referral HTTP","uses the current offer policy and withholds details or replays when policy applicability is unknown"],
     ["Slice 35 Group I user Referral HTTP","waits for current account authority and suppresses a committed receipt after epoch revocation"],
     ["authorizes the Staff Referral endpoint only with current C3 authority for its Case"],
+    ["exposes only authorized complete outcome publications and reuses both original Staff commands over TCP"],
     ["offers only independently disclosed actual attempts and records the selected one using the original command"],
     ["releases no withdrawn Referral path while a real C2 HOLD remains in force"]
   ] },
@@ -7748,7 +7781,8 @@
     ["Finding #23: resolveCurrentInterventionDefinition fail-closed contract","rejects nonexistent intervention definition -> INVALID (NOT_EXACT)"],
     ["Finding #23: resolveCurrentInterventionDefinition fail-closed contract","rejects unknown intervention definition state -> INVALID (fail closed)"]
   ] },
-  "tests/unit/members-uuid-validation-finding38.test.ts": { "sourceSha256": "4e9ef065438898ed2bb6782fb756e401243207baf72b4d5d515655092ae00a7c", "cases": [
+  "tests/unit/members-uuid-validation-finding38.test.ts": { "sourceSha256": "54c6f3396e76db1c234f1ad134a7f999b2afad5a8d33c48696629b239fb63312", "cases": [
+    ["Finding #38: Members Route Malformed UUID validation","rejects malformed family UUID for the explicit own-name GET before reading any data"],
     ["Finding #38: Members Route Malformed UUID validation","rejects malformed family UUID on PATCH /api/v1/families/:id/members/:personId with 422 VALIDATION_ERROR"],
     ["Finding #38: Members Route Malformed UUID validation","rejects malformed family UUID on POST /api/v1/families/:id/members with 422 VALIDATION_ERROR"],
     ["Finding #38: Members Route Malformed UUID validation","rejects malformed person UUID on PATCH /api/v1/families/:id/members/:personId with 422 VALIDATION_ERROR"]

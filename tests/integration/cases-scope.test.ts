@@ -92,6 +92,9 @@ describe('Case scope guard (T031)', () => {
     const draftUrl = '/api/v1/cases/:id/plans/current-draft';
     expect(app.hasRoute({ method: 'GET', url: draftUrl })).toBe(true);
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'] as const) expect(app.hasRoute({method, url:draftUrl})).toBe(false);
+    const pendingUrl = '/api/v1/cases/:id/plans/current-pending-confirmation';
+    expect(app.hasRoute({ method: 'GET', url: pendingUrl })).toBe(true);
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'] as const) expect(app.hasRoute({method, url:pendingUrl})).toBe(false);
     const recurrenceUrl = '/api/v1/cases/:id/recurrences';
     for (const method of ['GET', 'POST'] as const) {
       expect(app.hasRoute({ method, url: recurrenceUrl })).toBe(true);

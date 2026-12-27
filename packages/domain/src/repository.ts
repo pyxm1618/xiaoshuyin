@@ -1202,3 +1202,72 @@ export async function readOwnA2001ModelDecisions(
   );
   return rows;
 }
+
+// U03: candidates start at the actor's own active per-value records, not a
+// household roster. IDs are an internal cursor only; verify eligibility before
+// selecting any text or exposing even an identifier.
+// SHARE pins the creator across release but is compatible with the legacy
+// writer's audit-event FK KEY SHARE after its subject profile lock. An
+// exclusive family decision lock here would invert that order and deadlock.
+export async function lockOwnNameFamilyForRead(tx: Tx, familyId: string): Promise<boolean> {
+  const {rowCount} = await tx.query('SELECT id FROM families WHERE id=$1 FOR SHARE NOWAIT', [familyId]);
+  return rowCount === 1;
+}
+export async function scanOwnNameCandidateIds(tx: Tx, family: string, account: string, person: string, after: string | null) {
+  const { rows } = await tx.query<{id:string}>(`
+    SELECT DISTINCT v.person_id AS id FROM person_profile_values v
+    JOIN family_members m ON m.person_id=v.person_id AND m.family_id=$1
+    WHERE v.recorded_by_account_id=$2 AND v.provided_by_person_id=$3 AND v.person_id<>$3
+      AND v.attribute='DISPLAY_NAME' AND v.source_kind='GUARDIAN_OBSERVATION' AND v.status='RECORDED'
+      AND ($4::uuid IS NULL OR v.person_id>$4::uuid)
+    ORDER BY v.person_id LIMIT 32`, [family,account,person,after]);
+  return rows.map(r=>r.id);
+}
+
+// Returns no foreign text on an ambiguous or foreign row. The target's
+// processing-profile lock is also taken by the existing warm writer.
+export async function ownCurrentNameRow(tx: Tx, target: string, account: string, person: string) {
+  const {rows} = await tx.query<{id:string; name:string; predecessor:string|null; recorded_at:Date}>(`
+    SELECT v.id, v.value_text AS name, v.supersedes_id AS predecessor, v.recorded_at
+    FROM person_profile_values v WHERE v.person_id=$1 AND v.status='RECORDED'
+      AND v.attribute='DISPLAY_NAME' AND v.source_kind='GUARDIAN_OBSERVATION'
+      AND v.recorded_by_account_id=$2 AND v.provided_by_person_id=$3
+      AND NOT EXISTS(SELECT 1 FROM person_profile_values x WHERE x.person_id=v.person_id
+        AND x.attribute=v.attribute AND x.source_kind=v.source_kind AND x.status='RECORDED' AND x.id<>v.id)
+    FOR SHARE OF v`, [target,account,person]);
+  return rows[0]??null;
+}
+
+// Account-scoped physical receipt is a boolean corroboration of the exact
+// originating operation. No key, full snapshot or text from other sources
+// leaves SQL; hold the evidence against cleanup through transaction settlement.
+export async function ownNameOriginExists(tx:Tx, p:{family:string;target:string;account:string;person:string;
+  id:string;name:string;predecessor:string|null;warmHash:string;coldHash:string|null}) {
+  const {rows}=await tx.query(`
+    SELECT 1 FROM idempotency_keys r
+    WHERE r.actor_account_id=$1 AND r.command_type='MEMBER_UPDATE'
+    AND r.response_body->>'familyId'=$2 AND r.response_body->>'personId'=$3 AND (
+      (r.response_status=200 AND r.request_hash=$4 AND
+       r.response_body->'accountBound'='false'::jsonb AND r.response_body#>>'{profile,ageBand}'='MINOR_14_17'
+       AND (SELECT count(*)=1 AND bool_and(j->>'id'=$5 AND j->>'providedByPersonId'=$6 AND j->>'value'=$7)
+         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.response_body->'values')='array'
+           THEN r.response_body->'values' ELSE '[]'::jsonb END) AS j
+         WHERE j->>'source'='GUARDIAN_OBSERVATION' AND j->>'attribute'='DISPLAY_NAME' AND j->>'status'='RECORDED'))
+      OR (r.response_status=204 AND r.request_hash=$8 AND $9::text IS NOT NULL AND
+          r.response_body=jsonb_build_object('mode','OWN_OBSERVED_MEMBER_NAME_CAS_V1',
+            'familyId',$2::text,'personId',$3::text,'expectedValueId',$9::text,'newValueId',$5::text))
+    ) LIMIT 1 FOR SHARE OF r`,[p.account,p.family,p.target,p.warmHash,p.id,p.person,p.name,p.coldHash,p.predecessor]);
+  return rows.length===1;
+}
+
+// Caller must already hold target profile and exact source proof locks.
+export async function replaceOneOwnObservedName(tx:Tx,p:{target:string;expected:string;account:string;person:string;name:string}):Promise<string|null> {
+  const changed=await tx.query(`UPDATE person_profile_values SET status='SUPERSEDED' WHERE id=$1 AND person_id=$2
+    AND attribute='DISPLAY_NAME' AND source_kind='GUARDIAN_OBSERVATION' AND status='RECORDED'
+    AND provided_by_person_id=$3 AND recorded_by_account_id=$4`,[p.expected,p.target,p.person,p.account]);
+  if(changed.rowCount!==1) return null;
+  const result=await tx.query<{id:string}>(`INSERT INTO person_profile_values
+    (person_id,attribute,value_text,source_kind,provided_by_person_id,recorded_by_account_id,supersedes_id)
+    VALUES ($1,'DISPLAY_NAME',$2,'GUARDIAN_OBSERVATION',$3,$4,$5) RETURNING id`,[p.target,p.name,p.person,p.account,p.expected]);
+  return result.rows[0]!.id;
+}

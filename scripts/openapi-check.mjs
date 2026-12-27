@@ -20,6 +20,7 @@ import { compareReviewCompleteOpenApi } from './lib/review-openapi-equivalence.m
 const ROOT = new URL('..', import.meta.url).pathname;
 const GENERATED = join(ROOT, 'packages', 'generated', 'openapi.json');
 const FROZEN_DOCS = [
+  { label: '001-own-observed-member-names', path: join(ROOT,'specs','001-family-identity-core','contracts','own-observed-member-names.openapi.json') },
   { label: '017-staff-professional-candidate-list', path: join(ROOT, 'specs', '017-professional-knowledge-foundation', 'candidate-list', 'contracts', 'candidate-list.openapi.json') },
   {
     label: '038-own-confirmed-return-export',
@@ -486,6 +487,12 @@ export function compareSubset(frozen, generated, label, collidingSchemaNames, op
 
   for (const [key, f] of frozenOps) {
     let g = generatedOps.get(key);
+    if (label === '001-family-identity-core' && key === 'PATCH /api/v1/families/{id}/members/{personId}' && g) {
+      // The additive contract is compared in full below; separately retain the original warm projection.
+      const {'204': conditional, '503': dependency, ...warm}=g.responses;
+      if(g.parameters?.at(-1)?.name!=='If-Match'||!conditional||!dependency) fail('Missing conditional member update contract');
+      g={...g,parameters:g.parameters.slice(0,-1),responses:warm};
+    }
     if (label === '001-family-identity-core' && key === 'GET /api/v1/me') {
       if (!g || !equal(f.security, g.security)) fail('[001-family-identity-core] getMe authentication differs');
       const success = g.responses?.['200'];
@@ -661,9 +668,16 @@ export function compareSubset(frozen, generated, label, collidingSchemaNames, op
           evidenceRef: strictResponseBranch({ sourceId: locator, recordId: locator, recordVersion: locator }),
         }) },
       });
+      const ref = strictResponseBranch({sourceId:locator, recordId:locator, recordVersion:locator});
+      const outcomeSelectionMember = projection({referralId:uuid,status:{type:'string',const:'CONTACTED'},version,serviceLabel:text(80),
+        outcomes:{type:'array',minItems:1,items:{oneOf:[
+          strictResponseBranch({kind:{type:'string',const:'CONNECTED'},occurredAt:dateTime(true),description:text(120),handoffEvidenceRef:ref}),
+          strictResponseBranch({kind:{type:'string',const:'UNREACHABLE'},description:text(120),attempts:{type:'array',minItems:1,
+            items:strictResponseBranch({occurredAt:dateTime(true),evidenceRef:ref})}}),
+        ]}}});
       const expectedParameters = [
         { $ref: '#/components/parameters/CaseId' },
-        { name: 'view', in: 'query', required: false, schema: { type: 'string', const: 'CONTACT_SELECTION' } },
+        { name:'view',in:'query',required:false,schema:{type:'string',enum:['CONTACT_SELECTION','OUTCOME_SELECTION']} },
       ];
       const success = g.responses?.['200'];
       const media = success?.content?.['application/json'];
@@ -671,7 +685,7 @@ export function compareSubset(frozen, generated, label, collidingSchemaNames, op
       if (!equal(g.parameters, expectedParameters)
           || !equal(Object.keys(success?.content ?? {}), ['application/json'])
           || !equal(Object.keys(media ?? {}), ['schema'])
-          || !equal(media?.schema, { anyOf: [defaultMember, contactSelectionMember] })) {
+          || !equal(media?.schema, { anyOf: [defaultMember, contactSelectionMember, outcomeSelectionMember] })) {
         fail('[035-referral-foundation] exact CONTACT_SELECTION selector or response contract differs');
       }
       g = { ...g, parameters: g.parameters.slice(0, 1), responses: { ...g.responses,
@@ -914,6 +928,13 @@ function main() {
     unionSchemas.add(name);
   }
   for (const doc of frozenDocs) {
+    if(doc.label==='001-own-observed-member-names') {
+      for(const [path,methods] of Object.entries(doc.spec.paths)) {
+        if(!equal(methods,generated.paths[path])) fail('Own observed name contract mismatch: '+path);
+        for(const method of Object.keys(methods)) unionOps.add(method.toUpperCase()+' '+path);
+      }
+      continue;
+    }
     if (doc.label === '017-staff-professional-candidate-list') {
       const path = '/api/v1/staff/professional-knowledge/candidates';
       if (!equal(doc.spec.paths[path], generated.paths[path])) fail('Professional candidate metadata contract differs');

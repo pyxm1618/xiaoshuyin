@@ -9,7 +9,11 @@ describe('Finding #38: Members Route Malformed UUID validation', () => {
       post(path: string, handler: Function) {
         routes[`POST ${path}`] = { method: 'POST', handler };
       },
-      patch(path: string, handler: Function) {
+      get(path: string, _options: object, handler: Function) {
+        routes[`GET ${path}`] = { method: 'GET', handler };
+      },
+      patch(path: string, options: object | Function, configuredHandler?: Function) {
+        const handler = configuredHandler ?? options as Function;
         routes[`PATCH ${path}`] = { method: 'PATCH', handler };
       },
     } as any;
@@ -17,6 +21,7 @@ describe('Finding #38: Members Route Malformed UUID validation', () => {
 
   function makeMockReply() {
     const reply: any = {};
+    reply.header = vi.fn().mockReturnValue(reply);
     reply.status = vi.fn().mockReturnValue(reply);
     reply.send = vi.fn().mockImplementation((payload) => {
       reply.sentBody = payload;
@@ -73,4 +78,13 @@ describe('Finding #38: Members Route Malformed UUID validation', () => {
     expect(reply.status).toHaveBeenCalledWith(422);
     expect(reply.sentBody.code).toBe('VALIDATION_ERROR');
   });
+  it('rejects malformed family UUID for the explicit own-name GET before reading any data', async () => {
+    const handler = app.routes['GET /api/v1/families/:id/own-observed-member-names'].handler;
+    const reply = makeMockReply();
+    await handler({ params: {id: 'bad-family-uuid'}, query: {} }, reply);
+    expect(reply.status).toHaveBeenCalledWith(422);
+    expect(reply.sentBody.code).toBe('VALIDATION_ERROR');
+    expect(reply.header).toHaveBeenCalledWith('Cache-Control','private, no-store');
+  });
+
 });

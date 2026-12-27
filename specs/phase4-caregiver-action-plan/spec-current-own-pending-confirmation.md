@@ -1,0 +1,14 @@
+# U09 · 本人待确认方案找回 · Spec / Clarify（R1 / 仅待 A1）
+本稿只投影现有 V1，不改最高需求或 #505 四份冻结件，不授权代码或远端发布。预核真实 integration `aadd24e6fb9534ad58fa625ad4c6d1486ca670b8` / tree `0410426c35af8eca7572140964da209ce932fad7`（#508 own-post 仍由原线处理）；实现必须在已接收且重核同合同的 integration 基线，若漂移影响锁/权限/语义须回 A1。
+
+## 产品事实及 RED
+- AGENTS.md 指定 V1产品需求 / V1技术设计 为最高相应权威。Docs/V1产品需求.md L495–517 §2.7 明分草案、待确认、生效、替换、暂停；L5461–5492 §17 要按授权找回历版 Plan；L5952–5982 §23 U09 “查看、确认和管理 Plan Version”；L5995 V1-C07 必须区分各版本状态。技术设计 §28.11 L3978 U09 验收明确 DRAFT/PENDING/ACTIVE/SUPERSEDED/PAUSED；§PlanVersion L856–871 保留 validation_result、parent_confirmation、状态。总产品需求 L1053、1329 普通方案按规则校验后家长确认，不能替用户确认。没有最高产品明文排除待确认找回。
+- #505 的原 spec-current-own-draft.md L2,8,10 及原 tasks L7 明确只处理 DRAFT；该冻结本身正确且继续不变。现在单独补缺，而不是把待确认说成 DRAFT 或重写原冻结。
+- preflight 实际普通非 BYPASS RLS PG18.6/vector0.8.7 本机 TCP：本人原 select/propose 后真正 POST feasibility CAN_EXECUTE / READY_TO_CONFIRM。migration 075 L605–606 持久同版转 PENDING_CONFIRMATION / CURRENT；Case PRIMARY OPEN PLANNING，validation 原合法，未确认且无 task/schedule/job。logout204→真实新 session 同 Account/Person，仅 Case；原 locator 200 UNAVAILABLE，六个现有 Case-only 路由亦无原 Plan ID/hash。持已知 ID 的旧默认 GET 200 精确原同版及完整原反馈，旧显式 CURRENT_DRAFT 404。原 Consent 真撤回后历史 GET 200 不披露当前 feasibility；旧 token 三读401、他家三读404；只读快照未变。最后唯一“仅 Case 找回同版本”断言实际 RED（原件 preflight/evidence.json）。
+
+## 需求与排除
+- U9P1 家长只凭当前主案和本人新 Session，显式选择「找回等待本人确认的原方案」，定位自己的唯一现势未确认 PENDING_CONFIRMATION，且已有同版真实 READY_TO_CONFIRM/CAN_EXECUTE、原 source 有效。现势详情严格再次核验同 Case/id/version/hash/CaseVersion/owner，返回原反馈字段。状态真实显示“待本人确认（尚未启用）”，不改原 DRAFT、不当作已生效、不自动调用 select/propose/feasibility/confirm/activate，不建立首次资格。
+- U9P2 独立窄只读接口：新 GET /api/v1/cases/{id}/plans/current-pending-confirmation，无 query/body/HEAD；200 仅严格同形 union AVAILABLE（state、caseId、id、version、contentHash）或 UNAVAILABLE（仅 state），ETag 真实锁定 Case version，no-store。另沿原 GET /api/v1/plans/{id}?view=CURRENT_PENDING_CONFIRMATION 严格 opt-in，保持 DTO、no-store、body.caseVersion、无新 ETag；严格成功必含原合法 READY_TO_CONFIRM feasibility、PENDING_CONFIRMATION、confirmation:null、followup:null。原无 view/default、CURRENT_DRAFT、原 locator 全部原行为及受测反例不变；此新 view 仅合法单值，不可 mixed/重复/未知/有 body，不 200 省 feedback，不透历史、无新增 list 或权限。
+- U9P3 仅现时已验证成年本人 Account/Person/唯一 Family manager、同 PRIMARY OPEN PLANNING Case、现时 CASE_READ/FAMILY_MANAGEMENT 原 RLS/专业发布/保护/Consent/来源、全链最高且唯一普通本人 ACTION_PLAN 精确行；真 PENDING_CONFIRMATION / CURRENT，原同版匹配 validation 与持久 original answer/outcome/reasonCodes/checkedAt。没有记录/当前性无法证明/失权/过期/非该状态不得透露 Plan。错误、基础异常与权限拒绝区分，损坏已存反馈两个新读通用500，非空 but 合法结构的 stale basis 返回中性不可用/严格拒绝；无源拒绝不 fallback。
+- U9P4 FE 只在真实 locator 后再 strict detail，验证真实四元、CaseVersion、本人状态、原反馈，不取缓存的 id/hash；新请求失败不调用默认 GET 或重提，不把 UNAVAILABLE 当 mayCreate/无历史。显示原反馈与当事人明确确认的后续操作；后续原确认 POST 由用户独立触发且原写侧完整重验权限、版本、保护/时间，读成功不是可授权确认。FE 独立分工与 A1，本 BE 交付不宣称已接真设备。
+排除：历史/他人/非当前主案、DRAFT/ACTIVE/PAUSED/SUPERSEDED 互相顶替、自动确认/启动/提醒/创建/AI、专业判定或阈值、OAuth、新 DDL/角色/RLS/处理授权、Main/生产/旧#490。若实际需要改变其中任何边界，STOP。

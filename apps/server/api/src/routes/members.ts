@@ -7,13 +7,14 @@
  * `Idempotency-Key` header.
  */
 
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { CreateMemberRequest, UpdateMemberRequest } from '@xiaoshuyin/contracts';
-import { setFamilyContext } from '../db/tx.js';
-import { readIdempotencyKey, runIdempotentCommand, sendCommandOutcome } from '../idempotency.js';
+import { assertIdentityContextMatches, setFamilyContext, withIdentityTransaction } from '../db/tx.js';
+import { lockIdempotentCommandInTransaction, peekIdempotentCommandInTransaction, readIdempotencyKey, runIdempotentCommand, sendCommandOutcome } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
 import {
-  hashPayload,
+  hashPayload, getAccountById, lockPersonForRead, lockPersonForReadNowait, lockFamilyMemberForRead,
+  resolveCurrentFamily, sampleDatabaseReleaseClock, insertIdempotencyKey,
   checkSourceAcceptability,
   resolveProvenanceProvider,
   insertFamilyMember,
@@ -38,13 +39,16 @@ import {
   getCurrentNoticeVersion,
   getConsentRecordById,
   getValidConsentForBinding,
-  getComplianceProfileForUpdate,
+  getComplianceProfileForUpdate, getComplianceProfileForCaseAuthorization, hasKnownAgeAuthority,
   getComplianceProfile,
   getConsentRecordForGate,
   bindConsentToPerson,
   insertComplianceProfile,
 } from '@xiaoshuyin/compliance';
+import {lockOwnNameFamilyForRead, scanOwnNameCandidateIds, ownCurrentNameRow, ownNameOriginExists, replaceOneOwnObservedName} from '../../../../../packages/domain/src/repository.js';
 import type pg from 'pg';
+import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
+import { verifyToken } from '../auth/session-token.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -196,7 +200,134 @@ async function buildMemberResponse(
   };
 }
 
-export function registerMemberRoutes(app: FastifyInstance, pool: pg.Pool) {
+
+const OWN_MODE = 'OWN_OBSERVED_MEMBER_NAME_CAS_V1' as const;
+const ownValue = (value:string) => [{attribute:'DISPLAY_NAME',value,source:'GUARDIAN_OBSERVATION'}] as const;
+const unavailable = () => ({state:'UNAVAILABLE'} as const);
+function ownedError(statusCode:number,code:string):never {
+  throw Object.assign(new Error(code),{statusCode,code});
+}
+type OwnWrite = {target:string;expected:string;name:string;key:string};
+type NameItem = {personId:string;valueId:string;displayName:string;source:'GUARDIAN_OBSERVATION';recordedAt:string};
+
+async function scopedObservedName(pool:pg.Pool, req:FastifyRequest, family:string, secret:string|undefined, after:string|null, edit?:OwnWrite) {
+  const rawAccount=req.actor?.accountId, rawPerson=req.actor?.personId;
+  const auth=req.headers.authorization;
+  const token=secret && typeof auth==='string' && auth.startsWith('Bearer ') && verifyToken(auth.slice(7),secret,-1);
+  if(!token||!rawAccount||!rawPerson||token.accountId!==rawAccount) return ownedError(401,'UNAUTHENTICATED');
+  const account=rawAccount,person=rawPerson;
+  const command=edit ? {accountId:account,commandType:'MEMBER_UPDATE' as const,idempotencyKey:edit.key,
+    requestHash:hashPayload({mode:OWN_MODE,familyId:family,targetPersonId:edit.target,expectedValueId:edit.expected,values:ownValue(edit.name)})} : null;
+  const res=await withIdentityTransaction(pool,{accountId:account,purpose:'SELF_IDENTITY'},async tx=>{
+    if(command) await lockIdempotentCommandInTransaction(tx,command);
+    const a=await getAccountById(tx,account,'FOR SHARE');
+    if(!a||!hasAuthenticatedSessionAuthority({status:a.status,sessionEpoch:a.session_epoch},token.epoch)||
+       (await lockPersonForRead(tx,person))?.account_id!==account) return ownedError(401,'UNAUTHENTICATED');
+    await assertIdentityContextMatches(tx,{accountId:account,personId:person,purpose:'SELF_IDENTITY'});
+    const current=()=>resolveCurrentFamily(tx,person);
+    let f=await current();
+    if(f.status!=='RESOLVED'||f.family.id!==family) return ownedError(403,'FORBIDDEN');
+    await setFamilyContext(tx,family,person,'FAMILY_MANAGEMENT');
+    await assertIdentityContextMatches(tx,{accountId:account,personId:person,purpose:'FAMILY_MANAGEMENT'});
+    if(!await lockOwnNameFamilyForRead(tx,family)||!await lockFamilyMemberForRead(tx,family,person)) return ownedError(403,'FORBIDDEN');
+    f=await current();
+    if(f.status!=='RESOLVED'||f.family.id!==family||f.family.created_by_person_id!==person) return ownedError(403,'FORBIDDEN');
+    await requireFamilyAction(tx,{accountId:account,personId:person,familyId:family,action:'FAMILY_READ',
+      purpose:'FAMILY_MANAGEMENT',resource:{type:'FAMILY',familyId:family}});
+    await getComplianceProfileForUpdate(tx,person);
+    const adult=await getComplianceProfileForCaseAuthorization(tx,person);
+    if(!adult?.is_effective||adult.age_band!=='ADULT'||adult.minor_mode||
+       !hasKnownAgeAuthority({ageBand:adult.age_band,verifiedSource:adult.verified_source})) return ownedError(403,'FORBIDDEN');
+    const release=async()=>{
+      if((await sampleDatabaseReleaseClock(tx)).releaseAt.getTime()>=token.exp*1000) ownedError(401,'UNAUTHENTICATED');
+    };
+    await release();
+    async function targetOK(id:string) {
+      if(id===person||!await lockFamilyMemberForRead(tx,family,id)) return false;
+      const subject=await lockPersonForReadNowait(tx,id);
+      if(!subject||subject.account_id!==null) return false;
+      const profile=await getComplianceProfileForUpdate(tx,id);
+      const live=await getComplianceProfileForCaseAuthorization(tx,id);
+      if(!live?.is_effective||live.age_band!=='MINOR_14_17'||!live.minor_mode||
+        !hasKnownAgeAuthority({ageBand:live.age_band,verifiedSource:live.verified_source})||
+        !profile||(profile.guardian_person_id!==null&&profile.guardian_person_id!==person)||
+        profile.guardian_consent_record_id!==null||profile.guardian_consent_version!==null) return false;
+      return (await runProcessingGate(tx,id)).decision!=='BLOCK';
+    }
+    async function origin(id:string,row:NonNullable<Awaited<ReturnType<typeof ownCurrentNameRow>>>) {
+      const values=ownValue(row.name);
+      return ownNameOriginExists(tx,{family,target:id,account,person,id:row.id,name:row.name,predecessor:row.predecessor,
+        warmHash:hashPayload({familyId:family,targetPersonId:id,values}),
+        coldHash:row.predecessor?hashPayload({mode:OWN_MODE,familyId:family,targetPersonId:id,expectedValueId:row.predecessor,values}):null});
+    }
+    if(edit && command){
+      const id=edit.target;
+      if(!await targetOK(id)) return ownedError(403,'FORBIDDEN');
+      await requireFamilyAction(tx,{accountId:account,personId:person,familyId:family,action:'MEMBER_UPDATE',purpose:'FAMILY_MANAGEMENT',
+        targetPersonId:id,resource:{type:'MEMBER',familyId:family,personId:id}});
+      const row=await ownCurrentNameRow(tx,id,account,person);
+      if(!row||!await origin(id,row)) return ownedError(409,'MEMBER_NAME_CONFLICT');
+      const previous=await peekIdempotentCommandInTransaction(tx,command);
+      if(previous) {
+        if(previous.action==='MISMATCH') return ownedError(409,'IDEMPOTENCY_PAYLOAD_MISMATCH');
+        const b=previous.body as Partial<{mode:string;familyId:string;personId:string;expectedValueId:string;newValueId:string}>|null;
+        if(previous.status!==204||!b||Object.keys(b).length!==5||b.mode!==OWN_MODE||b.familyId!==family||b.personId!==id||
+          b.expectedValueId!==edit.expected||b.newValueId!==row.id||row.predecessor!==edit.expected||row.name!==edit.name)
+          return ownedError(409,'MEMBER_NAME_CONFLICT');
+      } else {
+        if(row.id!==edit.expected) return ownedError(409,'MEMBER_NAME_CONFLICT');
+        const successor=await replaceOneOwnObservedName(tx,{target:id,expected:row.id,account,person,name:edit.name});
+        if(!successor) return ownedError(409,'MEMBER_NAME_CONFLICT');
+        await insertAuditEvent(tx,family,account,'MEMBER_PROFILE_VALUE_RECORDED','PERSON',id);
+        await insertIdempotencyKey(tx,account,'MEMBER_UPDATE',edit.key,command.requestHash,204,
+          JSON.stringify({mode:OWN_MODE,familyId:family,personId:id,expectedValueId:row.id,newValueId:successor}));
+      }
+      await release(); return null;
+    }
+    const items:NameItem[]=[];
+    let cursor=after;
+    while(items.length<21){
+      const ids=await scanOwnNameCandidateIds(tx,family,account,person,cursor);
+      if(!ids.length) break;
+      for(const id of ids){
+        cursor=id;
+        if(!await targetOK(id)) continue;
+        const row=await ownCurrentNameRow(tx,id,account,person);
+        if(row&&await origin(id,row)) items.push({personId:id,valueId:row.id,displayName:row.name,source:'GUARDIAN_OBSERVATION',recordedAt:row.recorded_at.toISOString()});
+        if(items.length===21) break;
+      }
+      await release();
+      if(ids.length<32)break;
+    }
+    await release();
+    return items.length?{state:'AVAILABLE' as const,items:items.slice(0,20),nextAfter:items.length>20?items[19]!.personId:null}:unavailable();
+  });
+  if(Date.now()>=token.exp*1000) return ownedError(401,'UNAUTHENTICATED');
+  return res;
+}
+function sendOwnError(reply:FastifyReply,e:unknown) {
+  if(e&&typeof e==='object'&&'statusCode' in e&&[401,403,409,422,400].includes(Number(e.statusCode))){
+    const status=Number(e.statusCode), code=status===403?'FORBIDDEN':String('code' in e?e.code:'VALIDATION_ERROR');
+    return reply.status(status).send({code,message:code});
+  }
+  return reply.status(503).send({code:'DEPENDENCY_UNAVAILABLE',message:'Service unavailable'});
+}
+
+
+export function registerMemberRoutes(app: FastifyInstance, pool: pg.Pool, sessionSecret?:string) {
+  app.get('/api/v1/families/:id/own-observed-member-names',{exposeHeadRoute:false,onRequest:async(_req,reply)=>{reply.header('Cache-Control','private, no-store');}},async(req,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    const {id} = req.params as {id:string};
+    const q = req.query as {after?:string};
+    if(!UUID_PATTERN.test(id)||Object.keys(q).some(k=>k!=='after')||
+      (q.after!==undefined&&(typeof q.after!=='string'||!UUID_PATTERN.test(q.after)))) {
+      const err=toHttpError('VALIDATION_ERROR');return reply.status(err.statusCode).send(err);
+    }
+    try {return reply.send(await scopedObservedName(pool,req,id.toLowerCase(),sessionSecret,q.after??null));}
+    catch(e){return sendOwnError(reply,e);}
+  });
+
+
   // POST /api/v1/families/:id/members
   app.post('/api/v1/families/:id/members', async (req, reply) => {
     const actor = req.actor;
@@ -403,7 +534,7 @@ export function registerMemberRoutes(app: FastifyInstance, pool: pg.Pool) {
   });
 
   // PATCH /api/v1/families/:id/members/:personId
-  app.patch('/api/v1/families/:id/members/:personId', async (req, reply) => {
+  app.patch('/api/v1/families/:id/members/:personId', {onRequest:async(req,reply)=>{if(Object.hasOwn(req.headers,'if-match'))reply.header('Cache-Control','private, no-store');}}, async (req, reply) => {
     const actor = req.actor;
     const accountId = actor?.accountId;
     const personId = actor?.personId;
@@ -430,6 +561,23 @@ export function registerMemberRoutes(app: FastifyInstance, pool: pg.Pool) {
     }
 
     const { values } = parsed.data;
+    if(Object.hasOwn(req.headers,'if-match')){
+      reply.header('Cache-Control','private, no-store');
+      try {
+        const header=req.headers['if-match'];
+        const tag=typeof header==='string'&&/^"ppv-([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})"$/.exec(header);
+        const v=values[0];
+        if(!tag||!v||values.length!==1||v.attribute!=='DISPLAY_NAME'||v.source!=='GUARDIAN_OBSERVATION'||
+          Object.keys(v).some(k=>!['attribute','value','source'].includes(k))) {
+          const err=toHttpError('VALIDATION_ERROR');return reply.status(err.statusCode).send(err);
+        }
+        await scopedObservedName(pool,req,familyId.toLowerCase(),sessionSecret,null,
+          {target:targetPersonId.toLowerCase(),expected:tag[1]!,name:v.value,key:readIdempotencyKey(req)});
+        return reply.status(204).send();
+      }catch(e){return sendOwnError(reply,e);}
+    }
+
+
     const idempotencyKey = readIdempotencyKey(req);
     const requestHash = hashPayload({ familyId, targetPersonId, values });
 

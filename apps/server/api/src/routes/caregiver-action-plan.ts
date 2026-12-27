@@ -7,7 +7,7 @@ import { verifyToken } from '../auth/session-token.js';
 import { readIdempotencyKey } from '../idempotency.js';
 import { errorHandler, toHttpError } from '../plugins/error-handler.js';
 import {
-  CaregiverCurrentOwnDraft, CaregiverCurrentDraftView, CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
+  CaregiverCurrentOwnDraft, CaregiverCurrentOwnPendingConfirmation, CaregiverCurrentPlanReadView, CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
   CaregiverPlanConfirmationRequest, CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse, CaregiverPlanVersionResponse,
   CaregiverCheckinRequest, CaregiverCheckinReceipt, CaregiverExecutionTaskCollection, CaregiverExecutionFollowupCollection,
@@ -17,7 +17,7 @@ import {
   CaregiverReviewNotFound, CaregiverReviewInvalid, CaregiverReviewConflict,
   CaregiverReviewUnauthenticated, CaregiverReviewInternalError,
 } from '../../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
-import { confirmCaregiverActionPlan, getCaregiverDraftVersion, getStrictCurrentOwnDraft, locateCurrentOwnDraft, listCaregiverInterventionOptions, proposeCaregiverActionPlan,
+import { confirmCaregiverActionPlan, getCaregiverDraftVersion, getStrictCurrentOwnDraft, locateCurrentOwnDraft, getStrictCurrentOwnPendingConfirmation, locateCurrentOwnPendingConfirmation, listCaregiverInterventionOptions, proposeCaregiverActionPlan,
   recordCaregiverPlanFeasibility, selectCaregiverIntervention, type CaregiverProtectiveFactsResolver,
   recordCaregiverPlanCheckin, listCaregiverPlanTasks, locateOwnClosedExecutionReference, listCaregiverPlanFollowups, readCurrentConfirmedCaregiverReturn, readCurrentResumedCaregiverReturn,
   openCaregiverPlanReview, completeCaregiverPlanReview, listCaregiverPlanReviews, readCaregiverMaintenance,
@@ -179,12 +179,22 @@ export function registerCaregiverActionPlanRoutes(
     const result = await locateCurrentOwnDraft(pool, { ...readCaregiverSession(request, sessionSecret), caseId }, protectiveFacts, protectedUseLedger);
     return reply.header('ETag', caseVersionEtag(result.caseVersion)).header('Cache-Control', 'no-store').send(result.collection);
   });
+  app.get('/api/v1/cases/:id/plans/current-pending-confirmation', {
+    onRequest: app.authenticate, exposeHeadRoute: false,
+    schema: { operationId: 'getCurrentOwnCaregiverPendingConfirmation', tags: ['case'], security: [{ bearerAuth: [] }],
+      params: planParams, querystring: z.strictObject({}), response: { 200: CaregiverCurrentOwnPendingConfirmation, ...planResponseErrors } },
+  }, async (request, reply) => {
+    requireNoDraftBody(request);
+    const { id: caseId } = request.params as z.infer<typeof planParams>;
+    const result = await locateCurrentOwnPendingConfirmation(pool, { ...readCaregiverSession(request, sessionSecret), caseId }, protectiveFacts, protectedUseLedger);
+    return reply.header('ETag', caseVersionEtag(result.caseVersion)).header('Cache-Control', 'no-store').send(result.collection);
+  });
   app.get('/api/v1/plans/:id', {
     onRequest: app.authenticate,
     exposeHeadRoute: false,
     schema: {
       operationId: 'getCaregiverActionPlanVersion',
-      querystring: z.looseObject({ view: CaregiverCurrentDraftView.optional() }),
+      querystring: z.looseObject({ view: CaregiverCurrentPlanReadView.optional() }),
       summary: 'Read an authorized exact caregiver Plan version',
       tags: ['case'],
       security: [{ bearerAuth: [] }],
@@ -198,8 +208,10 @@ export function registerCaregiverActionPlanRoutes(
     const query = new URL(request.raw.url!, 'http://localhost').searchParams;
     if (query.has('view')) {
       requireNoDraftBody(request);
-      if (query.size !== 1 || !CaregiverCurrentDraftView.safeParse(query.get('view')).success) invalidDraftRead();
-      const current = await getStrictCurrentOwnDraft(pool, { ...identity, currentDraftId: planVersionId }, protectiveFacts, protectedUseLedger);
+      const parsed = CaregiverCurrentPlanReadView.safeParse(query.get('view'));
+      if (query.size !== 1 || !parsed.success) return invalidDraftRead();
+      const read = parsed.data === 'CURRENT_DRAFT' ? getStrictCurrentOwnDraft : getStrictCurrentOwnPendingConfirmation;
+      const current = await read(pool, { ...identity, currentDraftId: planVersionId }, protectiveFacts, protectedUseLedger);
       return reply.header('Cache-Control', 'no-store').send(current);
     }
     const version = await getCaregiverDraftVersion(pool, { ...identity, planVersionId }, protectiveFacts, protectedUseLedger);

@@ -50,6 +50,7 @@ const FROZEN_SCHEMAS = [
   'BindingStatusResponse',
   'CaregiverPlanFeasibility',
   'CaregiverCurrentOwnDraft',
+  'CaregiverCurrentOwnPendingConfirmation',
   'CaregiverPlanVersion',
   // T007/F3 EF16: exactly the independently frozen three-operation contract.
   'CaregiverFeedbackId',
@@ -306,6 +307,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'POST /api/v1/staff/cases/{id}/referrals/{referralId}/unreachable',
       'GET /api/v1/cases/{id}/goals/current',
       'GET /api/v1/cases/{id}/plans/current-draft',
+      'GET /api/v1/cases/{id}/plans/current-pending-confirmation',
       'GET /api/v1/cases/{id}/interventions',
       'GET /api/v1/cases/{id}/tasks',
       'GET /api/v1/cases/{id}/followups',
@@ -316,6 +318,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/compliance/profile',
       'GET /api/v1/consents',
       'GET /api/v1/families/current',
+      'GET /api/v1/families/{id}/own-observed-member-names',
       'GET /api/v1/identity-bindings/pending',
       'GET /api/v1/identity-bindings/status',
       'GET /api/v1/me',
@@ -530,6 +533,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       '/api/v1/staff/capability-grants/{grantId}/revoke',
       '/api/v1/families',
       '/api/v1/families/current',
+      '/api/v1/families/{id}/own-observed-member-names',
       '/api/v1/families/{id}/members',
       '/api/v1/families/{id}/members/{personId}',
       '/api/v1/compliance/guardian-consents/requests',
@@ -563,6 +567,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       // Common Core Goal runtime — single SAVE / CONFIRM surface + FE-006 current read.
       '/api/v1/cases/{id}/goals/current',
       '/api/v1/cases/{id}/plans/current-draft',
+      '/api/v1/cases/{id}/plans/current-pending-confirmation',
       '/api/v1/cases/{id}/goals',
       // Phase 4 caregiver Intervention options, draft and Plan version operations.
       '/api/v1/cases/{id}/interventions',

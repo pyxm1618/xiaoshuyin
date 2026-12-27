@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 2,
+  "changeId": "001-035-phase4-own-return-ops-outcomes",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "001-family-identity-core",
+      "specPath": "specs/001-family-identity-core",
+      "implementationPaths": [
+        "apps/server/api/src/app.ts",
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/members.ts",
+        "packages/domain/src/repository.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    },
+    {
+      "feature": "035-referral-foundation",
+      "specPath": "specs/035-referral-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/services/referrals.ts",
+        "packages/contracts/src/referral-schemas.ts",
+        "packages/domain/src/referral.ts"
+      ]
+    },
+    {
+      "feature": "phase4-caregiver-action-plan",
+      "specPath": "specs/phase4-caregiver-action-plan",
+      "implementationPaths": [
+        "apps/server/api/src/routes/caregiver-action-plan.ts",
+        "apps/server/api/src/services/caregiver-action-plan.ts",
+        "packages/contracts/src/caregiver-action-plan-schemas.ts"
+      ]
+    }
+  ]
+}
