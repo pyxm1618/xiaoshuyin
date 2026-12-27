@@ -56,7 +56,7 @@ export const MeWithDataRequestSourceChoicesResponse = MeResponse.extend({
 
 export const StaffDataRequestListQuery = z.strictObject({
   cursor: DataRequestCursorQuery.optional(),
-  view: z.literal('MY_CLAIMED_PENDING_SCOPE').optional(),
+  view: z.enum(['MY_CLAIMED_PENDING_SCOPE','MY_VERIFIED_PENDING_PROCESSING']).optional(),
 });
 export const StaffDataRequestClaimBody = z.strictObject({});
 export const StaffDataRequestCaseParams = z.strictObject({ caseId: DataRequestId });
@@ -84,6 +84,19 @@ export const DataRequestProgress = DataRequestReceiptItem.extend({
     'SCHEDULE_JOB', 'EXPORT', 'OBSERVABILITY', 'CONTROLLED_OBJECT',
   ])).min(1).max(9),
 });
+export const StaffVerifiedProcessingItem = z.strictObject({
+  requestId: DataRequestId, status: DataRequestProgress.shape.status,
+  ...verificationClock,
+  pendingCategories: DataRequestProgress.shape.pendingCategories.refine(values => {
+    const order = DataRequestProgress.shape.pendingCategories.element.options;
+    return values.every((value,index) => index === 0 || order.indexOf(value) > order.indexOf(values[index-1]!));
+  }).meta({ uniqueItems:true }),
+});
+export const StaffVerifiedProcessingList = z.strictObject({
+  items: z.array(StaffVerifiedProcessingItem).max(50),
+  nextCursor: z.string().min(5).max(128).regex(/^vp1\.[A-Za-z0-9_-]+$/).nullable(),
+});
+export const StaffWorkLists = z.union([StaffDataRequestList, StaffVerifiedProcessingList]);
 export const DataRequestProgressWithClaim = DataRequestProgress.extend({
   scopeReviewClaim: StaffDataRequestClaimReceipt.omit({ requestId: true }),
 });

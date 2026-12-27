@@ -8,7 +8,7 @@ import {
   listOwnA2001SourceChoices, listSelfDataRequests, lockFamilyForPrimaryDecision, lockFamilyMemberForRead, lockPersonForRead,
   recordOrFindDataRequest, sampleDatabaseReleaseClock, setDataRequestReadContext, setDataRequestSubmitContext,
   getSelfVerificationClock, getVerifiedSubmission, verifyStaffDataRequestScope, readStaffScopeVerificationReceipt,
-  claimStaffDataRightsRequest, getSelfDataRequestClaimTime, listStaffDataRightsRequests, readStaffDataRightsScope,
+  listStaffVerifiedProcessing, claimStaffDataRightsRequest, getSelfDataRequestClaimTime, listStaffDataRightsRequests, readStaffDataRightsScope,
   type DataRequestCursor, type DataRequestRow, type StaffDataRightsSession,
 } from '@xiaoshuyin/domain';
 import type pg from 'pg';
@@ -16,7 +16,7 @@ import type { z } from 'zod';
 import {
   OwnReturnHistoryItem, OwnReturnHistoryDetail, CreateOwnReturnExport, OwnReturnAttachment, OwnReturnReceipt, CreateDataRequestBody, DataRequestDetails, DataRequestDetailsWithClaim, DataRequestReceipt, DataRequestReceiptItem,
   DataRequestProgress, DataRequestProgressWithClaim, StaffDataRequestVerification,
-  StaffDataRequestClaimReceipt, StaffDataRequestList, type StaffDataRequestListQuery,
+  StaffDataRequestClaimReceipt, StaffDataRequestList, StaffVerifiedProcessingList,
 } from '../../../../../packages/contracts/src/data-request-schemas.js';
 import { withCurrentConfirmedCaregiverReturn } from './caregiver-action-plan.js';
 import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
@@ -322,6 +322,7 @@ async function executeStaffDataRights<T>(
         case 'P9204': fail('DATA_RIGHTS_CASE_UNAVAILABLE');
         case 'P9290': fail('IDEMPOTENCY_PAYLOAD_MISMATCH');
         case 'P9291': fail('DATA_REQUEST_CLAIM_CONFLICT');
+        case 'P9292':
         case '55P03':
         case '40P01': fail('DEPENDENCY_UNAVAILABLE');
       }
@@ -342,7 +343,7 @@ async function executeStaffDataRights<T>(
 }
 
 export function listDataRightsWorkItems(
-  pool: pg.Pool, input: SessionInput, caseId: string, { cursor: cursorQuery, view }: z.infer<typeof StaffDataRequestListQuery>,
+  pool: pg.Pool, input: SessionInput, caseId: string, { cursor: cursorQuery, view }: { cursor?: string|undefined; view?: 'MY_CLAIMED_PENDING_SCOPE'|undefined },
 ) {
   const cursor = cursorQuery === undefined ? null : decodeCursor(cursorQuery);
   return executeStaffDataRights(pool, input, caseId, 'DATA_REQUEST_STAFF_LIST', async (tx, session) => {
@@ -353,6 +354,27 @@ export function listDataRightsWorkItems(
       nextCursor: rows.length > pageSize && last ? encodeCursor({ id: last.requestId, submittedAt: last.submittedAt }) : null,
     });
   });
+}
+
+// SQL has already enforced the original claim chain and exact keyset order.
+// Never advance past the last published row when row 51 establishes a next page.
+export function presentVerifiedProcessingPage(rows: Awaited<ReturnType<typeof listStaffVerifiedProcessing>>) {
+  const last = rows[pageSize-1];
+  return StaffVerifiedProcessingList.parse({ items:rows.slice(0,pageSize), nextCursor:
+    rows.length > pageSize && last ? 'vp1.' + encodeCursor({id:last.requestId,submittedAt:last.verifiedAt}) : null });
+}
+
+export function readVerifiedProcessingPage(
+  pool: pg.Pool, input: SessionInput, caseId: string, cursorQuery: string | undefined,
+  onRelease: (read: () => Promise<z.infer<typeof StaffVerifiedProcessingList>>) => void,
+) {
+  if (cursorQuery !== undefined && !cursorQuery.startsWith('vp1.')) fail('VALIDATION_ERROR');
+  const cursor = cursorQuery === undefined ? null : decodeCursor(cursorQuery.slice(4));
+  if (cursor && cursor.id !== cursor.id.toLowerCase()) fail('VALIDATION_ERROR');
+  return executeStaffDataRights(pool, input, caseId, 'DATA_REQUEST_STAFF_LIST', async (tx, session) => {
+    const rows = await listStaffVerifiedProcessing(tx, session, cursor);
+    return presentVerifiedProcessingPage(rows);
+  }, onRelease);
 }
 
 export function claimDataRightsWorkItem(

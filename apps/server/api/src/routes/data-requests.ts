@@ -8,9 +8,9 @@ import {
   DataRequestDetailsWithClaim, DataRequestId, DataRequestKey, DataRequestSubmissionReceipt,
   StaffDataRequestCaseParams, StaffDataRequestClaimBody, StaffDataRequestClaimParams,
   DataRequestProgress, DataRequestProgressWithClaim, StaffDataRequestVerification,
-  StaffDataRequestClaimReceipt, StaffDataRequestList, StaffDataRequestListQuery,
+  StaffDataRequestClaimReceipt, StaffWorkLists, StaffVerifiedProcessingList, StaffDataRequestListQuery,
 } from '../../../../../packages/contracts/src/data-request-schemas.js';
-import { recoverStaffVerificationReceipt, getOwnReturnHistoryDetail, verifyDataRightsWorkItem, accessSelfReturnFile, checkOwnReturnRelease, claimDataRightsWorkItem, createSelfDataRequest, getSelfDataRequestDetails, listDataRightsWorkItems } from '../services/data-requests.js';
+import { readVerifiedProcessingPage, recoverStaffVerificationReceipt, getOwnReturnHistoryDetail, verifyDataRightsWorkItem, accessSelfReturnFile, checkOwnReturnRelease, claimDataRightsWorkItem, createSelfDataRequest, getSelfDataRequestDetails, listDataRightsWorkItems } from '../services/data-requests.js';
 
 export function setPrivateDataRequestCache(reply: FastifyReply): void {
   reply.header('Cache-Control', DataRequestCacheControl.value);
@@ -86,16 +86,41 @@ export function registerDataRequestRoutes(app: FastifyInstance, pool: pg.Pool, s
     return reply.code(200).send(details);
   });
 
+  type VerifiedPage = z.infer<typeof StaffVerifiedProcessingList>;
+  const pageReleases = new WeakMap<FastifyReply, { first: VerifiedPage; reread: () => Promise<VerifiedPage> }>();
   const staffErrors = { 401: ErrorSchema, 404: ErrorSchema, 422: ErrorSchema, 503: ErrorSchema, 500: ErrorSchema };
   const security = [{ bearerAuth: [] }];
   app.get<{ Params: z.infer<typeof StaffDataRequestCaseParams>; Querystring: z.infer<typeof StaffDataRequestListQuery> }>(
     '/api/v1/staff/cases/:caseId/data-requests', {
       ...prepare,
+      logSerializers: { req: (req) => ({ method: req.method, route: req.routeOptions?.url, requestId: req.id }) },
+      preValidation: async (req) => {
+        if (req.query.view !== 'MY_VERIFIED_PENDING_PROCESSING') return;
+        if (req.method !== 'GET') throw toHttpError('DATA_RIGHTS_CASE_UNAVAILABLE');
+        if (req.headers['transfer-encoding'] !== undefined ||
+          (req.headers['content-length'] !== undefined && req.headers['content-length'] !== '0')) throw toHttpError('VALIDATION_ERROR');
+      },
+      onSend: async (req,reply,payload) => {
+        if (reply.statusCode!==200 || req.query.view!=='MY_VERIFIED_PENDING_PROCESSING') return payload;
+        const gate=pageReleases.get(reply);
+        pageReleases.delete(reply);
+        if (!gate) throw toHttpError('INTERNAL_ERROR');
+        if (JSON.stringify(await gate.reread())!==JSON.stringify(gate.first)) throw toHttpError('DEPENDENCY_UNAVAILABLE');
+        return payload;
+      },
       schema: { operationId: 'listStaffCaseDataRequests', security, params: StaffDataRequestCaseParams,
-        querystring: StaffDataRequestListQuery, response: { ...staffErrors, 200: StaffDataRequestList } },
-    }, async (req) => listDataRightsWorkItems(pool, {
-      actor: req.actor, authorization: req.headers.authorization, sessionSecret,
-    }, req.params.caseId.toLowerCase(), req.query));
+        querystring: StaffDataRequestListQuery, response: { ...staffErrors, 200: StaffWorkLists } },
+    }, async (req,reply) => {
+      const input = { actor:req.actor, authorization:req.headers.authorization, sessionSecret };
+      const caseId = req.params.caseId.toLowerCase();
+      const {view,cursor} = req.query;
+      if (view!=='MY_VERIFIED_PENDING_PROCESSING') return listDataRightsWorkItems(pool,input,caseId,{view,cursor});
+      let reread: (()=>Promise<VerifiedPage>) | undefined;
+      const first=await readVerifiedProcessingPage(pool,input,caseId,cursor,read=>{reread=read;});
+      if (!reread) throw toHttpError('INTERNAL_ERROR');
+      pageReleases.set(reply,{first,reread});
+      return first;
+    });
   const verificationReleases = new WeakMap<FastifyReply, {
     first: z.infer<typeof StaffDataRequestVerification>;
     readAgain: () => Promise<z.infer<typeof StaffDataRequestVerification>>;

@@ -51,6 +51,7 @@ import {
   phase4VoluntaryPlanMigrationFile,
 } from '../setup/phase4-migration-inventory.js';
 
+const processingMigration = '119_data_rights_staff_verified_processing_read.sql';
 const verifyReceiptMigration = '118_data_rights_staff_verify_receipt_read.sql';
 const sourceReadMigration = '117_case_recurrence_source_read.sql';
 const ROOT = new URL('../..', import.meta.url).pathname;
@@ -688,6 +689,14 @@ async function assertFinding15SecurityDefinerPosture(
   if ((await client.query("SELECT 1 FROM schema_migrations WHERE filename='112_a2001_decision_binding.sql'")).rowCount === 1) {
     expectedDefiners['app.stop_a2001_predecessor'] = { searchPath: 'pg_catalog, pg_temp', appExecute: false };
   }
+  if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1',[processingMigration])).rowCount === 1) {
+    expectedDefiners['app.list_staff_own_verified_processing'] = { searchPath:'pg_catalog, pg_temp',appExecute:true };
+    const { rows } = await client.query(`SELECT oidvectortypes(p.proargtypes) AS args,p.proowner::regrole::text AS owner,
+      p.proretset AS returns_set,p.prorettype::regtype::text AS result FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname='app' AND p.proname='list_staff_own_verified_processing'`);
+    expect(rows).toEqual([{args:'uuid, integer, timestamp with time zone, uuid, uuid, timestamp with time zone, uuid',
+      owner:migratorRole,returns_set:true,result:'record'}]);
+  }
   if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1',[verifyReceiptMigration])).rowCount === 1) {
     expectedDefiners['app.read_staff_own_scope_verification'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
     const sig = await client.query(`SELECT oidvectortypes(p.proargtypes) AS args,p.prorettype::regtype::text AS result,
@@ -1025,7 +1034,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== currentConfirmedReturnMigration &&
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== familyMemoryAttemptMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
-      filename !== returnHistoryMigration && filename !== sourceReadMigration && filename !== verifyReceiptMigration &&
+      filename !== returnHistoryMigration && filename !== sourceReadMigration && filename !== verifyReceiptMigration && filename !== processingMigration &&
       !modelPurposeMigrations.includes(filename) &&
       filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
       filename !== a2001AdmissionMigration);
@@ -1080,7 +1089,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== phase4VoluntaryPlanMigrationFile && filename !== currentConfirmedReturnMigration &&
       filename !== dataRequestMigration && filename !== familyMemoryQueueMigration && filename !== familyMemoryCleanupMigration && filename !== familyMemoryAttemptMigration && filename !== reviewReservationMigration &&
       filename !== dataRequestScopeReviewMigration && filename !== reviewWaitMigration && filename !== exportMigration &&
-      filename !== returnHistoryMigration && filename !== sourceReadMigration && filename !== verifyReceiptMigration &&
+      filename !== returnHistoryMigration && filename !== sourceReadMigration && filename !== verifyReceiptMigration && filename !== processingMigration &&
       !modelPurposeMigrations.includes(filename) &&
       filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
       filename !== a2001AdmissionMigration);
@@ -2262,6 +2271,57 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       try {
         await client.query('REVOKE EXECUTE ON FUNCTION '+reader+' FROM xiaoshuyin_app');
         await expect(posture()).rejects.toThrow('app.read_staff_own_scope_verification xiaoshuyin_app EXECUTE');
+      } finally { await client.query('ROLLBACK'); }
+      expect(run()).toContain(`0 new, ${previous.length+1} previously applied.`);
+      expect(await ledger()).toEqual(after); await posture();
+    } finally { await client.end(); }
+  });
+
+  it('installs only the bounded 119 reader after 118; failed registration leaves the original activation unchanged', async () => {
+    const {dbUrl} = await createTempDatabase('xsy_atom_038_processing');
+    const dir = createTempMigrationDir();
+    const previous = repoMigrationFiles.filter(name => name < processingMigration);
+    expect(previous.at(-1)).toBe(verifyReceiptMigration);
+    for (const name of previous) copyFileSync(join(MIGRATIONS_DIR,name),join(dir,name));
+    const run = () => execFileSync('node',['scripts/db-migrate.mjs'],{cwd:ROOT,encoding:'utf8',
+      env:{...process.env,MIGRATIONS_DIR:dir,MIGRATION_DATABASE_URL:dbUrl}});
+    run();
+    const client = new Client({connectionString:dbUrl}); await client.connect();
+    try {
+      const ledger = async () => (await client.query('SELECT filename,content_checksum,applied_at::text FROM schema_migrations ORDER BY filename')).rows;
+      const posture = () => assertFinding15SecurityDefinerPosture(client,getMigratorRole(dbUrl),finding15UnauthorizedRole);
+      const sig = '(uuid,uuid,integer,timestamptz,uuid,uuid,bytea,text)';
+      const reader = 'app.list_staff_own_verified_processing(uuid,integer,timestamptz,uuid,uuid,timestamptz,uuid)';
+      const writer = 'app.verify_staff_own_message_scope'+sig;
+      const acl = async () => (await client.query("SELECT to_regprocedure($1)::text AS reader,has_function_privilege('xiaoshuyin_app',$2,'EXECUTE') AS active",[reader,writer])).rows[0];
+      const index = async () => (await client.query("SELECT to_regclass('public.data_requests_verified_processing_order')::text AS name")).rows[0].name;
+      const before = await ledger(); expect(await index()).toBe(null);
+      expect(before.map(i=>i.filename)).toEqual(previous);
+      const off = {reader:null,active:false}; expect(await acl()).toEqual(off);
+      copyFileSync(join(MIGRATIONS_DIR,processingMigration),join(dir,processingMigration));
+      await client.query(`CREATE FUNCTION test_119_abort() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'TEST_119_LEDGER_ABORT'; END; $$;
+        CREATE TRIGGER test_119_abort BEFORE INSERT ON schema_migrations FOR EACH ROW
+        WHEN (NEW.filename='119_data_rights_staff_verified_processing_read.sql') EXECUTE FUNCTION test_119_abort()`);
+      expect(run).toThrow('TEST_119_LEDGER_ABORT'); expect(await index()).toBe(null); expect(await acl()).toEqual(off); expect(await ledger()).toEqual(before);
+      await client.query('DROP TRIGGER test_119_abort ON schema_migrations; DROP FUNCTION test_119_abort()');
+      expect(run()).toContain(`1 new, ${previous.length} previously applied.`);
+      const after = await ledger();
+      expect(after.slice(0,-1)).toEqual(before);
+      expect(after.at(-1)).toMatchObject({filename:processingMigration,content_checksum:sha256(readFileSync(join(dir,processingMigration),'utf8'))});
+      expect(await acl()).toMatchObject({reader:expect.any(String),active:false});
+      expect(await index()).toBe('data_requests_verified_processing_order');
+      const idx=await client.query(`SELECT pg_get_indexdef(i.indexrelid) AS def,i.indisvalid AS valid,
+        i.indisunique AS is_unique FROM pg_index i WHERE i.indexrelid='public.data_requests_verified_processing_order'::regclass`);
+      expect(idx.rows).toEqual([{valid:true,is_unique:false,def:expect.stringContaining(
+        '(family_id, case_id, scope_review_claim_account_id, scope_review_claim_person_id, scope_review_claim_assignment_id, scope_review_claim_parent_grant_id, verified_at DESC, id DESC) WHERE')}]);
+      for (const term of ['DELETE','OWN_DIALOGUE_MESSAGE','IN_PROGRESS','PARTIAL','FAILED','verified_at IS NOT NULL'])
+        expect(idx.rows[0].def).toContain(term);
+      await posture();
+      await client.query('BEGIN');
+      try {
+        await client.query('REVOKE EXECUTE ON FUNCTION '+reader+' FROM xiaoshuyin_app');
+        await expect(posture()).rejects.toThrow('app.list_staff_own_verified_processing xiaoshuyin_app EXECUTE');
       } finally { await client.query('ROLLBACK'); }
       expect(run()).toContain(`0 new, ${previous.length+1} previously applied.`);
       expect(await ledger()).toEqual(after); await posture();

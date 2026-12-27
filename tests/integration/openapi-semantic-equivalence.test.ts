@@ -838,3 +838,37 @@ describe('035 CONTACT_SELECTION exact additive frozen comparator', () => {
     expect(result.stdout).not.toContain('035 direct comparator completed');
   });
 });
+
+it('119 preserves the frozen Staff queue and admits only the narrow original-claim verified processing projection', () => {
+  const harness = `
+    import {readFileSync} from 'node:fs';
+    import {compareDataRequestContract} from './scripts/openapi-check.mjs';
+    const doc=JSON.parse(readFileSync('packages/generated/openapi.json','utf8'));
+    const old=Bun.YAML.parse(readFileSync('specs/038-data-rights-request-intake/staff-scope-review-claim/contracts/data-request-scope-review-claim.openapi.yaml','utf8'));
+    const op=doc.paths['/api/v1/staff/cases/{caseId}/data-requests'].get;
+    const branches=op.responses['200'].content['application/json'].schema.anyOf;
+    const row=branches[1].properties.items.items;
+    switch(process.argv[1]) {
+      case 'valid':break;
+      case 'extra-view':op.parameters.at(-1).schema.enum.push('ANY_PROCESSING');break;
+      case 'lost-previous':op.parameters.at(-1).schema.enum.shift();break;
+      case 'default-changed':branches[0].properties.items.maxItems=80;break;
+      case 'case-injected':row.properties.caseId={type:'string'};break;
+      case 'raw-key':row.additionalProperties=true;break;
+      case 'missing-time':row.required=row.required.filter(x=>x!=='verifiedAt');break;
+      case 'complete':row.properties.status.enum.push('COMPLETE');break;
+      case 'any-ordering-duplicate':delete row.properties.pendingCategories.uniqueItems;break;
+      case 'third-shape':branches.push({type:'object'});break;
+      case 'extra-media':op.responses['200'].content['text/plain']={schema:{type:'string'}};break;
+      case 'media-extra-field':op.responses['200'].content['application/json'].example={items:[],nextCursor:null};break;
+      default:throw new Error('unknown probe');
+    }
+    compareDataRequestContract(old,doc,'038-staff-scope-review-claim');
+  `;
+  for (const probe of ['valid','extra-view','lost-previous','default-changed','case-injected','raw-key','missing-time','complete','any-ordering-duplicate','third-shape','extra-media','media-extra-field']) {
+    const result=spawnSync('bun',['-e',harness,probe],{cwd:ROOT,encoding:'utf8'});
+    if (probe==='valid') expect(result.status,result.stderr).toBe(0);
+    else {expect(result.status,probe).toBe(1);expect(result.stderr).toMatch(
+      probe==='extra-media'||probe==='media-extra-field' ? /038-staff-scope-review-claim/ : /processing (selector differs|branches differ)/);}
+  }
+});

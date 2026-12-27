@@ -12242,7 +12242,7 @@ export interface operations {
         parameters: {
             query?: {
                 cursor?: string;
-                view?: "MY_CLAIMED_PENDING_SCOPE";
+                view?: "MY_CLAIMED_PENDING_SCOPE" | "MY_VERIFIED_PENDING_PROCESSING";
             };
             header?: never;
             path: {
@@ -12252,7 +12252,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Pending scope review requests */
+            /** @description Pending scope review or verified processing requests */
             200: {
                 headers: {
                     "Cache-Control": "private, no-store";
@@ -12269,6 +12269,19 @@ export interface operations {
                             submittedAt: string;
                             /** Format: uuid */
                             requestId: string;
+                        }[];
+                        nextCursor: string | null;
+                    } | {
+                        items: {
+                            /** Format: uuid */
+                            requestId: string;
+                            /** @enum {string} */
+                            status: "IN_PROGRESS" | "FAILED" | "PARTIAL";
+                            /** Format: date-time */
+                            verifiedAt: string;
+                            /** Format: date-time */
+                            onlineDueAt: string;
+                            pendingCategories: ("SOURCE" | "EVIDENCE" | "CASE_PLAN_TASK" | "AI_RUN_CONTEXT_CACHE" | "MEMORY_EMBEDDING_INDEX" | "SCHEDULE_JOB" | "EXPORT" | "OBSERVABILITY" | "CONTROLLED_OBJECT")[];
                         }[];
                         nextCursor: string | null;
                     };
