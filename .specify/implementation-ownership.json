@@ -3423,6 +3423,19 @@
           "phase5-production-readiness-e"
         ]
       }
+    },
+    {
+      "id": "data-rights-staff-verified-processing-migration-119",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/119_data_rights_staff_verified_processing_read.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "038-data-rights-request-intake"
+        ]
+      }
     }
   ]
 }
