@@ -6933,7 +6933,7 @@
     ["C3 production Staff routes","requires a current session for REVOKE commit and replay"],
     ["C3 production Staff routes","requires an authenticated session and current SERVICE_CONTROL for both mutations"]
   ] },
-  "tests/integration/staff-authority-target-selection.test.ts": { "sourceSha256": "1ddb14fffa1564c63b7e944e851a914d42c0a7193dd94ab2d053eb96a1c2af6f", "cases": [
+  "tests/integration/staff-authority-target-selection.test.ts": { "sourceSha256": "708e0d4b588eb9260747c3d9f239beb0062de6f25ba2ca79387656fc5c8479a5", "cases": [
     ["C3 real selected deployment proof, authority and zero-write boundaries","bumped operator epoch before final decision is 401, without selecting or leaking; fresh session needs current exact grant"],
     ["C3 real selected deployment proof, authority and zero-write boundaries","deadline aborts a stalled release holding a real source lock; cleanup is independent of acknowledgement and a late rejection is consumed"],
     ["C3 real selected deployment proof, authority and zero-write boundaries","expired, revoked, non-control and CASE-only Staff cannot query the deployment selector; old epoch also fails before source"],
