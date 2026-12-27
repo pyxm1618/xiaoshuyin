@@ -9,6 +9,7 @@ import {
   StaffReferralConnectedRequest,
   StaffReferralWorkItemsResponse,
   StaffReferralContactSelectionResponse,
+  StaffReferralOutcomeSelectionResponse,
   StaffReferralReadResponse,
   StaffReferralViewQuery,
   StaffReferralUnreachableRequest,
@@ -89,7 +90,9 @@ describe('Slice 35 Referral route surface', () => {
     expect(route?.response['200']).toBe(StaffReferralReadResponse);
     expect(StaffReferralReadResponse.options[0]).toBe(StaffReferralWorkItemsResponse);
     expect(StaffReferralReadResponse.options[1]).toBe(StaffReferralContactSelectionResponse);
-    expect(StaffReferralReadResponse.options).toHaveLength(2);
+    expect(StaffReferralReadResponse.options[2]).toBe(StaffReferralOutcomeSelectionResponse);
+    expect(StaffReferralReadResponse.options).toHaveLength(3);
+    expect(StaffReferralViewQuery.safeParse({view:'OUTCOME_SELECTION'}).success).toBe(true);
     expect(route?.querystring).toBe(StaffReferralViewQuery);
     expect(StaffReferralViewQuery.safeParse({}).success).toBe(true);
     expect(StaffReferralViewQuery.safeParse({view:'CONTACT_SELECTION'}).success).toBe(true);

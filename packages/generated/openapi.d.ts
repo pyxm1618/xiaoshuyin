@@ -404,6 +404,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/families/{id}/own-observed-member-names": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getOwnObservedMemberNames"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/families/{id}/members/{personId}": {
         parameters: {
             query?: never;
@@ -1290,6 +1306,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cases/{id}/plans/current-pending-confirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getCurrentOwnCaregiverPendingConfirmation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/plans/{id}": {
         parameters: {
             query?: never;
@@ -1491,6 +1523,19 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         CaregiverCurrentOwnDraft: {
+            /** @constant */
+            state: "AVAILABLE";
+            /** Format: uuid */
+            caseId: string;
+            /** Format: uuid */
+            id: string;
+            version: number;
+            contentHash: string;
+        } | {
+            /** @constant */
+            state: "UNAVAILABLE";
+        };
+        CaregiverCurrentOwnPendingConfirmation: {
             /** @constant */
             state: "AVAILABLE";
             /** Format: uuid */
@@ -11115,7 +11160,7 @@ export interface operations {
     listStaffCaseReferrals: {
         parameters: {
             query?: {
-                view?: "CONTACT_SELECTION";
+                view?: "CONTACT_SELECTION" | "OUTCOME_SELECTION";
             };
             header?: never;
             path: {
@@ -11163,6 +11208,42 @@ export interface operations {
                                     recordVersion: string;
                                 };
                             }[];
+                        }[];
+                    } | {
+                        /** Format: uuid */
+                        caseId: string;
+                        items: {
+                            /** Format: uuid */
+                            referralId: string;
+                            /** @constant */
+                            status: "CONTACTED";
+                            version: number;
+                            serviceLabel: string;
+                            outcomes: ({
+                                /** @constant */
+                                kind: "CONNECTED";
+                                /** Format: date-time */
+                                occurredAt: string;
+                                description: string;
+                                handoffEvidenceRef: {
+                                    sourceId: string;
+                                    recordId: string;
+                                    recordVersion: string;
+                                };
+                            } | {
+                                /** @constant */
+                                kind: "UNREACHABLE";
+                                description: string;
+                                attempts: {
+                                    /** Format: date-time */
+                                    occurredAt: string;
+                                    evidenceRef: {
+                                        sourceId: string;
+                                        recordId: string;
+                                        recordVersion: string;
+                                    };
+                                }[];
+                            })[];
                         }[];
                     };
                 };
@@ -13193,12 +13274,97 @@ export interface operations {
             };
         };
     };
+    getOwnObservedMemberNames: {
+        parameters: {
+            query?: {
+                after?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["FamilyIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current own confirmed observations only */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        state: "AVAILABLE";
+                        items: {
+                            /** Format: uuid */
+                            personId: string;
+                            /** Format: uuid */
+                            valueId: string;
+                            displayName: string;
+                            /** @constant */
+                            source: "GUARDIAN_OBSERVATION";
+                            /** Format: date-time */
+                            recordedAt: string;
+                        }[];
+                        nextAfter: string | null;
+                    } | {
+                        /** @constant */
+                        state: "UNAVAILABLE";
+                    };
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Invalid input */
+            422: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     updateMemberProfile: {
         parameters: {
             query?: never;
             header: {
                 /** @description 关键命令幂等键（§8.5）。同 key 不同 payload → 409。 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Cold recovery: exactly one strong tag and only one DISPLAY_NAME/GUARDIAN_OBSERVATION value. No other value fields. Without the header the original warm command is unchanged. */
+                "If-Match"?: string;
             };
             path: {
                 id: components["parameters"]["FamilyIdPath"];
@@ -13220,6 +13386,14 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MemberResponse"];
                 };
+            };
+            /** @description Exact own observation replaced or verified same-key result; empty body */
+            204: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description `UNAUTHENTICATED` */
             401: {
@@ -13251,6 +13425,16 @@ export interface operations {
             /** @description `VALIDATION_ERROR` */
             422: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
+                headers: {
+                    "Cache-Control": "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -21741,11 +21925,80 @@ export interface operations {
             };
         };
     };
+    getCurrentOwnCaregiverPendingConfirmation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Exact current pending confirmation reference or unavailable */
+            200: {
+                headers: {
+                    ETag?: string;
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaregiverCurrentOwnPendingConfirmation"];
+                };
+            };
+            /** @description `UNAUTHENTICATED` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthenticatedError"];
+                };
+            };
+            /** @description Current Family, Case or Plan version unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Current Family is ambiguous */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Strict request validation failure */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `INTERNAL_ERROR` */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalError"];
+                };
+            };
+        };
+    };
     getCaregiverActionPlanVersion: {
         parameters: {
             query?: {
-                /** @description Strict current own draft only, no historical fallback. When present no other query or body is accepted. */
-                view?: "CURRENT_DRAFT";
+                /** @description Strict current own draft or current own pending confirmation, according to the explicit view. No historical fallback. When present no other query or body is accepted. */
+                view?: "CURRENT_DRAFT" | "CURRENT_PENDING_CONFIRMATION";
             };
             header?: never;
             path: {

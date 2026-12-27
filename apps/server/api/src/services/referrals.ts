@@ -26,6 +26,8 @@ import {
   listStaffReferralWorkItems,
   listAcceptedStaffReferrals,
   isValidEvidenceRef,
+  type OutcomeCaseScope, type OutcomeScope, type OutcomeChoice, type OutcomeCaseCoverage,
+  type ReferralOutcomeSelectionSource,
   type ReferralContactSelectionSource,
   type ReferralSelectionScope,
   lockFamilyForPrimaryDecision,
@@ -53,6 +55,7 @@ import {
   ReferralReceiptResponse,
   StaffReferralWorkItemsResponse,
   StaffReferralContactSelectionResponse,
+  StaffReferralOutcomeSelectionResponse,
   type ReferralReceiptResponseValue,
 } from '../../../../../packages/contracts/src/referral-schemas.js';
 import type { AuthorizedCaseReadContext } from '../auth/case-read-release.js';
@@ -95,6 +98,7 @@ interface ScopedReferralResult extends ReferralServiceResult {
 }
 
 export interface ReferralServiceDeps {
+  outcomeSelectionSource?: (tx: pg.PoolClient) => ReferralOutcomeSelectionSource;
   contactSelectionSource?: (tx: pg.PoolClient) => ReferralContactSelectionSource;
   resourceSource?: (tx: pg.PoolClient) => ReferralResourceSource;
   evidenceSource?: (tx: pg.PoolClient) => ReferralEvidenceSource;
@@ -743,14 +747,165 @@ async function listContactSelection(tx: pg.PoolClient, input: ReferralCaseInput,
   return {body: result.data, deadline};
 }
 
+// A single request budget applies even to checkout, an empty case, or a
+// source that never resolves. Only this selector owns this disposable checkout.
+// On timeout destroy the *physical* client (rollback + source locks), rather
+// than putting an abandoned transaction back in the pool. Stale callbacks
+// see only a revocable facade, never a pooled connection that may be reused.
+class OutcomeBudget {
+  readonly controller = new AbortController();
+  private until = performance.now()+2500;
+  private discard:(()=>void)|undefined;
+  private timer?:ReturnType<typeof setTimeout>;
+  remaining(){ const n=Math.floor(this.until-performance.now()); if(n<=0 || this.controller.signal.aborted)throw selectionUnavailable();return n; }
+  async run<T>(pool:pg.Pool, f:(pool:pg.Pool)=>Promise<T>):Promise<T>{
+    const self=this;
+    const wrapper=new Proxy(pool,{get(target,key){
+      if(key!=='connect')return Reflect.get(target,key,target);
+      return async()=>{
+        self.remaining();
+        if(target.waitingCount>0 || (target.idleCount===0 && target.totalCount>=(target.options.max??10))) throw selectionUnavailable();
+        const client=await target.connect();
+        if(self.controller.signal.aborted){ client.release(true);throw selectionUnavailable(); }
+        let done=false;
+        const release=(err?:Error|boolean)=>{if(!done){done=true;self.discard=undefined;client.release(err);}};
+        self.discard=()=>release(true);
+        return new Proxy(client,{get(real,k){
+          if(k==='release')return release;
+          if(k==='query')return (...args:unknown[])=>{
+            if(done || self.controller.signal.aborted) return Promise.reject(selectionUnavailable());
+            return Reflect.apply(real.query,real,args);
+          };
+          const value=Reflect.get(real,k,real);
+          return typeof value==='function'?value.bind(real):value;
+        }});
+      };
+    }});
+    const cutoff=new Promise<never>((_,reject)=>{this.timer=setTimeout(()=>{
+      this.controller.abort();this.discard?.();reject(selectionUnavailable());
+    },this.remaining());});
+    try{const value=await Promise.race([f(wrapper),cutoff]);this.remaining();return value;}
+    finally{clearTimeout(this.timer);this.controller.abort();this.discard?.();}
+  }
+}
+function sameScope<T extends object>(a:T,b:T):boolean{
+  return !!b && Object.keys(a).length===Object.keys(b).length && (Object.keys(a) as (keyof T)[]).every(k=>a[k]===b[k]);
+}
+const refKey=(r:ReferralEvidenceRef)=>JSON.stringify([r.sourceId,r.recordId,r.recordVersion]);
+function choiceRefs(c:OutcomeChoice):readonly ReferralEvidenceRef[]{
+  if(!c || typeof c!=='object' || Object.keys(c).length!==2)throw selectionUnavailable();
+  const rs=c.kind==='CONNECTED'?[c.handoffEvidenceRef]:c.kind==='UNREACHABLE'?c.evidenceRefs:null;
+  if(!Array.isArray(rs)||!rs.length||!rs.every(isValidEvidenceRef))throw selectionUnavailable();
+  return rs;
+}
+const choiceKey=(c:OutcomeChoice)=>JSON.stringify([c.kind,choiceRefs(c).map(refKey)]);
+async function listOutcomeSelection(tx:pg.PoolClient,input:ReferralCaseInput,
+  context:{caseId:string;familyId:string;assignmentId:string},deps:ReferralServiceDeps,budget:OutcomeBudget){
+  const selection=deps.outcomeSelectionSource?.(tx), source=deps.evidenceSource?.(tx);
+  if(!selection||!source?.prepareCase)throw selectionUnavailable();
+  const {accountId,personId}=input.actor;
+  const scope=Object.freeze({caseId:context.caseId,familyId:context.familyId,assignmentId:context.assignmentId,
+    actorAccountId:accountId,actorPersonId:personId});
+  const signal=budget.controller.signal;
+  const policy=await evaluateReferralProcessing(tx,personId,REFERRAL_STAFF_EVIDENCE);
+  if(policy.gate!=='ALLOW')throw selectionUnavailable();
+  let deadline=policy.effectiveUntil===null?Infinity:Date.parse(policy.effectiveUntil);
+  const check=async()=>{
+    budget.remaining();
+    const now=(await sampleDatabaseReleaseClock(tx)).releaseAt.getTime();
+    if(!(deadline>now))throw selectionUnavailable();
+    return now;
+  };
+  const coverage=async(result:Awaited<ReturnType<OutcomeCaseCoverage['prepareCase']>>)=>{
+    if(!result || result.status!=='VERIFIED'||!sameScope(scope,result.scope)||
+        !displayText(result.revision,128)||!Array.isArray(result.purposes)||result.purposes.length!==2||
+        result.purposes[0]!=='RECORD_CONNECTED'||result.purposes[1]!=='MARK_UNREACHABLE')throw selectionUnavailable();
+    deadline=Math.min(deadline,selectionExpiry(result.validUntil));await check();return result.revision;
+  };
+  await check();
+  const revision=await coverage(await protectedSourceRead(()=>selection.prepareCase(scope,signal)));
+  if(await coverage(await protectedSourceRead(()=>source.prepareCase!(scope,signal)))!==revision)throw selectionUnavailable();
+  type Work={referral:ReferralRecord;scope:OutcomeScope;choice:OutcomeChoice;requests:ReferralEvidenceRequest[]; times:string[]};
+  const work:Work[]=[];
+  const allRefs=new Set<string>();
+  for(const row of await listStaffReferralWorkItems(tx,scope)){
+    if(row.status!=='CONTACTED')continue;
+    await check();
+    const referral=await getReferral(tx,{caseId:scope.caseId,referralId:row.referralId});
+    if(referral.familyId!==scope.familyId||referral.caseId!==scope.caseId||referral.id!==row.referralId||
+      referral.status!=='CONTACTED'||referral.version!==row.version)throw selectionUnavailable();
+    const exact=Object.freeze({...scope,referralId:referral.id,referralVersion:referral.version,
+      resourceId:referral.resourceId,resourceVersion:referral.resourceVersion});
+    const list=await protectedSourceRead(()=>selection.list(exact,revision,signal));
+    if(!list||list.status!=='VERIFIED'||!sameScope(exact,list.scope)||list.revision!==revision||!Array.isArray(list.choices))throw selectionUnavailable();
+    deadline=Math.min(deadline,selectionExpiry(list.validUntil));await check();
+    if(!list.choices.every(c=>c&&typeof c==='object'))throw selectionUnavailable();
+    // A concluded failure and a successful handoff cannot both describe the
+    // same current referral. Do not decide precedence or trim a failure group.
+    if(new Set(list.choices.map(c=>c.kind)).size>1)throw selectionUnavailable();
+    for(const choice of list.choices){
+      const refs=choiceRefs(choice);
+      const requests=refs.map(reference=>{
+        const k=refKey(reference);if(allRefs.has(k))throw selectionUnavailable();allRefs.add(k);
+        return {use:choice.kind==='CONNECTED'?'RECORD_CONNECTED' as const:'MARK_UNREACHABLE' as const,reference,
+          referral,actorAccountId:accountId,actorPersonId:personId};
+      });
+      work.push({scope:exact,referral,choice,requests,times:[]});
+    }
+  }
+  // Phase one for the *whole case*: do not inspect any occurrence or display
+  // copy if one member of one outcome lacks current processing authority.
+  for(const w of work){
+    let subject=false;
+    for(const request of w.requests){
+      await check();
+      const p=await protectedSourceRead(()=>checkReferralEvidenceProcessing(tx,source,request,REFERRAL_STAFF_EVIDENCE,policy.effectiveUntil));
+      if(p.kind!=='ALLOW')throw selectionUnavailable();
+      subject ||= p.subjectPersonId!==null;deadline=Math.min(deadline,p.expiresAt);
+    }
+    if(subject&&w.requests.length>16)throw selectionUnavailable(); // original physical subject qualification, not a global count limit
+  }
+  for(const w of work)for(const request of w.requests){
+    await check();
+    const r=await protectedSourceRead(()=>source.resolve(request));const now=await check();
+    if(!r||r.status!=='VERIFIED'||!r.proof||!isValidEvidenceRef(r.proof.evidence)||
+      !matchesOccurrence(r.proof,request.reference,w.referral,w.choice.kind==='CONNECTED'?'CONNECTED':'FAILED',now))throw selectionUnavailable();
+    deadline=Math.min(deadline,selectionExpiry(r.validUntil));w.times.push(r.proof.occurredAt);
+  }
+  type Item={referralId:string;status:'CONTACTED';version:number;serviceLabel:string;outcomes:object[]};
+  const items=new Map<string,Item>(), visible=new Set<string>();
+  for(const w of work){
+    await check();
+    const d=await protectedSourceRead(()=>selection.display(w.scope,revision,w.choice,signal));
+    if(!d||d.status!=='VERIFIED'||!sameScope(w.scope,d.scope)||d.revision!==revision||
+      choiceKey(d.choice)!==choiceKey(w.choice)||!displayText(d.serviceLabel,80)||!displayText(d.description,120))throw selectionUnavailable();
+    deadline=Math.min(deadline,selectionExpiry(d.validUntil));
+    // No distinguishing by hidden identifiers, list order, or subsecond timing.
+    if(w.choice.kind==='UNREACHABLE' && new Set(w.times.map(t=>Math.floor(Date.parse(t)/1000))).size!==w.times.length)throw selectionUnavailable();
+    const signature=JSON.stringify([d.serviceLabel.normalize('NFKC'),w.choice.kind,d.description.normalize('NFKC'),
+      w.times.map(t=>Math.floor(Date.parse(t)/1000))]);
+    if(visible.has(signature))throw selectionUnavailable();visible.add(signature);
+    const item:Item=items.get(w.referral.id)??{referralId:w.referral.id,status:'CONTACTED' as const,version:w.referral.version,serviceLabel:d.serviceLabel,outcomes:[]};
+    if(item.serviceLabel!==d.serviceLabel)throw selectionUnavailable();
+    item.outcomes.push(w.choice.kind==='CONNECTED'?{kind:'CONNECTED',occurredAt:w.times[0],description:d.description,handoffEvidenceRef:w.choice.handoffEvidenceRef}
+      :{kind:'UNREACHABLE',description:d.description,attempts:w.choice.evidenceRefs.map((evidenceRef,i)=>({occurredAt:w.times[i],evidenceRef}))});
+    items.set(w.referral.id,item);
+  }
+  await check();
+  const parsed=StaffReferralOutcomeSelectionResponse.safeParse({caseId:scope.caseId,items:[...items.values()]});
+  if(!parsed.success)throw selectionUnavailable();return {body:parsed.data,deadline};
+}
+
 export async function listStaffCaseReferrals(
   pool: pg.Pool,
   input: ReferralCaseInput,
-  view?: 'CONTACT_SELECTION', deps: ReferralServiceDeps = {},
+  view?: 'CONTACT_SELECTION'|'OUTCOME_SELECTION', deps: ReferralServiceDeps = {},
 ): Promise<ReferralServiceResult> {
   const { accountId, personId } = input.actor;
+  const budget=view==='OUTCOME_SELECTION'?new OutcomeBudget():undefined;
   try {
-    const result = await withIdentityTransaction(pool, { accountId, purpose: 'SELF_IDENTITY' }, async (tx) => {
+    const run=(readPool:pg.Pool)=>withIdentityTransaction(readPool, { accountId, purpose: 'SELF_IDENTITY' }, async (tx) => {
+      if(budget) await tx.query("SELECT set_config('statement_timeout',$1,true),set_config('transaction_timeout',$1,true)",[String(budget.remaining())]);
       const context = await resolveStaffReferralContext(tx, input, true);
       const scope = { caseId: context.caseId, familyId: context.familyId };
       const authorizeRead = async (authority: typeof context) => {
@@ -764,7 +919,7 @@ export async function listStaffCaseReferrals(
       };
 
       await authorizeRead(context);
-      const selection = view === 'CONTACT_SELECTION' ? await listContactSelection(tx, input, context, deps) : undefined;
+      const selection = budget ? await listOutcomeSelection(tx,input,context,deps,budget) : view === 'CONTACT_SELECTION' ? await listContactSelection(tx, input, context, deps) : undefined;
       const body = selection?.body ?? StaffReferralWorkItemsResponse.parse({
         caseId: scope.caseId, items: await listStaffReferralWorkItems(tx, scope),
       });
@@ -785,11 +940,13 @@ export async function listStaffCaseReferrals(
       assertReleaseTime(input.actor, result, (await sampleDatabaseReleaseClock(tx)).releaseAt.getTime());
       return result;
     });
+    const result=budget ? await budget.run(pool,run) : await run(pool);
     assertReleaseTime(input.actor, result, Date.now());
     return { status: result.status, etag: result.etag, body: result.body };
   } catch (error) {
     if (error instanceof Error && 'code' in error) {
       if (error.code === '42501') throw httpError('CASE_NOT_FOUND');
+      if (budget && ['25P04','57014','57P01'].includes(String(error.code))) throw selectionUnavailable();
       if (error.code === '55P03') throw httpError('DEPENDENCY_UNAVAILABLE', 'Referral authority is busy');
     }
     throw error;

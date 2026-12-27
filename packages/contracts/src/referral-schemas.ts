@@ -69,7 +69,7 @@ export const StaffReferralWorkItemsResponse = z.strictObject({
   })),
 });
 
-export const StaffReferralViewQuery = z.strictObject({ view: z.literal('CONTACT_SELECTION').optional() });
+export const StaffReferralViewQuery = z.strictObject({ view: z.enum(['CONTACT_SELECTION', 'OUTCOME_SELECTION']).optional() });
 export const StaffReferralContactSelectionResponse = z.strictObject({
   caseId: UUID,
   items: z.array(z.strictObject({
@@ -82,8 +82,22 @@ export const StaffReferralContactSelectionResponse = z.strictObject({
   })),
 });
 
-// An empty collection is valid in either view; this must be anyOf, not oneOf.
-export const StaffReferralReadResponse = z.union([StaffReferralWorkItemsResponse, StaffReferralContactSelectionResponse]);
+const approvedDescription = z.string().trim().min(1).max(120);
+const occurrenceTime = z.iso.datetime({offset:true});
+export const StaffReferralOutcomeSelectionResponse = z.strictObject({
+  caseId: UUID,
+  items: z.array(z.strictObject({
+    referralId: UUID, status: z.literal('CONTACTED'), version: POSITIVE_INT,
+    serviceLabel: z.string().trim().min(1).max(80),
+    outcomes: z.array(z.discriminatedUnion('kind', [
+      z.strictObject({kind:z.literal('CONNECTED'), occurredAt:occurrenceTime, description:approvedDescription, handoffEvidenceRef:ReferralEvidenceRefSchema}),
+      z.strictObject({kind:z.literal('UNREACHABLE'), description:approvedDescription,
+        attempts:z.array(z.strictObject({occurredAt:occurrenceTime, evidenceRef:ReferralEvidenceRefSchema})).min(1)}),
+    ])).min(1),
+  })),
+});
+// Empty items is valid in every view; the outer schema must be anyOf.
+export const StaffReferralReadResponse = z.union([StaffReferralWorkItemsResponse, StaffReferralContactSelectionResponse, StaffReferralOutcomeSelectionResponse]);
 
 const ReferralResourceProjection = z.discriminatedUnion('availability', [
   z.strictObject({

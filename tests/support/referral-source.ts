@@ -13,6 +13,7 @@ import {
   hashPayload,
   type ReferralEvidenceRef,
   type ReferralContactSelectionSource,
+  type OutcomeCaseScope, type OutcomeScope, type OutcomeChoice, type OutcomeCaseCoverage, type ReferralOutcomeSelectionSource,
   type ReferralSelectionScope,
   type ReferralEvidenceRequest,
   type ReferralEvidenceSource,
@@ -739,3 +740,76 @@ export function referralTestResourceSource(tx: pg.PoolClient): ReferralResourceS
     },
   });
 }
+
+/** Isolated test deployment only. Selection, evidence coverage and approved
+ * display are separately issued. Each complete selection revision includes all
+ * its members in one immutable, row-locked publication (so additions cannot
+ * appear outside the pinned publication, including an empty one). */
+export async function installOutcomeFixture(client:FixtureWriter){
+  // Readers have SELECT only. Publication owner changes contend on exactly the
+  // same transaction-scoped lock, including publication of a first empty set.
+  await client.query(`CREATE FUNCTION referral_fixture.lock_outcome_revision() RETURNS trigger LANGUAGE plpgsql
+    SET search_path=pg_catalog,pg_temp AS $$
+    DECLARE cid uuid; aid uuid;
+    BEGIN
+      IF TG_OP='UPDATE' AND (OLD.case_id,OLD.assignment_id) IS DISTINCT FROM (NEW.case_id,NEW.assignment_id)
+        THEN RAISE EXCEPTION 'Immutable fixture scope'; END IF;
+      IF TG_OP='DELETE' THEN cid:=OLD.case_id;aid:=OLD.assignment_id; ELSE cid:=NEW.case_id;aid:=NEW.assignment_id;END IF;
+      PERFORM pg_advisory_xact_lock(hashtextextended(TG_TABLE_NAME||':'||cid::text||':'||aid::text,0));
+      IF TG_OP='DELETE' THEN RETURN OLD;END IF;RETURN NEW;
+    END $$`);
+  for(const name of ['outcome_selection','outcome_evidence','outcome_display'] as const){
+    await client.query(`CREATE TABLE referral_fixture.${name}(
+      case_id uuid, family_id uuid NOT NULL, assignment_id uuid, actor_account_id uuid NOT NULL, actor_person_id uuid NOT NULL,
+      revision text NOT NULL, connected boolean NOT NULL, unreachable boolean NOT NULL,
+      valid_until timestamptz, publication jsonb NOT NULL DEFAULT '[]',
+      PRIMARY KEY(case_id,assignment_id));
+      GRANT SELECT ON referral_fixture.${name} TO xiaoshuyin_app;
+      CREATE TRIGGER serialize_publication BEFORE INSERT OR UPDATE OR DELETE ON referral_fixture.${name} FOR EACH ROW EXECUTE FUNCTION referral_fixture.lock_outcome_revision();
+      ALTER TABLE referral_fixture.${name} ENABLE ROW LEVEL SECURITY;
+      CREATE POLICY scoped_test_read ON referral_fixture.${name} FOR SELECT TO xiaoshuyin_app USING
+      (case_id=NULLIF(current_setting('app.staff_case_id',true),'')::uuid AND
+       assignment_id=NULLIF(current_setting('app.staff_assignment_id',true),'')::uuid AND
+       actor_account_id=public.app_account_id() AND actor_person_id=public.app_person_id());`);
+  }
+}
+const qscope=(s:OutcomeCaseScope)=>[s.caseId,s.familyId,s.assignmentId,s.actorAccountId,s.actorPersonId];
+const lockOutcome=(tx:pg.PoolClient,name:string,s:OutcomeCaseScope)=>tx.query('SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))',[name+':'+s.caseId+':'+s.assignmentId]);
+const whereOutcome='case_id=$1 AND family_id=$2 AND assignment_id=$3 AND actor_account_id=$4 AND actor_person_id=$5';
+function fixtureCoverage(tx:pg.PoolClient,name:'outcome_selection'|'outcome_evidence'):OutcomeCaseCoverage['prepareCase']{
+  return async(scope,signal)=>{
+    signal.throwIfAborted();
+    await lockOutcome(tx,name,scope);
+    const r=await tx.query<{revision:string;valid_until:Date|null}>(`SELECT revision,valid_until FROM referral_fixture.${name} WHERE ${whereOutcome}
+      AND connected AND unreachable AND jsonb_typeof(publication)='object'
+      AND (valid_until IS NULL OR valid_until>clock_timestamp())`,qscope(scope));
+    return r.rows.length===1?{status:'VERIFIED',scope,revision:r.rows[0]!.revision,validUntil:r.rows[0]!.valid_until,
+      purposes:['RECORD_CONNECTED','MARK_UNREACHABLE']}:{status:'UNAVAILABLE'};
+  };
+}
+export const fixtureOutcomeEvidence=(tx:pg.PoolClient):ReferralEvidenceSource=>({
+  ...referralTestEvidenceSource(tx),prepareCase:fixtureCoverage(tx,'outcome_evidence'),
+});
+export const fixtureOutcomeSelection=(tx:pg.PoolClient):ReferralOutcomeSelectionSource=>({
+  prepareCase:fixtureCoverage(tx,'outcome_selection'),
+  async list(scope,revision,signal){
+    signal.throwIfAborted();
+    const r=await tx.query<{choices:OutcomeChoice[]|null;valid_until:Date|null}>(`SELECT publication->$7::text->'choices' AS choices,valid_until
+      FROM referral_fixture.outcome_selection WHERE ${whereOutcome} AND revision=$6 AND connected AND unreachable
+      AND (valid_until IS NULL OR valid_until>clock_timestamp()) AND (
+        NOT(publication ? $7::text) OR (publication->$7::text->'scope' = $8::jsonb
+          AND jsonb_typeof(publication->$7::text->'choices')='array'))`,
+      [...qscope(scope),revision,scope.referralId,JSON.stringify(scope)]);
+    return r.rows.length===1?{status:'VERIFIED',scope,revision,choices:r.rows[0]!.choices??[],validUntil:r.rows[0]!.valid_until}:{status:'UNAVAILABLE'};
+  },
+  async display(scope,revision,choice,signal){
+    signal.throwIfAborted();
+    await lockOutcome(tx,'outcome_display',scope);
+    const r=await tx.query<{val:{scope:OutcomeScope;choice:OutcomeChoice;serviceLabel:string;description:string};valid_until:Date|null}>(`SELECT entry AS val,valid_until
+      FROM referral_fixture.outcome_display d CROSS JOIN LATERAL jsonb_array_elements(d.publication) entry
+      WHERE ${whereOutcome} AND revision=$6 AND entry->'scope'=$7::jsonb AND entry->'choice'=$8::jsonb
+      AND connected AND unreachable AND (valid_until IS NULL OR valid_until>clock_timestamp())`,
+      [...qscope(scope),revision,JSON.stringify(scope),JSON.stringify(choice)]);
+    return r.rows.length===1?{status:'VERIFIED',...r.rows[0]!.val,revision,validUntil:r.rows[0]!.valid_until}:{status:'UNAVAILABLE'};
+  },
+});

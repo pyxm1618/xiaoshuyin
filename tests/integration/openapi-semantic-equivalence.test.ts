@@ -784,6 +784,8 @@ describe('035 CONTACT_SELECTION exact additive frozen comparator', () => {
       case 'weakened-bounds': item.properties.serviceLabel.maxLength = 200; break;
       case 'invalid-event-clock': delete event.properties.occurredAt.pattern; break;
       case 'zero-events': item.properties.contactEvents.minItems = 0; break;
+      case 'outcome-missing-group': delete media.schema.anyOf[2].properties.items.items.properties.outcomes.items.oneOf[1].properties.attempts.minItems; break;
+      case 'outcome-extra-field': media.schema.anyOf[2].properties.items.items.additionalProperties=true;break;
       case 'legacy-weakened': legacy.properties.items.items.additionalProperties = true; break;
       case 'legacy-status': legacy.properties.items.items.properties.status.enum.push('CONNECTED'); break;
       case 'unexpected-status': operation.responses['201'] = operation.responses['200']; break;
@@ -807,8 +809,8 @@ describe('035 CONTACT_SELECTION exact additive frozen comparator', () => {
     const generated = JSON.parse(readFileSync(join(ROOT, 'packages/generated/openapi.json'), 'utf8'));
     const union = generated.paths[path].get.responses['200'].content['application/json'].schema;
     expect(Object.keys(union)).toEqual(['anyOf']);
-    expect(union.anyOf).toHaveLength(2);
-    // Both strict projections admit {caseId: UUID, items: []}. Empty items
+    expect(union.anyOf).toHaveLength(3);
+    // All strict projections admit {caseId: UUID, items: []}. Empty items
     // has no minItems constraint in either container (the event array is
     // separately nonempty). A oneOf would exclude this valid response.
     for (const branch of union.anyOf) {
@@ -820,14 +822,14 @@ describe('035 CONTACT_SELECTION exact additive frozen comparator', () => {
       expect(branch.properties.items.minItems).toBeUndefined();
     }
     expect(generated.paths[path].get.parameters[1]).toEqual({
-      name:'view', in:'query', required:false, schema:{type:'string',const:'CONTACT_SELECTION'},
+      name:'view', in:'query', required:false, schema:{type:'string',enum:['CONTACT_SELECTION','OUTCOME_SELECTION']},
     });
   });
   it.each([
     'wrong-selector', 'required-selector', 'extra-param', 'oneOf', 'extra-branch',
     'new-extra-key', 'new-missing-required', 'new-unknown-fields', 'generic-type',
     'weakened-bounds', 'invalid-event-clock', 'zero-events', 'legacy-weakened', 'legacy-status',
-    'unexpected-status', 'missing-auth', 'mutation-drift',
+    'unexpected-status', 'missing-auth', 'mutation-drift','outcome-missing-group','outcome-extra-field',
   ])('rejects %s without applying a broad old-contract exception', (probe) => {
     const result = run(probe);
     expect(result.error).toBeUndefined();

@@ -1297,7 +1297,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   });
   registerStaffAuthorityRoutes(app, pool, runtime.sessionSecret, options.staffTargetSelectionSource);
   registerFamilyRoutes(app, pool);
-  registerMemberRoutes(app, pool);
+  registerMemberRoutes(app, pool, runtime.sessionSecret);
   registerComplianceRoutes(app, pool, consentRuntime);
   registerConsentRoutes(app, pool, consentRuntime, options.modelConsentPool);
   registerCaseRoutes(app, pool, runtime.sessionSecret);

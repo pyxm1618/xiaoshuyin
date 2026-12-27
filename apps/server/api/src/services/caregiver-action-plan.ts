@@ -1226,7 +1226,7 @@ async function projectCaregiverPlan(
   { protectiveFacts, checkedValidation, strictDraft, sessionExpiresAt, session, protectedUse, releaseOnly = false }: {
     protectiveFacts: CaregiverProtectiveFactsResolver | undefined;
     checkedValidation?: StoredValidation;
-    // Only the independently authorized current-DRAFT read supplies an exact
+    // Only the independently authorized strict current read supplies an exact
     // snapshot. It still goes through normal matching, liveness and projection.
     strictDraft?: { current: Awaited<ReturnType<typeof resolveCurrentPlanBasis>>; validation: StoredValidation | null };
     session?: PlanCommandInput['session'];
@@ -1622,7 +1622,9 @@ async function pinCurrentDraftSources(client: pg.PoolClient, scope: DraftScope, 
 // No plan IDs or feasibility values leave this transaction unless both source
 // authorization and storage truth are established under the same protected use.
 async function currentOwnDraft(pool: pg.Pool, input: CurrentDraftRead,
-  protectiveFacts?: CaregiverProtectiveFactsResolver, ledger?: ProtectedInterventionUseLedger) {
+  protectiveFacts?: CaregiverProtectiveFactsResolver, ledger?: ProtectedInterventionUseLedger,
+  mode: 'DRAFT' | 'PENDING_CONFIRMATION' = 'DRAFT') {
+  const pending = mode === 'PENDING_CONFIRMATION';
   const read = (caseOnly: boolean) => withCaregiverExecutionScope(pool, input, 'CASE_READ', async (
     client, scope, kase, sessionExpiresAt, protectedScope,
   ) => {
@@ -1632,7 +1634,8 @@ async function currentOwnDraft(pool: pg.Pool, input: CurrentDraftRead,
     const latest = await latestCaregiverDraftVersion(client, scope);
     if (!latest?.legacy_projection || ('currentDraftId' in input && latest.id !== input.currentDraftId)) return none;
     const plan = await readExactCaregiverDraft(client, { id: latest.id, familyId: scope.familyId, ownerPersonId: scope.personId });
-    if (!plan || plan.case_id !== kase.id || plan.version !== latest.version || plan.status !== 'DRAFT') return none;
+    if (!plan || plan.case_id !== kase.id || plan.version !== latest.version || plan.status !== mode ||
+        (pending && plan.review_state !== 'CURRENT')) return none;
     return withProtectedUse(client, protectedScope, { actor: scope, familyId: scope.familyId, caseId: scope.caseId,
       sessionExpiresAt, definition: planRelease(plan) }, async use => {
       try {
@@ -1653,9 +1656,24 @@ async function currentOwnDraft(pool: pg.Pool, input: CurrentDraftRead,
         if (validation && (validation.parent_confirmation !== null || validation.followup !== null ||
             validation.validation_result.version !== plan.version || validation.validation_result.contentHash !== plan.content_hash ||
             !matchesCurrentValidation(validation, current.basis, kase, plan))) throw new ProtectedInterventionUseDenied('PROTECTED_USE_SOURCE_UNAVAILABLE');
+        if (pending) {
+          // A pending plan is never an unanswered draft. Its prior original
+          // feedback must still match the exact current basis and the already
+          // established confirmation prerequisites, without invoking a write.
+          if (!validation || validation.validation_result.answer !== 'CAN_EXECUTE' ||
+              validation.validation_result.outcome !== 'READY_TO_CONFIRM' ||
+              validation.validation_result.reasonCodes.length !== 0 ||
+              decideCaregiverPlanFeasibility('CAN_EXECUTE', current.states).outcome !== 'READY_TO_CONFIRM') {
+            return use.boundary.reject(new ProtectedInterventionUseDenied('PROTECTED_USE_SOURCE_UNAVAILABLE'));
+          }
+          if (!await draftDeadlineIsCurrent(client, plan.review_at)) {
+            return use.boundary.reject(new CaregiverGoalFactWindowClosed());
+          }
+          use.boundary.restrictTo(plan.review_at.toISOString());
+        }
         const result = await projectCaregiverPlan(client, scope, kase, plan, { protectiveFacts, sessionExpiresAt,
           session: input.session, protectedUse: use, strictDraft: { current, validation } });
-        if (validation && !result.feasibility) return use.boundary.reject(new ProtectedInterventionUseDenied('PROTECTED_USE_SOURCE_UNAVAILABLE'));
+        if ((validation || pending) && !result.feasibility) return use.boundary.reject(new ProtectedInterventionUseDenied('PROTECTED_USE_SOURCE_UNAVAILABLE'));
         await pinCurrentDraftReader(client, scope);
         await use.boundary();
         return { caseVersion: kase.version, plan: result };
@@ -1690,6 +1708,19 @@ export async function locateCurrentOwnDraft(pool: pg.Pool, input: Pick<Caregiver
 export async function getStrictCurrentOwnDraft(pool: pg.Pool, input: Pick<CaregiverCommandInput, 'actor' | 'session'> & { currentDraftId: string },
   facts?: CaregiverProtectiveFactsResolver, ledger?: ProtectedInterventionUseLedger) {
   const { plan } = await currentOwnDraft(pool, input, facts, ledger);
+  if (!plan) caseNotFound();
+  return plan;
+}
+
+export async function locateCurrentOwnPendingConfirmation(pool: pg.Pool, input: Pick<CaregiverCommandInput, 'actor' | 'session' | 'caseId'>,
+  facts?: CaregiverProtectiveFactsResolver, ledger?: ProtectedInterventionUseLedger) {
+  const { caseVersion, plan } = await currentOwnDraft(pool, input, facts, ledger, 'PENDING_CONFIRMATION');
+  return { caseVersion, collection: plan ? { state: 'AVAILABLE' as const, caseId: plan.caseId, id: plan.id,
+    version: plan.version, contentHash: plan.contentHash } : { state: 'UNAVAILABLE' as const } };
+}
+export async function getStrictCurrentOwnPendingConfirmation(pool: pg.Pool, input: Pick<CaregiverCommandInput, 'actor' | 'session'> & { currentDraftId: string },
+  facts?: CaregiverProtectiveFactsResolver, ledger?: ProtectedInterventionUseLedger) {
+  const { plan } = await currentOwnDraft(pool, input, facts, ledger, 'PENDING_CONFIRMATION');
   if (!plan) caseNotFound();
   return plan;
 }

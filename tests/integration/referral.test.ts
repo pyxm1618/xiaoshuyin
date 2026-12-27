@@ -18,6 +18,7 @@ import {
   publishReferralOfferPolicy,
   referralFixtureResource,
   referralTestEvidenceSource,
+  fixtureOutcomeSelection, fixtureOutcomeEvidence, installOutcomeFixture,
   referralTestSelectionSource,
   referralTestResourceSource,
   seedReferralOccurrence,
@@ -1311,6 +1312,192 @@ it('offers only independently disclosed actual attempts and records the selected
     }
   } finally { await preview.close(); }
 }, 30000);
+
+it('exposes only authorized complete outcome publications and reuses both original Staff commands over TCP', async()=>{
+  await installOutcomeFixture(migrator);
+  const scenario=await newScenario(), other=await newScenario();
+  const staff=await loginWithLabel(app,'outcome-staff-'+randomUUID()), operator=await loginWithLabel(app,'outcome-control-'+randomUUID());
+  await adminPool.query("INSERT INTO staff_assignments(account_id,person_id,capability,scope_type,granted_by_account_id,valid_from) VALUES ($1,$2,'SERVICE_CONTROL','GLOBAL',$1,clock_timestamp())",[operator.accountId,operator.personId]);
+  const grant=(params:object)=>app.inject({method:'POST',url:'/api/v1/staff/capability-grants',headers:commandHeaders(operator.token),
+    payload:{accountId:staff.accountId,personId:staff.personId,capability:'EXCEPTION_SUPPORT',validFrom:new Date(Date.now()-60000).toISOString(),validUntil:null,...params}});
+  const parent=await grant({scope:'GLOBAL'});expect(parent.statusCode).toBe(200);
+  const assigned=await grant({scope:'CASE',caseId:scenario.caseId,familyId:scenario.familyId,parentGrantId:parent.json().id});expect(assigned.statusCode).toBe(200);
+  if(!(await adminPool.query("SELECT 1 FROM compliance_feature_policies WHERE feature_code='REFERRAL_STAFF_EVIDENCE'")).rowCount)
+    await publishReferralOfferPolicy(migrator,{featureCode:'REFERRAL_STAFF_EVIDENCE'});
+  await adminPool.query("INSERT INTO person_compliance_profiles(person_id,age_band,minor_mode,verified_source) VALUES ($1,'ADULT',false,'SELF_STATEMENT') ON CONFLICT(person_id) DO UPDATE SET age_band='ADULT',minor_mode=false",[staff.personId]);
+  const scope={caseId:scenario.caseId,familyId:scenario.familyId,assignmentId:assigned.json().id,actorAccountId:staff.accountId,actorPersonId:staff.personId};
+  const args=[scenario.caseId,scenario.familyId,assigned.json().id,staff.accountId,staff.personId];
+  const names=['outcome_selection','outcome_evidence','outcome_display'] as const;
+  const counts={prepare:0,list:0,occ:0,display:0};let fault='none';let cancelled=false;let lateQueryDenied=false;
+  let slowStarted:()=>void=()=>undefined, finishLate:()=>void=()=>undefined, onLock:()=>void=()=>undefined, hold:Promise<void>|undefined;
+  const preview=await buildApp({referral:{
+    evidenceSource:(tx)=>{const src=fixtureOutcomeEvidence(tx);return {...src,
+      async resolve(req){counts.occ++;return src.resolve(req);}};},
+    outcomeSelectionSource:(tx)=>{const src=fixtureOutcomeSelection(tx);return {
+      async prepareCase(s,signal){
+        counts.prepare++;const proof=await src.prepareCase(s,signal);
+        if(hold){onLock();await hold;}
+        if(fault==='late'){
+          slowStarted();signal.addEventListener('abort',()=>{cancelled=true;},{once:true});
+          await new Promise<void>(resolve=>{finishLate=resolve;});
+          try{await tx.query('SELECT 1');}catch{lateQueryDenied=true;}
+        }
+        if(proof.status==='VERIFIED' && fault==='deadline'){
+          const {rows:[time]}=await tx.query("SELECT clock_timestamp()+interval '15 milliseconds' AS until");
+          await tx.query('SELECT pg_sleep(0.040)');
+          return {...proof,validUntil:time!.until};
+        }
+        if(proof.status==='VERIFIED' && fault==='wrong')return {...proof,scope:{...s,assignmentId:randomUUID()}};
+        return proof;
+      },
+      async list(...params){counts.list++;const got=await src.list(...params);return got;},
+      async display(...params){counts.display++;return src.display(...params);}
+    };}
+  }});
+  try {
+    const origin=await preview.listen({host:'127.0.0.1',port:0});
+    const url=(caseId=scenario.caseId)=>origin+'/api/v1/staff/cases/'+caseId+'/referrals';
+    const read=(token=staff.token,caseId=scenario.caseId)=>fetch(url(caseId)+'?view=OUTCOME_SELECTION',{headers:auth(token)});
+    const clear=async()=>{const r=await read();expect(r.status,await r.clone().text()).toBe(200);expect(r.headers.get('cache-control')).toBe('no-store');expect(await r.json()).toEqual({caseId:scenario.caseId,items:[]});};
+    const missing=async()=>{const r=await read();expect(r.status,await r.clone().text()).toBe(503);expect(await r.json()).toMatchObject({code:'DEPENDENCY_UNAVAILABLE'});};
+    const state=async()=>({counts:(await statusCounts(scenario.caseId)).rows,rows:(await adminPool.query('SELECT id,status,version,updated_at FROM referrals WHERE case_id=$1 ORDER BY id',[scenario.caseId])).rows});
+    const initState=await state();
+    expect((await fetch(url()+'?view=OUTCOME_SELECTION')).status).toBe(401);
+    expect((await read(scenario.token)).status).toBe(404);expect((await read(staff.token,other.caseId)).status).toBe(404);
+    expect((await fetch(url()+'?view=OUTCOME_SELECTION&result=anything',{headers:auth(staff.token)})).status).toBe(422);
+    expect((await fetch(url()+'?view=OUTCOME_SELECTION',{method:'HEAD',headers:auth(staff.token)})).status).not.toBe(200);
+    expect(counts.prepare).toBe(0);
+    await missing(); // actual source objects present, no coverage rows
+    const seed=async(n:typeof names[number])=>migrator.query('INSERT INTO referral_fixture.'+n+
+      '(case_id,family_id,assignment_id,actor_account_id,actor_person_id,revision,connected,unreachable,publication) VALUES ($1,$2,$3,$4,$5,$6,true,true,$7)',[...args,'synthetic.rev1',n==='outcome_display'?'[]':'{}']);
+    await seed(names[0]);await missing();await seed(names[1]);await seed(names[2]);await clear();
+    const update=async(n:typeof names[number],set:string,p?:unknown)=>migrator.query('UPDATE referral_fixture.'+n+' SET '+set+' WHERE case_id=$1',p===undefined?[scenario.caseId]:[scenario.caseId,p]);
+    for(const n of [names[0],names[1]]){
+      await update(n,'unreachable=false');await missing();await update(n,'unreachable=true');await clear();
+      await update(n,"valid_until=clock_timestamp()-interval '1 second'");await missing();await update(n,'valid_until=NULL');
+    }
+    await update(names[1],"revision='wrong'");await missing();await update(names[1],"revision='synthetic.rev1'");
+    fault='wrong';await missing();fault='deadline';await missing();fault='none';
+    expect((await fetch(url()+'?view=OUTCOME_SELECTION',{headers:auth(operator.token)})).status).toBe(404);
+    const prior=counts.prepare;
+    expect((await fetch(url(),{headers:auth(staff.token)})).status).toBe(200);
+    expect((await fetch(url()+'?view=CONTACT_SELECTION',{headers:auth(staff.token)})).status).toBe(503);
+    expect(counts.prepare).toBe(prior);
+    expect(counts.list).toBe(0);expect(counts.occ).toBe(0);expect(counts.display).toBe(0);
+    expect(await state()).toStrictEqual(initState);
+    // A slow/noncooperative test adapter cannot retain a real application
+    // transaction or later use its checkout, including the zero-row path.
+    fault='late';const entered=new Promise<void>(r=>slowStarted=r);const waiting=read();await entered;
+    expect((await waiting).status).toBe(503);expect(cancelled).toBe(true);
+    await update(names[0],"revision='synthetic.rev1'");finishLate();await new Promise(r=>setTimeout(r,10));expect(lateQueryDenied).toBe(true);fault='none';await clear();
+
+    const rows=[];for(const key of ['approved-current','approved-current-alternative']){
+      const c=await createReferral(scenario,key);expect(c.statusCode,c.body).toBe(201);
+      const referralId=c.json().id as string, {resourceId,resourceVersion}=referralFixtureResource(key);
+      const a=await app.inject({method:'POST',url:'/api/v1/cases/'+scenario.caseId+'/referrals/'+referralId+'/accept',headers:referralHeaders(scenario.token,1),payload:{}});
+      expect(a.statusCode,a.body).toBe(200);rows.push({...scope,referralId,referralVersion:3,resourceId,resourceVersion});
+    }
+    await clear();expect(counts.list).toBe(0);
+    await update(names[1],'connected=false');await missing();await update(names[1],'connected=true');
+    const record=async(row:typeof rows[number],action:string,payload:object,version:number,idempotencyKey=randomUUID())=>{
+      const r=await fetch(url()+'/'+row.referralId+'/'+action,{method:'POST',headers:{...auth(staff.token),'content-type':'application/json',
+        'idempotency-key':idempotencyKey,'if-match':'"referral-v'+version+'"'},body:JSON.stringify(payload)});
+      return {status:r.status,body:await r.json()};};
+    const occurrence=(row:typeof rows[number],kind:'HANDOFF'|'CONTACT',outcome:'CONNECTED'|'FAILED'|'UNKNOWN')=>
+      seedReferralOccurrence(migrator,{...row,recordedBy:staff.accountId,processing:{kind:'NOT_REQUIRED'},kind,outcome});
+    for(const row of rows){
+      const attempted=await occurrence(row,'CONTACT','UNKNOWN');
+      const r=await record(row,'contacted',{evidenceRef:attempted.reference},2);expect(r.status,JSON.stringify(r.body)).toBe(200);
+    }
+    const [r1,r2]=rows as [typeof rows[number],typeof rows[number]];
+    const handoff=await occurrence(r1,'HANDOFF','CONNECTED'), first=await occurrence(r2,'CONTACT','FAILED');
+    await new Promise(r=>setTimeout(r,1050)); // two genuinely distinct original occurrence times
+    const last=await occurrence(r2,'CONTACT','FAILED');
+    const choice1={kind:'CONNECTED',handoffEvidenceRef:handoff.reference}, choice2={kind:'UNREACHABLE',evidenceRefs:[first.reference,last.reference]};
+    const manifest=Object.fromEntries([[r1.referralId,{scope:r1,choices:[choice1]}],[r2.referralId,{scope:r2,choices:[choice2]}]]);
+    const display=[{scope:r1,choice:choice1,serviceLabel:'衔接窗口甲',description:'已核准的服务交接'},
+      {scope:r2,choice:choice2,serviceLabel:'联系窗口乙',description:'已核准的未达事件组'}];
+    await update(names[0],'publication=$2::jsonb',JSON.stringify(manifest));await update(names[2],'publication=$2::jsonb',JSON.stringify(display));
+    const setManifest=(m:object)=>update(names[0],'publication=$2::jsonb',JSON.stringify(m));
+    const setDisplay=(d:unknown[])=>update(names[2],'publication=$2::jsonb',JSON.stringify(d));
+    // An absent member of a positively complete publication differs from a
+    // present but internally malformed work item: it must not become zero choices.
+    await setManifest({...manifest,[r1.referralId]:{scope:r1}});await missing();
+    const stale={...manifest,[r1.referralId]:{scope:{...r1,resourceVersion:r1.resourceVersion+1},choices:[choice1]}};
+    await setManifest(stale);await missing();
+    const forB=(choices:unknown[])=>({...manifest,[r2.referralId]:{scope:r2,choices}});
+    await setManifest(forB([{...choice2,evidenceRefs:[first.reference,first.reference]}]));await missing();
+    await setManifest(forB([choice1,choice2]));await missing();
+    // Each candidate also needs an independently approved release for its
+    // exact ordered group. Neither trimming nor reversing preserves approval.
+    await setManifest(forB([{...choice2,evidenceRefs:[first.reference]}]));await missing();
+    await setManifest(forB([{...choice2,evidenceRefs:[last.reference,first.reference]}]));await missing();
+    // A single *affirmatively approved* failure is lawful; do not invent a quota.
+    const single={...choice2,evidenceRefs:[first.reference]};
+    await setManifest(forB([single]));await setDisplay([display[0],{...display[1],choice:single}]);
+    const one=await read();expect(one.status,await one.clone().text()).toBe(200);
+    expect((await one.json()).items.find((i:{referralId:string})=>i.referralId===r2.referralId).outcomes[0].attempts).toHaveLength(1);
+    // The original independent occurrence source, not the display publication,
+    // decides if it was actually a HANDOFF. A mere contact is not one.
+    const notHandoff=await seedReferralOccurrence(migrator,{...r1,recordedBy:staff.accountId,processing:{kind:'NOT_REQUIRED'},
+      kind:'CONTACT',outcome:'CONNECTED',allowedUses:['RECORD_CONNECTED']});
+    const wrongOutcome={kind:'CONNECTED',handoffEvidenceRef:notHandoff.reference};
+    await setManifest({...manifest,[r1.referralId]:{scope:r1,choices:[wrongOutcome]}});
+    await setDisplay([{...display[0],choice:wrongOutcome},display[1]]);await missing();
+    // Same presentation down to seconds cannot distinguish two distinct facts.
+    const copy=await occurrence(r1,'HANDOFF','CONNECTED');
+    await migrator.query('UPDATE referral_fixture.occurrences SET occurred_at=(SELECT occurred_at FROM referral_fixture.occurrences WHERE id=$1) WHERE id=$2',[handoff.reference.recordId,copy.reference.recordId]);
+    const identicalDisplay={kind:'CONNECTED',handoffEvidenceRef:copy.reference};
+    await setManifest({...manifest,[r1.referralId]:{scope:r1,choices:[choice1,identicalDisplay]}});
+    await setDisplay([...display,{...display[0],choice:identicalDisplay}]);await missing();
+    await setManifest(manifest);await setDisplay(display);
+    const otherStaff=await loginWithLabel(app,'outcome-other-'+randomUUID());
+    const grantOther=(part:object)=>grant({accountId:otherStaff.accountId,personId:otherStaff.personId,...part});
+    const otherGlobal=await grantOther({scope:'GLOBAL'});expect(otherGlobal.statusCode).toBe(200);
+    expect((await read(otherStaff.token)).status).toBe(404);
+    expect((await grantOther({scope:'CASE',caseId:scenario.caseId,familyId:scenario.familyId,parentGrantId:otherGlobal.json().id})).statusCode).toBe(200);
+    await adminPool.query("INSERT INTO person_compliance_profiles(person_id,age_band,minor_mode,verified_source) VALUES ($1,'ADULT',false,'SELF_STATEMENT') ON CONFLICT(person_id) DO UPDATE SET age_band='ADULT',minor_mode=false",[otherStaff.personId]);
+    const unrelated=await read(otherStaff.token);expect(unrelated.status).toBe(503);expect(await unrelated.json()).toMatchObject({code:'DEPENDENCY_UNAVAILABLE'});
+
+    const before=await state();
+    expect(before.rows).toHaveLength(2);expect(before.rows.every(r=>r.status==='CONTACTED'&&r.version===3)).toBe(true);
+    await migrator.query('UPDATE referral_fixture.occurrence_permissions SET use_revoked_at=clock_timestamp() WHERE id=$1',[last.permissionId]);
+    const beforeProtected=counts.occ, beforeDisplay=counts.display;await missing();expect(counts.occ).toBe(beforeProtected);expect(counts.display).toBe(beforeDisplay);
+    await migrator.query('UPDATE referral_fixture.occurrence_permissions SET use_revoked_at=NULL WHERE id=$1',[last.permissionId]);
+    await update(names[2],'publication=$2::jsonb',JSON.stringify(display.slice(0,1)));await missing();
+    await update(names[2],'publication=$2::jsonb',JSON.stringify(display));
+    const ordered=await read();expect(ordered.status,await ordered.clone().text()).toBe(200);
+    const body=await ordered.json();
+    expect(body.items).toHaveLength(2);expect(body.items.map((i:{status:string})=>i.status)).toEqual(['CONTACTED','CONTACTED']);
+    const a=body.items.find((i:{referralId:string})=>i.referralId===r1.referralId).outcomes[0],
+      b=body.items.find((i:{referralId:string})=>i.referralId===r2.referralId).outcomes[0];
+    expect(a).toEqual({kind:'CONNECTED',description:display[0]!.description,occurredAt:expect.any(String),handoffEvidenceRef:handoff.reference});
+    expect(b).toEqual({kind:'UNREACHABLE',description:display[1]!.description,attempts:[
+      {occurredAt:expect.any(String),evidenceRef:first.reference},{occurredAt:expect.any(String),evidenceRef:last.reference}]});
+    const originalTimes=(await migrator.query('SELECT id,occurred_at FROM referral_fixture.occurrences WHERE id=ANY($1::uuid[])',[[handoff.reference.recordId,first.reference.recordId,last.reference.recordId]])).rows;
+    const actualTime=(id:string)=>originalTimes.find(x=>x.id===id).occurred_at.toISOString();
+    expect(a.occurredAt).toBe(actualTime(handoff.reference.recordId));expect(b.attempts.map((x:{occurredAt:string})=>x.occurredAt)).toEqual([actualTime(first.reference.recordId),actualTime(last.reference.recordId)]);
+    expect(await state()).toStrictEqual(before);
+    // Actual publication withdrawal serializes with a live authorized read.
+    let go!:()=>void;hold=new Promise<void>(r=>go=r);const started=new Promise<void>(r=>onLock=r);const reading=read();await started;
+    let changed=false;const withdrawal=update(names[0],'connected=false').then(()=>{changed=true;});
+    await new Promise(r=>setTimeout(r,40));expect(changed).toBe(false);go();hold=undefined;
+    expect((await reading).status).toBe(200);await withdrawal;await missing();await update(names[0],'connected=true');
+    const ck=randomUUID(),uk=randomUUID();
+    const c=await record(r1,'connected',{handoffEvidenceRef:a.handoffEvidenceRef},3,ck);
+    expect(c.status,JSON.stringify(c.body)).toBe(200);expect(c.body).toMatchObject({id:r1.referralId,status:'CONNECTED',version:4});
+    const u=await record(r2,'unreachable',{evidenceRefs:b.attempts.map((x:{evidenceRef:object})=>x.evidenceRef)},3,uk);
+    expect(u.status,JSON.stringify(u.body)).toBe(200);expect(u.body).toMatchObject({id:r2.referralId,status:'UNREACHABLE',version:4});
+    await clear();const after=await state();
+    expect(after.rows.find(r=>r.id===r1.referralId)).toMatchObject({status:'CONNECTED',version:4});
+    expect(after.rows.find(r=>r.id===r2.referralId)).toMatchObject({status:'UNREACHABLE',version:4});
+    for(const key of ['events','audits','idempotency'] as const)expect(Number(after.counts[0]![key])-Number(before.counts[0]![key])).toBe(2);
+    expect((await record(r1,'connected',{handoffEvidenceRef:a.handoffEvidenceRef},3,ck)).body).toStrictEqual(c.body);
+    expect((await record(r2,'unreachable',{evidenceRefs:[first.reference,last.reference]},3,uk)).body).toStrictEqual(u.body);
+    const n=counts.prepare;expect((await app.inject({method:'POST',url:'/api/v1/staff/capability-grants/'+parent.json().id+'/revoke',headers:commandHeaders(operator.token)})).statusCode).toBe(200);
+    expect((await read()).status).toBe(404);expect(counts.prepare).toBe(n);expect(await state()).toStrictEqual(after);
+  }finally{await preview.close();}
+},40000);
 
 describe('Slice 35 Group I user Referral HTTP', () => {
   it('creates, reads, accepts and declines with truthful receipts and ETags', async () => {

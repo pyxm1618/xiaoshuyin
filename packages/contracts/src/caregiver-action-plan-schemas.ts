@@ -103,6 +103,11 @@ export const CaregiverCurrentOwnDraft = z.union([
   z.strictObject({ state: z.literal('UNAVAILABLE') }),
 ]);
 export const CaregiverCurrentDraftView = z.literal('CURRENT_DRAFT');
+export const CaregiverCurrentOwnPendingConfirmation = z.union([
+  z.strictObject({ state: z.literal('AVAILABLE'), caseId: z.string().uuid(), id: z.string().uuid(), version, contentHash }),
+  z.strictObject({ state: z.literal('UNAVAILABLE') }),
+]);
+export const CaregiverCurrentPlanReadView = z.enum(['CURRENT_DRAFT', 'CURRENT_PENDING_CONFIRMATION']);
 export const CaregiverPlanFeasibilityRequest = z.strictObject({
   ...exactPlan,
   answer: caregiverFeasibilityAnswer,

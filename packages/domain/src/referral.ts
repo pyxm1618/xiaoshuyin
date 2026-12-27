@@ -104,6 +104,8 @@ export type ReferralEvidenceProcessingScope =
   | { readonly kind: 'REQUIRED'; readonly subjectPersonId: string };
 
 export interface ReferralEvidenceSource {
+  /** Optional OUTCOME_SELECTION coverage only: old commands need no coverage declaration. */
+  prepareCase?: OutcomeCaseCoverage['prepareCase'];
   /** Resolve only eligibility metadata and pin the exact use permission before reading protected evidence. */
   resolveProcessingScope(request: ReferralEvidenceRequest): Promise<
     | { readonly status: 'VERIFIED'; readonly processing: ReferralEvidenceProcessingScope }
@@ -137,6 +139,27 @@ export interface ReferralContactSelectionSource {
         serviceLabel: string; description: string }
     | { status: 'UNAVAILABLE' }
   >;
+}
+
+/** Internal, transaction-bound, no production authority is wired here. Both
+ * providers independently pin the same case-pair revision, for both purposes,
+ * including an empty workset. Replacing coverage or its members must contend
+ * with the held revision lock. No occurrence or display is read by prepareCase.
+ * All work runs on the supplied revocable transaction and honors its signal.
+ * Sources may not use unbounded external I/O or retain separate resources. */
+export type OutcomeCaseScope = Pick<ReferralSelectionScope,'caseId'|'familyId'|'assignmentId'|'actorAccountId'|'actorPersonId'>;
+export type OutcomeScope = ReferralSelectionScope & { readonly referralVersion: number };
+export type OutcomeChoice = {kind:'CONNECTED'; handoffEvidenceRef:ReferralEvidenceRef} |
+  {kind:'UNREACHABLE'; evidenceRefs:readonly ReferralEvidenceRef[]};
+export interface OutcomeCaseCoverage {
+  prepareCase(scope:OutcomeCaseScope, signal:AbortSignal):Promise<{status:'UNAVAILABLE'}|{status:'VERIFIED';scope:OutcomeCaseScope;
+    purposes:readonly ['RECORD_CONNECTED','MARK_UNREACHABLE']; revision:string; validUntil:Date|null}>;
+}
+export interface ReferralOutcomeSelectionSource extends OutcomeCaseCoverage {
+  list(scope:OutcomeScope, revision:string, signal:AbortSignal):Promise<{status:'UNAVAILABLE'}|{status:'VERIFIED';scope:OutcomeScope;
+    revision:string;choices:readonly OutcomeChoice[];validUntil:Date|null}>;
+  display(scope:OutcomeScope, revision:string, choice:OutcomeChoice, signal:AbortSignal):Promise<{status:'UNAVAILABLE'}|{status:'VERIFIED';
+    scope:OutcomeScope;revision:string;choice:OutcomeChoice;validUntil:Date|null;serviceLabel:string;description:string}>;
 }
 
 export interface ReferralRecord {

@@ -1,0 +1,16 @@
+# Feature Specification: 035 · 工作人员核对已发生的转介结果（OUTCOME_SELECTION）
+范围：Mode A，独立 Plan1 冻结候选，待 Plan AI2/Audit 1；不代表开发、专业批准、真实联系或上线。上游：主人 2026-12-27 11:15 (UTC+8) 仅批准当前异常支持工作人员本人在现时分派中读取已发生并经许可的衔接或联系失败事件，选择后复用原命令。基线 integration/dot-v1 6b809a76127e654f7ba21cb7c04f135f661f058c，Tree 05458d950bffd3c3827e0516d52791583348caeb。
+## Upstream Traceability
+- Docs/V1产品需求.md（41a04a12db3d3a6ce59141e136de968f8a4944ee）§21、§22.2（5894–5914）、U19、V1-C26（6014）：真联系与真衔接不同；仅实际存在的人工事项。Docs/V1技术设计.md（27a5960fc9b2a8adeb4ce9b44082d0af627ce05e）§6.6（572–576）、§28.10–11（3999–4020）；总产品97c69bb8与总体架构f2e1589e保持不动。
+- 原035 spec.md（5c71804e）FR-002/003/005/006/007/008/009/010/011/013，原冻结 contracts/referrals-api.openapi.yaml 与contact-selection/spec.md（7deb06d3）完整继承。当前旧 Staff 列表只给状态、版本、记录时刻等；CONTACT_SELECTION 是 ACCEPTED+ATTEMPTED，不给结果证据。原 Staff 两POST已存在且不改。
+## Requirements
+FR-OS-01. 仅为现有 GET /api/v1/staff/cases/:id/referrals 增加显式 view=OUTCOME_SELECTION。无新 URL/operationId，无新权限/角色/用途。默认与 CONTACT_SELECTION 请求、响应、错误与行为不变。现时 Account/Person、唯一 CASE EXCEPTION_SUPPORT 和同人有效 GLOBAL parent、同 Case/Family、REFERRAL_STAFF_READ；在此范围内仅本人现负责且当前 CONTACTED、经原真实尝试命令形成的精确 referral 版本。家属/同户/另案/仅全局/另一分派不是凭证。源未配置、声明不明、混失效数据、不可分辨或不完整一律拒整份视图，不能降为假空或部分成功。
+FR-OS-02. 返回严格 {caseId,items:[{referralId,status:"CONTACTED",version,serviceLabel,outcomes:[Choice,...]}]}。Choice是下列可区分的闭合对象；不返回 raw evidence、正文、联系方式、家庭成员/身份/权限、自由文本、内部工作编号或 hash。引用仅为已准入的原写命令所需机器不透明三元组，不显示或由人工补齐。
+- CONNECTED：{kind:"CONNECTED",occurredAt,description,handoffEvidenceRef}。只有真实 HANDOFF/CONNECTED，时间即该确切证据的发生时间，不用记录时间。
+- UNREACHABLE：{kind:"UNREACHABLE",description,attempts:[{occurredAt,evidenceRef}, ...]}。一项代表来源明确确认属同一合规失败结论的完整**有序**证据组；至少一个真实 CONTACT/FAILED，组内不重复。不是“一次未回就标记失败”，不按数量/时间聚类、不组合子集、不中途丢弃无权项。序列足够全量合法地提交原 POST，否则不提供。各时间从每条原证据取；不造“结论发生时间”或错误宣称末项是最近一次。具体人、渠道、方法、原因仅用独立获准的非识别短说明表达，不披露私有原文。
+- caseId/referralId=UUID；version=原正int32；serviceLabel 与 description复用原严格安全标签长度1…80、1…120，必须来源单独准予当前人/用途/精确组展示，trim/控制字符等结构验证只是附加非准入依据；occurredAt=原证 ISO datetime 有时区；各ref严格只含 sourceId/recordId/recordVersion，原正则及128字节。items允许[]，每个outcomes及每个attempts不可空。显示冲突不得靠UUID、顺序或隐藏值区分；独立服务、结果类别、真实发生时刻和已批准短说明足以区分，不能确定的整批503。FE以实际呈现精度另外拒同形，不得展示ID补救。
+FR-OS-03. 原请求不接受任何 body、客户端事件事实、actor、result、证据查询条件或可任填的结果参数。无SE/POST代读、推断、批量跨案或“我的全部历史”。原 no-store/bearer、GET-only，HEAD不处理；原错误边界401（无有效会话）、404（无现有读权/案不可见）、422（非法查询）、503（获准范围中不能可信完成/源/处理/依赖不可用），非预期系统错误仍500。200空只证当前有权范围无可供选择的工作，不证明“没有联系/衔接”；未配置真实 source 即使本次无行也503。已知非CONTACTED不出现在此列表，不为单一错误状态测试臆设新HTTP状态。
+FR-OS-04. 点击查看/选择零业务写。显式人工确认后，原 POST .../:referralId/connected 使用 {handoffEvidenceRef}，或 .../:referralId/unreachable 使用 {evidenceRefs:attempts按原序map(evidenceRef)}。沿原 If-Match:"referral-vN"，原 Idempotency-Key 与请求身份，对版本/授权/证据/当下合法用途独立再验；重放/拒绝/真实写保持原合同，GET不发令牌来代替权限。无自动外联、案例结案、LOST_CONTACT、改善/临床判断、数据迁移及线上配置。已知原始结果与本工程无关的旧兜底/真实专业资格不作承诺。
+
+### R2 / Audit 1 限定补充：案级来源就绪（仅澄清 FR-OS-01/03 既有空结果义务）
+显式 OUTCOME_SELECTION 在原现势 Staff/CASE＋GLOBAL parent、Case/Family 与 REFERRAL_STAFF_READ 授权通过后，**不依赖是否存在 CONTACTED 行**，先在同一受保护事务实际核当前案级选择来源及证据来源对本次两用途的覆盖完整、现行可用和许可时限。不是仅检查注入对象存在、行数为零或同案默认列表；不通过编造 referralId 进行探测。没有 CONTACTED（含只有 ACCEPTED）也要核该案级就绪及完整性的正面凭证，只有凭证真实有效、范围和来源匹配、权限锁持有至释放及原最终复核均通过，才可按原格式 200 {caseId,items:[]}。若来源/覆盖/用途许可未知、遗漏、无效、过期、发生超时或无法安全完成，503；原会话/授权失败仍先走原错误边界，不接触案级来源。该校验只读当前精确范围的非敏感来源准入元数据，不读其他人、其他案或 ACCEPTED 的结果证据；不添加公开字段、请求、状态、表、权限或真实生产来源。原有实际 CONTACTED 的逐转介 scope、证据、显示及原两POST义务继续全部适用。

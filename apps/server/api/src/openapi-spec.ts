@@ -29,7 +29,7 @@ import {
 } from '../../../../packages/contracts/src/referral-schemas.js';
 import { A4011FeedbackRequest, A4011FeedbackView, A1001Response, Assessment01002Answer, Assessment01003Answer, CompleteDigitalUseNodeRequest, CompleteDigitalUseNodeAfterAdviceRequest, DigitalUseAssessmentAfterAdviceAvailableResponse, DigitalUseAssessmentAfterAdviceUnavailableResponse } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
 import {
-  CaregiverCurrentOwnDraft, CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
+  CaregiverCurrentOwnDraft, CaregiverCurrentOwnPendingConfirmation, CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
   CaregiverPlanConfirmationRequest, CaregiverPlanFeasibilityRequest, CaregiverPlanFeasibilityResponse, CaregiverPlanVersionResponse,
   CaregiverCurrentPlanTasks, CaregiverOwnClosedExecutionReference, CaregiverCurrentConfirmedReturn, CaregiverConfirmedReturnReviewEntry, CaregiverCurrentResumedReturn, CaregiverFeedbackCaseEtag, caregiverExecutionFeedbackSchemas, caregiverReviewSchemas,
@@ -818,15 +818,220 @@ export function buildOpenApiDocument() {
         },
       },
     },
+    '/api/v1/families/{id}/own-observed-member-names': {
+  "get": {
+    "tags": [
+      "family"
+    ],
+    "operationId": "getOwnObservedMemberNames",
+    "security": [
+      {
+        "bearerAuth": []
+      }
+    ],
+    "parameters": [
+      {
+        "$ref": "#/components/parameters/FamilyIdPath"
+      },
+      {
+        "name": "after",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    ],
+    "responses": {
+      "200": {
+        "description": "Current own confirmed observations only",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "private, no-store"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "const": "AVAILABLE"
+                    },
+                    "items": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 20,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "personId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "valueId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "displayName": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          },
+                          "source": {
+                            "type": "string",
+                            "const": "GUARDIAN_OBSERVATION"
+                          },
+                          "recordedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "personId",
+                          "valueId",
+                          "displayName",
+                          "source",
+                          "recordedAt"
+                        ]
+                      }
+                    },
+                    "nextAfter": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "items",
+                    "nextAfter"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "const": "UNAVAILABLE"
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "401": {
+        "description": "Unauthenticated",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "private, no-store"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "403": {
+        "description": "Forbidden",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "private, no-store"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "422": {
+        "description": "Invalid input",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "private, no-store"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "503": {
+        "description": "Temporarily unavailable",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "private, no-store"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    }
+  }
+},
     '/api/v1/families/{id}/members/{personId}': {
       patch: {
         tags: ['family'],
         operationId: 'updateMemberProfile',
         security: [{ bearerAuth: [] }],
-        parameters: [familyIdPath, personIdPath, idempotencyKeyParam],
+        parameters: [familyIdPath, personIdPath, idempotencyKeyParam, {"name": "If-Match", "in": "header", "required": false, "description": "Cold recovery: exactly one strong tag and only one DISPLAY_NAME/GUARDIAN_OBSERVATION value. No other value fields. Without the header the original warm command is unchanged.", "schema": {"type": "string", "pattern": "^\"ppv-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\"$"}}],
         requestBody: refBody('UpdateMemberRequest'),
         responses: {
           '200': refResponse('已更新', 'MemberResponse'),
+          '204': {"description": "Exact own observation replaced or verified same-key result; empty body", "headers": {"Cache-Control": {"required": true, "schema": {"type": "string", "const": "private, no-store"}}}},
+          '503': {"description": "Temporarily unavailable", "headers": {"Cache-Control": {"required": true, "schema": {"type": "string", "const": "private, no-store"}}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           '401': errorResponse('`UNAUTHENTICATED`'),
           '403': errorResponse('`FORBIDDEN`'),
           '409': errorResponse('`IDEMPOTENCY_PAYLOAD_MISMATCH`'),
@@ -2172,14 +2377,30 @@ export function buildOpenApiDocument() {
         },
       },
     },
+    '/api/v1/cases/{id}/plans/current-pending-confirmation': {
+      get: {
+        tags: ['case'],
+        operationId: 'getCurrentOwnCaregiverPendingConfirmation',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: toJsonSchema(z.string().uuid()) }],
+        responses: {
+          '200': { ...refResponse('Exact current pending confirmation reference or unavailable', 'CaregiverCurrentOwnPendingConfirmation'), headers: feedbackSuccessHeaders },
+          '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
+          '404': refResponse('Current Family, Case or Plan version unavailable', 'Error'),
+          '409': refResponse('Current Family is ambiguous', 'Error'),
+          '422': refResponse('Strict request validation failure', 'Error'),
+          '500': refResponse('`INTERNAL_ERROR`', 'InternalError'),
+        },
+      },
+    },
     '/api/v1/plans/{id}': {
       get: {
         tags: ['case'],
         operationId: 'getCaregiverActionPlanVersion',
         security: [{ bearerAuth: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: toJsonSchema(z.string().uuid()) },
-          { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['CURRENT_DRAFT'] },
-            description: 'Strict current own draft only, no historical fallback. When present no other query or body is accepted.' }],
+          { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['CURRENT_DRAFT', 'CURRENT_PENDING_CONFIRMATION'] },
+            description: 'Strict current own draft or current own pending confirmation, according to the explicit view. No historical fallback. When present no other query or body is accepted.' }],
         responses: {
           '200': refResponse('Exact authorized caregiver Plan version', 'CaregiverPlanVersion'),
           '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
@@ -2537,6 +2758,7 @@ export function buildOpenApiDocument() {
       },
       schemas: {
         CaregiverCurrentOwnDraft: toJsonSchema(CaregiverCurrentOwnDraft),
+        CaregiverCurrentOwnPendingConfirmation: toJsonSchema(CaregiverCurrentOwnPendingConfirmation),
         CaregiverPlanVersion: toJsonSchema(CaregiverPlanVersionResponse),
         CaregiverPlanFeasibility: toJsonSchema(CaregiverPlanFeasibilityResponse),
         CurrentGoalResponse: toJsonSchema(CurrentGoalResponse),
