@@ -10,6 +10,7 @@ import { registerMeRoutes } from './routes/me.js';
 import { sweepOwnReturnExports } from '@xiaoshuyin/domain';
 import { registerDataRequestRoutes } from './routes/data-requests.js';
 import { registerStaffAuthorityRoutes } from './staff-authority/routes.js';
+import type { StaffTargetSelectionSource } from './staff-authority/target-selection.js';
 import { registerFamilyRoutes } from './routes/families.js';
 import { registerMemberRoutes } from './routes/members.js';
 import { registerComplianceRoutes } from './routes/compliance.js';
@@ -1094,6 +1095,8 @@ export function createSafetyProductionService(
 }
 
 export interface BuildAppOptions {
+  /** Trusted deployment injection only. No default or production adapter is configured. */
+  staffTargetSelectionSource?: StaffTargetSelectionSource;
   /** Isolated caller-owned pool. Never inferred from DATABASE_URL. */
   modelConsentPool?: pg.Pool;
   /** Isolated verification only. No deployment lifetime is enabled by default. */
@@ -1290,7 +1293,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
     clearInterval(expiryTimer);
     await sweep;
   });
-  registerStaffAuthorityRoutes(app, pool, runtime.sessionSecret);
+  registerStaffAuthorityRoutes(app, pool, runtime.sessionSecret, options.staffTargetSelectionSource);
   registerFamilyRoutes(app, pool);
   registerMemberRoutes(app, pool);
   registerComplianceRoutes(app, pool, consentRuntime);

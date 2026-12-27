@@ -1,0 +1,320 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { buildApp } from '../../apps/server/api/src/app.js';
+import { createAdminPool } from '../setup/db.js';
+
+const targetPath='/api/v1/staff/capability-grants/targets';
+const prefix=`c3_target_${randomUUID().slice(0,8)}_`;
+describe('C3 target selection true TCP and ordinary database authorization',()=>{
+  const admin=createAdminPool();
+  let app:Awaited<ReturnType<typeof buildApp>>;
+  let origin:string;
+  let actor:{token:string;accountId:string;personId:string};
+  const headers=()=>({authorization:`Bearer ${actor.token}`});
+  beforeAll(async()=>{
+    app=await buildApp();
+    origin=await app.listen({host:'127.0.0.1',port:0});
+    const r=await fetch(`${origin}/api/v1/auth/wechat`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:prefix+'operator'})});
+    expect(r.status).toBe(200);
+    const json=await r.json() as any;
+    actor={token:json.sessionToken,accountId:json.accountId,personId:json.person.id};
+    await admin.query(`INSERT INTO staff_assignments(account_id,person_id,capability,scope_type,granted_by_account_id,valid_from) VALUES($1,$2,'SERVICE_CONTROL','GLOBAL',$1,clock_timestamp()-interval '1 minute')`,[actor.accountId,actor.personId]);
+  });
+  afterAll(async()=>{
+    if(actor) await admin.query('DELETE FROM staff_assignments WHERE account_id=$1',[actor.accountId]);
+    if(app) await app.close();
+    await admin.end();
+  });
+  it('T013 missing deployment source fails closed 503 for a currently authorized operator',async()=>{
+    const r=await fetch(origin+targetPath,{headers:headers()});
+    expect(r.status).toBe(503);
+    expect(await r.json()).toMatchObject({code:'DEPENDENCY_UNAVAILABLE'});
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+  });
+});
+
+import type { StaffTargetSelectionActor, StaffTargetSelectionSnapshot, StaffTargetSelectionSource } from '../../apps/server/api/src/staff-authority/target-selection.js';
+import pg from 'pg';
+import { request as rawRequest } from 'node:http';
+import { signToken, verifyToken } from '../../apps/server/api/src/auth/session-token.js';
+
+type Actor = { token:string; accountId:string; personId:string };
+type Permit=StaffTargetSelectionSnapshot['permissions'][number];
+const identity=(a:Actor)=>({accountId:a.accountId,personId:a.personId});
+const asDate=(ms:number)=>new Date(Date.now()+ms).toISOString();
+const proofWindow=()=>({validFrom:asDate(-60_000),validUntil:asDate(10_000)});
+
+// Test-only deployment authority. Registration and operation permits are held
+// independently from physical rows. Exact target identity and Case proofs are
+// actually checked and held in a separate isolated database transaction;
+// neither the candidate choice nor a returned assignment is an enrollment.
+class SyntheticDeployment implements StaffTargetSelectionSource {
+  readonly environmentId='isolated-c3-test';
+  registered=new Map<string,Actor>();
+  cases=new Map<string,{caseId:string;familyId:string}>();
+  operator:StaffTargetSelectionActor|undefined;
+  permits:Permit[]=[];
+  aliases:StaffTargetSelectionSnapshot['labels']=[];
+  revision=1;
+  calls=0;
+  liveLeases=0;
+  available=true;
+  corrupt:(snapshot:StaffTargetSelectionSnapshot)=>void=()=>{};
+  beforeAcquire:((signal:AbortSignal)=>Promise<void>)|undefined;
+  afterProof:((signal:AbortSignal)=>Promise<void>)|undefined;
+  beforeRelease:((signal:AbortSignal)=>Promise<void>)|undefined;
+  afterRelease:((signal:AbortSignal)=>Promise<void>)|undefined;
+  constructor(private readonly admin:pg.Pool){}
+  setPermits(permits:Permit[]){
+    this.permits=permits;
+    this.aliases=permits.map(p=>({accountId:p.target.accountId,personId:p.target.personId,id:p.aliasId,
+      label:p.choice.displayLabel,approvalRef:`approved-alias-${p.aliasId}`,action:p.choice.action,
+      capability:p.target.capability,scope:p.target.scope,...proofWindow()}));
+    this.revision++;
+  }
+  async acquire(actor:Readonly<StaffTargetSelectionActor>,signal:AbortSignal){
+    this.calls++;
+    if(!this.available || !this.operator || JSON.stringify(actor)!==JSON.stringify(this.operator)) return null;
+    if(this.beforeAcquire)await this.beforeAcquire(signal);
+    if(signal.aborted)return null;
+    const exactRevision=this.revision;
+    const tx=await this.admin.connect();let released=false;
+    let cleanup:Promise<void>|undefined;
+    const releasePhysical=()=>cleanup??=(async()=>{released=true;try{await tx.query('ROLLBACK');}finally{signal.removeEventListener('abort',cancel);tx.release();this.liveLeases--;}})();
+    const cancel=()=>{void releasePhysical().catch(()=>{});};
+    this.liveLeases++;
+    try{
+      await tx.query('BEGIN'); await tx.query('SET LOCAL statement_timeout=1500; SET LOCAL transaction_timeout=5000');
+      const people:StaffTargetSelectionSnapshot['people']=[];
+      const requested=new Set(this.permits.map(p=>p.target.accountId));
+      for(const p of this.registered.values()){
+        if(!requested.has(p.accountId))continue;
+        const row=await tx.query<{status:string}>(`SELECT a.status FROM accounts a JOIN persons p ON p.account_id=a.id WHERE a.id=$1 AND p.id=$2 FOR SHARE OF a,p NOWAIT`,[p.accountId,p.personId]);
+        if(row.rows.length!==1){await releasePhysical();return null;}
+        people.push({...identity(p),staffEnrollmentRef:`enrolled-staff-${p.personId}`,identityRef:`physical-pair-${p.accountId}`,active:row.rows[0]?.status==='ACTIVE',...proofWindow()});
+      }
+      const cases:StaffTargetSelectionSnapshot['caseProofs']=[];
+      for(const c of this.cases.values()){
+        const row=await tx.query(`SELECT id FROM cases WHERE id=$1 AND family_id=$2 FOR KEY SHARE NOWAIT`,[c.caseId,c.familyId]);
+        if(row.rows.length!==1){await releasePhysical();return null;}
+        cases.push({...c,tupleRef:`physical-case-${c.caseId}`,...proofWindow()});
+      }
+      const snapshot:StaffTargetSelectionSnapshot={...proofWindow(),environmentId:this.environmentId,revision:String(exactRevision),authorityReceipt:'isolated-signed-deployment-receipt',complete:true,actor:{...actor},people,caseProofs:cases,labels:this.aliases.map(x=>({...x,...proofWindow()})),permissions:structuredClone(this.permits)};
+      this.corrupt(snapshot);
+      if(this.afterProof)await this.afterProof(signal);
+      if(signal.aborted){await releasePhysical();return null;}
+      // Cancellation releases the physical lease even if its asynchronous
+      // completion acknowledgement is delayed, rejected or never settles.
+      signal.addEventListener('abort',cancel,{once:true});
+      const release=async()=>{try{if(this.beforeRelease)await this.beforeRelease(signal);}finally{await releasePhysical();}if(this.afterRelease)await this.afterRelease(signal);};
+      return {snapshot,isCurrent:()=>!released&&this.revision===exactRevision&&!signal.aborted,release};
+    }catch(e){await releasePhysical();throw e;}
+  }
+}
+
+const permit=(target:Actor,label:string,cap:Permit['target']['capability']='PROFESSIONAL_REVIEW',scope?:{familyId:string;caseId:string;parentGrantId:string},window?:{validFrom:string;validUntil:string|null}):Permit=>{
+  const subject=scope ? {...identity(target),capability:cap,scope:'CASE' as const,...scope} : {...identity(target),capability:cap,scope:'GLOBAL' as const};
+  return {target:subject,choice:{action:'GRANT',displayLabel:label,grant:{...subject,...(window??{validFrom:asDate(-30_000),validUntil:null})}},aliasId:`alias-G-${label}`,permissionRef:`approve-${label}`,permitFrom:asDate(-3_600_000),permitUntil:null,affected:[]};
+};
+const revokePermit=(target:Actor,label:string,id:string,cap:Permit['target']['capability']='PROFESSIONAL_REVIEW',scope?:{familyId:string;caseId:string;parentGrantId:string}):Permit=>({
+  target:scope?{...identity(target),capability:cap,scope:'CASE',...scope}:{...identity(target),capability:cap,scope:'GLOBAL'},
+  choice:{action:'REVOKE',displayLabel:label,grantId:id,capability:cap,scope:scope?'CASE':'GLOBAL'},aliasId:`alias-R-${label}`,permissionRef:`revoke-${label}`,permitFrom:asDate(-60_000),permitUntil:null,affected:[],
+});
+
+describe('C3 real selected deployment proof, authority and zero-write boundaries',()=>{
+  const admin=createAdminPool();
+  let app:Awaited<ReturnType<typeof buildApp>>,source:SyntheticDeployment,origin:string;
+  let a:Actor,b:Actor,c:Actor,ordinary:Actor,other:Actor,controlId:string,caseOne:{familyId:string;caseId:string},caseTwo:{familyId:string;caseId:string};
+  const ids:string[]=[];
+  const auth=(who:Actor)=>({authorization:`Bearer ${who.token}`});
+  const get=(who=a,path=targetPath)=> fetch(origin+path,{headers:auth(who)});
+  const login=async(name:string)=>{const r=await fetch(origin+'/api/v1/auth/wechat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:prefix+name})});expect(r.status).toBe(200);const j=await r.json() as any;const x={token:j.sessionToken,accountId:j.accountId,personId:j.person.id};if(!ids.includes(x.accountId))ids.push(x.accountId);return x;};
+  const post=async(who:Actor,path:string,body?:unknown,key=randomUUID())=>fetch(origin+path,{method:'POST',headers:{...auth(who),'idempotency-key':key,...(body!==undefined?{'content-type':'application/json'}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})});
+  const seed=async(who:Actor,cap:string,window={validFrom:asDate(-60_000),validUntil:null as string|null})=>{
+    const r=await admin.query<{id:string}>(`INSERT INTO staff_assignments(account_id,person_id,capability,scope_type,granted_by_account_id,valid_from,valid_until) VALUES($1,$2,$3,'GLOBAL',$4,$5,$6) RETURNING id`,[who.accountId,who.personId,cap,a.accountId,window.validFrom,window.validUntil]);return r.rows[0]!.id;
+  };
+  const body=async(r:Response,expected:number)=>{const j=await r.json();expect(r.status,JSON.stringify(j)).toBe(expected);expect(r.headers.get('cache-control')).toBe('private, no-store');return j as any;};
+  async function observe(){
+    return (await admin.query(`SELECT jsonb_build_object('staff',(SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY s.id),'[]') FROM staff_assignments s WHERE s.account_id=ANY($1::uuid[])), 'audit',(SELECT count(*) FROM business_audit_events WHERE actor_account_id=ANY($1::uuid[]) AND resource_type='STAFF_ASSIGNMENT'), 'idem',(SELECT count(*) FROM idempotency_keys WHERE command_type LIKE 'STAFF_AUTHORITY_%'), 'accounts',(SELECT jsonb_agg(to_jsonb(x) ORDER BY id) FROM (SELECT id,status,session_epoch FROM accounts WHERE id=ANY($1::uuid[])) x), 'persons',(SELECT jsonb_agg(to_jsonb(x) ORDER BY id) FROM (SELECT id,account_id FROM persons WHERE account_id=ANY($1::uuid[])) x), 'cases',(SELECT jsonb_agg(to_jsonb(x) ORDER BY id) FROM (SELECT id,family_id,version,status FROM cases WHERE id=ANY($2::uuid[])) x)) AS state`,[ids,[caseOne.caseId,caseTwo.caseId]])).rows[0]?.state;
+  }
+  async function makeCase(who:Actor,name:string){
+    let r=await post(who,'/api/v1/families',{displayName:`${prefix}${name}`,creator:{ageBand:'ADULT',ageBandSource:'SELF_STATEMENT'}});expect(r.status).toBe(201);const fam=(await r.json() as any).id;
+    r=await post(who,'/api/v1/cases',{});expect(r.status).toBe(201);return {familyId:fam,caseId:(await r.json() as any).id};
+  }
+  beforeAll(async()=>{
+    source=new SyntheticDeployment(admin);app=await buildApp({staffTargetSelectionSource:source});origin=await app.listen({host:'127.0.0.1',port:0});
+    a=await login('main-operator');b=await login('target-b');c=await login('target-c');ordinary=await login('family');other=await login('other-operator');
+    controlId=await seed(a,'SERVICE_CONTROL');source.operator={...identity(a),controlGrantId:controlId};source.registered.set(b.accountId,b);source.registered.set(c.accountId,c);await seed(other,'SERVICE_CONTROL');
+    caseOne=await makeCase(ordinary,'case-one');const managerTwo=await login('family-two');caseTwo=await makeCase(managerTwo,'case-two');source.cases.set(caseOne.caseId,caseOne);source.cases.set(caseTwo.caseId,caseTwo);
+    const ordinaryPool=new pg.Pool({connectionString:process.env.DATABASE_URL});try{expect((await ordinaryPool.query(`SELECT session_user,current_user,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user`)).rows).toEqual([{session_user:'xiaoshuyin_app',current_user:'xiaoshuyin_app',rolsuper:false,rolbypassrls:false}]);}finally{await ordinaryPool.end();}
+  });
+  afterEach(()=>{source.beforeAcquire=undefined;source.afterProof=undefined;source.beforeRelease=undefined;source.afterRelease=undefined;source.corrupt=()=>{};source.available=true;});
+  afterAll(async()=>{if(app)await app.close();await admin.end();});
+  it('requires actual global authority; ordinary, different operator, input and HEAD do not disclose or call unauthorized source',async()=>{
+    source.setPermits([]);const before=await observe(),calls=source.calls;
+    expect((await fetch(origin+targetPath)).status).toBe(401);
+    expect((await body(await get(ordinary),403)).code).toBe('FORBIDDEN');
+    expect((await body(await get(a,targetPath+'?accountId='+b.accountId),422)).code).toBe('VALIDATION_ERROR');
+    const h=await fetch(origin+targetPath,{method:'HEAD',headers:auth(a)});expect([404,405]).toContain(h.status);
+    const badBody=await new Promise<number>((resolve,reject)=>{const req=rawRequest(origin+targetPath,{method:'GET',headers:{...auth(a),'content-type':'application/json','content-length':'2'}},res=>{res.resume();resolve(res.statusCode!);});req.on('error',reject);req.end('{}');});expect([400,422]).toContain(badBody);
+    expect(source.calls).toBe(calls);
+    expect((await body(await get(other),503)).code).toBe('DEPENDENCY_UNAVAILABLE');
+    expect(await body(await get(),200)).toEqual({items:[]});expect(await observe()).toEqual(before);expect(source.liveLeases).toBe(0);
+  });
+  it('expired, revoked, non-control and CASE-only Staff cannot query the deployment selector; old epoch also fails before source',async()=>{
+    const exp=await login('expired-operator'),rev=await login('revoked-operator'),caseOnly=await login('case-only-operator'),staff=await login('plain-staff');
+    await seed(exp,'SERVICE_CONTROL',{validFrom:asDate(-100_000),validUntil:asDate(-20_000)});const revoked=await seed(rev,'SERVICE_CONTROL');
+    await admin.query('UPDATE staff_assignments SET revoked_at=clock_timestamp(),revoked_by_account_id=$1 WHERE id=$2',[a.accountId,revoked]);
+    const parent=await seed(caseOnly,'SERVICE_CONTROL',{validFrom:asDate(-120_000),validUntil:asDate(-60_000)});
+    await admin.query(`INSERT INTO staff_assignments(account_id,person_id,capability,scope_type,family_id,case_id,capability_grant_id,granted_by_account_id,valid_from) VALUES ($1,$2,'SERVICE_CONTROL','CASE',$3,$4,$5,$6,clock_timestamp()-interval '1 hour')`,[caseOnly.accountId,caseOnly.personId,caseOne.familyId,caseOne.caseId,parent,a.accountId]);
+    await seed(staff,'PROFESSIONAL_REVIEW');const ordinaryOld=ordinary;ordinary=await login('family');const calls=source.calls;
+    for(const denied of [exp,rev,caseOnly,staff])expect((await body(await get(denied),403)).code).toBe('FORBIDDEN');
+    expect((await body(await get(ordinaryOld),401)).code).toBe('UNAUTHENTICATED');expect(source.calls).toBe(calls);
+    const before=await observe();source.beforeAcquire=async()=>{throw new Error('synthetic source failure');};expect((await body(await get(),503)).code).toBe('DEPENDENCY_UNAVAILABLE');source.beforeAcquire=undefined;expect(await observe()).toEqual(before);
+  });
+  it('first enrolled Staff can be selected; same B1 token accesses original guarded business then 403 after real revoke, before B2 cold login',async()=>{
+    const p=permit(b,'Review-desk-B');source.setPermits([p]);const before=await observe();
+    const list=await body(await get(),200);expect(list.items).toHaveLength(1);expect(list.items[0]).toMatchObject({action:'GRANT',displayLabel:'Review-desk-B',grant:{...identity(b),scope:'GLOBAL',capability:'PROFESSIONAL_REVIEW'}});
+    expect(await body(await get(),200)).toEqual(list);expect(await observe()).toEqual(before);
+    const protectedPath='/api/v1/staff/professional-knowledge/candidates';expect((await get(b,protectedPath)).status).toBe(403);
+    const key=randomUUID(),grant=await post(a,'/api/v1/staff/capability-grants',list.items[0].grant,key);expect(grant.status).toBe(200);const granted=await grant.json() as any;
+    let replay=await post(a,'/api/v1/staff/capability-grants',list.items[0].grant,key);expect(replay.status).toBe(200);expect(await replay.json()).toEqual(granted);
+    expect((await get(b,protectedPath)).status).toBe(200);
+    let me=await get(b,'/api/v1/staff/me');expect(me.status).toBe(200);expect((await me.json() as any).assignments).toEqual(expect.arrayContaining([expect.objectContaining({id:granted.id})]));
+    const epoch=(await admin.query('SELECT session_epoch FROM accounts WHERE id=$1',[b.accountId])).rows[0].session_epoch;
+    source.setPermits([]);expect(await body(await get(),200)).toEqual({items:[]});expect((await get(b,protectedPath)).status).toBe(200); // a selector change is not a revoke
+    source.setPermits([p,revokePermit(b,'Review-desk-B',granted.id)]);const pick=await body(await get(),200);expect(pick.items).toEqual([{action:'REVOKE',displayLabel:'Review-desk-B',grantId:granted.id,capability:'PROFESSIONAL_REVIEW',scope:'GLOBAL'}]);
+    const rkey=randomUUID(),rpath=`/api/v1/staff/capability-grants/${granted.id}/revoke`;const rev=await post(a,rpath,undefined,rkey);expect(rev.status).toBe(200);const revoked=await rev.json() as any;expect(revoked.id).toBe(granted.id);
+    replay=await post(a,rpath,undefined,rkey);expect(replay.status).toBe(200);expect(await replay.json()).toEqual(revoked);
+    expect((await get(b,protectedPath)).status).toBe(403);me=await get(b,'/api/v1/staff/me');expect(me.status).toBe(200);expect((await me.json() as any).assignments).toEqual([]);
+    expect((await admin.query('SELECT session_epoch FROM accounts WHERE id=$1',[b.accountId])).rows[0].session_epoch).toBe(epoch);
+    const B2=await login('target-b');expect(B2.accountId).toBe(b.accountId);expect((await admin.query('SELECT session_epoch FROM accounts WHERE id=$1',[b.accountId])).rows[0].session_epoch).toBe(epoch+1);expect((await get(B2,protectedPath)).status).toBe(403);
+    me=await get(B2,'/api/v1/staff/me');expect(me.status).toBe(200);expect((await me.json() as any).assignments).toEqual([]);
+    const counts=(await admin.query(`SELECT event_type,count(*)::int n FROM business_audit_events WHERE resource_id=$1 AND resource_type='STAFF_ASSIGNMENT' GROUP BY event_type ORDER BY event_type`,[granted.id])).rows;expect(counts).toEqual([{event_type:'STAFF_AUTHORITY_GRANTED',n:1},{event_type:'STAFF_AUTHORITY_REVOKED',n:1}]);
+    b=B2;source.registered.set(b.accountId,b);expect(source.liveLeases).toBe(0);
+  });
+  it('rejects incomplete, mismatched and malformed whole source batches, never a partial list or stale cached fallback',async()=>{
+    source.setPermits([permit(b,'Desk-B'),permit(c,'Desk-C')]);const before=await observe();expect((await body(await get(),200)).items).toHaveLength(2);
+    const faults:((s:StaffTargetSelectionSnapshot)=>void)[]=[s=>{s.environmentId='other';},s=>{s.actor.controlGrantId=randomUUID();},s=>{s.actor.accountId=ordinary.accountId;},s=>{(s as any).complete=false;},s=>{s.validUntil=asDate(-1);},s=>{s.people=[];},s=>{s.labels=[];},s=>{s.labels[0]!.label='\u202ehidden';},s=>{s.permissions[1]!.choice.displayLabel=s.permissions[0]!.choice.displayLabel;},s=>{s.permissions=Array.from({length:21},()=>s.permissions[0]!);},s=>{s.permissions[1]!.target.personId=randomUUID();},s=>{s.permissions[1]!.target.accountId=ordinary.accountId;},s=>{s.permissions[0]!.choice={...s.permissions[0]!.choice,displayLabel:'unapproved'};}];
+    for(const f of faults){source.corrupt=f;expect((await body(await get(),503)).code).toBe('DEPENDENCY_UNAVAILABLE');expect(source.liveLeases).toBe(0);}
+    source.corrupt=()=>{};source.available=false;expect((await body(await get(),503)).code).toBe('DEPENDENCY_UNAVAILABLE');source.available=true;
+    source.afterProof=async()=>{source.revision++;};expect((await body(await get(),503)).code).toBe('DEPENDENCY_UNAVAILABLE');source.afterProof=undefined;
+    source.setPermits([]);expect(await body(await get(),200)).toEqual({items:[]});expect(await observe()).toEqual(before);
+  });
+  it('uses exact CASE tuple and active same-capability parent; global revoke requires every current or scheduled affected Case permission',async()=>{
+    const global=permit(c,'Safety-C','SAFETY_RESOLVE');source.setPermits([global]);let chosen=(await body(await get(),200)).items[0].grant;
+    let grant=await post(a,'/api/v1/staff/capability-grants',chosen);expect(grant.status).toBe(200);const root=(await grant.json() as any).id;
+    const one={...caseOne,parentGrantId:root},two={...caseTwo,parentGrantId:root};const p1=permit(c,'Safety-case-one','SAFETY_RESOLVE',one),p2=permit(c,'Safety-case-two','SAFETY_RESOLVE',two,{validFrom:asDate(60_000),validUntil:null});
+    source.setPermits([p1,p2]);const options=(await body(await get(),200)).items;expect(options).toHaveLength(2);
+    const childIds:string[]=[];for(const x of options){grant=await post(a,'/api/v1/staff/capability-grants',x.grant);expect(grant.status).toBe(200);childIds.push((await grant.json() as any).id);}
+    const rootPermit=revokePermit(c,'Safety-C',root,'SAFETY_RESOLVE');rootPermit.affected=[{...identity(c),...one,grantId:childIds[0]!,capability:'SAFETY_RESOLVE',permissionRef:'impact-one'}];
+    source.setPermits([rootPermit]);expect(await body(await get(),200)).toEqual({items:[]});
+    rootPermit.affected.push({...identity(c),...two,grantId:childIds[1]!,capability:'SAFETY_RESOLVE',permissionRef:'impact-two'});source.setPermits([rootPermit]);expect((await body(await get(),200)).items).toEqual([rootPermit.choice]);
+    const badImpact=structuredClone(rootPermit);badImpact.affected[1]!.grantId=randomUUID();source.setPermits([badImpact]);expect((await body(await get(),503)).code).toBe('DEPENDENCY_UNAVAILABLE');
+    source.setPermits([permit(c,'wrong-parent','SAFETY_RESOLVE',{...caseOne,parentGrantId:randomUUID()})]);expect(await body(await get(),200)).toEqual({items:[]});
+    source.setPermits([permit(c,'wrong-family','SAFETY_RESOLVE',{familyId:caseTwo.familyId,caseId:caseOne.caseId,parentGrantId:root})]);expect((await body(await get(),503)).code).toBe('DEPENDENCY_UNAVAILABLE');
+    source.setPermits([p1,p2,global]);expect(await body(await get(),200)).toEqual({items:[]});
+    const rev=await post(a,`/api/v1/staff/capability-grants/${root}/revoke`);expect(rev.status).toBe(200);source.setPermits([revokePermit(c,'child-one',childIds[0]!,'SAFETY_RESOLVE',one)]);expect(await body(await get(),200)).toEqual({items:[]});expect(source.liveLeases).toBe(0);
+  });
+  it('ordinary-role try locks reject a two-target real competing mutation, then observe its jointly committed state, never mixed; timeout releases source',async()=>{
+    const first=await seed(b,'QUALITY_REVIEW'),second=await seed(c,'QUALITY_REVIEW');source.setPermits([revokePermit(b,'Quality-B',first,'QUALITY_REVIEW'),revokePermit(c,'Quality-C',second,'QUALITY_REVIEW')]);
+    const before=await observe();expect((await body(await get(),200)).items).toHaveLength(2);expect(await observe()).toEqual(before);
+    const writer=await admin.connect();try{await writer.query('BEGIN');await writer.query(`UPDATE staff_assignments SET revoked_at=clock_timestamp(),revoked_by_account_id=$1 WHERE id=ANY($2::uuid[])`,[a.accountId,[first,second]]);
+      const started=performance.now();expect((await body(await get(),503)).code).toBe('DEPENDENCY_UNAVAILABLE');expect(performance.now()-started).toBeLessThan(2500);await writer.query('COMMIT');
+    }finally{await writer.query('ROLLBACK');writer.release();}
+    expect(await body(await get(),200)).toEqual({items:[]});expect(source.liveLeases).toBe(0);
+    source.beforeAcquire=async signal=>new Promise<void>(resolve=>{signal.addEventListener('abort',()=>resolve(),{once:true});});const t=performance.now();expect((await body(await get(),503)).code).toBe('DEPENDENCY_UNAVAILABLE');expect(performance.now()-t).toBeLessThan(3000);source.beforeAcquire=undefined;
+    expect(await body(await get(),200)).toEqual({items:[]});expect(source.liveLeases).toBe(0);
+  });
+  it('keeps current account status and self scope fail closed, admits independently enrolled historical/future-only Staff without treating that as current authority',async()=>{
+    const history=await seed(b,'DATA_RIGHTS',{validFrom:asDate(-120_000),validUntil:asDate(-60_000)});
+    const scheduled=await seed(c,'DATA_RIGHTS',{validFrom:asDate(60_000),validUntil:null});
+    const pB=permit(b,'Data-B','DATA_RIGHTS',undefined,{validFrom:asDate(-30_000),validUntil:null}),pC=permit(c,'Data-C','QUALITY_REVIEW');
+    source.setPermits([pB,pC,revokePermit(b,'History-B',history,'DATA_RIGHTS'),revokePermit(c,'Future-C',scheduled,'DATA_RIGHTS')]);
+    let list=await body(await get(),200);expect(list.items.map((x:any)=>x.displayLabel)).toEqual(['Data-B','Data-C']);
+    await admin.query("UPDATE accounts SET status='DISABLED' WHERE id=$1",[b.accountId]);list=await body(await get(),200);expect(list.items.map((x:any)=>x.displayLabel)).toEqual(['Data-C']);
+    await admin.query("UPDATE accounts SET status='ACTIVE' WHERE id=$1",[b.accountId]);expect((await body(await get(),200)).items).toHaveLength(2);
+    source.registered.set(a.accountId,a);source.setPermits([permit(a,'Self','EXCEPTION_SUPPORT')]);expect(await body(await get(),200)).toEqual({items:[]});source.registered.delete(a.accountId);
+    source.setPermits([pB]);source.registered.delete(b.accountId);expect((await body(await get(),503)).code).toBe('DEPENDENCY_UNAVAILABLE');source.registered.set(b.accountId,b);
+    // An approved label cannot turn two equivalent canonical grant intents into two choices.
+    const duplicate=structuredClone(pB);duplicate.aliasId='alias-different';duplicate.choice.displayLabel='Data-B-extra';if(duplicate.choice.action==='GRANT')duplicate.choice.grant.validFrom=duplicate.choice.grant.validFrom.replace('Z','+00:00');
+    source.setPermits([pB,duplicate]);expect((await body(await get(),503)).code).toBe('DEPENDENCY_UNAVAILABLE');expect(source.liveLeases).toBe(0);
+  });
+  it('writer holding actor tuple before advisory locks and expiring source/session fail closed without deadlock',async()=>{
+    source.setPermits([permit(b,'Safety-review-B','SAFETY_REVIEW')]);
+    const locker=await admin.connect();try{let locked=false;
+      source.afterProof=async()=>{await locker.query('BEGIN');await locker.query('SELECT id FROM accounts WHERE id=$1 FOR UPDATE',[a.accountId]);locked=true;};
+      const t=performance.now();expect((await body(await get(),503)).code).toBe('DEPENDENCY_UNAVAILABLE');expect(locked).toBe(true);expect(performance.now()-t).toBeLessThan(2500);
+      await locker.query("UPDATE accounts SET status='DISABLED' WHERE id=$1",[a.accountId]);await locker.query('COMMIT');source.afterProof=undefined;
+      const calls=source.calls;expect((await get()).status).toBe(401);expect(source.calls).toBe(calls);
+      await admin.query("UPDATE accounts SET status='ACTIVE' WHERE id=$1",[a.accountId]);
+      const restored=await login('main-operator');expect(restored.accountId).toBe(a.accountId);a=restored;
+    }finally{source.afterProof=undefined;await locker.query('ROLLBACK');locker.release();}
+    source.corrupt=s=>{s.validUntil=asDate(100);};source.afterProof=async signal=>{await new Promise<void>(resolve=>{const timer=setTimeout(resolve,180);signal.addEventListener('abort',()=>{clearTimeout(timer);resolve();},{once:true});});};expect((await body(await get(),503)).code).toBe('DEPENDENCY_UNAVAILABLE');source.corrupt=()=>{};
+    const token=verifyToken(a.token,process.env.SESSION_SECRET!,-1)!;const short={...a,token:signToken({...token,exp:Date.now()/1000+0.15},process.env.SESSION_SECRET!)};
+    const beforeShort=source.calls;expect((await body(await get(short),401)).code).toBe('UNAUTHENTICATED');expect(source.calls).toBe(beforeShort+1);source.afterProof=undefined;const cleanupDeadline=performance.now()+300;while(source.liveLeases&&performance.now()<cleanupDeadline)await new Promise(r=>setTimeout(r,5));expect(source.liveLeases).toBe(0);expect((await body(await get(),200)).items).toHaveLength(1);
+  });
+  it('read-first takes C3 global and target locks before a real original POST can revoke; next read sees the committed new state',async()=>{
+    const idB=await seed(b,'EXCEPTION_SUPPORT'),idC=await seed(c,'EXCEPTION_SUPPORT');source.setPermits([revokePermit(b,'Exception-B',idB,'EXCEPTION_SUPPORT'),revokePermit(c,'Exception-C',idC,'EXCEPTION_SUPPORT')]);
+    const blocker=await admin.connect();let heldResolve!:()=>void;const held=new Promise<void>(r=>{heldResolve=r;});
+    source.afterProof=async()=>{await blocker.query('BEGIN');await blocker.query('LOCK TABLE staff_assignments IN ACCESS EXCLUSIVE MODE');heldResolve();};
+    let released=false;try{
+      const read=get();await Promise.race([held,new Promise<never>((_,reject)=>setTimeout(()=>reject(new Error('source did not establish actual reader barrier')),1200))]);const observer=await admin.connect();try{
+        let busy=false;const t=performance.now();while(!busy&&performance.now()-t<800){await observer.query('BEGIN');const r=await observer.query<{ok:boolean}>("SELECT pg_try_advisory_xact_lock(hashtextextended('STAFF_AUTHORITY_CONTROL_MUTATION',0)) AS ok");busy=!r.rows[0]?.ok;await observer.query('ROLLBACK');if(!busy)await new Promise(r=>setTimeout(r,5));}expect(busy).toBe(true);
+      }finally{observer.release();}
+      // Original Staff mutation uses the same global advisory key; it must wait.
+      let settled=false;const write=post(a,`/api/v1/staff/capability-grants/${idB}/revoke`).then(r=>{settled=true;return r;});
+      await new Promise(r=>setTimeout(r,55));expect(settled).toBe(false);await blocker.query('COMMIT');released=true;source.afterProof=undefined;
+      expect((await body(await read,200)).items).toHaveLength(2);expect((await write).status).toBe(200);
+      expect((await body(await get(),200)).items.map((x:any)=>x.grantId)).toEqual([idC]);
+    }finally{source.afterProof=undefined;if(!released)await blocker.query('ROLLBACK');blocker.release();}expect(source.liveLeases).toBe(0);
+  });
+  it('two real target windows with the exact same expiry never produce a mixed batch around the common decision clock',async()=>{
+    const instant=asDate(450);const idB=await seed(b,'SAFETY_REVIEW',{validFrom:asDate(-30_000),validUntil:instant});const idC=await seed(c,'SAFETY_REVIEW',{validFrom:asDate(-30_000),validUntil:instant});
+    source.setPermits([revokePermit(b,'Clock-B',idB,'SAFETY_REVIEW'),revokePermit(c,'Clock-C',idC,'SAFETY_REVIEW')]);
+    const sizes:number[]=[];const deadline=Date.parse(instant)+120;while(Date.now()<deadline){const x=await body(await get(),200);sizes.push(x.items.length);if(Date.now()>=Date.parse(instant))break;await new Promise(r=>setTimeout(r,12));}
+    await new Promise(r=>setTimeout(r,120));sizes.push((await body(await get(),200)).items.length);expect(sizes).toContain(2);expect(sizes).toContain(0);expect(sizes.every(x=>x===0||x===2)).toBe(true);expect(source.liveLeases).toBe(0);
+  });
+  it('release acknowledgement past the whole deadline is 503 even for a proven empty scope, with late completion unable to publish',async()=>{
+    source.setPermits([]);const before=await observe();let seen:AbortSignal|undefined;let completed=false;
+    source.afterRelease=async signal=>{seen=signal;await new Promise(r=>setTimeout(r,4300));completed=true;};
+    const start=performance.now();const response=await get();const elapsed=performance.now()-start;
+    expect(await body(response,503)).toMatchObject({code:'DEPENDENCY_UNAVAILABLE'});expect(elapsed).toBeLessThan(4500);
+    expect(seen?.aborted).toBe(true);expect(completed).toBe(false);expect(source.liveLeases).toBe(0);
+    const cleanupDeadline=performance.now()+1500;while(!completed&&performance.now()<cleanupDeadline)await new Promise(r=>setTimeout(r,10));
+    expect(completed).toBe(true);expect(await observe()).toEqual(before);source.afterRelease=undefined;expect(await body(await get(),200)).toEqual({items:[]});
+  });
+  it('deadline aborts a stalled release holding a real source lock; cleanup is independent of acknowledgement and a late rejection is consumed',async()=>{
+    source.setPermits([permit(b,'Release-proof-B','SERVICE_CONTROL')]);const before=await observe();let seen:AbortSignal|undefined;let fail!:(e:Error)=>void;let notified=false,lockedBefore=false,releaseCalls=0;
+    const stall=new Promise<void>((_,reject)=>{fail=reject;});
+    source.beforeRelease=async signal=>{releaseCalls++;seen=signal;signal.addEventListener('abort',()=>{notified=true;},{once:true});
+      // Before cancellation, an independent real connection cannot obtain the
+      // target row's incompatible lock. After cancellation the same probe can.
+      const probe=await admin.connect();try{await probe.query('BEGIN');try{await probe.query('SELECT id FROM accounts WHERE id=$1 FOR UPDATE NOWAIT',[b.accountId]);}catch(e){lockedBefore=!!(e&&typeof e==='object'&&'code' in e&&e.code==='55P03');}}finally{await probe.query('ROLLBACK');probe.release();}
+      await stall;};
+    try{
+      const start=performance.now();const response=await get();const elapsed=performance.now()-start;
+      expect(await body(response,503)).toMatchObject({code:'DEPENDENCY_UNAVAILABLE'});expect(elapsed).toBeLessThan(4500);expect(seen?.aborted).toBe(true);expect(notified).toBe(true);expect(lockedBefore).toBe(true);expect(releaseCalls).toBe(1);
+      const cleanupDeadline=performance.now()+1000;while(source.liveLeases&&performance.now()<cleanupDeadline)await new Promise(r=>setTimeout(r,5));expect(source.liveLeases).toBe(0);
+      const connection=await admin.connect();try{await connection.query('BEGIN');expect((await connection.query('SELECT id FROM accounts WHERE id=$1 FOR UPDATE NOWAIT',[b.accountId])).rowCount).toBe(1);await connection.query('ROLLBACK');}finally{connection.release();}
+      // The completion promise may still reject after the response. Vitest
+      // reports unhandled rejections; the failed GET must stay failed.
+      fail(new Error('late isolated release acknowledgment failure'));await new Promise(r=>setTimeout(r,10));
+      expect(await observe()).toEqual(before);source.beforeRelease=undefined;expect((await body(await get(),200)).items).toHaveLength(1);
+    }finally{source.beforeRelease=undefined;}
+  });
+  it('release failure returns generic 503; promptly confirmed physical release preserves the original proven result',async()=>{
+    source.setPermits([]);const before=await observe();let failureSignal:AbortSignal|undefined;
+    source.afterRelease=async signal=>{failureSignal=signal;throw new Error('isolated release detail must never leak');};
+    const failure=await get();const problem=await body(failure,503);expect(problem.code).toBe('DEPENDENCY_UNAVAILABLE');expect(JSON.stringify(problem)).not.toContain('isolated release detail');expect(failureSignal?.aborted).toBe(true);expect(source.liveLeases).toBe(0);
+    let confirmed=false;source.afterRelease=async()=>{await new Promise(r=>setTimeout(r,30));confirmed=true;};
+    expect(await body(await get(),200)).toEqual({items:[]});expect(confirmed).toBe(true);expect(source.liveLeases).toBe(0);expect(await observe()).toEqual(before);
+  });
+  it('bumped operator epoch before final decision is 401, without selecting or leaking; fresh session needs current exact grant',async()=>{
+    source.setPermits([permit(b,'Epoch-B')]);let renewed:Actor|undefined;
+    source.afterProof=async()=>{renewed=await login('main-operator');};
+    expect((await body(await get(),401)).code).toBe('UNAUTHENTICATED');source.afterProof=undefined;expect(source.liveLeases).toBe(0);
+    expect(renewed?.accountId).toBe(a.accountId);a=renewed!;expect((await body(await get(),200)).items).toHaveLength(1);
+    await admin.query(`UPDATE staff_assignments SET revoked_at=clock_timestamp(),revoked_by_account_id=$1 WHERE id=$2`,[a.accountId,controlId]);const calls=source.calls;expect((await body(await get(),403)).code).toBe('FORBIDDEN');expect(source.calls).toBe(calls);
+  });
+});

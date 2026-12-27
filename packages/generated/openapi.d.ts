@@ -308,6 +308,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/staff/capability-grants/targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listStaffCapabilityGrantTargets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/staff/capability-grants": {
         parameters: {
             query?: never;
@@ -12636,6 +12652,134 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InternalError"];
+                };
+            };
+        };
+    };
+    listStaffCapabilityGrantTargets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current eligible deployment-confirmed authority targets */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: ({
+                            /** @constant */
+                            action: "GRANT";
+                            displayLabel: string;
+                            grant: {
+                                /** Format: uuid */
+                                accountId: string;
+                                /** Format: uuid */
+                                personId: string;
+                                /** @enum {string} */
+                                capability: "PROFESSIONAL_REVIEW" | "SAFETY_REVIEW" | "SAFETY_RESOLVE" | "DATA_RIGHTS" | "QUALITY_REVIEW" | "EXCEPTION_SUPPORT" | "SERVICE_CONTROL";
+                                /** Format: date-time */
+                                validFrom: string;
+                                validUntil: string | null;
+                                /** @constant */
+                                scope: "GLOBAL";
+                            } | {
+                                /** Format: uuid */
+                                accountId: string;
+                                /** Format: uuid */
+                                personId: string;
+                                /** @enum {string} */
+                                capability: "PROFESSIONAL_REVIEW" | "SAFETY_REVIEW" | "SAFETY_RESOLVE" | "DATA_RIGHTS" | "QUALITY_REVIEW" | "EXCEPTION_SUPPORT" | "SERVICE_CONTROL";
+                                /** Format: date-time */
+                                validFrom: string;
+                                validUntil: string | null;
+                                /** @constant */
+                                scope: "CASE";
+                                /** Format: uuid */
+                                familyId: string;
+                                /** Format: uuid */
+                                caseId: string;
+                                /** Format: uuid */
+                                parentGrantId: string;
+                            };
+                        } | {
+                            /** @constant */
+                            action: "REVOKE";
+                            displayLabel: string;
+                            /** Format: uuid */
+                            grantId: string;
+                            /** @enum {string} */
+                            capability: "PROFESSIONAL_REVIEW" | "SAFETY_REVIEW" | "SAFETY_RESOLVE" | "DATA_RIGHTS" | "QUALITY_REVIEW" | "EXCEPTION_SUPPORT" | "SERVICE_CONTROL";
+                            /** @enum {string} */
+                            scope: "GLOBAL" | "CASE";
+                        })[];
+                    };
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthenticatedError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Invalid query or body */
+            422: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalError"];
+                };
+            };
+            /** @description Deployment authority unavailable */
+            503: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };

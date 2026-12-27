@@ -382,6 +382,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'POST /api/v1/participations/{id}/decline',
       'POST /api/v1/participations/{id}/responses',
       'POST /api/v1/participations/{id}/withdraw',
+      'GET /api/v1/staff/capability-grants/targets',
       'POST /api/v1/staff/capability-grants',
       'POST /api/v1/staff/capability-grants/{grantId}/revoke',
     ].sort());
@@ -524,6 +525,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       '/api/v1/staff/cases/{caseId}/data-requests/{requestId}/verify-scope',
       '/api/v1/staff/me',
       '/api/v1/staff/professional-knowledge/candidates',
+      '/api/v1/staff/capability-grants/targets',
       '/api/v1/staff/capability-grants',
       '/api/v1/staff/capability-grants/{grantId}/revoke',
       '/api/v1/families',

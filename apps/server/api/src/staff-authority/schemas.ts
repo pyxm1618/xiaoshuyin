@@ -45,23 +45,23 @@ export const inventoryEntry = assignment.extend({
   status: z.enum(['ACTIVE', 'REVOKED', 'EXPIRED', 'FUTURE', 'DISABLED', 'INVALID_PARENT']),
 });
 
-const capability = z.enum([
+export const staffCapability = z.enum([
   'PROFESSIONAL_REVIEW', 'SAFETY_REVIEW', 'SAFETY_RESOLVE', 'DATA_RIGHTS',
   'QUALITY_REVIEW', 'EXCEPTION_SUPPORT', 'SERVICE_CONTROL',
 ]);
 const [globalGrant, caseGrant] = grantInput.options;
 export const staffGrantRequest = z.discriminatedUnion('scope', [
-  globalGrant.extend({ capability }),
-  caseGrant.extend({ capability }),
+  globalGrant.extend({ capability: staffCapability }),
+  caseGrant.extend({ capability: staffCapability }),
 ]);
-export const staffMutationResponse = assignment.extend({ capability });
+export const staffMutationResponse = assignment.extend({ capability: staffCapability });
 export const staffMutationHeaders = z.looseObject({ 'idempotency-key': idempotencyKey });
 export const staffRevokeParams = z.strictObject({ grantId: uuid });
 export const staffMeResponse = z.strictObject({
   staffPrincipal: z.strictObject(identity).nullable(),
   assignments: z.array(z.strictObject({
     id: uuid,
-    capability,
+    capability: staffCapability,
     scope: z.enum(['GLOBAL', 'CASE']),
     familyId: uuid.nullable(),
     caseId: uuid.nullable(),
@@ -79,3 +79,12 @@ export const professionalCandidateList = z.strictObject({
   })).max(20),
   nextAfter: uuid.nullable(),
 });
+
+// This is the only public selector shape. The old grant body remains identical.
+export const staffTargetLabel = z.string().min(1).max(64).regex(/^[^\p{Cc}\p{Cf}]+$/u);
+export const staffTargetChoice = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('GRANT'), displayLabel: staffTargetLabel, grant: staffGrantRequest }),
+  z.strictObject({ action: z.literal('REVOKE'), displayLabel: staffTargetLabel, grantId: uuid,
+    capability: staffCapability, scope: z.enum(['GLOBAL', 'CASE']) }),
+]);
+export const staffTargetSelectionResponse = z.strictObject({ items: z.array(staffTargetChoice).max(20) });

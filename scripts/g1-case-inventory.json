@@ -6062,7 +6062,7 @@
     ["U18 checks four exact original export history timestamps and disjoint READY / UNAVAILABLE shapes"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "f41928c4eb16a4572ef816f0886174031e6dd1bfe27da6054454a437475c7930", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "d267568a42708e66f0234b85b5042c311e2f8cef6dc402a9fcf0a3ed01dbcad5", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -6925,13 +6925,30 @@
     ["C3 Staff Assignment Control Plane","serializes live GLOBAL revoke with ResolveRisk in either order"],
     ["C3 Staff Assignment Control Plane","validates graph, identity, vocabulary, scope and window; replays exact operations and audits only actual mutations"]
   ] },
-  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "fa1fc5b5dd5ce03b76405e70ae517915f97daf6af8a6ee6e9e14a74998e6370e", "cases": [
+  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "10bb4fe0172e0d4389758cb316faa0aef7f104dc39180ec7383db6751660fc41", "cases": [
     ["C3 production Staff routes","grants and revokes through buildApp, preserving exact replay, audit and CASE parent semantics"],
     ["C3 production Staff routes","projects only the current Account’s active Staff assignments"],
     ["C3 production Staff routes","registers the three C3 and four Referral Staff operations with matching OpenAPI schemas"],
     ["C3 production Staff routes","requires a current session for GRANT commit and replay"],
     ["C3 production Staff routes","requires a current session for REVOKE commit and replay"],
     ["C3 production Staff routes","requires an authenticated session and current SERVICE_CONTROL for both mutations"]
+  ] },
+  "tests/integration/staff-authority-target-selection.test.ts": { "sourceSha256": "e59b710e83705f62c9dd240c7641e40f885b02b85fb0f77bcc8fd0ab0d0f5746", "cases": [
+    ["C3 real selected deployment proof, authority and zero-write boundaries","bumped operator epoch before final decision is 401, without selecting or leaking; fresh session needs current exact grant"],
+    ["C3 real selected deployment proof, authority and zero-write boundaries","deadline aborts a stalled release holding a real source lock; cleanup is independent of acknowledgement and a late rejection is consumed"],
+    ["C3 real selected deployment proof, authority and zero-write boundaries","expired, revoked, non-control and CASE-only Staff cannot query the deployment selector; old epoch also fails before source"],
+    ["C3 real selected deployment proof, authority and zero-write boundaries","first enrolled Staff can be selected; same B1 token accesses original guarded business then 403 after real revoke, before B2 cold login"],
+    ["C3 real selected deployment proof, authority and zero-write boundaries","keeps current account status and self scope fail closed, admits independently enrolled historical/future-only Staff without treating that as current authority"],
+    ["C3 real selected deployment proof, authority and zero-write boundaries","ordinary-role try locks reject a two-target real competing mutation, then observe its jointly committed state, never mixed; timeout releases source"],
+    ["C3 real selected deployment proof, authority and zero-write boundaries","read-first takes C3 global and target locks before a real original POST can revoke; next read sees the committed new state"],
+    ["C3 real selected deployment proof, authority and zero-write boundaries","rejects incomplete, mismatched and malformed whole source batches, never a partial list or stale cached fallback"],
+    ["C3 real selected deployment proof, authority and zero-write boundaries","release acknowledgement past the whole deadline is 503 even for a proven empty scope, with late completion unable to publish"],
+    ["C3 real selected deployment proof, authority and zero-write boundaries","release failure returns generic 503; promptly confirmed physical release preserves the original proven result"],
+    ["C3 real selected deployment proof, authority and zero-write boundaries","requires actual global authority; ordinary, different operator, input and HEAD do not disclose or call unauthorized source"],
+    ["C3 real selected deployment proof, authority and zero-write boundaries","two real target windows with the exact same expiry never produce a mixed batch around the common decision clock"],
+    ["C3 real selected deployment proof, authority and zero-write boundaries","uses exact CASE tuple and active same-capability parent; global revoke requires every current or scheduled affected Case permission"],
+    ["C3 real selected deployment proof, authority and zero-write boundaries","writer holding actor tuple before advisory locks and expiring source/session fail closed without deadlock"],
+    ["C3 target selection true TCP and ordinary database authorization","T013 missing deployment source fails closed 503 for a currently authorized operator"]
   ] },
   "tests/integration/staff-professional-knowledge-candidate-list.test.ts": { "sourceSha256": "cd06228b4b194746b398136cff6c95539d37d79f596c41866bb2b332c9a649a3", "cases": [
     ["Staff professional knowledge candidate administrative list","checks session and grant clocks again after a blocked read, and holds authority during the accepted read"],
