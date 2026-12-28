@@ -34,8 +34,16 @@ describe('T910 ResolveRisk', () => {
   let staff: ActorSession;
   let familyId: string;
 
+  const safetyRegistrations: string[] = [];
+
   beforeAll(async () => {
-    const app = await buildApp();
+    const app = await buildApp({
+      onRoute(route) {
+        if (!/safety|resolve-risk|enter-hold|\/hold/i.test(route.url)) return;
+        const methods = Array.isArray(route.method) ? route.method : [route.method];
+        for (const method of methods) safetyRegistrations.push(`${method} ${route.url}`);
+      },
+    });
     await app.ready();
     admin = createAdminPool();
     fixture = createSafetyFixture({ app, admin, prefix: PREFIX });
@@ -400,6 +408,6 @@ describe('T910 ResolveRisk', () => {
   it('registers no public route for the resolution command', async () => {
     const routes = fixture.app.printRoutes({ commonPrefix: false });
     expect(routes).not.toContain('/resolve-risk');
-    expect(routes).not.toContain('/safety');
+    expect(safetyRegistrations).toEqual(['GET /api/v1/staff/cases/:caseId/safety/current-hold']);
   });
 });

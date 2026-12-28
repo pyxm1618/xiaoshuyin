@@ -6830,7 +6830,7 @@
     ["T906 Safety authorization fail-closed composition","keeps unknown infrastructure failures out of the authorization-denial class"],
     ["T906 Safety authorization fail-closed composition","maps the Safety error vocabulary to non-5xx contracts"]
   ] },
-  "tests/integration/safety-enter-hold.test.ts": { "sourceSha256": "46700587d553205912c28fd986cbb636a621dc85c150eb36206240d86553c51a", "cases": [
+  "tests/integration/safety-enter-hold.test.ts": { "sourceSha256": "438c8487462aef8e43f9aaecbf9b9ec494aea49b0bd2c145969567a59157922f", "cases": [
     ["T907 EnterSafetyHold","Finding #14: non-manager family member triggers EnterSafetyHold via deterministic decision"],
     ["T907 EnterSafetyHold","enters SAFETY_HOLD from OPEN preserving phase and advancing version by exactly one"],
     ["T907 EnterSafetyHold","enters from WAITING and from LOST_CONTACT while preserving phase"],
@@ -6844,7 +6844,7 @@
     ["T907 EnterSafetyHold","rejects the same key with a changed payload"],
     ["T907 EnterSafetyHold","replays the same key/payload without duplicating anything"]
   ] },
-  "tests/integration/safety-integration-matrix.test.ts": { "sourceSha256": "c9d568c28df316affccf57ca774769f7eb9895d244f9dc413e9605c8e2498716", "cases": [
+  "tests/integration/safety-integration-matrix.test.ts": { "sourceSha256": "13dbfc763b1fa4e209bb45f913d390cdb701a1808ced16bb38019f0c02d19af8", "cases": [
     ["T914 Safety integration matrix","SwitchPrimaryCase cannot promote a held target"],
     ["T914 Safety integration matrix","SwitchPrimaryCase cannot switch away from a held current primary"],
     ["T914 Safety integration matrix","does not globally block reads or evidence capture while held"],
@@ -6884,7 +6884,7 @@
     ["Phase 5 / C2 Safety production entry / resolve","revoked or expired Case assignment is denied"],
     ["Phase 5 / C2 Safety production entry / resolve","wrong exact Case assignment is denied"]
   ] },
-  "tests/integration/safety-resolve-risk.test.ts": { "sourceSha256": "4a0f2b412e8c11dab2fd7adec36d4ab8c6c4e5a4e9010dfb3c8f4ab44dbfc683", "cases": [
+  "tests/integration/safety-resolve-risk.test.ts": { "sourceSha256": "39899af2dc72bb6613a500da04f32c2121de28c00f28143b718844b9e838c118", "cases": [
     ["T910 ResolveRisk","fails closed with no Staff capability/Case assignment facts"],
     ["T910 ResolveRisk","registers no public route for the resolution command"],
     ["T910 ResolveRisk","rejects a resolver request whose trusted current Safety Policy identity no longer matches the hold"],

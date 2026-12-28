@@ -4,6 +4,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
+import { readFileSync } from 'node:fs';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { createAdminPool } from '../setup/db.js';
 import { createSafetyFixture, type SafetyFixture } from '../setup/safety.js';
@@ -16,8 +17,16 @@ describe('T914 Safety integration matrix', () => {
   let owner: { token: string; accountId: string; personId: string };
   let seq = 0;
 
+  const safetyRegistrations: string[] = [];
+
   beforeAll(async () => {
-    const app = await buildApp();
+    const app = await buildApp({
+      onRoute(route) {
+        if (!/safety|resolve-risk|enter-hold|\/hold/i.test(route.url)) return;
+        const methods = Array.isArray(route.method) ? route.method : [route.method];
+        for (const method of methods) safetyRegistrations.push(`${method} ${route.url}`);
+      },
+    });
     await app.ready();
     admin = createAdminPool();
     fixture = createSafetyFixture({ app, admin, prefix: PREFIX });
@@ -153,13 +162,30 @@ describe('T914 Safety integration matrix', () => {
 
   it('exposes no public Safety mutation route or OpenAPI path', async () => {
     const routes = fixture.app.printRoutes({ commonPrefix: false });
-    for (const forbidden of ['/safety', '/enter-hold', '/resolve-risk', '/hold']) {
+    expect(safetyRegistrations).toEqual(['GET /api/v1/staff/cases/:caseId/safety/current-hold']);
+    for (const forbidden of ['/enter-hold', '/resolve-risk', '/hold']) {
       expect(routes).not.toContain(forbidden);
     }
-    const spec = fixture.app.swagger?.() as { paths?: Record<string, unknown> } | undefined;
+    const generated = JSON.parse(
+      readFileSync(new URL('../../packages/generated/openapi.json', import.meta.url), 'utf8')
+    ) as { paths: Record<string, Record<string, unknown>> };
+    const admitted = '/api/v1/staff/cases/{caseId}/safety/current-hold';
+    expect(Object.keys(generated.paths[admitted] ?? {})).toEqual(['get']);
+    expect(generated.paths[admitted].get).toMatchObject({ operationId: 'getStaffCaseCurrentHold' });
+    for (const path of Object.keys(generated.paths)) {
+      if (path === admitted) continue;
+      expect(path).not.toMatch(/safety|resolve-risk|enter-hold|\/hold/i);
+    }
+
+    const spec = fixture.app.swagger?.() as { paths?: Record<string, Record<string, unknown>> } | undefined;
     if (spec?.paths) {
       for (const path of Object.keys(spec.paths)) {
-        expect(path).not.toMatch(/safety|resolve-risk|enter-hold/i);
+        if (path === admitted) {
+          expect(Object.keys(spec.paths[path])).toEqual(['get']);
+          expect(spec.paths[path].get).toMatchObject({ operationId: 'getStaffCaseCurrentHold' });
+        } else {
+          expect(path).not.toMatch(/safety|resolve-risk|enter-hold|\/hold/i);
+        }
       }
     }
   });
