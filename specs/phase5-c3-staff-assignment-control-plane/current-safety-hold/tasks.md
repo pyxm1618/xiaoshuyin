@@ -1,0 +1,6 @@
+# SH01 | Tasks（新私有附录；未勾任务不是已交付）
+- [ ] SH-T1 [REQ:SH-01,SH-02,SH-03] [VERIFY:独立 A1] 独审此四件与已有授权；核精确3个旧范围守卫、009/C3注册归属及 method/path 限定本处；未获认可则明确技术阻断、保原禁令。
+- [ ] SH-T2 [REQ:SH-01,SH-03] [VERIFY:ordinary PG/TCP] 在获准可写无生产数据环境，由原009/C3唯一开发者复用对应已验原命令 fixture，不改原命令/授权，先见已合法合成 HOLD+assignment 而候选GET原不存在的断点；实现同步唯一源、物理结算与末次拒绝。登记隔离环境与基线，不开外网。
+- [ ] SH-T3 [REQ:SH-02,SH-03] [VERIFY:HTTP及锁/事务双连接、无业务差] 明确 no-store、禁 HEAD、两类可证事实与未知/权限/服务错分开；完成前述正负和晚到/撤权；所有证据脱敏，真实时间和case仅合成，旧检查与保留fixture少量必要回归，不重复所有旧套件。
+- [ ] SH-T4 [REQ:SH-01,SH-02,SH-03] [VERIFY:独立 A2 后同源FE] 唯一合成者实生成并按实际owner绑定，记录 source head/tree/net blobs，独立A2验证普通角色双端、三守卫正反/开放仅此GET、零业务写；与运营原 FE017 的 AssignmentList(operations.tsx:45–91)/staff-session.ts 对接。只能点本人现server-return CASE行；改账号、授权图变、页离开立即清空响应，合成授权/撤权 Chrome测试；显示“原登记时间/当前未登记/无法核实”，不评估风险、不处置。实际后端accepted+FE唯一同步及独立验证后才挂正式。本次只读提案无新UI、库、线上规则、权限、推送或任何外部操作。
+原件/归属：009 spec da96c56e；009/021/032 migration 56b916d8/2b089c88/f7b01a79；resolver-authority 0b1c7dbc、resolve-risk 1552e43f、C3 routes b3be322a、旧scope-negative 5a0dd5aa；registry 03f56a04：packages/domain/src/safety/ 可归009、apps/server/api/src/staff-authority/ 可归C3，OpenAPI composition及双生成可归C3，非009单独泛认。优先只增C3那份已归属来源/route和必要已有域纯读，实际按各自owned净路径一个父manifest，若009生产路径无差不虚列009改动。不新增registry或自批治理。FE入口/数据仅新增真实待建设的单案读；没有真案件、部署或源代码运行声明。

@@ -191,6 +191,10 @@ const FROZEN_DOCS = [
     label: 'phase5-c3-staff-assignment-control-plane',
     path: join(ROOT, 'specs', 'phase5-c3-staff-assignment-control-plane', 'contracts', 'staff-authority-api.openapi.yaml'),
   },
+  {
+    label: 'phase5-c3-staff-current-hold',
+    path: join(ROOT, 'specs', 'phase5-c3-staff-assignment-control-plane', 'contracts', 'staff-current-safety-hold.openapi.yaml'),
+  },
 ];
 
 // Normalization lives in `scripts/lib/openapi-normalize.mjs` so the semantic
@@ -496,6 +500,18 @@ export function compareDataRequestContract(frozen, generated, label) {
 }
 
 export function compareSubset(frozen, generated, label, collidingSchemaNames, options = {}) {
+  if(label==='phase5-c3-staff-current-hold'){
+    // The historical operation collector intentionally omits HEAD etc.
+    // For this new, narrow SH01 contract compare the whole exact path object,
+    // including all verbs, header commitments, refs and UTC precision.
+    const path='/api/v1/staff/cases/{caseId}/safety/current-hold';
+    if(!equal(Object.keys(frozen.paths??{}),[path])||
+      !equal(Object.keys(frozen.paths?.[path]??{}),['get'])||
+      !equal(Object.keys(generated.paths?.[path]??{}),['get'])||
+      !equal(frozen.paths[path],generated.paths[path])){
+      fail('[phase5-c3-staff-current-hold] exact SH01 operation differs');
+    }
+  }
   const frozenOps = collectOperations(frozen);
   const generatedOps = collectOperations(generated);
 
@@ -810,6 +826,7 @@ export function compareSubset(frozen, generated, label, collidingSchemaNames, op
         label === '008-problem-formulation-core' ||
         label === '035-referral-foundation' ||
         label === 'phase5-c3-staff-assignment-control-plane' ||
+        label === 'phase5-c3-staff-current-hold' ||
         referencesAnySchemaName(frozenSchema, collidingSchemaNames);
 
       if (!mustCompareBody) continue;
@@ -1010,7 +1027,7 @@ function main() {
       doc.label,
       collidingSchemaNames,
       doc.label === '007-case-primary-switch' || doc.label === '036-caregiver-withdrawal-history' ||
-      doc.label === 'phase5-c3-staff-assignment-control-plane'
+      doc.label === 'phase5-c3-staff-assignment-control-plane' || doc.label === 'phase5-c3-staff-current-hold'
         ? { keepPatterns: true }
         : {}
     );

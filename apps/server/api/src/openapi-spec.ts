@@ -36,6 +36,7 @@ import {
 } from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
   professionalCandidateQuery, professionalCandidateList, professionalReleasedVersionList, staffGrantRequest, staffMeResponse, staffMutationResponse, staffTargetSelectionResponse,
+  staffCurrentHoldParams, staffCurrentHoldResponse,
 } from './staff-authority/schemas.js';
 import { CurrentGoalResponse } from './routes/goals.js';
 import {
@@ -734,6 +735,21 @@ export function buildOpenApiDocument() {
           '200': jsonResponse('Current effective Staff assignments', toJsonSchema(staffMeResponse)),
           '401': refResponse('Authentication required', 'UnauthenticatedError'),
           '500': refResponse('Internal error', 'InternalError'),
+        },
+      },
+    },
+    '/api/v1/staff/cases/{caseId}/safety/current-hold': {
+      get: {
+        tags: ['staff'], operationId: 'getStaffCaseCurrentHold', security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'caseId', in: 'path', required: true, schema: toJsonSchema(staffCurrentHoldParams.shape.caseId) }],
+        responses: {
+          '200': noStoreStaffCandidateResponse(jsonResponse('Current registered Safety Hold administrative receipt', toJsonSchema(staffCurrentHoldResponse))),
+          '400': noStoreStaffCandidateResponse(refResponse('Invalid request', 'Error')),
+          '401': noStoreStaffCandidateResponse(refResponse('Authentication required', 'UnauthenticatedError')),
+          '403': noStoreStaffCandidateResponse(refResponse('Forbidden', 'Error')),
+          '422': noStoreStaffCandidateResponse(refResponse('Invalid query or body', 'Error')),
+          '500': noStoreStaffCandidateResponse(refResponse('Internal error', 'InternalError')),
+          '503': noStoreStaffCandidateResponse(refResponse('Current hold receipt unavailable', 'Error')),
         },
       },
     },

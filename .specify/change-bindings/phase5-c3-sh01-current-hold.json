@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 2,
+  "changeId": "phase5-c3-sh01-current-hold",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "009-safety-hold-control-foundation",
+      "specPath": "specs/009-safety-hold-control-foundation",
+      "implementationPaths": [
+        "packages/domain/src/safety/current-hold-read.ts"
+      ]
+    },
+    {
+      "feature": "phase5-c3-staff-assignment-control-plane",
+      "specPath": "specs/phase5-c3-staff-assignment-control-plane",
+      "implementationPaths": [
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/staff-authority/current-safety-hold.ts",
+        "apps/server/api/src/staff-authority/routes.ts",
+        "apps/server/api/src/staff-authority/schemas.ts",
+        "packages/generated/openapi.d.ts",
+        "packages/generated/openapi.json"
+      ]
+    }
+  ]
+}

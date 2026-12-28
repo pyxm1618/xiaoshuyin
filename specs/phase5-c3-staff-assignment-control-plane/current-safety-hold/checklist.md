@@ -1,0 +1,7 @@
+# SH01 | Checklist（全部待跑，与临床或运营开通无关）
+- [ ] 指定 SHA 下 A1 独立核 Docs→009/C3→021 SELECT/原authorize；至少核实原父/子Grant与关键信息来源当前、零变更权限，无新审批/资格或真实人员。独立确认三个机械范围守卫与一次精确例外，没有新的跨案/公有 mutation。
+- [ ] 真普通 PG18.6 + TCP + 编译后当前服务：沿 tests/integration/safety-production-entry.test.ts:264/668 与 safety-resolver-staff-authority.test.ts:134/601 的已有隔离合成命令和普通角色（非生产规则、真实 grant/revoke、正常登录），创建合法 case、以原内部合成决策 Enter，校验当前本人受派登录和重登 GET 回同条 created_at 原六位且无多余字段。历史上一条 resolved + 当前唯一有效不得混淆；原 resolve 完成后无未结只报未登记，不宣称临床安全。除合成 fixture 在时间窗外真实写入外，GET 前后 case/version/病例事件/风险/审计/幂等/分派业务行均不变。
+- [ ] 单案非hold+零未结、CLOSED+零未结均 NOT_REGISTERED；HOLD+0、HOLD+2、非HOLD+未结至少一条 → UNAVAILABLE且无时间；普通资源故障/timeout/不可提交 → 无事实、非 2xx，不伪造空/阴性。受控脏夹具仅隔离构造，普通请求读真实RLS，不构造假的临床输出或修改规则。
+- [ ] 双账户/同户另Staff/跨家/同人错案/同人换Case；无CASE、错父、重复有效分派、GLOBAL-only/CASE-only、SAFETY_REVIEW-only、SERVICE_CONTROL-only、普通家庭角色、disabled/未来/过期/撤父/撤子、注销/切号/invalid epoch/重授前次未完成 → 统一无披露。授权时间限界前后用协调屏障验证，不凭 sleep。锁先后分别验证：撤权或退出在授权前先赢拒；请求抢先串行时仅在真实线性化时刻和末端有效可出，下一请求拒。旁路动作/原内部服务组合test回归。
+- [ ] 两普通连接。同案 enter 中未实际COMMIT、RELEASE子事务未提交顶层、rollback、commit，各对真实 TCP 请求观察可见性与等待输出；同样对原 resolve 做未结/回滚/提交，不能提前报 NOT_REGISTERED。读请求无法接受现有业务Tx、前后关系无DML，不能靠自己写的row判成功。验证真实同库返回的timestamp是登记时间不伪造提交时刻。
+- [ ] 严格逐路/逐verb：唯一已认证GET，无 HEAD/POST/PATCH/PUT/DELETE、body/query拒、no-store 在200/401/403/校验错误/500或503，body无身份/家庭/证据/文字/风险分/状态外漏；缓存、ETag、304、晚到到浏览器旧会话不显示。原guard其余强约束、不更动无关静态范围、旧Resolve缺真实批准policy/evidence仍失败。现实际未运行这些新例，需可写隔离环境，不以源码读通过代替。

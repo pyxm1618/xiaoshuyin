@@ -6023,7 +6023,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "ce00372a9f69f5f0a4afe1b8bb8e1cbfc07b4892c353f4255aef4631b63a4d82", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "42f9eb7f30fd1c0b0baf6fb3fabc173a157a5d9cf0f426db3261b3f9edddfac9", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -6070,6 +6070,7 @@
     ["OpenAPI semantic normalizer (T097)","generated pairing request is a strict two-branch decision union"],
     ["OpenAPI semantic normalizer (T097)","keeps const-only, nullable+const and a true null union pairwise distinct"],
     ["OpenAPI semantic normalizer (T097)","still folds a genuinely nullable string without const/enum"],
+    ["SH01 current hold strict additive frozen contract","accepts only the exact one GET operation and rejects adjacent contract drift"],
     ["U17 resumed return exact additive frozen comparator","accepts the additive third selector and all original frozen projections"],
     ["U17 resumed return exact additive frozen comparator","rejects accept-two without relaxing any legacy projection"],
     ["U17 resumed return exact additive frozen comparator","rejects cancelled without relaxing any legacy projection"],
@@ -6087,7 +6088,7 @@
     ["U18 checks four exact original export history timestamps and disjoint READY / UNAVAILABLE shapes"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "c4a58b1ae2ec49bde43d56373aaf82555e4554df2a0f39fb33961e46dd615add", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "f68e60c7bf95850ceb0ba11ee69b96acf8d82767b9cb144313b209bad2d661e2", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -6095,6 +6096,7 @@
     ["OpenAPI Contract (T066 / F5)","no unplanned business endpoints"],
     ["OpenAPI Contract (T066 / F5)","old flat field names are rejected with 422 (no dual long-term API)"],
     ["OpenAPI Contract (T066 / F5)","publishes exactly the frozen operations, including FE002 entry, W2 receipts, participation replies and caregiver Plan commands"],
+    ["OpenAPI Contract (T066 / F5)","publishes only the strict three-state SH01 administrative GET with UTC microseconds and no cache"],
     ["OpenAPI Contract (T066 / F5)","publishes the phone agreement versions in a strict separate read contract"],
     ["OpenAPI Contract (T066 / F5)","publishes the strict confirmed prior statement body and Assessment target-scope error"]
   ] },
@@ -6850,7 +6852,7 @@
     ["T914 Safety integration matrix","has no AI/system principal entry point"],
     ["T914 Safety integration matrix","keeps closed-over-hold precedence unchanged"]
   ] },
-  "tests/integration/safety-production-entry.test.ts": { "sourceSha256": "fb0cbca9f0ecf50fd095ab6098724f937e79ef3d7da65998d7e4372d37862c92", "cases": [
+  "tests/integration/safety-production-entry.test.ts": { "sourceSha256": "568379c5146b4fef02f47b021902734b0c5736d56fe95aea87bde904c8a37576", "cases": [
     ["Phase 5 / C2 Safety production entry / resolve","Family Manager without Staff Safety authority is denied"],
     ["Phase 5 / C2 Safety production entry / resolve","Finding #14: production composition allows non-manager family member to trigger Safety evaluation without CASE_READ authority error"],
     ["Phase 5 / C2 Safety production entry / resolve","NO_HOLD fails closed when its evaluation identity is not the current trusted identity"],
@@ -6954,7 +6956,7 @@
     ["requires transaction-protected scoped purpose and approved release before querying content"],
     ["rolls back transition, events, audit and slot when completion fails"]
   ] },
-  "tests/integration/safety-scope-negative.test.ts": { "sourceSha256": "1a99a4a7243673be1755116b6f25dba8411262ecd7d82252f71228927304be7b", "cases": [
+  "tests/integration/safety-scope-negative.test.ts": { "sourceSha256": "40580cba24fa6caf3ca4e56c9b004d3bf5d58c4896d7969f0e72a9da7100b9fe", "cases": [
     ["T918 executable scope negatives","adds no forbidden database object"],
     ["T918 executable scope negatives","has no Safety current-state column on risk_events (cases.status stays the only truth)"],
     ["T918 executable scope negatives","keeps exactly one formal entry and one formal exit in production code"],
@@ -7001,7 +7003,7 @@
     ["C3 Staff Assignment Control Plane","serializes live GLOBAL revoke with ResolveRisk in either order"],
     ["C3 Staff Assignment Control Plane","validates graph, identity, vocabulary, scope and window; replays exact operations and audits only actual mutations"]
   ] },
-  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "41b541c8f690e152de4aced5cba7de7734b5346bb15718b2ea1741d4f703bb89", "cases": [
+  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "d5e8e4614ea3e472329d352a0b2fd69b754bd990ef15601c95aa6b8392d2478a", "cases": [
     ["C3 production Staff routes","grants and revokes through buildApp, preserving exact replay, audit and CASE parent semantics"],
     ["C3 production Staff routes","projects only the current Account’s active Staff assignments"],
     ["C3 production Staff routes","registers the three C3 and four Referral Staff operations with matching OpenAPI schemas"],
@@ -7026,6 +7028,32 @@
     ["C3 real selected deployment proof, authority and zero-write boundaries","uses exact CASE tuple and active same-capability parent; global revoke requires every current or scheduled affected Case permission"],
     ["C3 real selected deployment proof, authority and zero-write boundaries","writer holding actor tuple before advisory locks and expiring source/session fail closed without deadlock"],
     ["C3 target selection true TCP and ordinary database authorization","T013 missing deployment source fails closed 503 for a currently authorized operator"]
+  ] },
+  "tests/integration/staff-current-safety-hold.test.ts": { "sourceSha256": "aae735044cc5612c302c1ccd87a64f985cd7fa1a80e8bd92fcdef60755bb6b2b", "cases": [
+    ["SH01 current exact Safety Hold registration","cold login to the same account returns the same original time; logout, parent revoke and expired assignment are denied"],
+    ["SH01 current exact Safety Hold registration","crosses a real authority expiry after the actual registration read and withholds it"],
+    ["SH01 current exact Safety Hold registration","denies absent, wrong identity, wrong Case, grant-only, SAFETY_REVIEW and retired grant; no information in errors"],
+    ["SH01 current exact Safety Hold registration","denies duplicate active exact pairs, future assignment and service-control alone"],
+    ["SH01 current exact Safety Hold registration","does not disclose an uncommitted original Hold and observes physical commit"],
+    ["SH01 current exact Safety Hold registration","does not disclose an uncommitted original Hold and observes physical rollback"],
+    ["SH01 current exact Safety Hold registration","keeps response private until physical read commit"],
+    ["SH01 current exact Safety Hold registration","keeps response private until physical read failed commit/rollback"],
+    ["SH01 current exact Safety Hold registration","late acknowledgement after real COMMIT and real authority expiry cannot publish the already-read registration"],
+    ["SH01 current exact Safety Hold registration","never advertises or executes HEAD, other methods or extra query/body"],
+    ["SH01 current exact Safety Hold registration","original Resolve uncommitted registration stays current until true commit"],
+    ["SH01 current exact Safety Hold registration","original Resolve uncommitted registration stays current until true rollback"],
+    ["SH01 current exact Safety Hold registration","reads only actual original committed registration time and committed resolution; exact shapes and no writes"],
+    ["SH01 current exact Safety Hold registration","real early authority mutation wins and no current value survives"],
+    ["SH01 current exact Safety Hold registration","real reader-first lock serializes concurrent child and rejects the next request"],
+    ["SH01 current exact Safety Hold registration","real reader-first lock serializes concurrent disable and rejects the next request"],
+    ["SH01 current exact Safety Hold registration","real reader-first lock serializes concurrent parent and rejects the next request"],
+    ["SH01 current exact Safety Hold registration","rechecks the actual expiry at send, after handler and physical commit before serialization"],
+    ["SH01 current exact Safety Hold registration","rejects an unrepresentable original era rather than relabeling a finite database timestamp"],
+    ["SH01 current exact Safety Hold registration","released ordinary original Enter SAVEPOINT is invisible until top-level commit"],
+    ["SH01 current exact Safety Hold registration","released ordinary original Enter SAVEPOINT is invisible until top-level rollback"],
+    ["SH01 current exact Safety Hold registration","reports a true historical CLOSED zero-trace case, never an inconsistent ordinary case or unusable timestamp"],
+    ["SH01 current exact Safety Hold registration","returns UNAVAILABLE for a HOLD without original trace or two unresolved original-shape traces"],
+    ["SH01 current exact Safety Hold registration","same exact current session is not retained through real logout race"]
   ] },
   "tests/integration/staff-professional-knowledge-candidate-list.test.ts": { "sourceSha256": "cd06228b4b194746b398136cff6c95539d37d79f596c41866bb2b332c9a649a3", "cases": [
     ["Staff professional knowledge candidate administrative list","checks session and grant clocks again after a blocked read, and holds authority during the accepted read"],

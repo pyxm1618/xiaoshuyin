@@ -99,3 +99,12 @@ export const staffTargetChoice = z.discriminatedUnion('action', [
     capability: staffCapability, scope: z.enum(['GLOBAL', 'CASE']) }),
 ]);
 export const staffTargetSelectionResponse = z.strictObject({ items: z.array(staffTargetChoice).max(20) });
+
+// SH01 is an administrative registration receipt, not a risk conclusion.
+export const staffCurrentHoldParams = z.strictObject({ caseId: uuid });
+export const staffCurrentHoldResponse = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('REGISTERED'), recordedAt: z.iso.datetime({ precision: 6 }) }),
+  z.strictObject({ state: z.literal('NOT_REGISTERED') }),
+  z.strictObject({ state: z.literal('UNAVAILABLE') }),
+]);
+export type StaffCurrentHoldResponse = z.infer<typeof staffCurrentHoldResponse>;
