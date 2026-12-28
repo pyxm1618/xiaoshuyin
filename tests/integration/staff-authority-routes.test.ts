@@ -115,6 +115,7 @@ describe('C3 production Staff routes', () => {
     expect([...registered.keys()].sort()).toEqual([
       'GET /api/v1/staff/cases/:id/referrals',
       'GET /api/v1/staff/professional-knowledge/candidates',
+      'GET /api/v1/staff/professional-knowledge/released-versions',
       'GET /api/v1/staff/cases/:caseId/data-requests',
       'POST /api/v1/staff/cases/:caseId/data-requests/:requestId/claim',
       'GET /api/v1/staff/cases/:caseId/data-requests/:requestId/verify-scope',

@@ -6,7 +6,7 @@ import { toHttpError } from '../plugins/error-handler.js';
 import { createStaffAuthorityCommands } from './commands.js';
 import { listStaffTargets, type StaffTargetSelectionSource } from './target-selection.js';
 import {
-  professionalCandidateQuery, professionalCandidateList, staffGrantRequest, staffMeResponse, staffMutationHeaders, staffMutationResponse, staffRevokeParams, staffTargetSelectionResponse,
+  professionalCandidateQuery, professionalCandidateList, professionalReleasedVersionList, staffGrantRequest, staffMeResponse, staffMutationHeaders, staffMutationResponse, staffRevokeParams, staffTargetSelectionResponse,
 } from './schemas.js';
 
 const tags = ['staff'];
@@ -80,6 +80,21 @@ export function registerStaffAuthorityRoutes(app: FastifyInstance, pool: pg.Pool
   }, async req => {
     if (!req.actor?.personId) throw toHttpError('UNAUTHENTICATED');
     return commands.listProfessionalCandidates(requestSession(req), req.actor.personId, req.query.after ?? null)
+      .catch(mapStaffCommandError);
+  });
+
+  app.get<{ Querystring: { after?: string } }>('/api/v1/staff/professional-knowledge/released-versions', {
+    exposeHeadRoute: false,
+    onRequest: async (req, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      await app.authenticate(req);
+    },
+    schema: { operationId: 'listStaffProfessionalKnowledgeReleasedVersions', tags, security,
+      querystring: professionalCandidateQuery,
+      response: { ...errors, 200: professionalReleasedVersionList, 403: ErrorSchema, 422: ErrorSchema } },
+  }, async req => {
+    if (!req.actor?.personId) throw toHttpError('UNAUTHENTICATED');
+    return commands.listProfessionalReleasedVersions(requestSession(req), req.actor.personId, req.query.after ?? null)
       .catch(mapStaffCommandError);
   });
 

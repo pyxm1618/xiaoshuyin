@@ -35,7 +35,7 @@ import {
   CaregiverCurrentPlanTasks, CaregiverOwnClosedExecutionReference, CaregiverCurrentConfirmedReturn, CaregiverConfirmedReturnReviewEntry, CaregiverCurrentResumedReturn, CaregiverFeedbackCaseEtag, caregiverExecutionFeedbackSchemas, caregiverReviewSchemas,
 } from '../../../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import {
-  professionalCandidateQuery, professionalCandidateList, staffGrantRequest, staffMeResponse, staffMutationResponse, staffTargetSelectionResponse,
+  professionalCandidateQuery, professionalCandidateList, professionalReleasedVersionList, staffGrantRequest, staffMeResponse, staffMutationResponse, staffTargetSelectionResponse,
 } from './staff-authority/schemas.js';
 import { CurrentGoalResponse } from './routes/goals.js';
 import {
@@ -704,6 +704,20 @@ export function buildOpenApiDocument() {
           schema: toJsonSchema(professionalCandidateQuery.shape.after.unwrap()) }],
         responses: {
           '200': noStoreStaffCandidateResponse(jsonResponse('Professional candidate metadata; review eligibility not assessed', toJsonSchema(professionalCandidateList))),
+          '401': noStoreStaffCandidateResponse(refResponse('Authentication required', 'UnauthenticatedError')),
+          '403': noStoreStaffCandidateResponse(refResponse('Forbidden', 'Error')),
+          '422': noStoreStaffCandidateResponse(refResponse('Invalid query', 'Error')),
+          '500': noStoreStaffCandidateResponse(refResponse('Internal error', 'InternalError')),
+        },
+      },
+    },
+    '/api/v1/staff/professional-knowledge/released-versions': {
+      get: {
+        tags: ['staff'], operationId: 'listStaffProfessionalKnowledgeReleasedVersions', security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'after', in: 'query', required: false,
+          schema: toJsonSchema(professionalCandidateQuery.shape.after.unwrap()) }],
+        responses: {
+          '200': noStoreStaffCandidateResponse(jsonResponse('Previously released version metadata; review eligibility not assessed', toJsonSchema(professionalReleasedVersionList))),
           '401': noStoreStaffCandidateResponse(refResponse('Authentication required', 'UnauthenticatedError')),
           '403': noStoreStaffCandidateResponse(refResponse('Forbidden', 'Error')),
           '422': noStoreStaffCandidateResponse(refResponse('Invalid query', 'Error')),

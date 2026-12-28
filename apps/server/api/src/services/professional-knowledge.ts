@@ -31,6 +31,7 @@ import {
   getProfessionalKnowledgeCreatorIdentity,
   lockProfessionalKnowledgeVersion,
   listProfessionalCandidateMetadata,
+  listProfessionalReleasedVersionMetadata,
   runInternalPublicationUse,
   type InternalPublicationUseBinding,
   markProfessionalKnowledgeVersionSuperseded,
@@ -2244,9 +2245,23 @@ export async function withIntakeQuestionPublicationTransaction<T>(
  * The actual authorization is the original 017 lock/context, not that discovery result.
  * Locks last through COMMIT; the final time check does not claim to freeze future revocations.
  */
-export async function readProfessionalCandidateMetadata(
-  pool: pg.Pool, actor: { accountId: string; personId: string; epoch: number; exp: number },
-  grant: { id: string; validUntil: string | null }, after: string | null,
+type StaffMetadataActor = { accountId: string; personId: string; epoch: number; exp: number };
+type StaffMetadataGrant = { id: string; validUntil: string | null };
+
+export function readProfessionalCandidateMetadata(
+  pool: pg.Pool, actor: StaffMetadataActor, grant: StaffMetadataGrant, after: string | null,
+) {
+  return withStaffMetadataAccess(pool, actor, grant, tx => listProfessionalCandidateMetadata(tx, after));
+}
+
+export function readProfessionalReleasedVersions(
+  pool: pg.Pool, actor: StaffMetadataActor, grant: StaffMetadataGrant, after: string | null,
+) {
+  return withStaffMetadataAccess(pool, actor, grant, tx => listProfessionalReleasedVersionMetadata(tx, after));
+}
+
+async function withStaffMetadataAccess<T>(
+  pool: pg.Pool, actor: StaffMetadataActor, grant: StaffMetadataGrant, read: (tx: pg.PoolClient) => Promise<T>,
 ) {
   const unauthenticated = () => Object.assign(new Error('Authentication required'), { statusCode: 401, code: 'UNAUTHENTICATED' });
   const forbidden = () => Object.assign(new Error('Forbidden'), { statusCode: 403, code: 'FORBIDDEN' });
@@ -2270,7 +2285,7 @@ export async function readProfessionalCandidateMetadata(
       if (rows[0]?.staff_ok !== true) throw forbidden();
     };
     await currentAccess();
-    const page = await listProfessionalCandidateMetadata(tx, after);
+    const page = await read(tx);
     await currentAccess();
     return page;
   });
