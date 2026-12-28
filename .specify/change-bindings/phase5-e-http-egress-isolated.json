@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 2,
+  "changeId": "phase5-e-http-egress-isolated",
+  "classification": "REPOSITORY_INFRASTRUCTURE",
+  "exemptionClass": "BUILD_TOOLING",
+  "paths": [
+    "deploy/observability/http-metrics/collector.isolated.yaml",
+    "deploy/observability/http-metrics/strict-otlp-ingress.mjs"
+  ]
+}
