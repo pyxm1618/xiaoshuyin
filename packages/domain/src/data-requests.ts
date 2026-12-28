@@ -185,6 +185,35 @@ export async function verifyStaffDataRequestScope(
   return rows[0]?.receipt;
 }
 
+/** Exact internal 038 bridge. Neither the ACL nor the original verifier
+ * is activated by installing these functions. No raw scope is public. */
+function replayScopeParameters(session: StaffDataRightsSession, requestId: string, key: Buffer, hash: string) {
+  return [session.caseId, requestId, session.epoch, session.expiresAt, session.assignmentId,
+    session.parentGrantId, key, hash];
+}
+
+export async function prepareOwnVerificationReplay(tx: pg.PoolClient, session: StaffDataRightsSession,
+  requestId: string, key: Buffer, hash: string) {
+  const { rows } = await tx.query<{ result: unknown }>(
+    'SELECT app.prepare_staff_own_replay_scope($1,$2,$3,$4,$5,$6,$7,$8) AS result',
+    replayScopeParameters(session,requestId,key,hash));
+  return rows[0]?.result;
+}
+
+export async function bindOwnVerificationReplay(tx: pg.PoolClient, session: StaffDataRightsSession,
+  requestId: string, key: Buffer, hash: string, scope: object, ledgerId: string, keyId: string, receiptId: string) {
+  await tx.query('SELECT app.bind_staff_own_replay_scope($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',
+    [...replayScopeParameters(session,requestId,key,hash),JSON.stringify(scope),ledgerId,keyId,receiptId]);
+}
+
+export async function readOwnVerificationReplay(tx: pg.PoolClient, session: StaffDataRightsSession,
+  requestId: string, key: Buffer, hash: string) {
+  const { rows } = await tx.query<{ result: unknown }>(
+    'SELECT app.read_staff_own_replay_binding($1,$2,$3,$4,$5,$6,$7,$8) AS result',
+    replayScopeParameters(session,requestId,key,hash));
+  return rows[0]?.result;
+}
+
 export async function getVerifiedSubmission(tx: pg.PoolClient, scope: OwnDialogueScope, key: Buffer, hash: string) {
   const { rows } = await tx.query<{ code: number; receipt: unknown }>(
     'SELECT * FROM app.own_verified_submission($1,$2,$3,$4,$5)',

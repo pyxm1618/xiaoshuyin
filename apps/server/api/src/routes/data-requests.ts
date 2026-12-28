@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type pg from 'pg';
+import type { ReplayStore } from '../services/deletion-replay-ledger.js';
 import { ErrorSchema } from '@xiaoshuyin/contracts';
 import { toHttpError } from '../plugins/error-handler.js';
 import { z } from 'zod';
@@ -16,7 +17,7 @@ export function setPrivateDataRequestCache(reply: FastifyReply): void {
   reply.header('Cache-Control', DataRequestCacheControl.value);
 }
 
-export function registerDataRequestRoutes(app: FastifyInstance, pool: pg.Pool, sessionSecret: string, ttlMs?: number) {
+export function registerDataRequestRoutes(app: FastifyInstance, pool: pg.Pool, sessionSecret: string, ttlMs?: number, replayStore?:ReplayStore) {
   const pendingRelease = new WeakMap<FastifyReply, { id: string; expiry: string }>();
   const checkRelease = async (req: FastifyRequest, reply: FastifyReply, payload: unknown) => {
     if (reply.statusCode !== 200 && reply.statusCode !== 201) return payload;
@@ -177,5 +178,5 @@ export function registerDataRequestRoutes(app: FastifyInstance, pool: pg.Pool, s
         response: { ...staffErrors, 409: ErrorSchema, 200: StaffDataRequestVerification } },
     }, async (req) => verifyDataRightsWorkItem(pool, {
       actor: req.actor, authorization: req.headers.authorization, sessionSecret,
-    }, req.params.caseId.toLowerCase(), req.params.requestId.toLowerCase(), DataRequestKey.parse(req.headers['idempotency-key'])));
+    }, req.params.caseId.toLowerCase(), req.params.requestId.toLowerCase(), DataRequestKey.parse(req.headers['idempotency-key']), replayStore));
 }

@@ -1,6 +1,6 @@
 // Isolated synthetic storage only. The configured witness and identity must survive
 // independently of any replica restore. Rolling BOTH stores back is out of scope.
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import {
   closeSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync,
   unlinkSync, writeFileSync,
@@ -15,10 +15,11 @@ export type ReplayStore = {
 };
 
 type Item = { category: string; referenceKind: string; referenceId: string };
-type Command = {
+export type ReplayCommand = {
   keyId: string;
   scope: { requestId: string; messageId: string; scopeVersion: number; items: Item[] };
 };
+type Command = ReplayCommand;
 export type Obligation = Command & { state: 'PENDING' | 'BOUND' };
 
 const kinds = new Map([
@@ -138,12 +139,17 @@ function syncDirectory(directory: string) {
 
 // A private, fsynced staging file is not a published record. link() assigns the
 // immutable sequence number exactly once. No stale lock or clock-based takeover.
-function publish(directory: string, index: number, bytes: Buffer): boolean {
+function publish(directory: string, index: number, bytes: Buffer, beforeFirstLink?: () => void): boolean {
+  const target = join(directory, String(index));
   const temporary = join(directory, '.stage-' + randomBytes(16).toString('hex'));
   writeFileSync(temporary, bytes, { flag: 'wx', mode: 0o600, flush: true });
   try {
+    // The private staging file (including its flush) is not an intent.
+    // Check every new witness link at the last synchronous publication edge.
+    // Already-authenticated intent completion deliberately does not use this gate.
+    beforeFirstLink?.();
     try {
-      linkSync(temporary, join(directory, String(index)));
+      linkSync(temporary, target);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       return false;
@@ -185,6 +191,7 @@ function eventFromPage(store: ReplayStore, label: string, bytes: Buffer): Obliga
 function verify(store: ReplayStore, count: number) {
   requireInput(count > 0 && count <= 2 * maxEvents + 1);
   const entries = new Map<string, Obligation>();
+  const firstReceipts = new Map<string, { receiptId: string; intentId: string }>();
   const genesis = objectBytes(store.witness, 0);
   requireInput(unseal(store, 'genesis', genesis) === 1);
   let digest = hash(genesis);
@@ -194,14 +201,16 @@ function verify(store: ReplayStore, count: number) {
     const encoded = unseal(store, 'intent/' + label, intent);
     requireInput(typeof encoded === 'string');
     const bytes = Buffer.from(encoded, 'base64');
-    transition(entries, eventFromPage(store, 'page/' + label, bytes));
-    if (index * 2 === count) return { entries, digest, pending: { index, bytes, intent } };
+    const event = eventFromPage(store, 'page/' + label, bytes);
+    transition(entries, event);
+    if (index * 2 === count) return { entries, firstReceipts, digest, pending: { index, bytes, intent } };
     requireInput(objectBytes(store.ledger, index).equals(bytes));
     const receipt = objectBytes(store.witness, 2 * index);
     requireInput(unseal(store, 'receipt/' + index, receipt) === hash(intent));
     digest = hash(receipt);
+    if (event.state === 'PENDING') firstReceipts.set(event.scope.requestId, { receiptId: digest, intentId: hash(intent) });
   }
-  return { entries, digest, pending: null };
+  return { entries, firstReceipts, digest, pending: null };
 }
 
 // Only a writer may complete an authenticated intent. Never fill a gap in a
@@ -222,19 +231,21 @@ export function canAdmitDeletion(obligations: number): boolean {
 
 // A confirmation may finish an authenticated tail for an existing exact
 // request, but cannot originate a new event before reading the business fact.
-type Writer = Obligation | (Command & { state: 'CHECK' });
+type Writer = Obligation | (Command & { state: 'CHECK'; receiptId?: string });
 
-function snapshot(store: ReplayStore, write?: Writer) {
+function snapshot(store: ReplayStore, write?: Writer, beforeFirstLink?: () => void) {
   // Re-read the winner after every collision. The trusted object set is
   // append-only, so there are at most two advancements per event.
+  let ownIntent: string | undefined;
   for (let attempt = 0; attempt <= 2 * maxEvents + 1; attempt++) {
     const count = publishedCount(store.witness);
-    const { entries, digest, pending } = verify(store, count);
+    const { entries, firstReceipts, digest, pending } = verify(store, count);
     const pages = publishedCount(store.ledger);
     if (publishedCount(store.witness) !== count) continue;
     if (write?.state === 'CHECK') {
       const registered = entries.get(write.scope.requestId);
       requireInput(registered && corresponds(registered, write));
+      if (write.receiptId !== undefined) requireInput(firstReceipts.get(write.scope.requestId)?.receiptId === write.receiptId);
     }
     if (pending) {
       requireInput(write && (pages === pending.index - 1 || pages === pending.index));
@@ -243,22 +254,23 @@ function snapshot(store: ReplayStore, write?: Writer) {
     }
     requireInput(pages === (count - 1) / 2);
     syncDirectory(store.witness);
-    if (!write || write.state === 'CHECK') return entries;
+    if (!write || write.state === 'CHECK') return { entries, firstReceipts, ownIntent };
     const previous = entries.get(write.scope.requestId);
     if (previous && corresponds(previous, write)
-      && (write.state === 'PENDING' || previous.state === 'BOUND')) return entries;
+      && (write.state === 'PENDING' || previous.state === 'BOUND')) return { entries, firstReceipts, ownIntent };
     if (write.state === 'PENDING') requireInput(canAdmitDeletion(entries.size));
     transition(entries, write);
     requireInput(pages < maxEvents);
     const label = (pages + 1) + '/' + digest;
     const bytes = seal(store, 'page/' + label, write);
     requireInput(bytes.length <= maxPage);
-    publish(store.witness, count, seal(store, 'intent/' + label, bytes.toString('base64')));
+    const intent = seal(store, 'intent/' + label, bytes.toString('base64'));
+    if (publish(store.witness, count, intent, beforeFirstLink) && write.state === 'PENDING') ownIntent = hash(intent);
   }
   throw new Error('Replay: busy');
 }
 
-function access(config: ReplayStore, initialize: boolean, write?: Writer) {
+function access(config: ReplayStore, initialize: boolean, write?: Writer, beforeFirstLink?: () => void) {
   try {
     const { key, ledgerId } = config;
     requireInput(key instanceof Uint8Array && key.length === 32);
@@ -274,18 +286,18 @@ function access(config: ReplayStore, initialize: boolean, write?: Writer) {
       requireInput(!readdirSync(ledger).length && !readdirSync(witness).length);
       requireInput(publish(witness, 0, seal(store, 'genesis', 1)));
     }
-    return snapshot(store, write);
+    return snapshot(store, write, beforeFirstLink);
   } catch {
     throw new Error('Replay: independent storage unavailable or inconsistent');
   }
 }
 
 export function initializeLedger(store: ReplayStore): void {
-  requireInput(access(store, true).size === 0);
+  requireInput(access(store, true).entries.size === 0);
 }
 
 export function readObligations(store: ReplayStore): Obligation[] {
-  return [...access(store, false).values()];
+  return [...access(store, false).entries.values()];
 }
 
 export function readDeletion(store: ReplayStore, requestId: string, version: number) {
@@ -294,8 +306,8 @@ export function readDeletion(store: ReplayStore, requestId: string, version: num
   return readObligations(store).find(row => row.scope.requestId === requestId && row.scope.scopeVersion === version);
 }
 
-function append(store: ReplayStore, event: Obligation): Obligation {
-  return access(store, false, event).get(event.scope.requestId)!;
+function append(store: ReplayStore, event: Obligation, beforeFirstLink?: () => void): Obligation {
+  return access(store, false, event, beforeFirstLink).entries.get(event.scope.requestId)!;
 }
 
 export function prepareDeletion(store: ReplayStore, input: unknown): Obligation {
@@ -306,7 +318,7 @@ export function confirmDeletion(store: ReplayStore, input: unknown, readCommitte
   const expected = command(input);
   requireInput(store?.key instanceof Uint8Array && store.key.length === 32);
   const pinned = { ...store, key: Buffer.from(store.key) };
-  const previous = access(pinned, false, { ...expected, state: 'CHECK' }).get(expected.scope.requestId);
+  const previous = access(pinned, false, { ...expected, state: 'CHECK' }).entries.get(expected.scope.requestId);
   requireInput(previous && corresponds(previous, expected));
   let row: unknown;
   try {
@@ -316,4 +328,86 @@ export function confirmDeletion(store: ReplayStore, input: unknown, readCommitte
   }
   requireInput(corresponds(previous, committedScope(row)));
   return append(pinned, { ...expected, state: 'BOUND' });
+}
+
+/** Scoped pseudonymous identity. The original HTTP key is never stored here. */
+export function verificationReplayKey(store: ReplayStore, actor: string, key: Buffer): string {
+  requireInput(store.key instanceof Uint8Array && store.key.length === 32);
+  const domain = createHmac('sha256', store.key).update('038/verification-binding/key/v1').digest();
+  const bytes = createHmac('sha256', domain).update(uuid(store.ledgerId)).update(uuid(actor)).update(key).digest().subarray(0, 16);
+  bytes[6] = (bytes[6]! & 15) | 128;
+  bytes[8] = (bytes[8]! & 63) | 128;
+  const h = bytes.toString('hex');
+  return [h.slice(0,8), h.slice(8,12), h.slice(12,16), h.slice(16,20), h.slice(20)].join('-');
+}
+
+export interface ReplayPublicationWindow { deadlineMs: number; remainingMs: number }
+
+/** Capture BEFORE the actual DB read. Charging the whole query to the
+ * returned time budget is conservative even with different host clock origins. */
+export function captureReplayPublicationClock() {
+  return { wall: Date.now(), monotonic: performance.now() };
+}
+
+/** Real scope locks exclude revocation, not natural expiry. Both clocks
+ * constrain the database's budget: wall time covers sleep; monotonic time
+ * prevents a backward wall adjustment from extending the budget. Rounding
+ * down the database values can only shorten the admissible interval. */
+export function replayPublicationGuard(window: ReplayPublicationWindow,
+  start: ReturnType<typeof captureReplayPublicationClock>): () => void {
+  requireInput(Number.isSafeInteger(window.deadlineMs) && Number.isSafeInteger(window.remainingMs)
+    && window.remainingMs >= 0 && Number.isSafeInteger(start.wall) && Number.isFinite(start.monotonic));
+  let lastWall = start.wall;
+  let lastMonotonic = start.monotonic;
+  return () => {
+    const wall = Date.now(), monotonic = performance.now();
+    requireInput(Number.isSafeInteger(wall) && Number.isFinite(monotonic) && wall >= lastWall
+      && monotonic >= lastMonotonic && wall < window.deadlineMs
+      && Math.max(wall - start.wall, monotonic - start.monotonic) < window.remainingMs);
+    lastWall = wall;
+    lastMonotonic = monotonic;
+  };
+}
+
+/** The true first witness publication winner is local to this call. */
+export function prepareVerifiedDeletion(store: ReplayStore, input: unknown, beforeFirstLink: () => void) {
+  const expected = command(input);
+  requireInput(typeof beforeFirstLink === 'function');
+  const result = access(store, false, { ...expected, state: 'PENDING' }, beforeFirstLink);
+  const prior = result.entries.get(expected.scope.requestId);
+  const proof = result.firstReceipts.get(expected.scope.requestId);
+  requireInput(prior && corresponds(prior, expected) && proof);
+  return { receiptId: proof.receiptId,
+    firstPublisher: prior.state === 'PENDING' && result.ownIntent === proof.intentId };
+}
+
+export interface CommittedReplayBinding extends ReplayCommand {
+  state: 'IN_PROGRESS';
+  ledgerId: string;
+  receiptId: string;
+}
+
+/** The caller holds the original live authority through this fresh read and append.
+ * Recovery may finish a previously authenticated event, never invent one.
+ */
+export async function confirmVerifiedDeletion(store: ReplayStore, readCommitted: () => Promise<{
+  fact: CommittedReplayBinding; beforeFirstLink: () => void;
+}>) {
+  requireInput(store?.key instanceof Uint8Array && store.key.length === 32);
+  const pinned = { ...store, key: Buffer.from(store.key) };
+  const {fact:row,beforeFirstLink} = await readCommitted();
+  requireInput(typeof beforeFirstLink === 'function');
+  fields(row, ['keyId','scope','state','ledgerId','receiptId']);
+  const expected = committedScope({keyId:row.keyId,scope:row.scope,state:row.state});
+  requireInput(row.ledgerId === pinned.ledgerId && typeof row.receiptId === 'string' &&
+    /^[0-9a-f]{64}$/.test(row.receiptId));
+  const first = access(pinned, false, { ...expected, state: 'CHECK', receiptId: row.receiptId });
+  const previous = first.entries.get(expected.scope.requestId);
+  requireInput(previous && corresponds(previous, expected) &&
+    first.firstReceipts.get(expected.scope.requestId)?.receiptId === row.receiptId);
+  const bound = append(pinned, { ...expected, state: 'BOUND' }, beforeFirstLink);
+  const reread = access(pinned, false);
+  const actual = reread.entries.get(expected.scope.requestId);
+  requireInput(bound.state === 'BOUND' && actual?.state === 'BOUND' && corresponds(actual, expected) &&
+    reread.firstReceipts.get(expected.scope.requestId)?.receiptId === row.receiptId);
 }

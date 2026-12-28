@@ -9,10 +9,11 @@ import {
   recordOrFindDataRequest, sampleDatabaseReleaseClock, setDataRequestReadContext, setDataRequestSubmitContext,
   getSelfVerificationClock, getVerifiedSubmission, verifyStaffDataRequestScope, readStaffScopeVerificationReceipt,
   listStaffVerifiedProcessing, claimStaffDataRightsRequest, getSelfDataRequestClaimTime, listStaffDataRightsRequests, readStaffDataRightsScope,
+  prepareOwnVerificationReplay, bindOwnVerificationReplay, readOwnVerificationReplay,
   type DataRequestCursor, type DataRequestRow, type StaffDataRightsSession,
 } from '@xiaoshuyin/domain';
 import type pg from 'pg';
-import type { z } from 'zod';
+import { z } from 'zod';
 import {
   OwnReturnHistoryItem, OwnReturnHistoryDetail, CreateOwnReturnExport, OwnReturnAttachment, OwnReturnReceipt, CreateDataRequestBody, DataRequestDetails, DataRequestDetailsWithClaim, DataRequestReceipt, DataRequestReceiptItem,
   DataRequestProgress, DataRequestProgressWithClaim, StaffDataRequestVerification,
@@ -26,6 +27,8 @@ import { assertIdentityContextMatches, setFamilyContext, withIdentityTransaction
 import { resolveCurrentFamily } from '../family-context.js';
 import { toHttpError } from '../plugins/error-handler.js';
 import { createStaffAuthorityCommands } from '../staff-authority/commands.js';
+import { prepareVerifiedDeletion, verificationReplayKey, confirmVerifiedDeletion, captureReplayPublicationClock, replayPublicationGuard, type ReplayStore }
+  from './deletion-replay-ledger.js';
 
 const readPurpose = 'DATA_RIGHTS_SELF_READ';
 const submitPurpose = 'DATA_RIGHTS_SELF_SUBMIT';
@@ -385,9 +388,69 @@ export function claimDataRightsWorkItem(
       caseIdempotencyKeyBytes(key), hashPayload({ caseId, requestId }))));
 }
 
+const ReplayScope = z.strictObject({
+  requestId:z.uuid(), messageId:z.uuid(), scopeVersion:z.literal(1),
+  items:z.array(z.strictObject({category:z.string(),referenceKind:z.string(),referenceId:z.uuid()})).min(10).max(1024),
+});
+const ReplayWindow = z.strictObject({deadlineMs:z.number().int(),remainingMs:z.number().int().nonnegative()});
+const ReplayPreflight = z.discriminatedUnion('status',[
+  z.strictObject({status:z.literal('VERIFIED')}),
+  z.strictObject({status:z.literal('PENDING'),scope:ReplayScope,window:ReplayWindow}),
+]);
+const ReplayFact = z.strictObject({ state:z.literal('IN_PROGRESS'), ledgerId:z.uuid(), keyId:z.uuid(),
+  receiptId:z.string().regex(/^[0-9a-f]{64}$/),scope:ReplayScope });
+const ReplayRead = z.strictObject({fact:ReplayFact,receipt:StaffDataRequestVerification,window:ReplayWindow});
+
+async function verifyWithIndependentReplay(pool: pg.Pool,input: SessionInput,caseId:string,requestId:string,key:string,
+  store:ReplayStore) {
+  const bytes=caseIdempotencyKeyBytes(key);
+  const hash=hashPayload({caseId,requestId});
+  const actor=input.actor?.accountId;
+  if (!actor) fail('UNAUTHENTICATED');
+  const keyId=verificationReplayKey(store,actor,bytes);
+  try {
+    // No return or suspended continuation retains first-publisher status:
+    // it is used once in precisely this live business transaction.
+    await executeStaffDataRights(pool,input,caseId,'DATA_REQUEST_STAFF_VERIFY_SCOPE',async(tx,session)=>{
+      const start=captureReplayPublicationClock();
+      const prepared=ReplayPreflight.parse(await prepareOwnVerificationReplay(tx,session,requestId,bytes,hash));
+      if (prepared.status==='VERIFIED') return;
+      const candidate=prepareVerifiedDeletion(store,{keyId,scope:prepared.scope},replayPublicationGuard(prepared.window,start));
+      if (!candidate.firstPublisher) fail('DEPENDENCY_UNAVAILABLE');
+      await bindOwnVerificationReplay(tx,session,requestId,bytes,hash,prepared.scope,store.ledgerId,keyId,candidate.receiptId);
+    });
+    // The old transaction is physically complete. Authorize in a fresh
+    // transaction and read actual original persisted facts, not prior inputs.
+    return await executeStaffDataRights(pool,input,caseId,'DATA_REQUEST_STAFF_VERIFY_SCOPE',async(tx,session)=>{
+      let exact:z.infer<typeof ReplayRead>|undefined;
+      await confirmVerifiedDeletion(store,async()=>{
+        const start=captureReplayPublicationClock();
+        exact=ReplayRead.parse(await readOwnVerificationReplay(tx,session,requestId,bytes,hash));
+        if (exact.fact.keyId!==keyId || exact.fact.scope.requestId!==requestId) fail('DEPENDENCY_UNAVAILABLE');
+        return {fact:exact.fact,beforeFirstLink:replayPublicationGuard(exact.window,start)};
+      });
+      if (!exact) fail('DEPENDENCY_UNAVAILABLE');
+      const settled=ReplayRead.parse(await readOwnVerificationReplay(tx,session,requestId,bytes,hash));
+      // The authoritative remaining-time sample necessarily changes on reread;
+      // the original committed fact and verification receipt must never change.
+      if (JSON.stringify(settled.fact)!==JSON.stringify(exact.fact) ||
+        JSON.stringify(settled.receipt)!==JSON.stringify(exact.receipt)) fail('DEPENDENCY_UNAVAILABLE');
+      return settled.receipt;
+    });
+  } catch (error) {
+    if ((error as {code?:string}).code==='42501') fail('DATA_RIGHTS_CASE_UNAVAILABLE');
+    // Storage failure, malformed facts and uncertain publication are all
+    // explicit unavailable; no internal metadata or key leaves the service.
+    if (error instanceof z.ZodError || (error instanceof Error && error.message.startsWith('Replay:')))
+      fail('DEPENDENCY_UNAVAILABLE');
+    throw error;
+  }
+}
+
 export function verifyDataRightsWorkItem(
-  pool: pg.Pool, input: SessionInput, caseId: string, requestId: string, key: string,
+  pool: pg.Pool, input: SessionInput, caseId: string, requestId: string, key: string, replayStore?:ReplayStore,
 ) {
+  if (replayStore) return verifyWithIndependentReplay(pool,input,caseId,requestId,key,replayStore);
   return executeStaffDataRights(pool, input, caseId, 'DATA_REQUEST_STAFF_VERIFY_SCOPE', async (tx, session) => {
     const receipt = await verifyStaffDataRequestScope(tx, session, requestId,
       caseIdempotencyKeyBytes(key), hashPayload({ caseId, requestId }));

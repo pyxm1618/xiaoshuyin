@@ -187,7 +187,7 @@ async function firstAnswerFixture(recurrent = false) {
   return { code, parent, caseId, familyId: family.json().id, ...answer };
 }
 
-async function claimFirstAnswer(recurrent: boolean) {
+async function claimFirstAnswer(recurrent: boolean, expiring?: "CASE" | "GLOBAL") {
   const { code, parent, caseId, familyId, messageId } = await firstAnswerFixture(recurrent);
   const operator = await login(client, randomUUID());
   const staffCode = randomUUID();
@@ -204,9 +204,12 @@ async function claimFirstAnswer(recurrent: boolean) {
   const grant = (body: object) => http('POST', '/api/v1/staff/capability-grants', commandHeaders(operator.token, 'claim-grant'), body);
   const authority = { accountId: staff.accountId, personId: staff.personId, capability: 'DATA_RIGHTS',
     validFrom: new Date(Date.now() - 30_000).toISOString(), validUntil: null };
-  const global = await grant({ ...authority, scope: 'GLOBAL' });
+  const deadline=expiring ? Date.now()+6500 : undefined;
+  const validUntil=deadline===undefined ? null : new Date(deadline).toISOString();
+  const global = await grant({ ...authority, scope: 'GLOBAL', ...(expiring==='GLOBAL'?{validUntil}:{}) });
   expect(global.statusCode).toBe(200);
-  const child = await grant({ ...authority, scope: 'CASE', caseId, familyId, parentGrantId: global.json().id });
+  const child = await grant({ ...authority, scope: 'CASE', caseId, familyId, parentGrantId: global.json().id,
+    ...(expiring==='CASE'?{validUntil}:{}) });
   expect(child.statusCode).toBe(200);
   const listPath = `/api/v1/staff/cases/${caseId}/data-requests`;
   const pending = await http('GET', listPath, auth(staff.token));
@@ -216,7 +219,7 @@ async function claimFirstAnswer(recurrent: boolean) {
   const claimed = await http('POST', `${requestPath}/claim`, claimHeaders, {});
   expect(claimed.statusCode).toBe(200);
   return { code, operator, staffCode, grantId: global.json().id, parent, caseId, familyId, messageId, staff, requestPath, requestId, createHeaders,
-    accepted, submission, claimHeaders, claimed };
+    accepted, submission, claimHeaders, claimed, deadline };
 }
 
 it.each([false, true])('recovers the claimed request after Staff logout before verification (revoke %s)', async revoke => {
@@ -1025,3 +1028,351 @@ it('119 preserves persisted states/UTC microseconds and pages by the final deliv
       expect(()=>presentVerifiedProcessingPage([{...rows[0],...change}])).toThrow();
   } finally {await appPool.end();}
 });
+
+// Actual 038 bridge at the original ordinary-role TCP verification route.
+import { initializeLedger, prepareVerifiedDeletion, readObligations, verificationReplayKey, captureReplayPublicationClock, replayPublicationGuard, type ReplayStore }
+  from '../../apps/server/api/src/services/deletion-replay-ledger.js';
+import fs, { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const newReplaySignatures = [
+  'app.prepare_staff_own_replay_scope(uuid,uuid,integer,timestamptz,uuid,uuid,bytea,text)',
+  'app.bind_staff_own_replay_scope(uuid,uuid,integer,timestamptz,uuid,uuid,bytea,text,jsonb,uuid,uuid,text)',
+  'app.read_staff_own_replay_binding(uuid,uuid,integer,timestamptz,uuid,uuid,bytea,text)',
+];
+const toggleBridge = async (allow:boolean) => {
+  for (const signature of [verifySignature,...newReplaySignatures]) await admin.query(allow
+    ? `GRANT EXECUTE ON FUNCTION ${signature} TO xiaoshuyin_app`
+    : `REVOKE EXECUTE ON FUNCTION ${signature} FROM xiaoshuyin_app`);
+};
+function makeReplayStore() {
+  const root=mkdtempSync(join(tmpdir(),'xsy038-bind-'));
+  const ledger=join(root,'ledger'),witness=join(root,'witness');
+  mkdirSync(ledger,{mode:0o700}); mkdirSync(witness,{mode:0o700});
+  const store={ledger,witness,ledgerId:randomUUID(),key:randomBytes(32)};
+  initializeLedger(store);
+  return { store,close:()=>rmSync(root,{recursive:true,force:true}) };
+}
+async function bridgeServer(store:ReplayStore,databaseURL=process.env['DATABASE_URL']!) {
+  const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>
+    !/(OPENAI|ANTHROPIC|LLM|RAG|EMBEDDING|MODEL_PROVIDER)/i.test(key)));
+  const server=await buildApp({env:{...env,DATABASE_URL:databaseURL,LOG_LEVEL:'error'},
+    ownVerificationReplayStore:store,intakePublication:intakeTestConsumer(()=>intakeFixture)});
+  const target=await server.listen({host:'127.0.0.1',port:0});
+  return {server, target};
+}
+async function bridgeArgs(f:ScopeFixture,headers:Record<string,string>) {
+  const token=verifyToken(f.staff.token,process.env['SESSION_SECRET']!,-1)!;
+  const session=(await http('GET','/api/v1/staff/me',auth(f.staff.token))).json();
+  const assignment=session.assignments.find((entry:{scope:string,caseId:string})=>entry.scope==='CASE'&&entry.caseId===f.caseId);
+  return [f.caseId,f.requestId,token.epoch,new Date(token.exp*1000),assignment.id,assignment.parentGrantId,
+    caseIdempotencyKeyBytes(headers['idempotency-key']!),hashPayload({caseId:f.caseId,requestId:f.requestId})];
+}
+const bindingRows=async(f:ScopeFixture,pool=admin)=>(await pool.query(
+  'SELECT to_jsonb(b) AS binding FROM app.own_message_replay_bindings b WHERE request_id=$1',[f.requestId])).rows;
+const prepareSql='SELECT app.prepare_staff_own_replay_scope($1,$2,$3,$4,$5,$6,$7,$8) AS result';
+const bindSql='SELECT app.bind_staff_own_replay_scope($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)';
+const readSql='SELECT app.read_staff_own_replay_binding($1,$2,$3,$4,$5,$6,$7,$8) AS result';
+async function stageLedgerBinding(tx:pg.Client,f:ScopeFixture,headers:Record<string,string>,store:ReplayStore,nested=false) {
+  const args=await bridgeArgs(f,headers);
+  await tx.query('BEGIN');
+  await tx.query("SELECT app.set_identity_context($1,'DATA_RIGHTS_STAFF_REVIEW')",[f.staff.accountId]);
+  const start=captureReplayPublicationClock();
+  const pre=(await tx.query(prepareSql,args)).rows[0].result;
+  expect(pre.status).toBe('PENDING');
+  const keyId=verificationReplayKey(store,f.staff.accountId,args[6] as Buffer);
+  const proof=prepareVerifiedDeletion(store,{keyId,scope:pre.scope},replayPublicationGuard(pre.window,start));
+  expect(proof.firstPublisher).toBe(true);
+  expect(readObligations(store)).toEqual([expect.objectContaining({keyId,state:'PENDING'})]);
+  if(nested)await tx.query('SAVEPOINT child_binding');
+  await tx.query(bindSql,[...args,JSON.stringify(pre.scope),store.ledgerId,keyId,proof.receiptId]);
+  if(nested)await tx.query('RELEASE SAVEPOINT child_binding');
+  return {args,pre,proof,keyId};
+}
+
+it('038 exact isolated bridge binds only a physically settled original scope and recovers the original time',async()=>{
+  const f=await claimFirstAnswer(false);
+  const {store,close}=makeReplayStore();
+  const path=f.requestPath+'/verify-scope',old=origin;
+  const headers=commandHeaders(f.staff.token,'bind-original');
+  const {server,target}=await bridgeServer(store);
+  try {
+    origin=target;
+    const initial=await snapshotReceiptState(f);
+    const blocked=await http('POST',path,headers,{});
+    expect(blocked.statusCode).toBe(404);
+    expect(readObligations(store)).toEqual([]);
+    expect(await snapshotReceiptState(f)).toEqual(initial);
+    await toggleBridge(true);
+    const response=await http('POST',path,headers,{});
+    expect(response.statusCode).toBe(200);
+    const persisted=await snapshotReceiptState(f);
+    const bindings=await bindingRows(f);
+    expect(bindings).toHaveLength(1);
+    expect(persisted.request.status).toBe('IN_PROGRESS'); expect(persisted.stopped).toBe(true);
+    expect(persisted.slots).toHaveLength(1); expect(persisted.slots[0].response_body).toEqual(response.json());
+    expect(Date.parse(response.json().onlineDueAt)-Date.parse(response.json().verifiedAt)).toBe(168*3600_000);
+    const entries=readObligations(store);
+    expect(entries).toHaveLength(1); expect(entries[0]).toMatchObject({state:'BOUND',scope:{requestId:f.requestId,messageId:f.messageId,scopeVersion:1}});
+    expect(entries[0]!.scope.items).toHaveLength(persisted.propagation.length);
+    expect(bindings[0].binding.key_id).toBe(entries[0]!.keyId);
+    expect(bindings[0].binding.verify_slot_id).toBe(persisted.slots[0].id);
+    expect((await http('POST','/api/v1/auth/logout',auth(f.staff.token))).statusCode).toBe(204);
+    const fresh=await login(client,f.staffCode);
+    const repeated=await http('POST',path,{...headers,...auth(fresh.token)},{});
+    expect(repeated.statusCode).toBe(200); expect(repeated.json()).toEqual(response.json());
+    expect((await http('POST',path,commandHeaders(fresh.token,'other-key'),{})).statusCode).not.toBe(200);
+    expect((await http('POST',path,{...headers,...auth(f.parent.token)},{})).statusCode).not.toBe(200);
+    expect(await snapshotReceiptState(f)).toEqual(persisted);
+    expect(await bindingRows(f)).toEqual(bindings);
+    expect(readObligations(store)).toEqual(entries);
+    expect((await http('POST',`/api/v1/staff/capability-grants/${f.grantId}/revoke`,commandHeaders(f.operator.token,'binding-revoke'))).statusCode).toBe(200);
+    expect((await http('POST',path,{...headers,...auth(fresh.token)},{})).statusCode).toBe(404);
+    expect(readObligations(store)).toEqual(entries);
+  } finally {origin=old;await server.close();await toggleBridge(false);close();}
+},30000);
+
+it('038 previously published PENDING and true rolled-back original cannot re-start verification',async()=>{
+  const f=await claimFirstAnswer(false);
+  const {store,close}=makeReplayStore();
+  const old=origin;
+  const headers=commandHeaders(f.staff.token,'bind-rollback');
+  const path=f.requestPath+'/verify-scope';
+  const tx=new pg.Client({connectionString:process.env['DATABASE_URL']});
+  await tx.connect();await toggleBridge(true);
+  const before=await snapshotReceiptState(f);
+  try {
+    const {args}=await stageLedgerBinding(tx,f,headers,store);
+    expect(await snapshotReceiptState(f)).toEqual(before);
+    expect(await bindingRows(f)).toEqual([]);
+    await tx.query('SAVEPOINT inspect_own_bind');
+    await expect(tx.query(readSql,args)).rejects.toMatchObject({code:'P9292'});
+    await tx.query('ROLLBACK TO SAVEPOINT inspect_own_bind');
+    const observer=new pg.Client({connectionString:process.env['DATABASE_URL']});
+    await observer.connect();
+    try {
+      await observer.query('BEGIN');
+      await observer.query("SELECT app.set_identity_context($1,'DATA_RIGHTS_STAFF_REVIEW')",[f.staff.accountId]);
+      const pid=(await tx.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+      const observed=observer.query(readSql,args).then(()=>null,error=>({code:error.code}));
+      try {
+        await expect.poll(async()=>Number((await admin.query(`SELECT count(*) FROM pg_stat_activity
+          WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))`,[pid])).rows[0].count),{timeout:3000}).toBeGreaterThan(0);
+      } finally {await tx.query('ROLLBACK');}
+      expect(await observed).toEqual({code:'P9292'});
+    } finally {await observer.query('ROLLBACK');await observer.end();}
+    const pending=readObligations(store);expect(pending[0]!.state).toBe('PENDING');
+    const {server,target}=await bridgeServer(store);
+    try {
+      origin=target;
+      expect((await http('POST','/api/v1/auth/logout',auth(f.staff.token))).statusCode).toBe(204);
+      const fresh=await login(client,f.staffCode);
+      expect((await http('POST',path,{...headers,...auth(fresh.token)},{})).statusCode).toBe(503);
+      expect(await snapshotReceiptState(f)).toEqual(before);
+      expect(await bindingRows(f)).toEqual([]);
+      expect(readObligations(store)).toEqual(pending);
+    } finally {origin=old;await server.close();}
+  } finally {await tx.query('ROLLBACK');await tx.end();await toggleBridge(false);close();}
+},30000);
+
+it('038 rejects current RELEASEd child binding and preserves independently published obligation',async()=>{
+  const f=await claimFirstAnswer(false);
+  const {store,close}=makeReplayStore();
+  const headers=commandHeaders(f.staff.token,'bind-child');
+  const tx=new pg.Client({connectionString:process.env['DATABASE_URL']});
+  await tx.connect();await toggleBridge(true);
+  const before=await snapshotReceiptState(f);
+  try {
+    const {args}=await stageLedgerBinding(tx,f,headers,store,true);
+    expect(await bindingRows(f)).toEqual([]);
+    await tx.query('SAVEPOINT inspect_child_bind');
+    await expect(tx.query(readSql,args)).rejects.toMatchObject({code:'P9292'});
+    await tx.query('ROLLBACK TO SAVEPOINT inspect_child_bind');
+    await tx.query('ROLLBACK');
+    expect(await snapshotReceiptState(f)).toEqual(before);
+    expect(await bindingRows(f)).toEqual([]);
+    expect(readObligations(store)[0]!.state).toBe('PENDING');
+  } finally {await tx.query('ROLLBACK');await tx.end();await toggleBridge(false);close();}
+},30000);
+
+// Delay the real fsynced staging write, after the actual write, not a fake
+// authorization time or simulated ledger. The app has already obtained the
+// physical source, holds the original locks, and is about to link an intent.
+function delayWitnessStage(store:ReplayStore,objects:number,deadline:number) {
+  const root=fs.realpathSync(store.witness);
+  const original=fs.writeFileSync;
+  let count=0;let admittedAt:number|undefined;let releasedAt:number|undefined;
+  const hook=vi.spyOn(fs,'writeFileSync').mockImplementation((...args:Parameters<typeof fs.writeFileSync>)=>{
+    const result=original(...args);
+    const file=args[0];
+    if (count===0 && typeof file==='string' && file.startsWith(root+'/.stage-') &&
+      fs.readdirSync(root).filter(name=>!name.startsWith('.stage-')).length===objects) {
+      count++;
+      admittedAt=Date.now();
+      // The fixture uses real database and operating-system clocks. Keep the
+      // filesystem's completed flush on disk across the actual cutoff.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,Math.max(0,deadline-admittedAt+35));
+      releasedAt=Date.now();
+    }
+    return result;
+  });
+  syncBuiltinESMExports();
+  return {restore(){hook.mockRestore();syncBuiltinESMExports();},
+    assertCrossed(){
+      expect(count).toBe(1);
+      expect(admittedAt!).toBeLessThan(deadline);
+      expect(releasedAt!).toBeGreaterThanOrEqual(deadline);
+    }};
+}
+
+it.each([
+  ['SESSION','PENDING',1],
+  ['SESSION','BOUND',3],
+  ['CASE','BOUND',3],
+  ['GLOBAL','BOUND',3],
+  ['SESSION','AFTER_BOUND_INTENT',4],
+] as const)('038 actual %s deadline at real %s publication edge never authorizes a late new intent',async(kind,phase,witnessObjects)=>{
+  const f=await claimFirstAnswer(false,kind==='SESSION'?undefined:kind);
+  const {store,close}=makeReplayStore();
+  const old=origin;
+  const {server,target}=await bridgeServer(store);
+  await toggleBridge(true);
+  const initial=await snapshotReceiptState(f);
+  try {
+    origin=target;
+    const payload=verifyToken(f.staff.token,process.env['SESSION_SECRET']!,-1)!;
+    const deadline=kind==='SESSION' ? (Math.floor(Date.now()/1000)+6)*1000 : f.deadline!;
+    const token=kind==='SESSION'?signToken({...payload,exp:deadline/1000},process.env['SESSION_SECRET']!):f.staff.token;
+    const headers=commandHeaders(token,'deadline-edge');
+    // Independently observe the actual earliest deadline in the private
+    // protected SQL seam, rather than guessing it from the request token.
+    const args=await bridgeArgs(f,headers);
+    args[3]=new Date(payload.exp*1000);
+    if(kind==='SESSION')args[3]=new Date(deadline);
+    const probe=new pg.Client({connectionString:process.env['DATABASE_URL']});
+    await probe.connect();
+    try {
+      await probe.query('BEGIN');
+      await probe.query("SELECT app.set_identity_context($1,'DATA_RIGHTS_STAFF_REVIEW')",[f.staff.accountId]);
+      const current=(await probe.query(prepareSql,args)).rows[0].result.window;
+      expect(current.deadlineMs).toBe(deadline);
+      expect(current.remainingMs).toBeGreaterThan(0);
+      expect(current.remainingMs).toBeLessThanOrEqual(6500);
+    } finally {await probe.query('ROLLBACK');await probe.end();}
+    const delay=delayWitnessStage(store,witnessObjects,deadline);
+    let result:Awaited<ReturnType<typeof http>>;
+    try {
+      result=await http('POST',f.requestPath+'/verify-scope',headers,{});
+      delay.assertCrossed();
+    } finally {delay.restore();}
+    expect(result.statusCode).not.toBe(200);
+    const entries=readObligations(store);
+    const state=await snapshotReceiptState(f);
+    if(phase==='PENDING'){
+      expect(entries).toEqual([]);
+      expect(fs.readdirSync(store.ledger)).toEqual([]);
+      expect(fs.readdirSync(store.witness)).toEqual(['0']);
+      expect(state).toEqual(initial);expect(await bindingRows(f)).toEqual([]);
+    }else{
+      expect(state.request.status).toBe('IN_PROGRESS');expect(state.slots).toHaveLength(1);
+      expect(await bindingRows(f)).toHaveLength(1);
+      expect(entries[0]!.state).toBe(phase==='BOUND'?'PENDING':'BOUND');
+      expect(fs.readdirSync(store.witness).sort()).toEqual(phase==='BOUND'?['0','1','2']:['0','1','2','3','4']);
+      if(phase==='AFTER_BOUND_INTENT'){
+        // Renew only the expired session using the ordinary original
+        // login. The prior authenticated BOUND intent genuinely exists.
+        const already=fs.readFileSync(join(store.witness,'3'));
+        const renewed=await login(client,f.staffCode);
+        const resumed=await http('POST',f.requestPath+'/verify-scope',{...headers,...auth(renewed.token)},{});
+        expect(resumed.statusCode).toBe(200);expect(resumed.json()).toEqual(state.slots[0].response_body);
+        expect(fs.readFileSync(join(store.witness,'3'))).toEqual(already);
+        expect(await snapshotReceiptState(f)).toEqual(state);
+      }
+    }
+  } finally {origin=old;await server.close();await toggleBridge(false);close();}
+},30000);
+
+it('038 true committed verification followed by physical restore to claimed old point cannot re-start 168h',async()=>{
+  const f=await claimFirstAnswer(false);
+  const {store,close}=makeReplayStore();
+  const headers=commandHeaders(f.staff.token,'bind-restore');
+  const path=f.requestPath+'/verify-scope';
+  const before=await snapshotReceiptState(f);
+  await toggleBridge(true);
+  const adminURL=new URL(process.env['TEST_ADMIN_DATABASE_URL']!);
+  const db=adminURL.pathname.slice(1), clone='xsy038_restore_'+randomUUID().replaceAll('-','');
+  expect(db).toMatch(/^xsy_goal_responsibility_[0-9a-f]{32}$/);
+  adminURL.pathname='/postgres';
+  const controller=new pg.Client({connectionString:adminURL.toString()});
+  const originalEnv=Object.fromEntries(Object.entries(process.env).filter(([key])=>
+    !/(OPENAI|ANTHROPIC|LLM|RAG|EMBEDDING|MODEL_PROVIDER)/i.test(key)));
+  await controller.connect();
+  let cloned=false;
+  try {
+    // An actual independent PostgreSQL database copy at the claimed state.
+    // The true external store is not included in the backup or restore.
+    await app.close();await admin.end();
+    for (let i=0;i<100;i++) {
+      if (!(await controller.query('SELECT 1 FROM pg_stat_activity WHERE datname=$1 AND backend_type=\'client backend\'',[db])).rowCount) break;
+      await new Promise(resolve=>setTimeout(resolve,25));
+    }
+    await controller.query(`CREATE DATABASE "${clone}" TEMPLATE "${db}" OWNER xiaoshuyin_migrator`);
+    cloned=true;
+    admin=createAdminPool();
+    app=await buildApp({env:{...originalEnv,LOG_LEVEL:'error'},intakePublication:intakeTestConsumer(()=>intakeFixture)});
+    origin=await app.listen({host:'127.0.0.1',port:0});
+    const old=origin;
+    const tx=new pg.Client({connectionString:process.env['DATABASE_URL']});
+    await tx.connect();
+    try {
+      const {args}=await stageLedgerBinding(tx,f,headers,store);
+      await tx.query('SAVEPOINT inspect_before_commit');
+      await expect(tx.query(readSql,args)).rejects.toMatchObject({code:'P9292'});
+      await tx.query('ROLLBACK TO SAVEPOINT inspect_before_commit');
+      await tx.query('COMMIT');
+    } finally {await tx.end();}
+    const settled=await snapshotReceiptState(f);
+    expect(settled.request.status).toBe('IN_PROGRESS');
+    expect(settled.slots).toHaveLength(1);expect(await bindingRows(f)).toHaveLength(1);
+    const pending=readObligations(store);
+    expect(pending).toHaveLength(1);expect(pending[0]!.state).toBe('PENDING');
+    const recoveredAdminURL=new URL(process.env['TEST_ADMIN_DATABASE_URL']!);recoveredAdminURL.pathname='/'+clone;
+    const recoveredAppURL=new URL(process.env['DATABASE_URL']!);recoveredAppURL.pathname='/'+clone;
+    const restoredPool=new pg.Pool({connectionString:recoveredAdminURL.toString()});
+    const restored=await bridgeServer(store,recoveredAppURL.toString());
+    try {
+      expect((await restoredPool.query('SELECT to_jsonb(r) AS request FROM data_requests r WHERE id=$1',[f.requestId])).rows[0].request).toEqual(before.request);
+      expect(await bindingRows(f,restoredPool)).toEqual([]);
+      origin=restored.target;
+      expect((await http('POST','/api/v1/auth/logout',auth(f.staff.token))).statusCode).toBe(204);
+      const restoredStaff=await login(client,f.staffCode);
+      expect((await http('POST',path,{...headers,...auth(restoredStaff.token)},{})).statusCode).toBe(503);
+      expect((await restoredPool.query('SELECT to_jsonb(r) AS request FROM data_requests r WHERE id=$1',[f.requestId])).rows[0].request).toEqual(before.request);
+      expect(await bindingRows(f,restoredPool)).toEqual([]);
+      expect((await restoredPool.query("SELECT id FROM idempotency_keys WHERE actor_account_id=$1 AND command_type='DATA_REQUEST_VERIFY_SCOPE'",[f.staff.accountId])).rows).toEqual([]);
+      expect(readObligations(store)).toEqual(pending);
+    } finally {origin=old;await restored.server.close();await restoredPool.end();}
+    // The original actual committed database, in contrast, can bind the same
+    // independent intent on a fresh request, without writing a new clock.
+    const current=await bridgeServer(store);
+    try {
+      origin=current.target;
+      const success=await http('POST',path,headers,{});
+      expect(success.statusCode).toBe(200);
+      expect(success.json()).toEqual(settled.slots[0].response_body);
+      expect(await snapshotReceiptState(f)).toEqual(settled);
+      expect(readObligations(store)[0]!.state).toBe('BOUND');
+    } finally {origin=old;await current.server.close();}
+  } finally {
+    if (cloned) {
+      for(let i=0;i<100;i++){
+        if (!(await controller.query('SELECT 1 FROM pg_stat_activity WHERE datname=$1 AND backend_type=\'client backend\'',[clone])).rowCount) break;
+        await new Promise(resolve=>setTimeout(resolve,25));
+      }
+      await controller.query(`DROP DATABASE "${clone}"`);
+    }
+    await controller.end();await toggleBridge(false);close();
+  }
+},45000);

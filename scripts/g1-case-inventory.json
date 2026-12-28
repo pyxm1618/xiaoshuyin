@@ -2221,7 +2221,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "a3205c5311047a15aa4ab2cc641ac6e374d57296d1ed17c183d246fe12a95335", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "b64569c7a9bfa16c5b22e39ea6e1ccdb23cb9c637319dbcf78868c0187fc9df8", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies 116 once to the exact 115 predecessor ledger and rejects changed reader signature or access"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
@@ -2232,6 +2232,7 @@
     ["Migration Execution Atomicity (E1 Finding #16)","future migration transaction guard enforces fail-closed on transaction control statements"],
     ["Migration Execution Atomicity (E1 Finding #16)","installs only the bounded 118 reader after 117; failed registration leaves the original activation unchanged"],
     ["Migration Execution Atomicity (E1 Finding #16)","installs only the bounded 119 reader after 118; failed registration leaves the original activation unchanged"],
+    ["Migration Execution Atomicity (E1 Finding #16)","installs only the disabled 121 exact binding after 120 and rolls back all DDL on registration failure"],
     ["Migration Execution Atomicity (E1 Finding #16)","migration SQL failure through real production runner rolls back DDL and records no metadata"],
     ["Migration Execution Atomicity (E1 Finding #16)","real legacy migration stripping path rolls back schema effects when metadata insert fails deterministically"],
     ["Migration Execution Atomicity (E1 Finding #16)","replaces only the installed Complete writer at 105 and restores it on ledger failure"],
@@ -4670,7 +4671,16 @@
     ["gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes"],
     ["serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REVIEW preservation, old-F binding separation, no HEAD, and zero business writes"]
   ] },
-  "tests/integration/data-request-own-message-scope.test.ts": { "sourceSha256": "b1f0e324121d9af65027e78795f544427135d26bd87871289b3607e7124d09f9", "cases": [
+  "tests/integration/data-request-own-message-scope.test.ts": { "sourceSha256": "889f1476e2eedef9f24a216f975d765ee11d745eb1448f5440184147a7e436e7", "cases": [
+    ["038 actual CASE deadline at real BOUND publication edge never authorizes a late new intent"],
+    ["038 actual GLOBAL deadline at real BOUND publication edge never authorizes a late new intent"],
+    ["038 actual SESSION deadline at real AFTER_BOUND_INTENT publication edge never authorizes a late new intent"],
+    ["038 actual SESSION deadline at real BOUND publication edge never authorizes a late new intent"],
+    ["038 actual SESSION deadline at real PENDING publication edge never authorizes a late new intent"],
+    ["038 exact isolated bridge binds only a physically settled original scope and recovers the original time"],
+    ["038 previously published PENDING and true rolled-back original cannot re-start verification"],
+    ["038 rejects current RELEASEd child binding and preserves independently published obligation"],
+    ["038 true committed verification followed by physical restore to claimed old point cannot re-start 168h"],
     ["119 itself refuses uncommitted top and subtransaction tuples, only a true physical commit can release them"],
     ["119 potential-current-child proof rejects ring ambiguity and never claims a historical tuple epoch"],
     ["119 preserves persisted states/UTC microseconds and pages by the final delivered tuple at ties"],
@@ -4698,7 +4708,13 @@
     ["rolls back the request, protected audit and key together when settlement fails, and permits a valid retry"],
     ["uses an accurate account-scoped pagination cursor and never queries receipts on default identity reads"]
   ] },
-  "tests/integration/deletion-replay.test.ts": { "sourceSha256": "f77343d10694f0013ac7f632032b1cc914cdff8cb44ffcd07b62e01a83dd2e01", "cases": [
+  "tests/integration/deletion-replay.test.ts": { "sourceSha256": "c89e7fc0cee2290230d091954e31f52f7761f32ee64cb557c5fd9430c5c687e4", "cases": [
+    ["038 committed binding must match actual ledger and original authenticated receipt; BOUND cut only resumes original event"],
+    ["038 first-publication proof belongs to only the true concurrent witness winner"],
+    ["038 key identity is stable for the exact original actor/key and isolated ledger, not the raw command key"],
+    ["038 recovery of an authenticated incomplete PENDING never receives fresh winner proof"],
+    ["038 retries the actual failed witness CAS only while the same deadline remains valid"],
+    ["038 the real remaining DB budget constrains publication even when the wall deadline appears farther away"],
     ["blocks missing or damaged witness objects and never resets a lost witness"],
     ["checks the entire set in both directions including changes during the read"],
     ["detects missing pages, corruption, truncation and a complete older replica"],
