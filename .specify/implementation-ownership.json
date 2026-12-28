@@ -3462,6 +3462,19 @@
           "003-evidence-core"
         ]
       }
+    },
+    {
+      "id": "data-rights-verified-replay-binding-migration-121",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/121_data_rights_verified_replay_binding.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "038-data-rights-request-intake"
+        ]
+      }
     }
   ]
 }
