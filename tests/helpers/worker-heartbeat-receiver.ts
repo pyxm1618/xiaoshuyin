@@ -11,24 +11,58 @@ type Point = {timeUnixNano:string,attributes?:Attr[],asDouble?:number,asInt?:str
   exemplars?:unknown[],flags?:number};
 type Metric = {name:string,gauge?:{dataPoints:Point[]},sum?:{isMonotonic:boolean,
   aggregationTemporality:number,dataPoints:Point[]}};
+type VerificationProfile = 'expiry' | 'a2001';
 export function decode(raw:string, received:number, receivedMonotonic=performance.now()): Snapshot {
+  return decodeFixed('expiry',raw,received,receivedMonotonic);
+}
+export function decodeA2001(raw:string, received:number, receivedMonotonic=performance.now()): Snapshot {
+  return decodeFixed('a2001',raw,received,receivedMonotonic);
+}
+function boundedKeys(value:object, allowed:readonly string[]) {
+  assert(Object.keys(value).every(k=>allowed.includes(k)));
+}
+function decodeFixed(profile:VerificationProfile,raw:string,received:number,receivedMonotonic:number): Snapshot {
+  const fixed=profile==='expiry' ? {service:'xiaoshuyin-task-expiry',scope:'xiaoshuyin.task-expiry',prefix:'xiaoshuyin.worker.expiry.'} :
+    {service:'xiaoshuyin-a2001-reconciliation',scope:'xiaoshuyin.a2001-reconciliation',prefix:'xiaoshuyin.worker.a2001_reconciliation.'};
   const body = JSON.parse(raw);
   assert.deepEqual(Object.keys(body),['resourceMetrics']);
   assert.equal(body.resourceMetrics.length,1);
   const rm=body.resourceMetrics[0]; assert.deepEqual(rm.resource.attributes,
-    [{key:'service.name',value:{stringValue:'xiaoshuyin-task-expiry'}}]);
+    [{key:'service.name',value:{stringValue:fixed.service}}]);
   assert.equal(rm.scopeMetrics.length,1);
-  const scope=rm.scopeMetrics[0]; assert.equal(scope.scope.name,'xiaoshuyin.task-expiry');
+  const scope=rm.scopeMetrics[0]; assert.equal(scope.scope.name,fixed.scope);
   assert.equal(scope.scope.attributes?.length ?? 0,0);
+  if(profile==='a2001') {
+    // Only standard, valueless optional OTLP metadata is admitted in this
+    // test decoder. No arbitrary resource/entityRefs, attrs or scope fields.
+    boundedKeys(rm,['resource','scopeMetrics','schemaUrl']);
+    boundedKeys(rm.resource,['attributes','droppedAttributesCount']);
+    assert(!rm.schemaUrl && !rm.resource.droppedAttributesCount);
+    boundedKeys(scope,['scope','metrics','schemaUrl']);
+    boundedKeys(scope.scope,['name','version','attributes','droppedAttributesCount']);
+    assert(!scope.schemaUrl && !scope.scope.version && !scope.scope.droppedAttributesCount);
+  }
   const v=new Map<string,number>(), clocks=new Set<string>();
   for(const m of scope.metrics as Metric[]) {
-    const key=m.name.replace(/^xiaoshuyin\.worker\.expiry\./,''); assert.equal(m.name,'xiaoshuyin.worker.expiry.'+key);
+    assert(m.name.startsWith(fixed.prefix));
+    const key=m.name.slice(fixed.prefix.length); assert.equal(m.name,fixed.prefix+key);
+    if(profile==='a2001') {
+      const meta=m as Metric & {description?:string,unit?:string,metadata?:unknown[]};
+      boundedKeys(m,['name','description','unit','metadata',key==='cycles'?'sum':'gauge']);
+      assert(!meta.description && (meta.metadata?.length??0)===0);
+      assert.equal(meta.unit??'',key==='cycles'?'{cycle}':key==='state'?'':'s');
+      boundedKeys((m.sum??m.gauge)!,key==='cycles'?['isMonotonic','aggregationTemporality','dataPoints']:['dataPoints']);
+    }
     assert(['cycles','start_time','last_success_time','state'].includes(key));
     if(key==='cycles'){assert(!m.gauge && m.sum?.isMonotonic && m.sum.aggregationTemporality===2);}
     else assert(m.gauge && !m.sum);
     const points=(m.sum??m.gauge)!.dataPoints;assert.equal(points.length,key==='cycles'?2:1);
     for(const p of points) {
       assert(!(p.exemplars?.length) && !p.flags);clocks.add(p.timeUnixNano);
+      if(profile==='a2001') {
+        boundedKeys(p,['attributes','startTimeUnixNano','timeUnixNano','asDouble','asInt','exemplars','flags']);
+        assert((p.asDouble===undefined)!==(p.asInt===undefined));
+      }
       let k=key;
       if(key==='cycles') { const a=p.attributes!; assert.equal(a.length,1); assert.equal(a[0]!.key,'result');
         const r=a[0]!.value.stringValue;assert(['success','failure'].includes(r));k=r; }
@@ -106,16 +140,19 @@ export class Lifetime {
     return this.ended || s.last===undefined?'UNKNOWN':'RECENT_SUCCESS';
   }
 }
-export async function openSink() {
+export async function openSink() { return openFixedSink('expiry'); }
+export async function openA2001Sink() { return openFixedSink('a2001'); }
+async function openFixedSink(profile:VerificationProfile) {
   const samples:Snapshot[]=[], errors:Error[]=[], headers:IncomingHttpHeaders[]=[];
   let hang=false,retryable=false;
   const server=createServer(async(req,res)=>{
     try {
       const buf=[];for await(const b of req) buf.push(b);
-      const raw=Buffer.concat(buf).toString();assert(!raw.includes('SENTINEL_WH1'));
+      const raw=Buffer.concat(buf).toString();const sentinel=profile==='expiry'?'SENTINEL_WH1':'SENTINEL_WH2';
+      assert(!raw.includes(sentinel));
       assert.equal(req.method,'POST');assert.equal(req.url,'/v1/metrics');assert.match(req.headers['content-type']??'',/json/);
-      assert(!req.headers.authorization && !req.headers.cookie && !JSON.stringify(req.headers).includes('SENTINEL_WH1'));
-      headers.push(req.headers);samples.push(decode(raw,Date.now()));if(hang)return;
+      assert(!req.headers.authorization && !req.headers.cookie && !JSON.stringify(req.headers).includes(sentinel));
+      headers.push(req.headers);samples.push(profile==='expiry'?decode(raw,Date.now()):decodeA2001(raw,Date.now()));if(hang)return;
       if(retryable){res.writeHead(503,{'retry-after':'0'});res.end();return;}
       res.writeHead(200,{'content-type':'application/json'});res.end('{}');
     } catch(e){errors.push(e as Error);res.writeHead(400);res.end();}

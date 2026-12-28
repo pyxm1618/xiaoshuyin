@@ -3951,7 +3951,7 @@
     ["Provenance Provider Validation (T051)","member relay + valid family provider → 201"],
     ["Provenance Provider Validation (T051)","no-account ADULT SELF_STATEMENT about self → 201"]
   ] },
-  "tests/integration/ai-task-expiry.test.ts": { "sourceSha256": "eb8f6e7cada3f248f02e80f4e053cdf1546e8be96e4f769e4af16f7263a547c3", "cases": [
+  "tests/integration/ai-task-expiry.test.ts": { "sourceSha256": "8cfc4527133e801d03262ddaeefcc33908356713becc3fd8983dd926971f75c9", "cases": [
     ["WH1 a blocked second PG statement cannot advance the last success; graceful and failed terminals remain distinct"],
     ["WH1 exporter is single-attempt; a genuine reserved run is settled once despite a retryable sink"],
     ["WH1 preserves real in-flight PG settlement on SIGTERM; failed SQL is not a zero successful sweep"],
@@ -4002,7 +4002,10 @@
     ["A2001 original usage and durable send evidence","checks 'unrecognized billing dimension' against the admitted non-thinking format"],
     ["A2001 original usage and durable send evidence","orders a lawful cancellation after the POST starts and records its observed send"]
   ] },
-  "tests/integration/ai-task-runtime-host.test.ts": { "sourceSha256": "b2252d2fce7a62421f4f74b5efeea7a498d1cddc93de8e659978f9dd007cd092", "cases": [
+  "tests/integration/ai-task-runtime-host.test.ts": { "sourceSha256": "de9fb71a52c6a1d034602b343fd1fe07e737b64ed6d8e79b38f60c623263d08c", "cases": [
+    ["WH2 real lock/SQL failure and unregistered worker do not invent success"],
+    ["WH2 real ordinary-PG empty cycles and supervised restart have independent lifetimes"],
+    ["WH2 signal preserves in-flight settlement; disabled and faulty observation remain isolated"],
     ["gives the original application client no queue authority through the adapter"],
     ["isolates the one-shot queue and denies application reconciliation"],
     ["keeps physical stop propagation independent of Run expiry and queue consumption"],
