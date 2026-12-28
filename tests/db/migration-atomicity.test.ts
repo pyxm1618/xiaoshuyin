@@ -1076,7 +1076,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== returnHistoryMigration && filename !== sourceReadMigration && filename !== verifyReceiptMigration && filename !== processingMigration && filename !== baselineIntentMigration &&
       !modelPurposeMigrations.includes(filename) &&
       filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
-      filename !== a2001AdmissionMigration);
+      filename !== '121_data_rights_verified_replay_binding.sql' && filename !== a2001AdmissionMigration);
     for (const filename of openOnlyFiles) {
       copyFileSync(join(MIGRATIONS_DIR, filename), join(openOnly, filename));
     }
@@ -1131,7 +1131,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== returnHistoryMigration && filename !== sourceReadMigration && filename !== verifyReceiptMigration && filename !== processingMigration && filename !== baselineIntentMigration &&
       !modelPurposeMigrations.includes(filename) &&
       filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
-      filename !== a2001AdmissionMigration);
+      filename !== '121_data_rights_verified_replay_binding.sql' && filename !== a2001AdmissionMigration);
     const beforeFiles = completeOnlyFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
     for (const filename of completeOnlyFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(completeOnly, filename));
     for (const filename of beforeFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(predecessor, filename));
