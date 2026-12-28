@@ -872,3 +872,40 @@ it('119 preserves the frozen Staff queue and admits only the narrow original-cla
       probe==='extra-media'||probe==='media-extra-field' ? /038-staff-scope-review-claim/ : /processing (selector differs|branches differ)/);}
   }
 });
+
+describe('SH01 current hold strict additive frozen contract', () => {
+  it('accepts only the exact one GET operation and rejects adjacent contract drift', () => {
+    const harness = `
+      import {readFileSync} from 'node:fs';
+      import {compareSubset} from './scripts/openapi-check.mjs';
+      const doc=JSON.parse(readFileSync('packages/generated/openapi.json','utf8'));
+      const frozen=Bun.YAML.parse(readFileSync('specs/phase5-c3-staff-assignment-control-plane/contracts/staff-current-safety-hold.openapi.yaml','utf8'));
+      const path='/api/v1/staff/cases/{caseId}/safety/current-hold';
+      const item=doc.paths[path], op=item.get;
+      const response=op.responses['200'];
+      const branches=response.content['application/json'].schema.oneOf;
+      const registered=branches.find(x=>x.properties.state.const==='REGISTERED');
+      switch(process.argv[1]){
+        case 'valid':break;
+        case 'head':item.head=structuredClone(op);break;
+        case 'post':item.post=structuredClone(op);break;
+        case 'query':op.parameters.push({name:'view',in:'query',schema:{type:'string'}});break;
+        case 'body':op.requestBody={content:{'application/json':{schema:{type:'object'}}}};break;
+        case 'time':registered.properties.recordedAt.pattern='^.*$';break;
+        case 'extra':registered.additionalProperties=true;break;
+        case 'state':branches.push({type:'string',const:'UNKNOWN'});break;
+        case 'missing-no-store':delete response.headers['Cache-Control'];break;
+        default:throw new Error('unknown probe');
+      }
+      compareSubset(frozen,doc,'phase5-c3-staff-current-hold',new Set());
+    `;
+    for (const probe of ['valid','head','post','query','body','time','extra','state','missing-no-store']) {
+      const r=spawnSync('bun',['-e',harness,probe],{cwd:ROOT,encoding:'utf8'});
+      if(probe==='valid')expect(r.status,r.stderr).toBe(0);
+      else {
+        expect(r.status,probe).toBe(1);
+        expect(r.stderr).toContain('[phase5-c3-staff-current-hold] exact SH01 operation differs');
+      }
+    }
+  });
+});

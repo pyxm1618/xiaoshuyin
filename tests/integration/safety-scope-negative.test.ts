@@ -229,8 +229,12 @@ const PHASE5_R1_R2_AUTHORIZED_WORKTREE_PATHS = new Set([
   it('registers no public Safety mutation route or OpenAPI path', async () => {
     const openapi = JSON.parse(
       readFileSync(join(ROOT, 'packages/generated/openapi.json'), 'utf-8')
-    ) as { paths?: Record<string, unknown> };
+    ) as { paths?: Record<string, Record<string, unknown>> };
+    const admitted='/api/v1/staff/cases/{caseId}/safety/current-hold';
+    expect(Object.keys(openapi.paths?.[admitted]??{})).toEqual(['get']);
+    expect(openapi.paths?.[admitted]?.get).toMatchObject({operationId:'getStaffCaseCurrentHold'});
     for (const path of Object.keys(openapi.paths ?? {})) {
+      if(path===admitted)continue; // only after confirming exactly the sole GET
       expect(path).not.toMatch(/safety|resolve-risk|enter-hold/i);
     }
 
@@ -238,7 +242,8 @@ const PHASE5_R1_R2_AUTHORIZED_WORKTREE_PATHS = new Set([
     const routeFiles = (await import('node:fs')).readdirSync(routeDir)
       .filter((name) => name.endsWith('.ts'))
       .map((name) => join(routeDir, name));
-    const routeSources = [join(ROOT, 'apps/server/api/src/app.ts'), ...routeFiles];
+    const routeSources = [join(ROOT, 'apps/server/api/src/app.ts'),
+      join(ROOT,'apps/server/api/src/staff-authority/routes.ts'), ...routeFiles];
     for (const file of routeSources) {
       const content = readFileSync(file, 'utf-8');
       expect(content).not.toMatch(/\b(app)\.(post|put|patch)\(\s*['"`][^'"`]*(safety|resolve-risk|enter-hold)/i);

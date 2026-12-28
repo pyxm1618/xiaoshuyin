@@ -124,9 +124,16 @@ describe('Phase 5 / C2 Safety production entry / resolve', () => {
   let staff: ActorSession;
   let ordinary: ActorSession;
   let familyId: string;
+  const safetyRegistrations: string[]=[];
 
   beforeAll(async () => {
-    app = await buildApp();
+    app = await buildApp({
+      onRoute(route) {
+        if(!/safety|resolve-risk|enter-hold/i.test(route.url))return;
+        const methods=Array.isArray(route.method)?route.method:[route.method];
+        for(const method of methods)safetyRegistrations.push(`${method} ${route.url}`);
+      },
+    });
     await app.ready();
     admin = createAdminPool();
     fixture = createSafetyFixture({ app, admin, prefix: PREFIX });
@@ -1002,7 +1009,7 @@ describe('Phase 5 / C2 Safety production entry / resolve', () => {
 
   it('registers no public or generic Safety mutation route', () => {
     const routes = fixture.app.printRoutes({ commonPrefix: false });
-    expect(routes).not.toMatch(/\/safety(?:\/|\s|$)/i);
+    expect(safetyRegistrations).toEqual(['GET /api/v1/staff/cases/:caseId/safety/current-hold']);
     expect(routes).not.toContain('/resolve-risk');
     expect(routes).not.toContain('/enter-hold');
     expect(routes).not.toMatch(/\/admin\/safety/i);

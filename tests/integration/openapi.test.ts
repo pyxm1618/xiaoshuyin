@@ -327,6 +327,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/data-requests/{id}/download',
       'GET /api/v1/data-requests/{id}',
       'GET /api/v1/staff/cases/{caseId}/data-requests',
+      'GET /api/v1/staff/cases/{caseId}/safety/current-hold',
       'POST /api/v1/staff/cases/{caseId}/data-requests/{requestId}/claim',
       'GET /api/v1/staff/cases/{caseId}/data-requests/{requestId}/verify-scope',
       'POST /api/v1/staff/cases/{caseId}/data-requests/{requestId}/verify-scope',
@@ -392,6 +393,38 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'POST /api/v1/staff/capability-grants',
       'POST /api/v1/staff/capability-grants/{grantId}/revoke',
     ].sort());
+  });
+
+  it('publishes only the strict three-state SH01 administrative GET with UTC microseconds and no cache',()=>{
+    const spec=JSON.parse(readFileSync(SPEC_PATH,'utf-8'));
+    const path='/api/v1/staff/cases/{caseId}/safety/current-hold';
+    expect(Object.keys(spec.paths[path])).toEqual(['get']);
+    const get=spec.paths[path].get;
+    expect(get.operationId).toBe('getStaffCaseCurrentHold');
+    expect(get.security).toEqual([{bearerAuth:[]}]);
+    expect(get.parameters).toHaveLength(1);
+    expect(get.parameters[0]).toMatchObject({name:'caseId',in:'path',required:true,schema:{format:'uuid'}});
+    expect(get.requestBody).toBeUndefined();
+    expect(Object.keys(get.responses).sort()).toEqual(['200','400','401','403','422','500','503']);
+    for(const r of Object.values<any>(get.responses)){
+      expect(r.headers).toEqual({'Cache-Control':{required:true,schema:{type:'string',const:'private, no-store'}}});
+    }
+    const branches=get.responses['200'].content['application/json'].schema.oneOf;
+    expect(branches).toHaveLength(3);
+    const label=(branch:any)=>branch.properties.state.const;
+    expect(branches.map(label)).toEqual(['REGISTERED','NOT_REGISTERED','UNAVAILABLE']);
+    for(const b of branches){
+      expect(b.additionalProperties).toBe(false);
+      const keys=label(b)==='REGISTERED'?['recordedAt','state']:['state'];
+      expect(Object.keys(b.properties).sort()).toEqual(keys);
+      expect([...b.required].sort()).toEqual(keys);
+    }
+    const time=branches[0].properties.recordedAt;
+    expect(time).toMatchObject({type:'string',format:'date-time',pattern:expect.any(String)});
+    const re=new RegExp(time.pattern);
+    expect(re.test('2028-02-29T08:45:02.106456Z')).toBe(true);
+    for(const bad of ['2028-02-29T08:45:02.106Z','2028-02-29T08:45:02.106456+00:00',
+      '2028-02-29T08:45:02.1064567Z','2027-02-29T08:45:02.106456Z'])expect(re.test(bad)).toBe(false);
   });
 
   it('publishes the phone agreement versions in a strict separate read contract', () => {
@@ -527,6 +560,7 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       '/api/v1/data-requests/{id}/download',
       '/api/v1/data-requests/{id}',
       '/api/v1/staff/cases/{caseId}/data-requests',
+      '/api/v1/staff/cases/{caseId}/safety/current-hold',
       '/api/v1/staff/cases/{caseId}/data-requests/{requestId}/claim',
       '/api/v1/staff/cases/{caseId}/data-requests/{requestId}/verify-scope',
       '/api/v1/staff/me',

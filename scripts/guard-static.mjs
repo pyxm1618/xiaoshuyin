@@ -593,10 +593,18 @@ const REFERRAL_IMPORTS = new Map([
   ['tests/integration/referral-openapi.test.ts', new Set(['../../packages/contracts/src/referral-schemas.js'])],
 ]);
 
+// SH01 is the sole reviewed administrative GET exception; an exact source
+// registration is not permission to register another method or another path.
+const SH01_OWNER = 'apps/server/api/src/staff-authority/routes.ts';
+const SH01_GET_LINE = "  app.get('/api/v1/staff/cases/:caseId/safety/current-hold', {";
+const SH01_NO_HEAD = '    exposeHeadRoute: false,';
+
 function checkSafetyScopeNegatives(relPath, content, report) {
   if (!/\.(ts|tsx|js|mjs|cjs)$/.test(relPath)) return;
 
-  content.split('\n').forEach((line, i) => {
+  const lines=content.split('\n');
+  const exactCount=lines.filter(line=>line===SH01_GET_LINE).length;
+  lines.forEach((line, i) => {
     if (isComment(line)) return;
     const importMatch = /from\s+['"]([^'"]+)['"]/.exec(line);
     if (importMatch) {
@@ -615,13 +623,19 @@ function checkSafetyScopeNegatives(relPath, content, report) {
       }
     }
 
-    // No public Safety mutation route may be registered.
+    // Preserve the original public Safety route prohibition and include HEAD
+    // and the other direct Fastify method spellings. Real onRoute enumeration
+    // independently rejects all other actual registrations, including aliases.
     if (
       relPath.startsWith('apps/') &&
-      /\b(app|server)\.(get|post|put|patch|delete)\s*\(\s*['"`][^'"`]*(safety|enter-hold|resolve-risk)/i.test(line)
+      /\b(app|server)\.(get|post|put|patch|delete|head|options|all|trace|connect)\s*(?:<[^>]*>)?\s*\(\s*['"`][^'"`]*(safety|enter-hold|resolve-risk)/i.test(line)
     ) {
-      report('R8-safety-scope', relPath, i + 1,
-        'Public Safety mutation route registered (Slice 9 forbids it)');
+      const admittedSH01 = relPath===SH01_OWNER && exactCount===1 &&
+        line===SH01_GET_LINE && lines[i+1]===SH01_NO_HEAD;
+      if (!admittedSH01) {
+        report('R8-safety-scope', relPath, i + 1,
+          'Public Safety mutation route registered (Slice 9 forbids it)');
+      }
     }
   });
 }
@@ -1303,6 +1317,49 @@ if (process.argv.includes('--self-test')) {
       name: 'public safety route',
       path: 'apps/server/api/src/routes/evil4.ts',
       content: "app.post('/api/v1/safety/resolve-risk', handler);",
+      rule: 'R8-safety-scope',
+    },
+    {
+      name: 'SH01 sole owner exact administrative GET with no HEAD',
+      path: SH01_OWNER,
+      content: SH01_GET_LINE + '\n' + SH01_NO_HEAD,
+      rule: 'R8-safety-scope',
+      expectViolation: false,
+    },
+    {
+      name: 'SH01 exact GET outside its sole registration owner',
+      path: 'apps/server/api/src/routes/evil-sh01.ts',
+      content: SH01_GET_LINE + '\n' + SH01_NO_HEAD,
+      rule: 'R8-safety-scope',
+    },
+    {
+      name: 'SH01 automatic HEAD is not admitted',
+      path: SH01_OWNER,
+      content: SH01_GET_LINE + '\n    exposeHeadRoute: true,',
+      rule: 'R8-safety-scope',
+    },
+    {
+      name: 'SH01 explicit HEAD is not admitted',
+      path: SH01_OWNER,
+      content: SH01_GET_LINE.replace('app.get(', 'app.head(') + '\n' + SH01_NO_HEAD,
+      rule: 'R8-safety-scope',
+    },
+    {
+      name: 'SH01 same path mutation is not admitted',
+      path: SH01_OWNER,
+      content: SH01_GET_LINE.replace('app.get(', 'app.post(') + '\n' + SH01_NO_HEAD,
+      rule: 'R8-safety-scope',
+    },
+    {
+      name: 'SH01 near-path GET is not admitted',
+      path: SH01_OWNER,
+      content: SH01_GET_LINE.replace('current-hold', 'current-hold/history') + '\n' + SH01_NO_HEAD,
+      rule: 'R8-safety-scope',
+    },
+    {
+      name: 'SH01 duplicate exact GET is not admitted',
+      path: SH01_OWNER,
+      content: [SH01_GET_LINE,SH01_NO_HEAD,SH01_GET_LINE,SH01_NO_HEAD].join('\n'),
       rule: 'R8-safety-scope',
     },
     {

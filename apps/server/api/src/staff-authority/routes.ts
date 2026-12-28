@@ -5,8 +5,10 @@ import { readIdempotencyKey } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
 import { createStaffAuthorityCommands } from './commands.js';
 import { listStaffTargets, type StaffTargetSelectionSource } from './target-selection.js';
+import { readStaffCurrentHold } from './current-safety-hold.js';
 import {
   professionalCandidateQuery, professionalCandidateList, professionalReleasedVersionList, staffGrantRequest, staffMeResponse, staffMutationHeaders, staffMutationResponse, staffRevokeParams, staffTargetSelectionResponse,
+  staffCurrentHoldParams, staffCurrentHoldResponse,
 } from './schemas.js';
 
 const tags = ['staff'];
@@ -105,6 +107,42 @@ export function registerStaffAuthorityRoutes(app: FastifyInstance, pool: pg.Pool
     const actor = req.actor;
     if (!actor?.personId) throw toHttpError('UNAUTHENTICATED');
     return commands.readSelf({ accountId: actor.accountId, personId: actor.personId });
+  });
+
+  const currentHoldReleases = new WeakMap<FastifyRequest, () => void>();
+  app.get('/api/v1/staff/cases/:caseId/safety/current-hold', {
+    exposeHeadRoute: false,
+    onRequest: async (req, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      await app.authenticate(req);
+    },
+    onSend: async (req, reply, payload) => {
+      reply.removeHeader('ETag');
+      const release=currentHoldReleases.get(req);
+      currentHoldReleases.delete(req);
+      if(reply.statusCode===200){
+        if(!release)throw toHttpError('DEPENDENCY_UNAVAILABLE');
+        release();
+      }
+      return payload;
+    },
+    schema: { operationId: 'getStaffCaseCurrentHold', tags, security,
+      params: staffCurrentHoldParams,
+      response: { ...errors, 200: staffCurrentHoldResponse, 400: ErrorSchema,
+        403: ErrorSchema, 422: ErrorSchema, 503: ErrorSchema } },
+  }, async req => {
+    if (!req.actor?.personId) throw toHttpError('UNAUTHENTICATED');
+    if (req.url.includes('?') || req.body !== undefined ||
+        (req.headers['content-length'] && req.headers['content-length'] !== '0') || req.headers['transfer-encoding']) {
+      throw toHttpError('VALIDATION_ERROR');
+    }
+    const params=staffCurrentHoldParams.safeParse(req.params);
+    if(!params.success)throw toHttpError('VALIDATION_ERROR');
+    const release=await readStaffCurrentHold(pool,sessionSecret,requestSession(req),{
+      accountId:req.actor.accountId,personId:req.actor.personId,
+    },params.data.caseId);
+    currentHoldReleases.set(req,release.assertCurrent);
+    return release.body;
   });
 
   app.get('/api/v1/staff/capability-grants/targets', {

@@ -117,6 +117,7 @@ describe('C3 production Staff routes', () => {
       'GET /api/v1/staff/professional-knowledge/candidates',
       'GET /api/v1/staff/professional-knowledge/released-versions',
       'GET /api/v1/staff/cases/:caseId/data-requests',
+      'GET /api/v1/staff/cases/:caseId/safety/current-hold',
       'POST /api/v1/staff/cases/:caseId/data-requests/:requestId/claim',
       'GET /api/v1/staff/cases/:caseId/data-requests/:requestId/verify-scope',
       'POST /api/v1/staff/cases/:caseId/data-requests/:requestId/verify-scope',
