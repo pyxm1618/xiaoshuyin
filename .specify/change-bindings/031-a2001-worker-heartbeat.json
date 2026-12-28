@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 2,
+  "changeId": "031-a2001-worker-heartbeat",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "031-ai-task-runtime-foundation",
+      "specPath": "specs/031-ai-task-runtime-foundation",
+      "implementationPaths": [
+        "apps/server/api/src/worker/ai-task-expiry.ts",
+        "apps/server/api/src/worker/a2001-task.ts",
+        "apps/server/api/src/worker/worker-heartbeat-observation.ts"
+      ]
+    }
+  ]
+}

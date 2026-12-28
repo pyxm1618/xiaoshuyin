@@ -1,0 +1,10 @@
+# 031-WH2 · A2001 worker 普通运行观测（原独立 A1 冻结）
+原规划审核对象为 a4a0b840；以下为批准时冻结范围原文，历史的“待归属”描述保留为规划时态。#520 的唯一 EXACT 归属已真实合入并受理于 e930b744（own CI 52368736996、Spec 52368736923 均成功）。本文不是生产部署、额外权限或运行验证通过声明。实际源稿有两处测试源变更，因此只重收这两条现有 G1 库存；不改变其余条目。
+
+## 3. Checklist（待实际；任何一项缺工具均标未验证）
+- [ ] 原最小范围与唯一新 helper 例外已获掌门书面确认；BE 独立核现 251 条 registry 与两 old exact ownership，唯一新 EXACT 仍须完整保留旧 251 条/正式独立纯治理先合法受理；独立 A1 核原四件/闭合固定 env/资源和无跨 CLI 启动。禁止真实安排发权/生产。
+- [ ] 真实独立 synthetic PG18.6/vector 0.8.7 + TCP only，复用现 family-memory fixture 9dfc29ff… 原迁移和原 host role 测试注册最窄权限；角色是 cluster-global，真正独立集群/不同端口并严格清理，禁止破坏共享角色。凭据只在受控子进程内构造、不在证据或 OTLP。原合法 102 空轮是正常真实成功，不新建 permit/issuer、不激活/模拟实际模型和不存在的 queue 消息。查真实 current start state、独立 Collector 官方0.167.0 来源/固定实包 SHA，与 WH1 原 pinned 二进制（Linux d18d46290e760f6bdd3bed1a5d867e3431609532f429976d70082f37418872b8 / Mac 0b4da1f3a069c99d4c065ddead9247c8a10a85c10879b439231ff4057db1b798）一致后，本地临时 loopback receiver/文件。不将 R3 仅HTTP过滤管道扩大。
+- [ ] 两个真实 child（原Bun TS入口及编译后Node ESM各一个单独 lifetime）真收 A2001 两轮及零结果计成功，不报告job数；利用**隔离测试**PG server完成记录/已知角色及独立观察实际 SQL 精确对照每轮与唯一原查询，不在 worker 内加 SQL；无可验证真实正批 fixture 时，只继承未变 SQL 和 count===32 代码，不声称满批真实32测试已跑。现 host 只真实0/拒，未见获准正32素材，不造触发业务写入；可做清楚非PG纯边界反例但不冒真实。旧原invalid-count guard不改，reject不得算成功；真实SQL错误一次失败、no retry。同一个原库空前后真实业务表与队列不受新观察影响（admin harness 独立只读对照）。
+- [ ] 真实原权限拒绝首次/在已成功后撤登记下一轮失败，或隔离 admin 持原 worker 登记 row 锁使其实际 FOR SHARE 受阻，保原 statement 5s 上限。真正阻塞时最后成功不得刷新；禁止把一轮阻塞中到达的导出当成功，首次失败无 last，当真实失败则 state=3、failure+1、固定日志/exit1；idle 连接失败不增计数，不把返回未到当成功。基于真实 server 日志/锁与已观察包断言实际顺序；不要求5s阻塞在10s定时导出前必有中间包。
+- [ ] 真实 SIGTERM/SIGINT 在等待和真实在途原结算处，原 pool.end 前绝无 clean 终态；业务真正停止后才尽力 state2/3。SIGKILL 不能凭空有 terminal；见受控旧 child 退出，新 child 独立启动、真实新一次成功才恢复，可验证一次 restart。仅测试判读时钟可经已收到的真包作过期、回放、future/逆序、混流或歧义，不造成功、不按生产SLA设阈值。真实断链/receiver挂起/503，单物理attempt、合计bounded flush 及实际socket释放，不多查询、无业务新 retry/停止。两种 env 各自独立启用，默认/非法/ambient无网络。
+- [ ] 固定名/单位/唯一 result 枚举，原 SDK 四pin、lock、旧 expiry 配置及行为原样；真实 OTLP envelope、headers、资源/scope/points 和合成哨兵均核隐私，无 trace/log/额外标签、消息/ID/凭据/源；无生产真实外发/新权限/Staff/TCOP。独立隔离试验才运行，实际 A2 只针对真变化，随后正式 exact CI/独立唯一窗，合后own6才正式受理。

@@ -219,8 +219,12 @@ import { openSink, Lifetime } from '../helpers/worker-heartbeat-receiver.js';
 import { setTimeout as wait } from 'node:timers/promises';
 
 function observedWorker(endpoint?:string, url=workerUrl, extra:NodeJS.ProcessEnv={}) {
-  const launched=Date.now(), child=spawn(process.execPath,[process.env['WH1_TEST_BUNDLED_ENTRY'] ?? 'apps/server/api/src/worker/ai-task-expiry.ts'],
-    {env:{DATABASE_URL:url, ...(endpoint?{XSY_WORKER_METRICS_ENDPOINT:endpoint}:{}), ...extra},
+  // The shared emitter extraction requires a real independent Bun source
+  // entry as well as the existing Node-source / Node-bundle harness.
+  const mode=process.env['WH1_TEST_CHILD_ENGINE'];
+  if(mode!==undefined && (mode!=='bun'||process.env['WH1_TEST_BUNDLED_ENTRY'])) throw Error('WH1_ENTRY_FIXTURE_INVALID');
+  const launched=Date.now(), child=spawn(mode==='bun'?'bun':process.execPath,[process.env['WH1_TEST_BUNDLED_ENTRY'] ?? 'apps/server/api/src/worker/ai-task-expiry.ts'],
+    {env:{DATABASE_URL:url, ...(mode==='bun'?{PATH:process.env['PATH']}:{}), ...(endpoint?{XSY_WORKER_METRICS_ENDPOINT:endpoint}:{}), ...extra},
       stdio:['ignore','pipe','pipe'],timeout:40000});
   let out='',err='';child.stdout.on('data',b=>{out+=b});child.stderr.on('data',b=>{err+=b});
   const exit=once(child,'close');return {child,exit,launched,out:()=>out,err:()=>err};
@@ -347,7 +351,7 @@ it('WH1 preserves real in-flight PG settlement on SIGTERM; failed SQL is not a z
 it('WH1 unavailable transport, hanging ACK and disabled/ambient config cannot delay original worker or leak',async()=>{
  const sink=await openSink();
  try{
-  for(const [endpoint,extra] of [[undefined,{}],[sink.endpoint.replace('127.0.0.1','localhost'),{}],[sink.endpoint,{OTEL_EXPORTER_OTLP_HEADERS:'x-sentinel=SENTINEL_WH1'}]] as const) {
+  for(const [endpoint,extra] of [[undefined,{}],[undefined,{XSY_A2001_WORKER_METRICS_ENDPOINT:sink.endpoint}],[sink.endpoint.replace('127.0.0.1','localhost'),{}],[sink.endpoint,{OTEL_EXPORTER_OTLP_HEADERS:'x-sentinel=SENTINEL_WH1'}]] as const) {
     const w=observedWorker(endpoint,workerUrl,extra);
     await expect.poll(()=>w.out(),{timeout:4500}).toContain('timed_out');w.child.kill('SIGTERM');
     expect((await w.exit)[0]).toBe(0);expect(sink.samples).toHaveLength(0);
