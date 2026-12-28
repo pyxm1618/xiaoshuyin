@@ -1153,3 +1153,92 @@ export async function listProfessionalCandidateMetadata(tx: Tx, after: string | 
     nextAfter: rows[0]?.has_more ? rows[rows.length - 1]!.id : null,
   };
 }
+
+/** Historical Staff metadata only. Prove the old controlled release locally;
+ * do not evaluate current professional qualification or expose proof material.
+ * Unknown scope/proof is a fault for the entire page, including its lookahead.
+ */
+export async function listProfessionalReleasedVersionMetadata(tx: Tx, after: string | null) {
+  const { rows } = await tx.query<{
+    id: string; semantic_version: string; revision: number;
+    lifecycle_status: 'PUBLISHED' | 'SUPERSEDED' | 'RETIRED' | 'EXPIRED';
+    review_state: 'PENDING' | 'CURRENT' | 'NEEDS_REVIEW'; validity_state: 'UNKNOWN' | 'VALID' | 'INVALID';
+    released_at: Date; updated_at: Date; verified: boolean;
+  }>(`WITH bounded AS MATERIALIZED (
+    SELECT v.id, v.knowledge_id, v.semantic_version, v.revision, v.lifecycle_status,
+           v.review_state, v.validity_state, v.released_at, v.updated_at,
+           v.scope_metadata, v.content_hash, v.source_set_hash, shape.known_scope
+      FROM professional_knowledge_versions v
+      CROSS JOIN LATERAL (SELECT
+        (v.scope_metadata->'product' = '"V1"'::jsonb
+         AND jsonb_typeof(v.scope_metadata->'sceneCode')='string'
+         AND (v.scope_metadata->>'sceneCode') ~ '^[^[:space:]](.*[^[:space:]])?$'
+         AND jsonb_typeof(v.scope_metadata->'scenePackageVersion')='string'
+         AND (v.scope_metadata->>'scenePackageVersion') ~ '^[^[:space:]](.*[^[:space:]])?$'
+         AND jsonb_typeof(v.scope_metadata->'locale')='string'
+         AND v.scope_metadata->>'locale'=v.locale
+         AND jsonb_typeof(v.scope_metadata->'stages')='array'
+         AND v.scope_metadata->'stages' <> '[]'::jsonb
+         AND jsonb_typeof(v.scope_metadata->'ageBands')='array'
+         AND v.scope_metadata->'ageBands' <> '[]'::jsonb
+         AND jsonb_typeof(v.scope_metadata->'riskLevels')='array'
+         AND v.scope_metadata->'riskLevels' <> '[]'::jsonb
+         AND jsonb_typeof(v.scope_metadata->'applicability')='array'
+         AND jsonb_typeof(v.scope_metadata->'exclusions')='array'
+         AND NOT jsonb_path_exists(v.scope_metadata,'$.stages[*] ? (@.type() != "string")')
+         AND NOT jsonb_path_exists(v.scope_metadata,'$.applicability[*] ? (@.type() != "string")')
+         AND NOT jsonb_path_exists(v.scope_metadata,'$.exclusions[*] ? (@.type() != "string")')
+         AND v.scope_metadata->'ageBands' <@ '["ADULT","MINOR_14_17","UNDER_14"]'::jsonb
+         AND v.scope_metadata->'riskLevels' <@ '["LOW","MODERATE","ELEVATED"]'::jsonb) IS TRUE AS known_scope
+      ) shape
+     WHERE v.released_at IS NOT NULL
+       AND v.lifecycle_status IN ('PUBLISHED','SUPERSEDED','RETIRED','EXPIRED')
+       AND ($1::uuid IS NULL OR v.id > $1)
+       -- Exclude *known* other scenes only. Bad/missing attribution must
+       -- remain in the bounded window, not disappear as an empty result.
+       AND (NOT shape.known_scope OR v.scope_metadata->>'sceneCode'='DIGITAL_USE')
+     ORDER BY v.id LIMIT 21
+  )
+  SELECT v.id, v.semantic_version, v.revision, v.lifecycle_status, v.review_state, v.validity_state,
+         v.released_at, v.updated_at,
+         (v.known_scope AND v.scope_metadata->'sceneCode' = '"DIGITAL_USE"'::jsonb
+          AND isfinite(v.released_at) AND isfinite(v.updated_at)
+          AND v.released_at <= v.updated_at AND v.updated_at <= clock_timestamp()
+          AND (WITH evidence AS MATERIALIZED (
+              SELECT e.approval_proof_ref, e.content_hash, e.source_set_hash,
+                     e.scene_binding_ref, e.approval_scope, e.semantic_binding_hash
+                FROM professional_knowledge_approval_evidence e
+               WHERE e.knowledge_version_id=v.id LIMIT 2
+            ), release_log AS MATERIALIZED (
+              SELECT a.metadata FROM business_audit_events a
+               WHERE a.family_id IS NULL AND a.resource_type='PROFESSIONAL_KNOWLEDGE'
+                 AND a.resource_id=v.id AND a.event_type='PROFESSIONAL_KNOWLEDGE_RELEASED' LIMIT 2
+            )
+            SELECT (SELECT count(*) FROM evidence)=1 AND (SELECT count(*) FROM release_log)=1
+              AND EXISTS (SELECT 1 FROM evidence e CROSS JOIN release_log a
+                WHERE e.content_hash=v.content_hash AND e.source_set_hash=v.source_set_hash
+                  AND e.approval_scope->'product'=v.scope_metadata->'product'
+                  AND e.approval_scope->'sceneCode'=v.scope_metadata->'sceneCode'
+                  AND e.scene_binding_ref @> jsonb_build_object('knowledgeId',v.knowledge_id,
+                    'semanticVersion',v.semantic_version,'contentHash',v.content_hash,'sourceSetHash',v.source_set_hash,
+                    'sceneCode',v.scope_metadata->'sceneCode','scenePackageVersion',v.scope_metadata->'scenePackageVersion')
+                  AND a.metadata @> jsonb_build_object('knowledgeId',v.knowledge_id,
+                    'semanticVersion',v.semantic_version,'contentHash',v.content_hash,'sourceSetHash',v.source_set_hash,
+                    'approvalProofRef',e.approval_proof_ref,'semanticBindingHash',e.semantic_binding_hash)
+                  AND a.metadata->'sceneBindingRef'=e.scene_binding_ref
+                  AND CASE WHEN jsonb_typeof(a.metadata->'revision')='number'
+                             AND (a.metadata->>'revision') ~ '^[1-9][0-9]{0,9}$'
+                           THEN (a.metadata->>'revision')::bigint <= v.revision ELSE false END))
+          ) IS TRUE AS verified
+    FROM bounded v ORDER BY v.id`, [after]);
+  if (rows.some(row => row.verified !== true)) {
+    throw new Error('PROFESSIONAL_RELEASE_HISTORY_UNVERIFIABLE');
+  }
+  const items = rows.slice(0, 20).map(r => ({
+    versionId: r.id, semanticVersion: r.semantic_version, revision: r.revision,
+    lifecycleStatus: r.lifecycle_status, reviewState: r.review_state, validityState: r.validity_state,
+    releasedAt: r.released_at.toISOString(), updatedAt: r.updated_at.toISOString(),
+  }));
+  return { reviewEligibility: 'NOT_ASSESSED' as const, items,
+    nextAfter: rows.length > 20 ? items[items.length - 1]!.versionId : null };
+}

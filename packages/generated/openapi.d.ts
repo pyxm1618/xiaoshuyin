@@ -292,6 +292,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/staff/professional-knowledge/released-versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listStaffProfessionalKnowledgeReleasedVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/staff/me": {
         parameters: {
             query?: never;
@@ -12690,6 +12706,89 @@ export interface operations {
                             /** Format: date-time */
                             updatedAt: string;
                             sourceCount: number;
+                        }[];
+                        nextAfter: string | null;
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthenticatedError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Invalid query */
+            422: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalError"];
+                };
+            };
+        };
+    };
+    listStaffProfessionalKnowledgeReleasedVersions: {
+        parameters: {
+            query?: {
+                after?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Previously released version metadata; review eligibility not assessed */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        reviewEligibility: "NOT_ASSESSED";
+                        items: {
+                            /** Format: uuid */
+                            versionId: string;
+                            semanticVersion: string;
+                            revision: number;
+                            /** @enum {string} */
+                            lifecycleStatus: "PUBLISHED" | "SUPERSEDED" | "RETIRED" | "EXPIRED";
+                            /** @enum {string} */
+                            reviewState: "PENDING" | "CURRENT" | "NEEDS_REVIEW";
+                            /** @enum {string} */
+                            validityState: "UNKNOWN" | "VALID" | "INVALID";
+                            /** Format: date-time */
+                            releasedAt: string;
+                            /** Format: date-time */
+                            updatedAt: string;
                         }[];
                         nextAfter: string | null;
                     };

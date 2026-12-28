@@ -6087,7 +6087,7 @@
     ["U18 checks four exact original export history timestamps and disjoint READY / UNAVAILABLE shapes"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "0d177f8eac82a10d524b518881fcb560ba6a2f41117ebc1dbe8faa06e9f7aac6", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "c4a58b1ae2ec49bde43d56373aaf82555e4554df2a0f39fb33961e46dd615add", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],
@@ -7001,7 +7001,7 @@
     ["C3 Staff Assignment Control Plane","serializes live GLOBAL revoke with ResolveRisk in either order"],
     ["C3 Staff Assignment Control Plane","validates graph, identity, vocabulary, scope and window; replays exact operations and audits only actual mutations"]
   ] },
-  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "10bb4fe0172e0d4389758cb316faa0aef7f104dc39180ec7383db6751660fc41", "cases": [
+  "tests/integration/staff-authority-routes.test.ts": { "sourceSha256": "41b541c8f690e152de4aced5cba7de7734b5346bb15718b2ea1741d4f703bb89", "cases": [
     ["C3 production Staff routes","grants and revokes through buildApp, preserving exact replay, audit and CASE parent semantics"],
     ["C3 production Staff routes","projects only the current Account’s active Staff assignments"],
     ["C3 production Staff routes","registers the three C3 and four Referral Staff operations with matching OpenAPI schemas"],
@@ -7040,6 +7040,17 @@
     ["Staff professional knowledge candidate administrative list","strictly rejects malformed, repeated and unrecognized query parameters"],
     ["Staff professional knowledge candidate administrative list","uses real locks: revocation already holding the authority lock wins before disclosure"],
     ["Staff professional knowledge candidate administrative list","uses the current effective 017 snapshot, not the latest ever or cumulative source count"]
+  ] },
+  "tests/integration/staff-professional-knowledge-released-versions.test.ts": { "sourceSha256": "8ba750c9dddbcab04bd637687b652f508ecb9e5be154d1e77a69c292db7c713f", "cases": [
+    ["Staff previously released version metadata (isolated original commands)","checks session and grant clocks again after a blocked read, and holds authority during the accepted read"],
+    ["Staff previously released version metadata (isolated original commands)","fails closed on a physically contradictory retained release time, a mismatched or nonunique audit, and unknown scope"],
+    ["Staff previously released version metadata (isolated original commands)","fails the complete response and cursor on status-only publication, including lookahead"],
+    ["Staff previously released version metadata (isolated original commands)","keeps the original PUBLISHED lifecycle when its real window and publisher grant lapse"],
+    ["Staff previously released version metadata (isolated original commands)","pages UUID ties without projecting identifiers other than versionId; rejects a revoked cursor read"],
+    ["Staff previously released version metadata (isolated original commands)","reports a real database timeout as an error, never an authorized empty page"],
+    ["Staff previously released version metadata (isolated original commands)","requires current global authority and strict cursor; rejects writes and HEAD"],
+    ["Staff previously released version metadata (isolated original commands)","retains real releases through successor, retirement and permission changes; never lists unissued retirement"],
+    ["Staff previously released version metadata (isolated original commands)","uses real locks: revocation already holding the authority lock wins before disclosure"]
   ] },
   "tests/integration/transaction-boundary.test.ts": { "sourceSha256": "b027755f62d24297975f8c0581e1e5a1e880055bed66dd94713e0b3cb290d76f", "cases": [
     ["Family transaction boundary (F7)","GET /consents: one transaction (no second RLS transaction)"],

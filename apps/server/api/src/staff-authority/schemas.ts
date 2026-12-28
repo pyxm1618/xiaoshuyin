@@ -80,6 +80,17 @@ export const professionalCandidateList = z.strictObject({
   nextAfter: uuid.nullable(),
 });
 
+export const professionalReleasedVersionList = z.strictObject({
+  reviewEligibility: z.literal('NOT_ASSESSED'),
+  items: z.array(z.strictObject({
+    versionId: uuid, semanticVersion: z.string().regex(/^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/),
+    revision: z.number().int().positive(), lifecycleStatus: z.enum(['PUBLISHED', 'SUPERSEDED', 'RETIRED', 'EXPIRED']),
+    reviewState: z.enum(['PENDING', 'CURRENT', 'NEEDS_REVIEW']), validityState: z.enum(['UNKNOWN','VALID','INVALID']),
+    releasedAt: z.iso.datetime({ precision: 3 }), updatedAt: z.iso.datetime({ precision: 3 }),
+  })).max(20),
+  nextAfter: uuid.nullable(),
+});
+
 // This is the only public selector shape. The old grant body remains identical.
 export const staffTargetLabel = z.string().min(1).max(64).regex(/^[^\p{Cc}\p{Cf}]+$/u);
 export const staffTargetChoice = z.discriminatedUnion('action', [

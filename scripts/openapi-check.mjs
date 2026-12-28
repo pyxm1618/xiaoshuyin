@@ -20,6 +20,7 @@ import { compareReviewCompleteOpenApi } from './lib/review-openapi-equivalence.m
 const ROOT = new URL('..', import.meta.url).pathname;
 const GENERATED = join(ROOT, 'packages', 'generated', 'openapi.json');
 const FROZEN_DOCS = [
+  { label: '017-staff-professional-released-versions', path: join(ROOT, 'specs', '017-professional-knowledge-foundation', 'released-version-list', 'contracts', 'released-versions.openapi.json') },
   { label: '001-own-observed-member-names', path: join(ROOT,'specs','001-family-identity-core','contracts','own-observed-member-names.openapi.json') },
   { label: '017-staff-professional-candidate-list', path: join(ROOT, 'specs', '017-professional-knowledge-foundation', 'candidate-list', 'contracts', 'candidate-list.openapi.json') },
   {
@@ -961,6 +962,18 @@ function main() {
         if(!equal(methods,generated.paths[path])) fail('Own observed name contract mismatch: '+path);
         for(const method of Object.keys(methods)) unionOps.add(method.toUpperCase()+' '+path);
       }
+      continue;
+    }
+    if (doc.label === '017-staff-professional-released-versions') {
+      const path = '/api/v1/staff/professional-knowledge/released-versions';
+      if (!equal(Object.keys(doc.spec.paths), [path]) ||
+          !equal(Object.keys(doc.spec.paths[path]), ['get']) ||
+          !equal(doc.spec.paths[path], generated.paths[path])) fail('Released version metadata contract differs');
+      for (const [name, schema] of Object.entries(doc.spec.components.schemas)) {
+        if (!equal(schema, generated.components.schemas[name])) fail('Released version error contract differs: ' + name);
+        unionSchemas.add(name);
+      }
+      unionOps.add('GET ' + path);
       continue;
     }
     if (doc.label === '017-staff-professional-candidate-list') {
