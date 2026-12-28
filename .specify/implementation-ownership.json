@@ -3268,6 +3268,19 @@
       }
     },
     {
+      "id": "worker-heartbeat-observation-031",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/worker/worker-heartbeat-observation.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "031-ai-task-runtime-foundation"
+        ]
+      }
+    },
+    {
       "id": "a2001-task-worker-031",
       "match": {
         "kind": "EXACT",
