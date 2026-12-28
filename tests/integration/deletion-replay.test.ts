@@ -10,6 +10,7 @@ import { Worker } from 'node:worker_threads';
 import { afterEach, expect, it } from 'vitest';
 import {
   initializeLedger, prepareDeletion, confirmDeletion, readDeletion, canAdmitDeletion,
+  prepareVerifiedDeletion, confirmVerifiedDeletion, verificationReplayKey, captureReplayPublicationClock, replayPublicationGuard,
 } from '../../apps/server/api/src/services/deletion-replay-ledger.js';
 import { reconcileDeletionReplay } from '../../apps/server/api/src/worker/deletion-replay.js';
 
@@ -421,4 +422,103 @@ it('does not reconstruct a damaged committed prefix to help a confirmation', () 
   expect(reads).toBe(0);
   expect(statSync(join(db.ledger, '1')).size).toBe(3);
   expect(readdirSync(db.witness)).toHaveLength(4);
+});
+
+it('038 first-publication proof belongs to only the true concurrent witness winner',async()=>{
+  const db=fixture(),input=command();
+  const path=fileURLToPath(new URL('../../apps/server/api/src/services/deletion-replay-ledger.ts',import.meta.url));
+  const output=await Promise.all(Array.from({length:6},()=>new Promise<{firstPublisher:boolean,receiptId:string}>((resolve,reject)=>{
+    const worker=new Worker(`
+      const { workerData,parentPort }=require('node:worker_threads');
+      const {prepareVerifiedDeletion}=require(workerData.url);
+      parentPort.postMessage(prepareVerifiedDeletion(workerData.db,workerData.input,()=>{}));
+    `,{eval:true,workerData:{url:path,db,input}});
+    worker.once('message',resolve);worker.once('error',reject);
+    worker.once('exit',code=>{if(code!==0)reject(new Error('winner worker exited'));});
+  })));
+  expect(output.filter(x=>x.firstPublisher)).toHaveLength(1);
+  expect(new Set(output.map(x=>x.receiptId)).size).toBe(1);
+  expect(prepareVerifiedDeletion(db,input,()=>{})).toEqual({receiptId:output[0]!.receiptId,firstPublisher:false});
+  expect(readdirSync(db.ledger)).toHaveLength(1);
+});
+
+it('038 recovery of an authenticated incomplete PENDING never receives fresh winner proof',()=>{
+  for(const pageWritten of [false,true]){
+    const db=fixture(),input=command();
+    expect(prepareVerifiedDeletion(db,input,()=>{}).firstPublisher).toBe(true);
+    unlinkSync(join(db.witness,'2'));
+    if(!pageWritten)unlinkSync(join(db.ledger,'1'));
+    const recovered=prepareVerifiedDeletion(db,input,()=>{});
+    expect(recovered.firstPublisher).toBe(false);
+    expect(recovered.receiptId).toMatch(/^[0-9a-f]{64}$/);
+    expect(readdirSync(db.ledger)).toHaveLength(1);
+  }
+});
+
+it('038 committed binding must match actual ledger and original authenticated receipt; BOUND cut only resumes original event',async()=>{
+  for(const pageWritten of [false,true]){
+    const db=fixture(),input=command();
+    const first=prepareVerifiedDeletion(db,input,()=>{});
+    const actual={...input,state:'IN_PROGRESS' as const,ledgerId:db.ledgerId,receiptId:first.receiptId};
+    for(const mismatch of [{...actual,ledgerId:randomUUID()},{...actual,receiptId:'0'.repeat(64)},{...actual,scope:scope()}]){
+      await expect(confirmVerifiedDeletion(db,async()=>({fact:mismatch,beforeFirstLink:()=>{}}))).rejects.toThrow();
+      expect(readDeletion(db,input.scope.requestId,1)?.state).toBe('PENDING');
+    }
+    await confirmVerifiedDeletion(db,async()=>({fact:actual,beforeFirstLink:()=>{}}));
+    const intent=readFileSync(join(db.witness,'3'));
+    unlinkSync(join(db.witness,'4'));
+    if(!pageWritten)unlinkSync(join(db.ledger,'2'));
+    await expect(confirmVerifiedDeletion(db,async()=>{throw new Error('no current authority');})).rejects.toThrow();
+    expect(readdirSync(db.witness)).toHaveLength(4);
+    await confirmVerifiedDeletion(db,async()=>({fact:actual,beforeFirstLink:()=>{throw new Error('no new publication may originate');}}));
+    expect(readFileSync(join(db.witness,'3'))).toEqual(intent);
+    expect(readDeletion(db,input.scope.requestId,1)?.state).toBe('BOUND');
+    expect(readdirSync(db.ledger)).toHaveLength(2);
+    expect(readdirSync(db.witness)).toHaveLength(5);
+    expect(prepareVerifiedDeletion(db,input,()=>{})).toEqual({receiptId:first.receiptId,firstPublisher:false});
+  }
+});
+
+it('038 key identity is stable for the exact original actor/key and isolated ledger, not the raw command key',()=>{
+  const db=fixture(),actor=randomUUID(),bytes=randomBytes(32);
+  const key=verificationReplayKey(db,actor,bytes);
+  expect(key).toMatch(/^[0-9a-f-]{14}8[0-9a-f-]{21}$/);
+  expect(verificationReplayKey({...db},actor,Buffer.from(bytes))).toBe(key);
+  expect(verificationReplayKey(db,randomUUID(),bytes)).not.toBe(key);
+  expect(verificationReplayKey(db,actor,randomBytes(32))).not.toBe(key);
+  expect(verificationReplayKey(fixture(),actor,bytes)).not.toBe(key);
+});
+
+it('038 retries the actual failed witness CAS only while the same deadline remains valid',()=>{
+  const db=fixture(),first=command(),winner=command();
+  const start=captureReplayPublicationClock();
+  const cutoff=start.wall+500;
+  const checked=replayPublicationGuard({deadlineMs:cutoff,remainingMs:500},start);
+  let calls=0;
+  expect(()=>prepareVerifiedDeletion(db,first,()=>{
+    calls++;checked();
+    if(calls===1){
+      // A genuine competing publisher occupies the precise witness index.
+      // This call then loses the link and must recheck on its next new intent.
+      expect(prepareVerifiedDeletion(db,winner,()=>{}).firstPublisher).toBe(true);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,Math.max(0,cutoff-Date.now()+10));
+    }
+  })).toThrow();
+  expect(calls).toBe(2);
+  expect(readDeletion(db,first.scope.requestId,1)).toBeUndefined();
+  expect(readDeletion(db,winner.scope.requestId,1)?.state).toBe('PENDING');
+  expect(readdirSync(db.witness).sort()).toEqual(['0','1','2']);
+});
+
+it('038 the real remaining DB budget constrains publication even when the wall deadline appears farther away',()=>{
+  const db=fixture(),input=command();
+  const start=captureReplayPublicationClock();
+  // Simulate a host whose wall clock differs from the database. The actual
+  // monotonic time charged from before the SQL roundtrip still exhausts its
+  // earlier remaining time. No authenticated intent is written.
+  const gate=replayPublicationGuard({deadlineMs:start.wall+60000,remainingMs:25},start);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,35);
+  expect(()=>prepareVerifiedDeletion(db,input,gate)).toThrow();
+  expect(readDeletion(db,input.scope.requestId,1)).toBeUndefined();
+  expect(readdirSync(db.witness)).toEqual(['0']);
 });

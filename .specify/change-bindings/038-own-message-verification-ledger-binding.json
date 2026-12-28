@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 2,
+  "changeId": "038-own-message-verification-ledger-binding",
+  "classification": "FEATURE_IMPLEMENTATION",
+  "featureBindings": [
+    {
+      "feature": "038-data-rights-request-intake",
+      "specPath": "specs/038-data-rights-request-intake",
+      "implementationPaths": [
+        "apps/server/api/src/app.ts",
+        "apps/server/api/src/routes/data-requests.ts",
+        "apps/server/api/src/services/data-requests.ts",
+        "apps/server/api/src/services/deletion-replay-ledger.ts",
+        "db/migrations/121_data_rights_verified_replay_binding.sql",
+        "packages/domain/src/data-requests.ts"
+      ]
+    }
+  ]
+}

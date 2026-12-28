@@ -10,6 +10,7 @@ import { registerServiceEntryRoute } from './routes/service-entry.js';
 import { registerMeRoutes } from './routes/me.js';
 import { sweepOwnReturnExports } from '@xiaoshuyin/domain';
 import { registerDataRequestRoutes } from './routes/data-requests.js';
+import type { ReplayStore } from './services/deletion-replay-ledger.js';
 import { registerStaffAuthorityRoutes } from './staff-authority/routes.js';
 import type { StaffTargetSelectionSource } from './staff-authority/target-selection.js';
 import { registerFamilyRoutes } from './routes/families.js';
@@ -1102,6 +1103,8 @@ export interface BuildAppOptions {
   modelConsentPool?: pg.Pool;
   /** Isolated verification only. No deployment lifetime is enabled by default. */
   ownReturnExportTtlMs?: number;
+  /** Synthetic isolation only; no deployment activation or external configuration. */
+  ownVerificationReplayStore?: ReplayStore;
   env?: NodeJS.ProcessEnv;
   intakePublication?: IntakeQuestionConsumer;
   digitalUseA1000Source?: A1000ProfessionalContentSource;
@@ -1194,6 +1197,9 @@ export async function buildApp(options: BuildAppOptions = {}) {
   // Fail-fast runtime contract (F1). Throws before any route is registered.
   const runtime: RuntimeConfig = loadRuntimeConfig(env);
   const ttl = options.ownReturnExportTtlMs;
+  const replayStore = options.ownVerificationReplayStore;
+  if (replayStore !== undefined && env['NODE_ENV'] !== 'test')
+    throw new Error('INVALID_TEST_VERIFICATION_REPLAY_STORE');
   if (ttl !== undefined && (env['NODE_ENV'] !== 'test' || !Number.isSafeInteger(ttl) || ttl <= 0 || ttl > 2147483647)) {
     throw new Error('INVALID_TEST_EXPORT_LIFETIME');
   }
@@ -1275,7 +1281,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   registerServiceEntryRoute(app);
   registerAuthRoutes(app, pool, wechatProvider, runtime.sessionSecret);
   registerMeRoutes(app, pool, runtime.sessionSecret);
-  registerDataRequestRoutes(app, pool, runtime.sessionSecret, ttl);
+  registerDataRequestRoutes(app, pool, runtime.sessionSecret, ttl, replayStore);
   let expiryTimer: ReturnType<typeof setInterval> | undefined;
   let sweep: Promise<void> | undefined;
   function sweepExpiredFiles() {

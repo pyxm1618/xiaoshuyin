@@ -698,6 +698,33 @@ async function assertFinding15SecurityDefinerPosture(
     expect(rows).toEqual([{args:'uuid, integer, timestamp with time zone, uuid, uuid, timestamp with time zone, uuid',
       owner:migratorRole,returns_set:true,result:'record'}]);
   }
+  if ((await client.query("SELECT 1 FROM schema_migrations WHERE filename='121_data_rights_verified_replay_binding.sql'")).rowCount===1) {
+    const names=['bind_staff_own_replay_scope','prepare_staff_own_replay_scope','read_staff_own_replay_binding'];
+    for(const name of names) expectedDefiners['app.'+name]={searchPath:'pg_catalog, pg_temp',appExecute:false};
+    const sig='uuid, uuid, integer, timestamp with time zone, uuid, uuid, bytea, text';
+    const {rows:signatures}=await client.query(`SELECT proname,oidvectortypes(proargtypes) AS args,
+      prorettype::regtype::text AS result,proowner::regrole::text AS owner FROM pg_proc
+      WHERE pronamespace='app'::regnamespace AND proname=ANY($1::text[]) ORDER BY proname`,[names]);
+    expect(signatures).toEqual([
+      {proname:names[0],args:sig+', jsonb, uuid, uuid, text',result:'void',owner:migratorRole},
+      {proname:names[1],args:sig,result:'jsonb',owner:migratorRole},
+      {proname:names[2],args:sig,result:'jsonb',owner:migratorRole},
+    ]);
+    const {rows:table}=await client.query(`SELECT c.relowner::regrole::text AS owner,
+      c.relrowsecurity AS rls,c.relforcerowsecurity AS forced,
+      EXISTS(SELECT FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) acl WHERE acl.grantee=0) AS public_access,
+      has_table_privilege('xiaoshuyin_app',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') AS app_access,
+      has_any_column_privilege('xiaoshuyin_app',c.oid,'SELECT,INSERT,UPDATE,REFERENCES') AS app_columns,
+      has_table_privilege($1::name,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') AS unauthorized_access
+      FROM pg_class c WHERE c.oid='app.own_message_replay_bindings'::regclass`,[unauthorizedRole]);
+    expect(table).toEqual([{owner:migratorRole,rls:true,forced:true,public_access:false,app_access:false,app_columns:false,unauthorized_access:false}]);
+    const {rows:helpers}=await client.query(`SELECT proname,prosecdef,has_function_privilege('xiaoshuyin_app',oid,'EXECUTE') AS app_execute,
+      has_function_privilege($1::name,oid,'EXECUTE') AS unauthorized_execute FROM pg_proc
+      WHERE pronamespace='app'::regnamespace AND proname IN ('own_replay_binding_context','own_replay_publication_window','own_replay_versions_committed') ORDER BY proname`,[unauthorizedRole]);
+    expect(helpers).toEqual(['own_replay_binding_context','own_replay_publication_window','own_replay_versions_committed'].map(proname=>({
+      proname,prosecdef:false,app_execute:false,unauthorized_execute:false,
+    })));
+  }
   if ((await client.query('SELECT 1 FROM schema_migrations WHERE filename=$1',[baselineIntentMigration])).rowCount === 1) {
     expectedDefiners['app.record_first_goal_baseline'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
     expectedDefiners['app.first_goal_baseline_binding'] = { searchPath: 'pg_catalog, pg_temp', appExecute: true };
@@ -2338,6 +2365,44 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       expect(run()).toContain(`0 new, ${previous.length+1} previously applied.`);
       expect(await ledger()).toEqual(after); await posture();
     } finally { await client.end(); }
+  });
+
+  it('installs only the disabled 121 exact binding after 120 and rolls back all DDL on registration failure', async () => {
+    const name='121_data_rights_verified_replay_binding.sql';
+    const {dbUrl}=await createTempDatabase('xsy_atom_038_replay_binding');
+    const dir=createTempMigrationDir();
+    const previous=repoMigrationFiles.filter(file=>file<name);
+    expect(previous.at(-1)).toBe(baselineIntentMigration);
+    for(const file of previous)copyFileSync(join(MIGRATIONS_DIR,file),join(dir,file));
+    const run=()=>execFileSync('node',['scripts/db-migrate.mjs'],{cwd:ROOT,encoding:'utf8',
+      env:{...process.env,MIGRATIONS_DIR:dir,MIGRATION_DATABASE_URL:dbUrl}});
+    run();
+    const client=new Client({connectionString:dbUrl});await client.connect();
+    try {
+      const ledger=async()=>(await client.query('SELECT filename,content_checksum,applied_at::text FROM schema_migrations ORDER BY filename')).rows;
+      const posture=()=>assertFinding15SecurityDefinerPosture(client,getMigratorRole(dbUrl),finding15UnauthorizedRole);
+      const state=async()=>(await client.query(`SELECT to_regclass('app.own_message_replay_bindings')::text AS binding,
+        to_regprocedure('app.read_staff_own_replay_binding(uuid,uuid,integer,timestamptz,uuid,uuid,bytea,text)')::text AS reader,
+        has_function_privilege('xiaoshuyin_app',
+        'app.verify_staff_own_message_scope(uuid,uuid,integer,timestamptz,uuid,uuid,bytea,text)','EXECUTE') AS active`)).rows[0];
+      const before=await ledger(),off={binding:null,reader:null,active:false};
+      expect(await state()).toEqual(off);
+      copyFileSync(join(MIGRATIONS_DIR,name),join(dir,name));
+      await client.query(`CREATE FUNCTION test_121_abort() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'TEST_121_LEDGER_ABORT'; END; $$;
+        CREATE TRIGGER test_121_abort BEFORE INSERT ON schema_migrations FOR EACH ROW WHEN
+        (NEW.filename='121_data_rights_verified_replay_binding.sql') EXECUTE FUNCTION test_121_abort()`);
+      expect(run).toThrow('TEST_121_LEDGER_ABORT');
+      expect(await state()).toEqual(off);expect(await ledger()).toEqual(before);
+      await client.query('DROP TRIGGER test_121_abort ON schema_migrations; DROP FUNCTION test_121_abort()');
+      expect(run()).toContain(`1 new, ${previous.length} previously applied.`);
+      const after=await ledger();expect(after.slice(0,-1)).toEqual(before);
+      expect(after.at(-1)).toMatchObject({filename:name,content_checksum:sha256(readFileSync(join(dir,name),'utf8'))});
+      expect(await state()).toMatchObject({binding:'app.own_message_replay_bindings',reader:expect.any(String),active:false});
+      await posture();
+      expect(run()).toContain(`0 new, ${previous.length+1} previously applied.`);
+      expect(await ledger()).toEqual(after);await posture();
+    } finally {await client.end();}
   });
 
   it('checksum mismatch causes runner to fail closed before applying any new migration', async () => {
