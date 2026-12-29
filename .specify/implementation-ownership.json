@@ -3475,6 +3475,19 @@
           "038-data-rights-request-intake"
         ]
       }
+    },
+    {
+      "id": "phase5-e-db-pool-observability",
+      "match": {
+        "kind": "EXACT",
+        "path": "apps/server/api/src/db-pool-observability.ts"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase5-production-readiness-e"
+        ]
+      }
     }
   ]
 }
