@@ -97,7 +97,7 @@ describe('A/#2 Goal compliance includes the bound Digital Use target',()=>{
     )).rows[0].id as string;
 
     const contract:GoalContractInput={
-      clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
+      clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
       problemFormulationId:formulationId,
       problemFormulationVersion:1,
       baselineRefs:[{type:'ASSERTION',id:evidenceId}],

@@ -167,7 +167,7 @@ describe('T074 lawful Consent revocation serialization', () => {
     });
     expect(confirmed.statusCode, confirmed.body).toBe(200);
     const payload = {
-      operation: 'SAVE', clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const, problemFormulationId: formulation.id,
+      operation: 'SAVE', clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const, problemFormulationId: formulation.id,
       problemFormulationVersion: formulation.version, baselineRefs: [evidence],
       targetDescription: 'T074 adult-owned Goal', observationMethod: 'Record the adult action.',
       observationWindow: '14 days', protectiveConditions: ['Keep private sources private.'],

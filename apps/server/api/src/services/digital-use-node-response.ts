@@ -13,6 +13,7 @@ import {
   casCompleteSceneNodeState,
   casInvalidateSceneNodeForRouteSupersession,
   casRecordSceneNodeProgress,
+  rebindPendingTriageInputRefs,
   casRecompleteSceneNodeState,
   casReevaluateSceneNodeState,
   casReopenSceneNodeForRouteConvergence,
@@ -436,6 +437,11 @@ async function convergeSupersededTriageRoute(
   if (input.newNextNodeCode === null) return;
   const next = resolveDigitalUseRuntimeNode(input.newNextNodeCode);
   const existing = await getSceneNodeState(tx, input.caseId, next.nodeCode, true);
+  if (existing && oldNext===next.nodeCode && ['01002','01003'].includes(input.sourceNodeCode)
+      && (existing.status==='AVAILABLE' || existing.status==='IN_PROGRESS')) {
+    await rebindPendingTriageInputRefs(tx,{caseId:input.caseId,nodeCode:next.nodeCode,scenePackageVersion:DIGITAL_USE_PACKAGE_VERSION,
+      revision:existing.revision,inputRefs:input.nextInputRefs});
+  }
   if (existing && (existing.status === 'SKIPPED' || existing.status === 'BLOCKED')) {
     const reopened = await casReopenSceneNodeForRouteConvergence(tx, {
       caseId: input.caseId,

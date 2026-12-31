@@ -40,6 +40,24 @@ describe('U03 exact own observation (ordinary app role, loopback TCP)',()=>{
      (SELECT count(*)::int FROM business_audit_events WHERE resource_id=$1 AND event_type='MEMBER_PROFILE_VALUE_RECORDED') AS audits,
      (SELECT count(*)::int FROM idempotency_keys WHERE actor_account_id=$2 AND command_type='MEMBER_UPDATE') AS slots`,[x.child,x.a.accountId]);return rows[0];};
  const tag=(v:string)=>'"ppv-'+v+'"';
+ it('identifies an older explicitly chosen own creation after cold login, never a roster guess; records once and returns the proven named origin',async()=>{
+   const x=await fixture('对照：本人已记录');
+   const create=async()=>{const r=await request(x.cmd+'/members','POST',x.t,{ageBand:'MINOR_14_17',ageBandSource:'GUARDIAN_OBSERVATION'},id());expect(r.status).toBe(201);return (await r.json() as any).personId;};
+   const p=await create(),p2=await create();expect((await request('/api/v1/auth/logout','POST',x.t)).status).toBe(204);
+   const a=await(await request('/api/v1/auth/wechat','POST',null,{code:x.code})).json() as any,t=a.sessionToken;
+   const list=x.list+'?view=OWN_CREATED_UNNAMED';
+   expect((await request(list,'GET',x.t)).status).toBe(401);
+   const r=await request(list,'GET',t);expect(r.status).toBe(200);
+   const body=await r.json() as any;expect(body.state).toBe('OWN_CREATED_UNNAMED');expect(body.items.map((x:any)=>x.personId).sort()).toEqual([p,p2].sort());
+   const entry=body.items.find((x:any)=>x.personId===p);
+   expect(Object.keys(entry).sort()).toEqual(['personId','creationRef','ageBand','createdAt'].sort());
+   const key=id(),name='本人亲自辨认后填写';const tag='"created-'+entry.creationRef+'"';
+   expect((await request(x.cmd+'/members/'+p2,'PATCH',t,values(name),id(),tag)).status).toBe(409);
+   const submit=(k:string)=>request(x.cmd+'/members/'+p,'PATCH',t,values(name),k,tag);
+   expect((await submit(key)).status).toBe(204);expect((await submit(key)).status).toBe(204);expect((await submit(id())).status).toBe(409);
+   const named=await(await request(x.list,'GET',t)).json() as any;expect(named.items.find((item:any)=>item.personId===p)?.displayName).toBe(name);
+   const remaining=await(await request(list,'GET',t)).json() as any;expect(remaining.items.map((x:any)=>x.personId)).toEqual([p2]);
+ });
  it('cold same person with no cached child, value or idempotency key gets original, changes it exactly once then cold-reads new reference',async()=>{
    const x=await fixture('合成·纸鸢 "一"');const oldToken=x.t;
    expect((await request('/api/v1/auth/logout','POST',oldToken)).status).toBe(204);expect((await request(x.list,'GET',oldToken)).status).toBe(401);

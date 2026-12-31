@@ -1722,6 +1722,27 @@ export interface components {
             /** Format: uuid */
             caseId: string;
             caseVersion: number;
+            ownOriginalBaseline?: {
+                /** @constant */
+                state: "UNAVAILABLE";
+            } | {
+                /** @constant */
+                state: "AVAILABLE";
+                /** Format: uuid */
+                caseId: string;
+                caseVersion: number;
+                /** Format: uuid */
+                goalId: string;
+                goalVersion: number;
+                /** Format: uuid */
+                formulationId: string;
+                formulationVersion: number;
+                /** Format: uuid */
+                messageId: string;
+                /** Format: date-time */
+                recordedAt: string;
+                content: string;
+            };
             currentFormulation: {
                 /** @constant */
                 state: "AVAILABLE";
@@ -1770,7 +1791,8 @@ export interface components {
                     value: {
                         clarification?: {
                             /** @enum {string} */
-                            intent: "OBSERVABLE_CHANGE" | "OBEDIENCE_ONLY" | "UNSURE";
+                            intent: "OBSERVABLE_CHANGE" | "OBEDIENCE_ONLY" | "DURATION_ONLY" | "UNSURE";
+                            observableChange?: string;
                             /** @enum {string} */
                             reduction: "YES" | "NO" | "UNSURE";
                             protections?: {
@@ -13577,6 +13599,7 @@ export interface operations {
     getOwnObservedMemberNames: {
         parameters: {
             query?: {
+                view?: "OWN_CREATED_UNNAMED";
                 after?: string;
             };
             header?: never;
@@ -13595,6 +13618,20 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        state: "OWN_CREATED_UNNAMED";
+                        items: {
+                            /** Format: uuid */
+                            personId: string;
+                            /** Format: uuid */
+                            creationRef: string;
+                            /** Format: date-time */
+                            createdAt: string;
+                            /** @constant */
+                            ageBand: "MINOR_14_17";
+                        }[];
+                        nextAfter: string | null;
+                    } | {
                         /** @constant */
                         state: "AVAILABLE";
                         items: {
@@ -21623,7 +21660,10 @@ export interface operations {
     };
     getCurrentGoal: {
         parameters: {
-            query?: never;
+            query?: {
+                baselineForGoalId?: string;
+                baselineForGoalVersion?: number;
+            };
             header?: never;
             path: {
                 id: components["parameters"]["CaseId"];
@@ -21709,7 +21749,8 @@ export interface operations {
                     operation: "SAVE";
                     clarification?: {
                         /** @enum {string} */
-                        intent: "OBSERVABLE_CHANGE" | "OBEDIENCE_ONLY" | "UNSURE";
+                        intent: "OBSERVABLE_CHANGE" | "OBEDIENCE_ONLY" | "DURATION_ONLY" | "UNSURE";
+                        observableChange?: string;
                         /** @enum {string} */
                         reduction: "YES" | "NO" | "UNSURE";
                         protections?: {

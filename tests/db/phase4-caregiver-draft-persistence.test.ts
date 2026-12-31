@@ -100,11 +100,11 @@ async function createBasis(): Promise<Basis> {
     `INSERT INTO goals
        (family_id,case_id,version,problem_formulation_id,problem_formulation_version,
         baseline_refs,target_description,observation_method,observation_window,
-        protective_conditions,parent_actions,review_point,dependency_refs,saved_by_person_id,participant_responsibilities)
+        protective_conditions,parent_actions,review_point,dependency_refs,saved_by_person_id,participant_responsibilities,clarification)
      VALUES ($1,$2,1,$3,1,$5,'Reduce evening disruption','Track bedtime','14 days',
-       '["Preserve study access"]','["Give one agreed warning"]','Review after 14 days',$6,$4,'[]')
+       '["Preserve study access"]','["Give one agreed warning"]','Review after 14 days',$6,$4,'[]',$7::jsonb)
      RETURNING goal_id`,
-    [family.id, caseRow.id, formulation.id, owner.personId, sources, dependencies],
+    [family.id, caseRow.id, formulation.id, owner.personId, sources, dependencies,JSON.stringify({"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}})],
   );
   await admin.query(
     `INSERT INTO person_compliance_profiles (person_id,age_band,minor_mode,verified_source)

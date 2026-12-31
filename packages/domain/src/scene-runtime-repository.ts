@@ -312,6 +312,13 @@ export async function ensureSceneNodeAvailable(
   return existing;
 }
 
+export async function rebindPendingTriageInputRefs(tx:Tx,input:{caseId:string;nodeCode:string;scenePackageVersion:string;revision:number;inputRefs:readonly StoredSceneRef[]}):Promise<void> {
+  await tx.query(`UPDATE scene_node_states SET input_refs=$5::jsonb,revision=revision+1
+    WHERE case_id=$1 AND node_code=$2 AND scene_package_version=$3 AND revision=$4
+      AND status IN ('AVAILABLE','IN_PROGRESS') AND input_refs IS DISTINCT FROM $5::jsonb`,
+    [input.caseId,input.nodeCode,input.scenePackageVersion,input.revision,JSON.stringify(input.inputRefs)]);
+}
+
 export async function casRecordSceneNodeProgress(
   tx: Tx,
   input: {

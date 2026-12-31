@@ -6,6 +6,7 @@
       "enum": [
         "OBSERVABLE_CHANGE",
         "OBEDIENCE_ONLY",
+        "DURATION_ONLY",
         "UNSURE"
       ]
     },
@@ -148,6 +149,11 @@
         }
       },
       "additionalProperties": false
+    },
+    "observableChange": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
     }
   },
   "required": [

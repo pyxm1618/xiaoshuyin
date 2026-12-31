@@ -106,8 +106,35 @@ describe('T835 complete six-command idempotency', () => {
       expect(presented.status).toBe(200);
       caseVersion = presented.body.caseVersion;
     }
-    return { actor, familyId, caseId, caseVersion, content, messageId };
+    return { actor, familyId, caseId, caseVersion, content, messageId, token: owner.sessionToken as string };
   }
+
+  it('family review U06 uses an actual own statement, then separately binds it as a pending factor; losing the version cannot silently change it',async()=>{
+    const a=await prepare('factor','PROBLEM_FORMULATION'), stranger=await prepare('unrelated','INTAKE');
+    const root='/api/v1/cases/'+a.caseId;
+    const common={authorization:'Bearer '+a.token},read=async()=>await app.inject({method:'GET',url:root+'/problem-formulations/current',headers:common});
+    const first=(await read()).json(), raw='synthetic: when dinner starts I see the timer still running';
+    expect(first.current.status).toBe('PRESENTED');
+    const write=()=>app.inject({method:'POST',url:root+'/messages',headers:{...common,'idempotency-key':'own-factor-only-01'},payload:{content:raw}});
+    const one=await write();expect(one.statusCode,one.body).toBe(201);
+    const repeated=await write();expect(repeated.json()).toEqual(one.json());
+    expect(one.json()).toMatchObject({caseId:a.caseId,id:expect.any(String),recordedAt:expect.any(String)});
+    expect((await read()).json()).toEqual(first);
+    const ref={type:'DIALOGUE_MESSAGE',id:one.json().id}, factor={text:'本人陈述（待核）：'+raw,evidenceRefs:[ref]};
+    const changes={keyFactors:[...first.current.keyFactors,factor], evidenceRefs:[...first.current.evidenceRefs,ref],
+      dependencyRefs:[...first.current.dependencyRefs,{type:'EVIDENCE',evidence:ref}]};
+    const post=(token:string,key:string,version:number)=>app.inject({method:'POST',url:root+'/problem-formulations/'+first.current.version+'/corrections',
+      headers:{authorization:'Bearer '+token,'if-match':'"case-v'+version+'"','idempotency-key':key},payload:{changes}});
+    const other=await post(stranger.token,'other-factor-reject-01',first.caseVersion);expect([403,404]).toContain(other.statusCode);expect(other.body).not.toContain(raw);
+    const stale=await post(a.token,'stale-factor-reject-01',first.caseVersion+1);expect(stale.statusCode).toBe(409);expect((await read()).json()).toEqual(first);
+    const adopted=await post(a.token,'adopt-real-factor-01',first.caseVersion);expect(adopted.statusCode,adopted.body).toBe(201);
+    const current=(await read()).json();expect(current.caseVersion).toBe(first.caseVersion+1);
+    expect(current.current).toMatchObject({status:'PRESENTED',supersedesVersion:first.current.version,version:first.current.version+1,
+      userResponse:{kind:'CORRECTION',actorPersonId:a.actor.personId},keyFactors:changes.keyFactors});
+    expect(current.current.evidenceRefs).toContainEqual(ref);expect(current.current.dependencyRefs).toContainEqual({type:'EVIDENCE',evidence:ref});
+    expect((await post(a.token,'adopt-real-factor-01',first.caseVersion)).json()).toEqual(adopted.json());
+    expect((await read()).json()).toEqual(current);
+  });
 
   function call(label: Label, key: string, s: any, variant?: string) {
     const base = { actor: s.actor, familyId: s.familyId, caseId: s.caseId, expectedCaseVersion: s.caseVersion, idempotencyKey: key };

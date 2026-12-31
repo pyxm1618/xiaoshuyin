@@ -300,7 +300,7 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
       expect(granted.statusCode, granted.body).toBe(201);
       consentId = granted.json().id;
     }
-    const goalPayload = { operation: 'SAVE', clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const, problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
+    const goalPayload = { operation: 'SAVE', clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const, problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
         baselineRefs: [{ type: 'DIALOGUE_MESSAGE', id: message.json().id }], targetDescription: '改变本人的晚间回应并保护必要联系。',
         observationMethod: '记录睡眠、冲突和本人回应。', observationWindow: '14天', protectiveConditions: protection?.conditions ?? ['保护必要学习和家庭联系。'],
         parentActions: ['本人使用一次平静提示。'], reviewPoint: '约定日期复盘。', dependencyRefs: [...formulation.dependencyRefs,

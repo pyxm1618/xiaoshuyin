@@ -2,27 +2,30 @@
 -- Do not annotate historical versions. 039 immutable guard, 059 responsibility and authority remain active.
 ALTER TABLE public.goals ADD COLUMN clarification jsonb;
 
-CREATE FUNCTION app.goal_clarification_valid(c jsonb, conditions jsonb, ready boolean)
+CREATE FUNCTION app.goal_clarification_valid(c jsonb, conditions jsonb, ready boolean, digital_use boolean)
 RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $function$
 DECLARE item jsonb; k text; idx numeric;
 BEGIN
   IF c IS NULL THEN RETURN NOT ready; END IF;
   IF jsonb_typeof(c) IS DISTINCT FROM 'object' OR jsonb_typeof(conditions) IS DISTINCT FROM 'array'
-    OR (c-ARRAY['intent','reduction','protections']) <> '{}'::jsonb
+    OR (c-ARRAY['intent','reduction','protections','observableChange']) <> '{}'::jsonb
     OR NOT (c ?& ARRAY['intent','reduction'])
     OR jsonb_typeof(c->'intent') IS DISTINCT FROM 'string' OR jsonb_typeof(c->'reduction') IS DISTINCT FROM 'string'
-    OR c->>'intent' NOT IN ('OBSERVABLE_CHANGE','OBEDIENCE_ONLY','UNSURE') OR c->>'reduction' NOT IN ('YES','NO','UNSURE')
+    OR c->>'intent' NOT IN ('OBSERVABLE_CHANGE','OBEDIENCE_ONLY','DURATION_ONLY','UNSURE') OR c->>'reduction' NOT IN ('YES','NO','UNSURE')
     THEN RETURN false; END IF;
+  IF c ? 'observableChange' AND (jsonb_typeof(c->'observableChange') IS DISTINCT FROM 'string'
+    OR c->>'observableChange' !~ '[^[:space:]]' OR length(c->>'observableChange')>2000) THEN RETURN false; END IF;
+  IF ready AND digital_use AND NOT(c ? 'observableChange') THEN RETURN false; END IF;
   IF ready AND (c->>'intent'<>'OBSERVABLE_CHANGE' OR c->>'reduction'='UNSURE') THEN RETURN false; END IF;
   IF c ? 'protections' THEN
-    IF c->>'reduction'<>'YES' OR jsonb_typeof(c->'protections') IS DISTINCT FROM 'object'
+    IF jsonb_typeof(c->'protections') IS DISTINCT FROM 'object'
       OR ((c->'protections')-ARRAY['sleep','necessaryLearningOrContact','familyConflict']) <> '{}'::jsonb
       THEN RETURN false; END IF;
   END IF;
   FOREACH k IN ARRAY ARRAY['sleep','necessaryLearningOrContact','familyConflict'] LOOP
     item := c->'protections'->k;
     IF item IS NULL THEN
-      IF ready AND c->>'reduction'='YES' THEN RETURN false; END IF;
+      IF ready AND digital_use THEN RETURN false; END IF;
     ELSIF jsonb_typeof(item) IS DISTINCT FROM 'object' THEN RETURN false;
     ELSIF item->>'kind'='CONDITION' THEN
       IF (item-ARRAY['kind','index'])<>'{}'::jsonb OR jsonb_typeof(item->'index') IS DISTINCT FROM 'number' THEN RETURN false; END IF;
@@ -37,7 +40,7 @@ BEGIN
   RETURN true;
 END;
 $function$;
-REVOKE ALL ON FUNCTION app.goal_clarification_valid(jsonb,jsonb,boolean) FROM PUBLIC, xiaoshuyin_app;
+REVOKE ALL ON FUNCTION app.goal_clarification_valid(jsonb,jsonb,boolean,boolean) FROM PUBLIC, xiaoshuyin_app;
 
 CREATE FUNCTION app.guard_goal_explicit_clarification() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $function$
@@ -45,7 +48,7 @@ BEGIN
   IF TG_OP='UPDATE' AND NEW.clarification IS DISTINCT FROM OLD.clarification THEN
     RAISE EXCEPTION 'GOAL_CONTRACT_IMMUTABLE' USING ERRCODE='23514';
   END IF;
-  IF NOT app.goal_clarification_valid(NEW.clarification,NEW.protective_conditions,false) THEN
+  IF NOT app.goal_clarification_valid(NEW.clarification,NEW.protective_conditions,false,false) THEN
     RAISE EXCEPTION 'GOAL_CONTRACT_INVALID' USING ERRCODE='23514';
   END IF;
   RETURN NEW;
@@ -55,10 +58,18 @@ REVOKE ALL ON FUNCTION app.guard_goal_explicit_clarification() FROM PUBLIC, xiao
 CREATE TRIGGER goals_guard_explicit_clarification BEFORE INSERT OR UPDATE OF clarification ON public.goals
 FOR EACH ROW EXECUTE FUNCTION app.guard_goal_explicit_clarification();
 
-CREATE OR REPLACE FUNCTION app.goal_self_responsibility_valid(
-  p_goal_row_id uuid,p_assertion_id uuid,p_person_id uuid,p_action text
+-- Retain the existing 077 wrapper, its transaction lock choice and release clock.
+CREATE OR REPLACE FUNCTION app.goal_self_responsibility_valid_at(
+  p_goal_row_id uuid,
+  p_assertion_id uuid,
+  p_person_id uuid,
+  p_action text,
+  p_release_at timestamptz,
+  p_nowait_extra_locks boolean DEFAULT false
 ) RETURNS boolean
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
 AS $function$
 DECLARE
   goal_row public.goals%ROWTYPE;
@@ -67,73 +78,138 @@ DECLARE
   participation_scope uuid;
   guard_xid xid8 := pg_current_xact_id();
   guard_pid integer := pg_backend_pid();
+  eval_at timestamptz := coalesce(p_release_at, clock_timestamp());
   source_ok boolean;
 BEGIN
-  SELECT g.* INTO goal_row FROM public.goals g WHERE g.id=p_goal_row_id
-    AND g.family_id=family_scope AND g.lifecycle_status='ACTIVE' AND g.review_state='CURRENT';
-  IF NOT FOUND OR goal_row.version <= 1 OR p_person_id=goal_row.saved_by_person_id
-     OR p_action IS NULL OR btrim(p_action)='' THEN RETURN false; END IF;
+  SELECT g.* INTO goal_row FROM public.goals g
+   WHERE g.id = p_goal_row_id
+     AND g.family_id = family_scope
+     AND g.lifecycle_status = 'ACTIVE'
+     AND g.review_state = 'CURRENT';
+  IF NOT FOUND OR goal_row.version <= 1 OR p_person_id = goal_row.saved_by_person_id
+     OR p_action IS NULL OR btrim(p_action) = '' THEN
+    RETURN false;
+  END IF;
 
   SELECT g.* INTO basis FROM public.goals g
-    WHERE g.goal_id=goal_row.goal_id AND g.version=goal_row.version-1
-      AND g.case_id=goal_row.case_id AND g.family_id=family_scope
-      AND g.confirmation_state='UNCONFIRMED' AND g.lifecycle_status='SUPERSEDED';
+   WHERE g.goal_id = goal_row.goal_id
+     AND g.version = goal_row.version - 1
+     AND g.case_id = goal_row.case_id
+     AND g.family_id = family_scope
+     AND g.confirmation_state = 'UNCONFIRMED'
+     AND g.lifecycle_status = 'SUPERSEDED';
   IF NOT FOUND OR goal_row.supersedes_version IS DISTINCT FROM basis.version OR
-     ROW(goal_row.problem_formulation_id,goal_row.problem_formulation_version,goal_row.baseline_refs,
-         goal_row.target_description,goal_row.observation_method,goal_row.observation_window,
-         goal_row.protective_conditions,goal_row.parent_actions,goal_row.review_point,goal_row.saved_by_person_id,goal_row.clarification)
+     ROW(goal_row.problem_formulation_id, goal_row.problem_formulation_version, goal_row.baseline_refs,
+         goal_row.target_description, goal_row.observation_method, goal_row.observation_window,
+         goal_row.protective_conditions, goal_row.parent_actions, goal_row.review_point, goal_row.saved_by_person_id, goal_row.clarification)
      IS DISTINCT FROM
-     ROW(basis.problem_formulation_id,basis.problem_formulation_version,basis.baseline_refs,
-         basis.target_description,basis.observation_method,basis.observation_window,
-         basis.protective_conditions,basis.parent_actions,basis.review_point,basis.saved_by_person_id,basis.clarification)
-     THEN RETURN false; END IF;
+     ROW(basis.problem_formulation_id, basis.problem_formulation_version, basis.baseline_refs,
+         basis.target_description, basis.observation_method, basis.observation_window,
+         basis.protective_conditions, basis.parent_actions, basis.review_point, basis.saved_by_person_id, basis.clarification)
+  THEN
+    RETURN false;
+  END IF;
 
   IF NOT EXISTS (
     SELECT 1 FROM jsonb_array_elements(goal_row.participant_responsibilities) r
-    WHERE r->>'personId'=p_person_id::text AND r->>'responsibility'=p_action
-      AND r->'evidenceRefs' @> jsonb_build_array(jsonb_build_object('type','ASSERTION','id',p_assertion_id))
+     WHERE r->>'personId' = p_person_id::text
+       AND r->>'responsibility' = p_action
+       AND r->'evidenceRefs' @> jsonb_build_array(jsonb_build_object('type', 'ASSERTION', 'id', p_assertion_id))
   ) OR NOT EXISTS (
     SELECT 1 FROM jsonb_array_elements(goal_row.dependency_refs) d
-    WHERE d=jsonb_build_object('type','EVIDENCE','evidence',jsonb_build_object('type','ASSERTION','id',p_assertion_id))
+     WHERE d = jsonb_build_object('type', 'EVIDENCE', 'evidence', jsonb_build_object('type', 'ASSERTION', 'id', p_assertion_id))
   ) OR EXISTS (
     SELECT 1 FROM jsonb_array_elements(goal_row.baseline_refs) r
-    WHERE r->>'type'='ASSERTION' AND lower(r->>'id')=p_assertion_id::text
+     WHERE r->>'type' = 'ASSERTION' AND lower(r->>'id') = p_assertion_id::text
   ) OR EXISTS (
     SELECT 1 FROM public.problem_formulations f
       CROSS JOIN LATERAL jsonb_array_elements(f.evidence_refs || f.dependency_refs) d
-    WHERE f.id=goal_row.problem_formulation_id AND f.family_id=family_scope AND f.case_id=goal_row.case_id
-      AND ((d->>'type'='ASSERTION' AND lower(d->>'id')=p_assertion_id::text)
-        OR (d->>'type'='EVIDENCE' AND d->'evidence'->>'type'='ASSERTION'
-          AND lower(d->'evidence'->>'id')=p_assertion_id::text))
-  ) THEN RETURN false; END IF;
+     WHERE f.id = goal_row.problem_formulation_id
+       AND f.family_id = family_scope
+       AND f.case_id = goal_row.case_id
+       AND ((d->>'type' = 'ASSERTION' AND lower(d->>'id') = p_assertion_id::text)
+         OR (d->>'type' = 'EVIDENCE' AND d->'evidence'->>'type' = 'ASSERTION'
+           AND lower(d->'evidence'->>'id') = p_assertion_id::text))
+  ) THEN
+    RETURN false;
+  END IF;
 
-  SELECT cp.id INTO participation_scope FROM public.case_participants cp
-    JOIN public.family_members m ON m.family_id=cp.family_id AND m.person_id=cp.person_id
-    JOIN public.person_compliance_profiles p ON p.person_id=cp.person_id
-    JOIN public.persons s ON s.id=cp.person_id
-    JOIN public.accounts a ON a.id=s.account_id AND a.status='ACTIVE'
-    WHERE cp.family_id=family_scope AND cp.case_id=goal_row.case_id AND cp.person_id=p_person_id
-      AND cp.state='ACTIVE' AND p.age_band='MINOR_14_17' AND p.minor_mode FOR SHARE OF cp,p;
-  IF NOT FOUND THEN RETURN false; END IF;
+  IF p_nowait_extra_locks THEN
+    -- Bridge reads may follow Family -> Case -> Goal before inspecting another
+    -- participant's Account/Person. Fail immediately with 55P03 instead of
+    -- inverting lock order against Account -> Family writers.
+    SELECT cp.id INTO participation_scope
+      FROM public.case_participants cp
+      JOIN public.family_members m ON m.family_id = cp.family_id AND m.person_id = cp.person_id
+      JOIN public.person_compliance_profiles p ON p.person_id = cp.person_id
+      JOIN public.persons s ON s.id = cp.person_id
+      JOIN public.accounts a ON a.id = s.account_id AND a.status = 'ACTIVE'
+     WHERE cp.family_id = family_scope
+       AND cp.case_id = goal_row.case_id
+       AND cp.person_id = p_person_id
+       AND cp.state = 'ACTIVE'
+       AND p.age_band = 'MINOR_14_17'
+       AND p.minor_mode
+       FOR SHARE OF cp, p, m, s, a NOWAIT;
+  ELSE
+    SELECT cp.id INTO participation_scope
+      FROM public.case_participants cp
+      JOIN public.family_members m ON m.family_id = cp.family_id AND m.person_id = cp.person_id
+      JOIN public.person_compliance_profiles p ON p.person_id = cp.person_id
+      JOIN public.persons s ON s.id = cp.person_id
+      JOIN public.accounts a ON a.id = s.account_id AND a.status = 'ACTIVE'
+     WHERE cp.family_id = family_scope
+       AND cp.case_id = goal_row.case_id
+       AND cp.person_id = p_person_id
+       AND cp.state = 'ACTIVE'
+       AND p.age_band = 'MINOR_14_17'
+       AND p.minor_mode
+       FOR SHARE OF cp, p;
+  END IF;
+
+  IF NOT FOUND THEN
+    RETURN false;
+  END IF;
 
   INSERT INTO app.goal_responsibility_access VALUES
-    (guard_pid,guard_xid,p_assertion_id,'READ_ORIGIN',family_scope,goal_row.case_id,participation_scope,p_person_id),
-    (guard_pid,guard_xid,p_assertion_id,'LINEAGE_EXISTS',family_scope,goal_row.case_id,participation_scope,p_person_id);
-  PERFORM 1 FROM public.assertions a WHERE a.id=p_assertion_id AND a.responsibility_event='CONFIRMED'
-    AND a.responsibility_basis_goal_row_id=basis.id AND a.content=p_action
-    AND a.conflict_group_id IS NULL
-    AND (a.valid_from IS NULL OR a.valid_from<=clock_timestamp())
-    AND (a.valid_until IS NULL OR a.valid_until>clock_timestamp()) FOR SHARE;
-  source_ok := FOUND AND NOT EXISTS (
-    SELECT 1 FROM public.assertions successor
-    WHERE successor.supersedes_id=p_assertion_id AND successor.family_id=family_scope
-      AND successor.case_id=goal_row.case_id
-  );
-  DELETE FROM app.goal_responsibility_access g WHERE g.backend_pid=guard_pid
-    AND g.transaction_id=guard_xid AND g.original_assertion_id=p_assertion_id;
+    (guard_pid, guard_xid, p_assertion_id, 'READ_ORIGIN', family_scope, goal_row.case_id, participation_scope, p_person_id),
+    (guard_pid, guard_xid, p_assertion_id, 'LINEAGE_EXISTS', family_scope, goal_row.case_id, participation_scope, p_person_id);
+
+  BEGIN
+    PERFORM 1 FROM public.assertions a
+     WHERE a.id = p_assertion_id
+       AND a.responsibility_event = 'CONFIRMED'
+       AND a.responsibility_basis_goal_row_id = basis.id
+       AND a.content = p_action
+       AND a.conflict_group_id IS NULL
+       AND (a.valid_from IS NULL OR a.valid_from <= eval_at)
+       AND (a.valid_until IS NULL OR a.valid_until > eval_at)
+       FOR SHARE;
+    source_ok := FOUND AND NOT EXISTS (
+      SELECT 1 FROM public.assertions successor
+       WHERE successor.supersedes_id = p_assertion_id
+         AND successor.family_id = family_scope
+         AND successor.case_id = goal_row.case_id
+    );
+  EXCEPTION WHEN OTHERS THEN
+    DELETE FROM app.goal_responsibility_access g
+     WHERE g.backend_pid = guard_pid
+       AND g.transaction_id = guard_xid
+       AND g.original_assertion_id = p_assertion_id;
+    RAISE;
+  END;
+
+  DELETE FROM app.goal_responsibility_access g
+   WHERE g.backend_pid = guard_pid
+     AND g.transaction_id = guard_xid
+     AND g.original_assertion_id = p_assertion_id;
+
   RETURN source_ok;
 END
 $function$;
+
+REVOKE ALL ON FUNCTION app.goal_self_responsibility_valid_at(uuid, uuid, uuid, text, timestamptz, boolean)
+  FROM PUBLIC, xiaoshuyin_app;
 
 CREATE OR REPLACE FUNCTION app.confirm_goal_transition(
   p_case_id uuid,
@@ -278,12 +354,6 @@ BEGIN
     RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_GOAL_INVALID' USING ERRCODE='23514';
   END IF;
 
-  -- Already holding this exact Goal version FOR UPDATE; never confirm legacy/unresolved declarations.
-  IF NOT EXISTS (SELECT 1 FROM public.goals g WHERE g.id=v_goal_row_id
-    AND app.goal_clarification_valid(g.clarification,g.protective_conditions,true)) THEN
-    RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID' USING ERRCODE='23514';
-  END IF;
-
   -- Finding #1 (Digital Use core): the only authorized PACKAGE dependency is
   -- the Case's active Scene package binding. Resolve it from the single A1001
   -- package anchor, which is also the A2010 gate's binding source below.
@@ -292,6 +362,12 @@ BEGIN
     FROM scene_node_states a1001
    WHERE a1001.case_id=p_case_id
      AND a1001.node_code='A1001';
+
+  -- Already holding this exact Goal version FOR UPDATE; never confirm legacy/unresolved declarations.
+  IF NOT EXISTS (SELECT 1 FROM public.goals g WHERE g.id=v_goal_row_id
+    AND app.goal_clarification_valid(g.clarification,g.protective_conditions,true,v_package_binding IS NOT NULL)) THEN
+    RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID' USING ERRCODE='23514';
+  END IF;
 
   -- Mirror the persisted Goal contract checks that formal confirmGoal() runs
   -- before it may use a stored Goal as an execution basis.

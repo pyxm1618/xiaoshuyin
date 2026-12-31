@@ -299,7 +299,7 @@ it('serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REV
       headers: { ...commandHeaders(manager.token, 'cgr-save-v1'), 'if-match': `"case-v${ctx.caseVersion}"` },
       payload: {
         operation: 'SAVE',
-        clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
+        clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
@@ -334,7 +334,7 @@ it('serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REV
       content: {
         state: 'AVAILABLE',
         value: {
-          clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
+          clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
           targetDescription: 'Reduce evening phone time',
           observationMethod: 'Family evening log',
           observationWindow: '14 days',
@@ -443,7 +443,7 @@ async function setupProtectedGoalScenario(
       headers: { ...commandHeaders(manager.token, 'cgr-prot-v1'), 'if-match': `"case-v${ctx.caseVersion}"` },
       payload: {
         operation: 'SAVE',
-        clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
+        clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
@@ -481,7 +481,7 @@ async function setupProtectedGoalScenario(
       headers: { ...commandHeaders(manager.token, 'cgr-prot-v2'), 'if-match': `"case-v${g1.caseVersion}"` },
       payload: {
         operation: 'SAVE',
-        clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
+        clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
@@ -897,7 +897,7 @@ it('B-1 / 55P03 / post-commit: recovers DB 42501 via SAVEPOINT without silent RO
       headers: { ...commandHeaders(manager.token, 'cgr-obs-goal'), 'if-match': `"case-v${prot.g2.caseVersion}"` },
       payload: {
         operation: 'SAVE',
-        clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
+        clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [formulation.evidenceRefs[0]],
@@ -975,7 +975,7 @@ it('B-2 / Concurrency matrix: samples releaseAt after downstream compliance/cons
       headers: { ...commandHeaders(manager.token, 'b2-save-goal'), 'if-match': `"case-v${ctx.caseVersion}"` },
       payload: {
         operation: 'SAVE',
-        clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
+        clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [formulation.evidenceRefs[0]],
@@ -1456,7 +1456,7 @@ it('B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gate
       headers: { ...commandHeaders(manager.token, 'b3-save-ok'), 'if-match': `"case-v${ctx.caseVersion}"` },
       payload: {
         operation: 'SAVE',
-        clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
+        clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
@@ -1512,7 +1512,7 @@ it('B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gate
       headers: { ...commandHeaders(manager.token, 'b3-save-v2'), 'if-match': `"case-v${g1.caseVersion}"` },
       payload: {
         operation: 'SAVE',
-        clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
+        clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
@@ -1583,7 +1583,7 @@ it('B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gate
       headers: { ...commandHeaders(manager.token, 'b3-save-v4'), 'if-match': `"case-v${g2B3.caseVersion}"` },
       payload: {
         operation: 'SAVE',
-        clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
+        clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
@@ -1667,10 +1667,18 @@ it('requires persisted explicit clarification at the actual family entry, preser
       reviewPoint:'下个周末一起复盘',dependencyRefs:formulation.dependencyRefs,participantResponsibilities:[]};
     const req=(payload:Record<string,unknown>,key:string,v:number)=>app.inject({method:'POST',url:casePath+'/goals',
       headers:{...auth(manager.token),'idempotency-key':key,'if-match':'"case-v'+v+'"'},payload});
-    const ready={intent:'OBSERVABLE_CHANGE',reduction:'YES',protections:{sleep:{kind:'CONDITION',index:0},
+    const ready={intent:'OBSERVABLE_CHANGE',observableChange:'到了约好的时间能结束游戏，一起坐下吃晚饭。',reduction:'YES',protections:{sleep:{kind:'CONDITION',index:0},
       necessaryLearningOrContact:{kind:'CONDITION',index:1},familyConflict:{kind:'CONDITION',index:2}}};
     const partial={sleep:ready.protections.sleep,familyConflict:ready.protections.familyConflict};
-    for (const [i,c] of [undefined,{intent:'UNSURE',reduction:'NO'}, {intent:'OBEDIENCE_ONLY',reduction:'NO'},
+    for(const raw of ['让孩子听话','每天少玩两个小时','Reduce evening phone time']){
+      const drafted=await req({...base,targetDescription:raw,protectiveConditions:['无'],clarification:{intent:'OBSERVABLE_CHANGE',reduction:'NO'}},'only-raw-'+version,version);
+      expect(drafted.statusCode,drafted.body).toBe(201);version=drafted.json().caseVersion;
+      const v=await app.inject({method:'GET',url:casePath+'/goals/current',headers:auth(manager.token)});
+      expect(v.json().goal.content.value.targetDescription).toBe(raw);expect(v.json().confirm.decision).toBe('BLOCKED');
+      expect((await req({operation:'CONFIRM',goalId:drafted.json().goalId,goalVersion:drafted.json().goalVersion},'no-confirm-'+version,version)).statusCode).toBe(409);
+    }
+    for (const [i,c] of [{...ready,intent:'DURATION_ONLY'}, {...ready,reduction:'NO',protections:partial},
+      {intent:'OBSERVABLE_CHANGE',reduction:'NO',observableChange:'完成晚饭交接'},undefined,{intent:'UNSURE',reduction:'NO'}, {intent:'OBEDIENCE_ONLY',reduction:'NO'},
       {intent:'OBSERVABLE_CHANGE',reduction:'UNSURE'}, {...ready,protections:partial},ready].entries()) {
       const payload=c===undefined?base:{...base,clarification:c}; const old=version;const sk='real-save-125-'+i;
       const saved=await req(payload,sk,version);expect(saved.statusCode,saved.body).toBe(201);const row=saved.json();version=row.caseVersion;

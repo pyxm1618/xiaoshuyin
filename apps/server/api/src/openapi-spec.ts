@@ -862,6 +862,7 @@ export function buildOpenApiDocument() {
       }
     ],
     "parameters": [
+      {"name": "view", "in": "query", "required": false, "schema": {"type": "string", "enum": ["OWN_CREATED_UNNAMED"]}},
       {
         "$ref": "#/components/parameters/FamilyIdPath"
       },
@@ -891,6 +892,7 @@ export function buildOpenApiDocument() {
           "application/json": {
             "schema": {
               "oneOf": [
+                  {"type": "object", "additionalProperties": false, "properties": {"state": {"type": "string", "const": "OWN_CREATED_UNNAMED"}, "items": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "additionalProperties": false, "properties": {"personId": {"type": "string", "format": "uuid"}, "creationRef": {"type": "string", "format": "uuid"}, "createdAt": {"type": "string", "format": "date-time"}, "ageBand": {"type": "string", "const": "MINOR_14_17"}}, "required": ["personId", "creationRef", "createdAt", "ageBand"]}}, "nextAfter": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]}}, "required": ["state", "items", "nextAfter"]},
                 {
                   "type": "object",
                   "additionalProperties": false,
@@ -1058,7 +1060,7 @@ export function buildOpenApiDocument() {
         tags: ['family'],
         operationId: 'updateMemberProfile',
         security: [{ bearerAuth: [] }],
-        parameters: [familyIdPath, personIdPath, idempotencyKeyParam, {"name": "If-Match", "in": "header", "required": false, "description": "Cold recovery: exactly one strong tag and only one DISPLAY_NAME/GUARDIAN_OBSERVATION value. No other value fields. Without the header the original warm command is unchanged.", "schema": {"type": "string", "pattern": "^\"ppv-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\"$"}}],
+        parameters: [familyIdPath, personIdPath, idempotencyKeyParam, {"name": "If-Match", "in": "header", "required": false, "description": "Cold recovery: exactly one strong tag and only one DISPLAY_NAME/GUARDIAN_OBSERVATION value. No other value fields. Without the header the original warm command is unchanged.", "schema": {"type": "string", "pattern": "^\"(ppv|created)-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\"$"}}],
         requestBody: refBody('UpdateMemberRequest'),
         responses: {
           '200': refResponse('已更新', 'MemberResponse'),
@@ -2162,7 +2164,7 @@ export function buildOpenApiDocument() {
         tags: ['case'],
         operationId: 'getCurrentGoal',
         security: [{ bearerAuth: [] }],
-        parameters: [paramRef('CaseId')],
+        parameters: [paramRef('CaseId'),{name:'baselineForGoalId',in:'query',required:false,schema:{type:'string',format:'uuid'}},{name:'baselineForGoalVersion',in:'query',required:false,schema:{type:'integer',minimum:1,maximum:2147483647}}],
         responses: {
           '200': jsonResponse(
             'Current Common Core Goal projection and SAVE/CONFIRM readiness',

@@ -238,8 +238,8 @@ async function setupDigitalUseConfirmedFormulationScenario(
   };
 }
 
-async function origin(){
-  const c=await setupDigitalUseConfirmedFormulationScenario({completeA2010:false});
+async function origin(completeA2010=false){
+  const c=await setupDigitalUseConfirmedFormulationScenario({completeA2010});
   const url=await c.app.listen({host:'127.0.0.1',port:0});
   const text='  Today we stopped at seven.\nThis is my observation. 今天。 ';
   const payload={mode:'FIRST_GOAL_BASELINE',expectedCaseVersion:c.caseVersion,formulationId:c.pfId,formulationVersion:c.pfVersion,content:text};
@@ -292,7 +292,49 @@ it('one new prospective original survives real logout and relogin; GET and selec
     const saved=await c.save(result.body.messageId,cold.sessionToken);
     expect(saved.status,JSON.stringify(saved.body)).toBe(201);expect(saved.body.confirmationState).toBe('UNCONFIRMED');
     expect((await c.read(cold.sessionToken)).body).toEqual(unavailable);expect((await c.snap()).goals).toBe(1);
+    const stable=await c.snap(), base=c.casePath+'/goals/current', ask=(id:string,v:number,t=cold.sessionToken)=>c.req('GET',base+'?baselineForGoalId='+id+'&baselineForGoalVersion='+v,t);
+    const ordinary=await c.req('GET',base,cold.sessionToken);expect(ordinary.body.ownOriginalBaseline).toBeUndefined();expect(JSON.stringify(ordinary.body)).not.toContain(c.text);
+    const selected=await ask(saved.body.goalId,saved.body.goalVersion);
+    expect(selected.status,JSON.stringify(selected.body)).toBe(200);
+    expect(selected.body.ownOriginalBaseline).toEqual({state:'AVAILABLE',caseId:c.caseId,caseVersion:saved.body.caseVersion,goalId:saved.body.goalId,
+       goalVersion:saved.body.goalVersion,formulationId:c.pfId,formulationVersion:c.pfVersion,messageId:write.body.id,recordedAt:write.body.recordedAt,content:c.text});
+    for (const miss of [await ask(randomUUID(),saved.body.goalVersion),await ask(saved.body.goalId,saved.body.goalVersion+1)]) {
+       expect(miss.status).toBe(200);expect(miss.body.ownOriginalBaseline).toEqual(unavailable);expect(JSON.stringify(miss.body)).not.toContain(c.text);
+    }
+    expect((await ask(saved.body.goalId,saved.body.goalVersion,c.token)).status).toBe(401);
+    expect((await c.req('GET',base+'?baselineForGoalId='+saved.body.goalId,cold.sessionToken)).status).toBe(422);
+    expect(await c.snap()).toEqual(stable);
   }finally{await c.cleanup()}
+},90000);
+
+it('holds an old confirm across an edit, recovers the author original on fresh login, and commits the repaired current goal only once',async()=>{
+ const c=await origin(true);
+ try{
+  const raw=await c.post();expect(raw.status).toBe(201);let token=c.token,version=c.caseVersion;
+  const post=(body:unknown,v=version,key=randomUUID())=>c.req('POST',c.casePath+'/goals',token,body,{'If-Match':'"case-v'+v+'"','Idempotency-Key':key});
+  const clarification={intent:'OBSERVABLE_CHANGE',observableChange:'我们在约好的饭点能相互提醒并一起吃饭。',reduction:'NO',protections:{
+    sleep:{kind:'CONDITION',index:0},necessaryLearningOrContact:{kind:'CONDITION',index:1},familyConflict:{kind:'CONDITION',index:2}}};
+  const goal={operation:'SAVE',problemFormulationId:c.pfId,problemFormulationVersion:c.pfVersion,baselineRefs:[{type:'DIALOGUE_MESSAGE',id:raw.body.id}],
+    targetDescription:'一起按时吃饭',observationMethod:'饭后自己记录是否都在场',observationWindow:'未来一周',
+    protectiveConditions:['不延后睡觉','不妨碍必要联系','有分歧时暂停'],parentActions:['家长先收好自己的手机'],reviewPoint:'周六饭后',
+    dependencyRefs:c.formulation.dependencyRefs,participantResponsibilities:[],clarification};
+  const read=()=>c.req('GET',c.casePath+'/goals/current',token);
+  const first=await post(goal);expect(first.status,JSON.stringify(first.body)).toBe(201);version=first.body.caseVersion;
+  const firstView=await read(),basis=firstView.body.confirm.basis;expect(basis).toMatchObject({goalVersion:1,caseVersion:version});
+  const middle=await post({...goal,observationWindow:'下一周',clarification:{...clarification,protections:{sleep:clarification.protections.sleep,familyConflict:clarification.protections.familyConflict}}});
+  expect(middle.status,JSON.stringify(middle.body)).toBe(201);version=middle.body.caseVersion;expect(middle.body.goalVersion).toBe(2);
+  const cmd1={operation:'CONFIRM',goalId:basis.goalId,goalVersion:basis.goalVersion},cmd2={...cmd1,goalId:middle.body.goalId,goalVersion:2};
+  expect((await post(cmd1,basis.caseVersion)).status).toBe(409);expect((await post(cmd1)).status).toBe(409);expect((await post(cmd2)).status).toBe(409);
+  expect((await c.req('POST','/api/v1/auth/logout',token)).status).toBe(204);
+  const fresh=await c.req('POST','/api/v1/auth/wechat',undefined,{code:issueCode(c.subject)});expect(fresh.status).toBe(200);token=fresh.body.sessionToken;
+  const middleView=await c.req('GET',c.casePath+'/goals/current?baselineForGoalId='+middle.body.goalId+'&baselineForGoalVersion=2',token);
+  expect(middleView.body.confirm).toEqual({decision:'BLOCKED'});expect(middleView.body.goal.content.value.clarification.protections.necessaryLearningOrContact).toBeUndefined();
+  expect(middleView.body.ownOriginalBaseline).toMatchObject({state:'AVAILABLE',goalVersion:2,messageId:raw.body.id,content:c.text});
+  const last=await post({...goal,observationWindow:'下一周'});expect(last.status).toBe(201);version=last.body.caseVersion;expect(last.body.goalVersion).toBe(3);
+  const b=(await read()).body.confirm.basis;expect(b).toMatchObject({goalId:last.body.goalId,goalVersion:3,caseVersion:version});
+  const cmd={operation:'CONFIRM',goalId:b.goalId,goalVersion:3},key=randomUUID(),final=await post(cmd,version,key);expect(final.status,JSON.stringify(final.body)).toBe(200);expect(final.body.phase).toBe('PLANNING');
+  const count=await c.snap(),again=await post(cmd,version,key);expect(again).toMatchObject({status:200,body:final.body});expect(await c.snap()).toEqual(count);
+ }finally{await c.cleanup();}
 },90000);
 
 it('two committed marks stay ambiguous even when the current source RLS hides the other, and hard deletion does not choose a survivor',async()=>{

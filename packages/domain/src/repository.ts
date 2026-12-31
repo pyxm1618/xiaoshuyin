@@ -1224,6 +1224,33 @@ export async function scanOwnNameCandidateIds(tx: Tx, family: string, account: s
   return rows.map(r=>r.id);
 }
 
+// Current actor's already-settled creation receipt + original Person creator; no family list or foreign value projection.
+export async function ownCreatedTeenRecords(tx:Tx,family:string,account:string,person:string,after:string|null,exact?:string){
+  const {rows}=await tx.query<{receipt_ref:string;person_id:string;created_at:Date}>(`
+    SELECT r.id AS receipt_ref,p.id AS person_id,p.created_at
+    FROM idempotency_keys r JOIN persons p ON p.id::text=r.response_body->>'personId' AND p.created_by_account_id=$2 AND p.account_id IS NULL
+    JOIN family_members m ON m.person_id=p.id AND m.family_id=$1
+    WHERE r.actor_account_id=$2 AND r.command_type='MEMBER_CREATE' AND r.response_status=201
+      AND r.response_body->>'familyId'=$1::text AND p.id<>$3 AND r.response_body->'accountBound'='false'::jsonb
+      AND r.response_body#>>'{profile,ageBand}'='MINOR_14_17' AND r.response_body#>'{profile,minorMode}'='true'::jsonb
+      AND jsonb_typeof(r.response_body->'values')='array' AND NOT EXISTS (
+        SELECT FROM jsonb_array_elements(r.response_body->'values') AS v WHERE v->>'attribute'='DISPLAY_NAME')
+      AND ($4::uuid IS NULL OR r.id>$4) AND ($5::uuid IS NULL OR r.id=$5)
+    ORDER BY r.id LIMIT 32 FOR SHARE OF r`,[family,account,person,after,exact??null]);
+  return rows;
+}
+export async function hasOwnObservedNameHistory(tx:Tx,target:string,account:string,person:string){
+  const r=await tx.query(`SELECT id FROM person_profile_values WHERE person_id=$1 AND recorded_by_account_id=$2 AND provided_by_person_id=$3
+    AND source_kind='GUARDIAN_OBSERVATION' AND attribute='DISPLAY_NAME' LIMIT 1 FOR SHARE`,[target,account,person]);
+  return r.rows.length!==0;
+}
+export async function insertOwnFirstObservedName(tx:Tx,target:string,account:string,person:string,name:string){
+  const {rows}=await tx.query<{id:string}>(`INSERT INTO person_profile_values
+    (person_id,attribute,value_text,source_kind,provided_by_person_id,recorded_by_account_id)
+    VALUES($1,'DISPLAY_NAME',$2,'GUARDIAN_OBSERVATION',$3,$4) ON CONFLICT DO NOTHING RETURNING id`,[target,name,person,account]);
+  return rows[0]?.id;
+}
+
 // Returns no foreign text on an ambiguous or foreign row. The target's
 // processing-profile lock is also taken by the existing warm writer.
 export async function ownCurrentNameRow(tx: Tx, target: string, account: string, person: string) {
@@ -1238,11 +1265,17 @@ export async function ownCurrentNameRow(tx: Tx, target: string, account: string,
   return rows[0]??null;
 }
 
+export async function ownFirstNameCreationRef(tx:Tx,family:string,target:string,account:string,valueId:string){
+ const {rows}=await tx.query<{ref:string}>(`SELECT response_body->>'creationRef' AS ref FROM idempotency_keys
+   WHERE actor_account_id=$1 AND command_type='MEMBER_UPDATE' AND response_status=204 AND response_body->>'mode'='OWN_CREATED_UNNAMED_MEMBER_NAME_V1'
+   AND response_body->>'familyId'=$2 AND response_body->>'personId'=$3 AND response_body->>'newValueId'=$4 LIMIT 2 FOR SHARE`,[account,family,target,valueId]);
+ return rows.length===1 ? rows[0]?.ref : undefined;
+}
 // Account-scoped physical receipt is a boolean corroboration of the exact
 // originating operation. No key, full snapshot or text from other sources
 // leaves SQL; hold the evidence against cleanup through transaction settlement.
 export async function ownNameOriginExists(tx:Tx, p:{family:string;target:string;account:string;person:string;
-  id:string;name:string;predecessor:string|null;warmHash:string;coldHash:string|null}) {
+  id:string;name:string;predecessor:string|null;warmHash:string;coldHash:string|null;first?:{ref:string;hash:string}}) {
   const {rows}=await tx.query(`
     SELECT 1 FROM idempotency_keys r
     WHERE r.actor_account_id=$1 AND r.command_type='MEMBER_UPDATE'
@@ -1253,10 +1286,12 @@ export async function ownNameOriginExists(tx:Tx, p:{family:string;target:string;
          FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.response_body->'values')='array'
            THEN r.response_body->'values' ELSE '[]'::jsonb END) AS j
          WHERE j->>'source'='GUARDIAN_OBSERVATION' AND j->>'attribute'='DISPLAY_NAME' AND j->>'status'='RECORDED'))
+      OR (r.response_status=204 AND $10::text IS NOT NULL AND r.request_hash=$11 AND $9::text IS NULL AND
+         r.response_body=jsonb_build_object('mode','OWN_CREATED_UNNAMED_MEMBER_NAME_V1','familyId',$2::text,'personId',$3::text,'creationRef',$10::text,'newValueId',$5::text))
       OR (r.response_status=204 AND r.request_hash=$8 AND $9::text IS NOT NULL AND
           r.response_body=jsonb_build_object('mode','OWN_OBSERVED_MEMBER_NAME_CAS_V1',
             'familyId',$2::text,'personId',$3::text,'expectedValueId',$9::text,'newValueId',$5::text))
-    ) LIMIT 1 FOR SHARE OF r`,[p.account,p.family,p.target,p.warmHash,p.id,p.person,p.name,p.coldHash,p.predecessor]);
+    ) LIMIT 1 FOR SHARE OF r`,[p.account,p.family,p.target,p.warmHash,p.id,p.person,p.name,p.coldHash,p.predecessor,p.first?.ref??null,p.first?.hash??null]);
   return rows.length===1;
 }
 

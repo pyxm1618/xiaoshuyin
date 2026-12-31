@@ -6,7 +6,7 @@
  * owner of GOALS -> PLANNING.
  */
 import type pg from 'pg';
-import { firstGoalBinding } from '../../../../../packages/domain/src/internal/message-writer.js';
+import { firstGoalBinding,firstGoalOriginal } from '../../../../../packages/domain/src/internal/message-writer.js';
 import { verifyToken } from '../auth/session-token.js';
 import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
 import { requireCurrentFamily } from '../family-context.js';
@@ -903,7 +903,7 @@ export async function confirmGoal(
             }
 
             await assertCurrentFormulationExecutionBasis(tx, formulation);
-            if (!goalClarificationReady(goal.clarification, goal.protective_conditions)) throw httpError('CASE_PHASE_CONFLICT','Goal needs explicit clarification');
+            if (!goalClarificationReady(goal.clarification, goal.protective_conditions,(await getScenePackageBinding(tx,input.caseId))!==null)) throw httpError('CASE_PHASE_CONFLICT','Goal needs explicit clarification');
             await assertStoredGoalCurrent(tx, {
               caseId: input.caseId,
               actorPersonId: input.actor.personId,
@@ -1044,7 +1044,9 @@ export type GoalConfirmReadDecision =
   | { decision: 'BLOCKED' }
   | { decision: 'UNKNOWN' };
 
+type OriginalBaselineView = {state:'UNAVAILABLE'}|{state:'AVAILABLE';caseId:string;caseVersion:number;goalId:string;goalVersion:number;formulationId:string;formulationVersion:number;messageId:string;recordedAt:string;content:string};
 export interface CurrentGoalReadView {
+  ownOriginalBaseline?:OriginalBaselineView;
   caseId: string;
   caseVersion: number;
   currentFormulation: CurrentFormulationReadSummary;
@@ -1054,6 +1056,7 @@ export interface CurrentGoalReadView {
 }
 
 export interface GetCurrentGoalViewInput {
+  ownOriginalFor?:{goalId:string;goalVersion:number};
   pool: pg.Pool;
   actor: { accountId: string | null | undefined; personId: string | null | undefined } | null | undefined;
   authorizationHeader: string | undefined;
@@ -1392,6 +1395,30 @@ export async function getCurrentGoalView(
         }
       }
 
+      // This is not a general source lookup. Lock only an exact immutable Goal version and
+      // marked original actually belonging to its author before sampling the shared release clock.
+      let baselineSource:string|null=null;
+      let baselineExpires:Date|null=null;
+      const asked=input.ownOriginalFor;
+      if(asked && canSaveAction && caseEligibleForGoals && activeGoal?.goal_id===asked.goalId && activeGoal.version===asked.goalVersion
+          && activeGoal.saved_by_person_id===actor.personId && activeGoal.lifecycle_status==='ACTIVE' && activeGoal.confirmation_state==='UNCONFIRMED'
+          && activeGoal.review_state==='CURRENT' && rawCurrentFormulation && activeGoal.problem_formulation_id===rawCurrentFormulation.id
+          && activeGoal.problem_formulation_version===rawCurrentFormulation.version && isProblemFormulationAuthoritativeExecutionBasis(rawCurrentFormulation)){
+        let ambiguous=false;
+        for (const ref of canonicalEvidenceRefs(activeGoal.baseline_refs)) {
+          if (ref.type!=='DIALOGUE_MESSAGE') continue;
+          const b=await firstGoalBinding(tx,caseRow.id,rawCurrentFormulation.id,rawCurrentFormulation.version,ref.id);
+          if (b.disposition==='ORDINARY') continue;
+          if (b.disposition!=='BOUND'||b.source_id!==ref.id.toLowerCase()||baselineSource!==null){ambiguous=true;break;}
+          baselineSource=b.source_id;
+        }
+        if(ambiguous) baselineSource=null;
+        if(baselineSource){
+          const basis=await firstGoalBaselineBasis(tx,actor,caseRow,rawCurrentFormulation,(await sampleDatabaseReleaseClock(tx)).releaseAt,true);
+          if(!basis) baselineSource=null; else baselineExpires=basis.earliestEvidenceExpiry;
+        }
+      }
+      const digitalUseGoal = confirmEligibleStructure && (await getScenePackageBinding(tx,caseRow.id))!==null;
       // Sample releaseAt only after every blocking row lock above (including protected 059 locks) is held.
       const { transactionId, releaseAt } = await ctx.sampleReleaseClock();
 
@@ -1501,7 +1528,7 @@ export async function getCurrentGoalView(
         confirmDecision = { decision: 'BLOCKED' };
       } else if (goalSummary.state !== 'PRESENT' || goalSummary.content.state !== 'AVAILABLE') {
         confirmDecision = {decision:'UNKNOWN'};
-      } else if (!goalClarificationReady(activeGoal.clarification, activeGoal.protective_conditions)) {
+      } else if (!goalClarificationReady(activeGoal.clarification, activeGoal.protective_conditions,digitalUseGoal)) {
         confirmDecision = {decision:'BLOCKED'};
       } else {
         let nonProtectedGoalExpiry: Date | null = null;
@@ -1562,7 +1589,20 @@ export async function getCurrentGoalView(
         }
       }
 
+      let ownOriginalBaseline:OriginalBaselineView={state:'UNAVAILABLE'};
+      if(asked && baselineSource && (!baselineExpires || baselineExpires>releaseAt) && rawCurrentFormulation
+        && goalSummary.state==='PRESENT' && goalSummary.content.state==='AVAILABLE'
+        && goalSummary.content.value.baselineRefs.state==='AVAILABLE' && saveDecision.decision==='ALLOWED') {
+        const original=await firstGoalOriginal(tx,{actorAccountId:actor.accountId,actorPersonId:actor.personId,
+          familyId,caseId:caseRow.id,purpose:'FAMILY_MANAGEMENT'},baselineSource);
+        if(original) {
+          ctx.registerNonProtectedExpiry(baselineExpires);
+          ownOriginalBaseline={state:'AVAILABLE',caseId:caseRow.id,caseVersion:caseRow.version,goalId:asked.goalId,
+            goalVersion:asked.goalVersion,formulationId:rawCurrentFormulation.id,formulationVersion:rawCurrentFormulation.version,...original};
+        }
+      }
       return {
+        ...(asked?{ownOriginalBaseline}:{}),
         caseId: caseRow.id,
         caseVersion: caseRow.version,
         currentFormulation,

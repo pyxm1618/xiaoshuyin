@@ -167,6 +167,7 @@ it.each(['retract', 'withdraw without dependency', 'withdraw with dependency', '
         baselineRefs: expiringBaseline
           ? [{ type: 'ASSERTION', id: expiringBaseline.id }]
           : [formulation.evidenceRefs[0]],
+        clarification:{"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}},
         targetDescription: 'Reduce evening disruption while preserving needed contact.',
         observationMethod: 'Observe bedtime and required-contact access.', observationWindow: '14 days',
         protectiveConditions: ['Preserve necessary family contact.'],
@@ -359,10 +360,10 @@ it.each(['retract', 'withdraw without dependency', 'withdraw with dependency', '
           `INSERT INTO goals (
             goal_id,family_id,case_id,version,problem_formulation_id,problem_formulation_version,
             baseline_refs,target_description,observation_method,observation_window,protective_conditions,
-            parent_actions,review_point,dependency_refs,participant_responsibilities,saved_by_person_id,supersedes_version
+            parent_actions,review_point,dependency_refs,participant_responsibilities,saved_by_person_id,supersedes_version,clarification
           ) SELECT goal_id,family_id,case_id,version+1,problem_formulation_id,problem_formulation_version,
             baseline_refs,target_description,observation_method,observation_window,protective_conditions,
-            parent_actions,review_point,dependency_refs || $2::jsonb,$3::jsonb,saved_by_person_id,version
+            parent_actions,review_point,dependency_refs || $2::jsonb,$3::jsonb,saved_by_person_id,version,clarification
           FROM goals WHERE id=$1 RETURNING id,version`, [
             current.goal_row_id,
             JSON.stringify([{ type: 'EVIDENCE', evidence: ref }]),

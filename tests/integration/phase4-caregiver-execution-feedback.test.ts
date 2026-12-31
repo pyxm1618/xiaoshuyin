@@ -253,7 +253,7 @@ describe('T007 real network caregiver execution feedback', () => {
     await respond('A2007', { timeline: { reviewDate: '2026-12-01', cadence: 'weekly' } });
     await respond('A2010', { action: 'GENERATE_SUMMARY' });
     const saved = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/goals`, headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${scene.caseVersion}"` },
-      payload: { operation: 'SAVE', clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const, problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
+      payload: { operation: 'SAVE', clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const, problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
         baselineRefs: [{ type: 'DIALOGUE_MESSAGE', id: message.json().id }], targetDescription: '改变本人的晚间回应并保护必要联系。',
         observationMethod: '记录睡眠、冲突和本人回应。', observationWindow: '14天', protectiveConditions: ['保护必要学习和家庭联系。'],
         parentActions: ['本人使用一次平静提示。'], reviewPoint: '约定日期复盘。', dependencyRefs: formulation.dependencyRefs, participantResponsibilities: [] } });

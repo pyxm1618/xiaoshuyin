@@ -106,12 +106,12 @@ describe('Common Core Goal DB guards', () => {
       "(family_id,case_id,version,problem_formulation_id,problem_formulation_version," +
       "baseline_refs,target_description,observation_method,observation_window," +
       "protective_conditions,parent_actions,review_point,dependency_refs," +
-      "participant_responsibilities,saved_by_person_id) " +
+      "participant_responsibilities,saved_by_person_id,clarification) " +
       "VALUES ($1,$2,1,$3,1," +
       "'[{\"type\":\"ASSERTION\",\"id\":\"11111111-1111-4111-8111-111111111111\"}]'::jsonb," +
       "'target','observe','14 days','[\"protect\"]'::jsonb,'[\"parent action\"]'::jsonb," +
       "'review','[{\"type\":\"EVIDENCE\",\"evidence\":{\"type\":\"ASSERTION\",\"id\":\"11111111-1111-4111-8111-111111111111\"}}]'::jsonb," +
-      "'[]'::jsonb,$4) RETURNING id";
+      "'[]'::jsonb,$4,'{\"intent\":\"OBSERVABLE_CHANGE\",\"observableChange\":\"At the agreed time we both put the screens away and begin our evening routine together.\",\"reduction\":\"NO\",\"protections\":{\"sleep\":{\"kind\":\"NOT_APPLICABLE\",\"reason\":\"This test task takes place during daytime, not during rest.\"},\"necessaryLearningOrContact\":{\"kind\":\"CONDITION\",\"index\":0},\"familyConflict\":{\"kind\":\"NOT_APPLICABLE\",\"reason\":\"The caregiver changes only their own routine and does not enforce a rule on the child.\"}}}'::jsonb) RETURNING id";
   }
 
   async function seedPrivilegedTransitionPrerequisites(

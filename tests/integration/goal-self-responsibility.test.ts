@@ -153,7 +153,7 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
     const currentCase = await app.inject({ method: 'GET', url: casePath, headers: auth(manager.token) });
     expect(currentCase.statusCode, currentCase.body).toBe(200);
     const savedPayload = {
-      operation: 'SAVE', clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const, problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
+      operation: 'SAVE', clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const, problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
       baselineRefs: [formulation.evidenceRefs[0]],
       targetDescription: 'Reduce evening disruption while preserving needed contact.',
       observationMethod: 'Observe bedtime and required-contact access.', observationWindow: '14 days',

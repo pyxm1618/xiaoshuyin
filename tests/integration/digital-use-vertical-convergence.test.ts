@@ -604,7 +604,7 @@ describe('Digital Use vertical convergence', () => {
     expect(formulation.dependencyRefs?.length).toBeGreaterThan(0);
     return {
       operation: 'SAVE',
-      clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
+      clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
       problemFormulationId: formulation.id,
       problemFormulationVersion: formulation.version,
       baselineRefs: [baseline],
@@ -1560,6 +1560,31 @@ describe('Digital Use vertical convergence', () => {
       [f.caseId]
     );
     expect(caseReadback.rows[0]).toEqual({ phase: 'GOALS', status: 'OPEN' });
+  });
+
+  it.each([[false,'B','C','A2002'],[true,'B','C','A2003']] as const)('family review correction retained edge impact=%s binds only the corrected inputs and replays once',async(impact,from,to,branch)=>{
+    const f=await fixture('same-route-'+branch);
+    await respondNode(f,'A1001',a1001(impact));
+    await respondNode(f,'01002',{state:'KNOWN',selections:[from]});
+    const before=await respondNode(f,'01003',{state:'KNOWN',selection:'A'});
+    const load=async()=> (await admin.query('SELECT node_code,status,revision,input_refs,output_refs FROM scene_node_states WHERE case_id=$1 AND node_code=ANY($2::text[]) ORDER BY node_code',[f.caseId,['01002','01003',branch]])).rows;
+    const saved=await load();expect(saved[2]).toMatchObject({node_code:branch,status:'AVAILABLE'});
+    const read=await app.inject({method:'GET',url:`/api/v1/cases/${f.caseId}/scene/nodes/01002`,headers:auth(f.manager.token)});
+    expect(read.statusCode,read.body).toBe(200);
+    const cmd={method:'POST' as const,url:`/api/v1/cases/${f.caseId}/scene/nodes/01002/responses`,
+      headers:commandHeaders(f.manager.token,'same-route-'+crypto.randomUUID()),payload:{
+        targetPersonId:f.targetPersonId,expectedCaseVersion:before.caseVersion,expectedNodeRevision:before.nodes.find((x:any)=>x.nodeCode==='01002').revision,
+        expectedScenePackageVersion:before.scenePackageVersion,expectedIntakePublicationRef:read.json().content.intakePublicationRef,response:{state:'KNOWN',selections:[to]}}};
+    const after=await app.inject(cmd);expect(after.statusCode,after.body).toBe(200);
+    const now=await load();expect(now[2].status).toBe('AVAILABLE');expect(now[2].revision).toBeGreaterThan(saved[2].revision);
+    const changed=now[0].output_refs.filter((r:any)=>!saved[0].output_refs.some((s:any)=>s.id===r.id));
+    const old=saved[0].output_refs.filter((r:any)=>!now[0].output_refs.some((s:any)=>s.id===r.id));
+    expect(changed.length).toBeGreaterThan(0);expect(old.length).toBeGreaterThan(0);
+    for(const x of changed) expect(now[2].input_refs).toContainEqual(x);
+    for(const x of old) {expect(saved[2].input_refs).toContainEqual(x);expect(now[2].input_refs).not.toContainEqual(x);}
+    const relationship=await admin.query("SELECT id FROM assertions WHERE case_id=$1 AND content LIKE 'DUA:v1:01003.family_relationship:%'",[f.caseId]);
+    expect(relationship.rows).toHaveLength(1);expect(now[2].input_refs).toContainEqual({type:'ASSERTION',id:relationship.rows[0].id});
+    const repeated=await app.inject(cmd);expect(repeated.statusCode,repeated.body).toBe(200);expect(repeated.json()).toEqual(after.json());expect(await load()).toEqual(now);
   });
 
   it.each(['B','C','D','E'].flatMap(option => [

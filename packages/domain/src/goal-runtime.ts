@@ -35,21 +35,22 @@ export interface GoalParticipantResponsibility {
 export type GoalProtection = {kind:'CONDITION';index:number} | {kind:'NOT_APPLICABLE';reason:string};
 export const goalProtectionDomains = ['sleep','necessaryLearningOrContact','familyConflict'] as const;
 export type GoalClarification = {
-  intent:'OBSERVABLE_CHANGE'|'OBEDIENCE_ONLY'|'UNSURE';
+  intent:'OBSERVABLE_CHANGE'|'OBEDIENCE_ONLY'|'DURATION_ONLY'|'UNSURE';
   reduction:'YES'|'NO'|'UNSURE';
+  observableChange?:string | undefined;
   protections?: Partial<Record<typeof goalProtectionDomains[number], GoalProtection | undefined>> | undefined;
 };
 export function validGoalClarification(c:GoalClarification, conditions:string[]):boolean {
-  return ['OBSERVABLE_CHANGE','OBEDIENCE_ONLY','UNSURE'].includes(c.intent)
+  return ['OBSERVABLE_CHANGE','OBEDIENCE_ONLY','DURATION_ONLY','UNSURE'].includes(c.intent)
     && ['YES','NO','UNSURE'].includes(c.reduction)
-    && (c.reduction === 'YES' || c.protections === undefined)
+    && (c.observableChange === undefined || (typeof c.observableChange==='string' && !!c.observableChange.trim() && c.observableChange.length<=2000))
     && Object.entries(c.protections ?? {}).every(([key,p]) => goalProtectionDomains.some(k=>k===key) && !!p &&
       (p.kind === 'CONDITION' ? Number.isInteger(p.index) && p.index >= 0 && !!conditions[p.index]?.trim() :
         p.kind === 'NOT_APPLICABLE' && typeof p.reason === 'string' && !!p.reason.trim() && p.reason.length <= 2000));
 }
-export function goalClarificationReady(c:GoalClarification|null|undefined,conditions:string[]):boolean {
+export function goalClarificationReady(c:GoalClarification|null|undefined,conditions:string[],digitalUse:boolean):boolean {
   return !!c && validGoalClarification(c,conditions) && c.intent==='OBSERVABLE_CHANGE' &&
-    (c.reduction==='NO' || (c.reduction==='YES' && goalProtectionDomains.every(k=>c.protections?.[k])));
+    c.reduction!=='UNSURE' && (!digitalUse || (!!c.observableChange?.trim() && goalProtectionDomains.every(k=>c.protections?.[k])));
 }
 
 export interface GoalContractInput {

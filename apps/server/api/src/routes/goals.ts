@@ -53,7 +53,8 @@ const protection = z.discriminatedUnion('kind', [
   z.strictObject({kind:z.literal('NOT_APPLICABLE'),reason:z.string().min(1).max(2000)}),
 ]);
 export const GoalExplicitClarification = z.strictObject({
-  intent:z.enum(['OBSERVABLE_CHANGE','OBEDIENCE_ONLY','UNSURE']),
+  intent:z.enum(['OBSERVABLE_CHANGE','OBEDIENCE_ONLY','DURATION_ONLY','UNSURE']),
+  observableChange:z.string().min(1).max(2000).optional(),
   reduction:z.enum(['YES','NO','UNSURE']),
   protections:z.strictObject({sleep:protection.optional(),necessaryLearningOrContact:protection.optional(),familyConflict:protection.optional()}).optional(),
 });
@@ -227,9 +228,17 @@ const GoalConfirmReadDecision = z.discriminatedUnion('decision', [
   z.strictObject({ decision: z.literal('UNKNOWN') }),
 ]);
 
+const OwnGoalSource = z.discriminatedUnion('state',[
+  z.strictObject({state:z.literal('UNAVAILABLE')}),
+  z.strictObject({state:z.literal('AVAILABLE'),caseId:UUID,caseVersion:POSITIVE_INT,goalId:UUID,goalVersion:POSITIVE_INT,
+    formulationId:UUID,formulationVersion:POSITIVE_INT,messageId:UUID,recordedAt:z.string().datetime(),content:z.string()})
+]);
+const baselineVersion = z.string().regex(/^[1-9]\d{0,9}$/).refine(s => Number(s)<=MAX_INT);
+const CurrentGoalQuery = z.union([z.strictObject({}),z.strictObject({baselineForGoalId:UUID,baselineForGoalVersion:baselineVersion})]);
 export const CurrentGoalResponse = z.strictObject({
   caseId: UUID,
   caseVersion: POSITIVE_INT,
+  ownOriginalBaseline: OwnGoalSource.optional(),
   currentFormulation: CurrentFormulationReadSummary,
   goal: GoalReadSummary,
   save: GoalSaveReadDecision,
@@ -300,6 +309,7 @@ export function registerGoalRoutes(
       onRequest: app.authenticate,
       schema: {
         operationId: 'getCurrentGoal',
+        querystring:CurrentGoalQuery,
         summary: 'Read the current Common Core Goal and SAVE/CONFIRM readiness',
         tags: CASE_TAG,
         security: BEARER_SECURITY,
@@ -316,7 +326,9 @@ export function registerGoalRoutes(
     },
     async (req, reply) => {
       const caseId = (req.params as { id: string }).id.toLowerCase();
+      const query=CurrentGoalQuery.parse(req.query);
       const body = await getCurrentGoalView({
+        ...('baselineForGoalId' in query ? {ownOriginalFor:{goalId:query.baselineForGoalId.toLowerCase(),goalVersion:Number(query.baselineForGoalVersion)}}:{}),
         pool,
         actor: req.actor,
         authorizationHeader: req.headers.authorization,

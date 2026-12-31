@@ -904,8 +904,19 @@ function main() {
     return doc;
   }
   for (const doc of frozenDocs) {
+    if(doc.label==='001-own-observed-member-names'){
+      const ext=JSON.parse(readFileSync(join(ROOT,'specs/001-family-identity-core/contracts/own-created-unnamed-teen.openapi.json'),'utf8'));
+      const path=doc.spec.paths['/api/v1/families/{id}/own-observed-member-names'].get;
+      path.parameters.unshift(ext.query);path.responses['200'].content['application/json'].schema.oneOf.unshift(ext.response);
+      const tag=doc.spec.paths['/api/v1/families/{id}/members/{personId}'].patch.parameters.find(p=>p.name==='If-Match');
+      if(!tag.schema.pattern.startsWith('^"ppv-'))fail('Unexpected starting profile write precondition');tag.schema.pattern=ext.tag;
+    }
     if (doc.label === 'common-core-goal-confirmgoal-runtime') {
       const c=JSON.parse(readFileSync(join(ROOT,'specs/common-core-goal-confirmgoal-runtime/contracts/explicit-goal-clarification.openapi.json'),'utf8'));
+      const b=JSON.parse(readFileSync(join(ROOT,'specs/common-core-goal-confirmgoal-runtime/contracts/current-own-goal-baseline.openapi.json'),'utf8'));
+      const query=doc.spec.paths['/api/v1/cases/{id}/goals/current'].get.parameters;
+      if (query.length!==1 || doc.spec.components.schemas.CurrentGoalResponse.properties.ownOriginalBaseline) fail('Unexpected starting current Goal source lookup');
+      query.push(...b.query);doc.spec.components.schemas.CurrentGoalResponse.properties.ownOriginalBaseline=b.view;
       const save=doc.spec.paths['/api/v1/cases/{id}/goals'].post.requestBody.content['application/json'].schema.oneOf[0].properties;
       const read=doc.spec.components.schemas.CurrentGoalResponse.properties.goal.oneOf[2].properties.content.oneOf[0].properties.value.properties;
       if (save.operation.const!=='SAVE' || !save.targetDescription || !read.targetDescription || save.clarification || read.clarification) fail('Unexpected frozen Goal shape');
