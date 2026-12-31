@@ -2017,6 +2017,32 @@
       }
     },
     {
+      "id": "common-core-goal-explicit-clarification-migration-125",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/125_common_core_goal_explicit_clarification.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "common-core-goal-confirmgoal-runtime"
+        ]
+      }
+    },
+    {
+      "id": "phase4-caregiver-feedback-declined-migration-124",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/124_phase4_caregiver_feedback_declined.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "phase4-caregiver-action-plan"
+        ]
+      }
+    },
+    {
       "id": "phase4-caregiver-checkin-migration-054",
       "match": {
         "kind": "EXACT",
