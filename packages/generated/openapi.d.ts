@@ -1790,11 +1790,14 @@ export interface components {
                     state: "AVAILABLE";
                     value: {
                         clarification?: {
+                            /** @constant */
+                            statementVersion?: "PERSONAL_GOAL_V2";
                             /** @enum {string} */
-                            intent: "OBSERVABLE_CHANGE" | "OBEDIENCE_ONLY" | "DURATION_ONLY" | "UNSURE";
+                            intent?: "OBSERVABLE_CHANGE" | "OBEDIENCE_ONLY" | "DURATION_ONLY" | "UNSURE";
                             observableChange?: string;
+                            originalExpectation?: string;
                             /** @enum {string} */
-                            reduction: "YES" | "NO" | "UNSURE";
+                            reduction?: "YES" | "NO" | "UNSURE";
                             protections?: {
                                 sleep?: {
                                     /** @constant */
@@ -1802,8 +1805,21 @@ export interface components {
                                     index: number;
                                 } | {
                                     /** @constant */
+                                    kind: "PROVIDED";
+                                    index?: number;
+                                    condition?: string;
+                                    caregiverAction?: string;
+                                    observation?: string;
+                                } | {
+                                    /** @constant */
                                     kind: "NOT_APPLICABLE";
-                                    reason: string;
+                                    reason?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NONE";
+                                } | {
+                                    /** @constant */
+                                    kind: "UNKNOWN";
                                 };
                                 necessaryLearningOrContact?: {
                                     /** @constant */
@@ -1811,8 +1827,21 @@ export interface components {
                                     index: number;
                                 } | {
                                     /** @constant */
+                                    kind: "PROVIDED";
+                                    index?: number;
+                                    condition?: string;
+                                    caregiverAction?: string;
+                                    observation?: string;
+                                } | {
+                                    /** @constant */
                                     kind: "NOT_APPLICABLE";
-                                    reason: string;
+                                    reason?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NONE";
+                                } | {
+                                    /** @constant */
+                                    kind: "UNKNOWN";
                                 };
                                 familyConflict?: {
                                     /** @constant */
@@ -1820,8 +1849,21 @@ export interface components {
                                     index: number;
                                 } | {
                                     /** @constant */
+                                    kind: "PROVIDED";
+                                    index?: number;
+                                    condition?: string;
+                                    caregiverAction?: string;
+                                    observation?: string;
+                                } | {
+                                    /** @constant */
                                     kind: "NOT_APPLICABLE";
-                                    reason: string;
+                                    reason?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NONE";
+                                } | {
+                                    /** @constant */
+                                    kind: "UNKNOWN";
                                 };
                             };
                         };
@@ -21748,11 +21790,14 @@ export interface operations {
                     /** @constant */
                     operation: "SAVE";
                     clarification?: {
+                        /** @constant */
+                        statementVersion?: "PERSONAL_GOAL_V2";
                         /** @enum {string} */
-                        intent: "OBSERVABLE_CHANGE" | "OBEDIENCE_ONLY" | "DURATION_ONLY" | "UNSURE";
+                        intent?: "OBSERVABLE_CHANGE" | "OBEDIENCE_ONLY" | "DURATION_ONLY" | "UNSURE";
                         observableChange?: string;
+                        originalExpectation?: string;
                         /** @enum {string} */
-                        reduction: "YES" | "NO" | "UNSURE";
+                        reduction?: "YES" | "NO" | "UNSURE";
                         protections?: {
                             sleep?: {
                                 /** @constant */
@@ -21760,8 +21805,21 @@ export interface operations {
                                 index: number;
                             } | {
                                 /** @constant */
+                                kind: "PROVIDED";
+                                index?: number;
+                                condition?: string;
+                                caregiverAction?: string;
+                                observation?: string;
+                            } | {
+                                /** @constant */
                                 kind: "NOT_APPLICABLE";
-                                reason: string;
+                                reason?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NONE";
+                            } | {
+                                /** @constant */
+                                kind: "UNKNOWN";
                             };
                             necessaryLearningOrContact?: {
                                 /** @constant */
@@ -21769,8 +21827,21 @@ export interface operations {
                                 index: number;
                             } | {
                                 /** @constant */
+                                kind: "PROVIDED";
+                                index?: number;
+                                condition?: string;
+                                caregiverAction?: string;
+                                observation?: string;
+                            } | {
+                                /** @constant */
                                 kind: "NOT_APPLICABLE";
-                                reason: string;
+                                reason?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NONE";
+                            } | {
+                                /** @constant */
+                                kind: "UNKNOWN";
                             };
                             familyConflict?: {
                                 /** @constant */
@@ -21778,8 +21849,21 @@ export interface operations {
                                 index: number;
                             } | {
                                 /** @constant */
+                                kind: "PROVIDED";
+                                index?: number;
+                                condition?: string;
+                                caregiverAction?: string;
+                                observation?: string;
+                            } | {
+                                /** @constant */
                                 kind: "NOT_APPLICABLE";
-                                reason: string;
+                                reason?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NONE";
+                            } | {
+                                /** @constant */
+                                kind: "UNKNOWN";
                             };
                         };
                     };

@@ -48,14 +48,20 @@ const ParticipantResponsibility = z.strictObject({
   evidenceRefs: z.array(EvidenceRef).min(1),
 });
 
+const partialGoalText=z.string().max(2000).optional();
 const protection = z.discriminatedUnion('kind', [
   z.strictObject({kind:z.literal('CONDITION'),index:z.number().int().min(0).max(MAX_INT)}),
-  z.strictObject({kind:z.literal('NOT_APPLICABLE'),reason:z.string().min(1).max(2000)}),
+  z.strictObject({kind:z.literal('PROVIDED'),index:z.number().int().min(0).max(MAX_INT).optional(),condition:partialGoalText,caregiverAction:partialGoalText,observation:partialGoalText}),
+  z.strictObject({kind:z.literal('NOT_APPLICABLE'),reason:partialGoalText}),
+  z.strictObject({kind:z.literal('NONE')}),
+  z.strictObject({kind:z.literal('UNKNOWN')}),
 ]);
 export const GoalExplicitClarification = z.strictObject({
-  intent:z.enum(['OBSERVABLE_CHANGE','OBEDIENCE_ONLY','DURATION_ONLY','UNSURE']),
-  observableChange:z.string().min(1).max(2000).optional(),
-  reduction:z.enum(['YES','NO','UNSURE']),
+  statementVersion:z.literal('PERSONAL_GOAL_V2').optional(),
+  intent:z.enum(['OBSERVABLE_CHANGE','OBEDIENCE_ONLY','DURATION_ONLY','UNSURE']).optional(),
+  observableChange:partialGoalText,
+  originalExpectation:z.string().max(4000).optional(),
+  reduction:z.enum(['YES','NO','UNSURE']).optional(),
   protections:z.strictObject({sleep:protection.optional(),necessaryLearningOrContact:protection.optional(),familyConflict:protection.optional()}).optional(),
 });
 

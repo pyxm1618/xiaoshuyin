@@ -109,9 +109,9 @@ describe('Common Core Goal DB guards', () => {
       "participant_responsibilities,saved_by_person_id,clarification) " +
       "VALUES ($1,$2,1,$3,1," +
       "'[{\"type\":\"ASSERTION\",\"id\":\"11111111-1111-4111-8111-111111111111\"}]'::jsonb," +
-      "'target','observe','14 days','[\"protect\"]'::jsonb,'[\"parent action\"]'::jsonb," +
+      "'target','observe','14 days','[\"protect\",\"Usual bedtime stays unchanged.\",\"Necessary learning and family contact stay available.\",\"Pause discussion when disagreement escalates.\"]'::jsonb,'[\"parent action\"]'::jsonb," +
       "'review','[{\"type\":\"EVIDENCE\",\"evidence\":{\"type\":\"ASSERTION\",\"id\":\"11111111-1111-4111-8111-111111111111\"}}]'::jsonb," +
-      "'[]'::jsonb,$4,'{\"intent\":\"OBSERVABLE_CHANGE\",\"observableChange\":\"At the agreed time we both put the screens away and begin our evening routine together.\",\"reduction\":\"NO\",\"protections\":{\"sleep\":{\"kind\":\"NOT_APPLICABLE\",\"reason\":\"This test task takes place during daytime, not during rest.\"},\"necessaryLearningOrContact\":{\"kind\":\"CONDITION\",\"index\":0},\"familyConflict\":{\"kind\":\"NOT_APPLICABLE\",\"reason\":\"The caregiver changes only their own routine and does not enforce a rule on the child.\"}}}'::jsonb) RETURNING id";
+      "'[]'::jsonb,$4,'{\"statementVersion\":\"PERSONAL_GOAL_V2\",\"intent\":\"OBSERVABLE_CHANGE\",\"observableChange\":\"target\",\"reduction\":\"NO\",\"protections\":{\"sleep\":{\"kind\":\"PROVIDED\",\"index\":1,\"condition\":\"Usual bedtime stays unchanged.\",\"caregiverAction\":\"I stop my own prompt before bedtime.\",\"observation\":\"Record usual bedtime.\"},\"necessaryLearningOrContact\":{\"kind\":\"PROVIDED\",\"index\":2,\"condition\":\"Necessary learning and family contact stay available.\",\"caregiverAction\":\"I keep essential access available.\",\"observation\":\"Check whether an essential contact or task was missed.\"},\"familyConflict\":{\"kind\":\"PROVIDED\",\"index\":3,\"condition\":\"Pause discussion when disagreement escalates.\",\"caregiverAction\":\"I pause my own discussion when conflict increases.\",\"observation\":\"Record whether we stopped the discussion as agreed.\"}}}'::jsonb) RETURNING id";
   }
 
   async function seedPrivilegedTransitionPrerequisites(

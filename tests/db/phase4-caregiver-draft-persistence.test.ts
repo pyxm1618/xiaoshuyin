@@ -102,9 +102,9 @@ async function createBasis(): Promise<Basis> {
         baseline_refs,target_description,observation_method,observation_window,
         protective_conditions,parent_actions,review_point,dependency_refs,saved_by_person_id,participant_responsibilities,clarification)
      VALUES ($1,$2,1,$3,1,$5,'Reduce evening disruption','Track bedtime','14 days',
-       '["Preserve study access"]','["Give one agreed warning"]','Review after 14 days',$6,$4,'[]',$7::jsonb)
+       '["Preserve study access","Usual bedtime stays unchanged.","Necessary learning and family contact stay available.","Pause discussion when disagreement escalates."]','["Give one agreed warning"]','Review after 14 days',$6,$4,'[]',$7::jsonb)
      RETURNING goal_id`,
-    [family.id, caseRow.id, formulation.id, owner.personId, sources, dependencies,JSON.stringify({"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}})],
+    [family.id, caseRow.id, formulation.id, owner.personId, sources, dependencies,JSON.stringify({"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"Reduce evening disruption","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}})],
   );
   await admin.query(
     `INSERT INTO person_compliance_profiles (person_id,age_band,minor_mode,verified_source)

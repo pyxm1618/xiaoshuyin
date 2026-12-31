@@ -312,8 +312,7 @@ it('holds an old confirm across an edit, recovers the author original on fresh l
  try{
   const raw=await c.post();expect(raw.status).toBe(201);let token=c.token,version=c.caseVersion;
   const post=(body:unknown,v=version,key=randomUUID())=>c.req('POST',c.casePath+'/goals',token,body,{'If-Match':'"case-v'+v+'"','Idempotency-Key':key});
-  const clarification={intent:'OBSERVABLE_CHANGE',observableChange:'我们在约好的饭点能相互提醒并一起吃饭。',reduction:'NO',protections:{
-    sleep:{kind:'CONDITION',index:0},necessaryLearningOrContact:{kind:'CONDITION',index:1},familyConflict:{kind:'CONDITION',index:2}}};
+  const clarification={"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"一起按时吃饭","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":0,"condition":"不延后睡觉","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":1,"condition":"不妨碍必要联系","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":2,"condition":"有分歧时暂停","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}};
   const goal={operation:'SAVE',problemFormulationId:c.pfId,problemFormulationVersion:c.pfVersion,baselineRefs:[{type:'DIALOGUE_MESSAGE',id:raw.body.id}],
     targetDescription:'一起按时吃饭',observationMethod:'饭后自己记录是否都在场',observationWindow:'未来一周',
     protectiveConditions:['不延后睡觉','不妨碍必要联系','有分歧时暂停'],parentActions:['家长先收好自己的手机'],reviewPoint:'周六饭后',

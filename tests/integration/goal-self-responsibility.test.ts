@@ -153,11 +153,11 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
     const currentCase = await app.inject({ method: 'GET', url: casePath, headers: auth(manager.token) });
     expect(currentCase.statusCode, currentCase.body).toBe(200);
     const savedPayload = {
-      operation: 'SAVE', clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const, problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
+      operation: 'SAVE', clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"Reduce evening disruption while preserving needed contact.","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const, problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
       baselineRefs: [formulation.evidenceRefs[0]],
       targetDescription: 'Reduce evening disruption while preserving needed contact.',
       observationMethod: 'Observe bedtime and required-contact access.', observationWindow: '14 days',
-      protectiveConditions: ['Preserve necessary family contact.'],
+      protectiveConditions: ['Preserve necessary family contact.', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
       parentActions: ['Use one agreed transition prompt.'], reviewPoint: 'After 14 days.',
       dependencyRefs: formulation.dependencyRefs, participantResponsibilities: [],
     };

@@ -2,45 +2,61 @@
 -- Do not annotate historical versions. 039 immutable guard, 059 responsibility and authority remain active.
 ALTER TABLE public.goals ADD COLUMN clarification jsonb;
 
-CREATE FUNCTION app.goal_clarification_valid(c jsonb, conditions jsonb, ready boolean, digital_use boolean)
+CREATE FUNCTION app.goal_clarification_valid(c jsonb, conditions jsonb, ready boolean, digital_use boolean, target text)
 RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $function$
-DECLARE item jsonb; k text; idx numeric;
+DECLARE item jsonb; k text; part text; idx numeric;
 BEGIN
   IF c IS NULL THEN RETURN NOT ready; END IF;
   IF jsonb_typeof(c) IS DISTINCT FROM 'object' OR jsonb_typeof(conditions) IS DISTINCT FROM 'array'
-    OR (c-ARRAY['intent','reduction','protections','observableChange']) <> '{}'::jsonb
-    OR NOT (c ?& ARRAY['intent','reduction'])
-    OR jsonb_typeof(c->'intent') IS DISTINCT FROM 'string' OR jsonb_typeof(c->'reduction') IS DISTINCT FROM 'string'
-    OR c->>'intent' NOT IN ('OBSERVABLE_CHANGE','OBEDIENCE_ONLY','DURATION_ONLY','UNSURE') OR c->>'reduction' NOT IN ('YES','NO','UNSURE')
+    OR (c-ARRAY['statementVersion','intent','reduction','protections','observableChange','originalExpectation']) <> '{}'::jsonb
     THEN RETURN false; END IF;
-  IF c ? 'observableChange' AND (jsonb_typeof(c->'observableChange') IS DISTINCT FROM 'string'
-    OR c->>'observableChange' !~ '[^[:space:]]' OR length(c->>'observableChange')>2000) THEN RETURN false; END IF;
-  IF ready AND digital_use AND NOT(c ? 'observableChange') THEN RETURN false; END IF;
-  IF ready AND (c->>'intent'<>'OBSERVABLE_CHANGE' OR c->>'reduction'='UNSURE') THEN RETURN false; END IF;
-  IF c ? 'protections' THEN
-    IF jsonb_typeof(c->'protections') IS DISTINCT FROM 'object'
-      OR ((c->'protections')-ARRAY['sleep','necessaryLearningOrContact','familyConflict']) <> '{}'::jsonb
-      THEN RETURN false; END IF;
-  END IF;
+  IF c ? 'statementVersion' AND (jsonb_typeof(c->'statementVersion') IS DISTINCT FROM 'string' OR c->>'statementVersion'<>'PERSONAL_GOAL_V2') THEN RETURN false; END IF;
+  IF c ? 'intent' AND (jsonb_typeof(c->'intent') IS DISTINCT FROM 'string' OR c->>'intent' NOT IN ('OBSERVABLE_CHANGE','OBEDIENCE_ONLY','DURATION_ONLY','UNSURE')) THEN RETURN false; END IF;
+  IF c ? 'reduction' AND (jsonb_typeof(c->'reduction') IS DISTINCT FROM 'string' OR c->>'reduction' NOT IN ('YES','NO','UNSURE')) THEN RETURN false; END IF;
+  FOREACH part IN ARRAY ARRAY['observableChange','originalExpectation'] LOOP
+    IF c ? part AND (jsonb_typeof(c->part) IS DISTINCT FROM 'string' OR length(c->>part)>(CASE WHEN part='originalExpectation' THEN 4000 ELSE 2000 END)) THEN RETURN false; END IF;
+  END LOOP;
+  IF ready AND (c->>'statementVersion' IS DISTINCT FROM 'PERSONAL_GOAL_V2' OR c->>'intent' IS DISTINCT FROM 'OBSERVABLE_CHANGE'
+    OR COALESCE(c->>'reduction','') NOT IN ('YES','NO') OR COALESCE(c->>'observableChange','') !~ '[^[:space:]]'
+    OR c->>'observableChange' IS DISTINCT FROM target) THEN RETURN false; END IF;
+  IF c ? 'protections' AND (jsonb_typeof(c->'protections') IS DISTINCT FROM 'object'
+    OR ((c->'protections')-ARRAY['sleep','necessaryLearningOrContact','familyConflict']) <> '{}'::jsonb) THEN RETURN false; END IF;
   FOREACH k IN ARRAY ARRAY['sleep','necessaryLearningOrContact','familyConflict'] LOOP
     item := c->'protections'->k;
     IF item IS NULL THEN
       IF ready AND digital_use THEN RETURN false; END IF;
     ELSIF jsonb_typeof(item) IS DISTINCT FROM 'object' THEN RETURN false;
     ELSIF item->>'kind'='CONDITION' THEN
+      IF ready AND digital_use THEN RETURN false; END IF;
       IF (item-ARRAY['kind','index'])<>'{}'::jsonb OR jsonb_typeof(item->'index') IS DISTINCT FROM 'number' THEN RETURN false; END IF;
       idx := (item->>'index')::numeric;
       IF idx<>trunc(idx) OR idx<0 OR idx>=jsonb_array_length(conditions) THEN RETURN false; END IF;
       IF jsonb_typeof(conditions->idx::integer) IS DISTINCT FROM 'string' OR (conditions->>idx::integer) !~ '[^[:space:]]' THEN RETURN false; END IF;
+    ELSIF item->>'kind'='PROVIDED' THEN
+      IF (item-ARRAY['kind','index','condition','caregiverAction','observation'])<>'{}'::jsonb THEN RETURN false; END IF;
+      FOREACH part IN ARRAY ARRAY['condition','caregiverAction','observation'] LOOP
+        IF item ? part AND (jsonb_typeof(item->part) IS DISTINCT FROM 'string' OR length(item->>part)>2000) THEN RETURN false; END IF;
+        IF ready AND digital_use AND COALESCE(item->>part,'') !~ '[^[:space:]]' THEN RETURN false; END IF;
+      END LOOP;
+      IF item ? 'index' THEN
+        IF jsonb_typeof(item->'index') IS DISTINCT FROM 'number' THEN RETURN false; END IF;
+        idx := (item->>'index')::numeric;
+        IF idx<>trunc(idx) OR idx<0 OR idx>=jsonb_array_length(conditions) THEN RETURN false; END IF;
+        IF jsonb_typeof(conditions->idx::integer) IS DISTINCT FROM 'string' OR COALESCE(item->>'condition','') !~ '[^[:space:]]'
+          OR conditions->>idx::integer IS DISTINCT FROM item->>'condition' THEN RETURN false; END IF;
+      ELSIF ready AND digital_use THEN RETURN false;
+      END IF;
     ELSIF item->>'kind'='NOT_APPLICABLE' THEN
-      IF (item-ARRAY['kind','reason'])<>'{}'::jsonb OR jsonb_typeof(item->'reason') IS DISTINCT FROM 'string'
-         OR (item->>'reason') !~ '[^[:space:]]' OR length(item->>'reason')>2000 THEN RETURN false; END IF;
+      IF (item-ARRAY['kind','reason'])<>'{}'::jsonb OR (item ? 'reason' AND (jsonb_typeof(item->'reason') IS DISTINCT FROM 'string' OR length(item->>'reason')>2000)) THEN RETURN false; END IF;
+      IF ready AND digital_use AND COALESCE(item->>'reason','') !~ '[^[:space:]]' THEN RETURN false; END IF;
+    ELSIF item->>'kind' IN ('NONE','UNKNOWN') THEN
+      IF (item-ARRAY['kind'])<>'{}'::jsonb OR (ready AND digital_use) THEN RETURN false; END IF;
     ELSE RETURN false; END IF;
   END LOOP;
   RETURN true;
 END;
 $function$;
-REVOKE ALL ON FUNCTION app.goal_clarification_valid(jsonb,jsonb,boolean,boolean) FROM PUBLIC, xiaoshuyin_app;
+REVOKE ALL ON FUNCTION app.goal_clarification_valid(jsonb,jsonb,boolean,boolean,text) FROM PUBLIC, xiaoshuyin_app;
 
 CREATE FUNCTION app.guard_goal_explicit_clarification() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $function$
@@ -48,7 +64,7 @@ BEGIN
   IF TG_OP='UPDATE' AND NEW.clarification IS DISTINCT FROM OLD.clarification THEN
     RAISE EXCEPTION 'GOAL_CONTRACT_IMMUTABLE' USING ERRCODE='23514';
   END IF;
-  IF NOT app.goal_clarification_valid(NEW.clarification,NEW.protective_conditions,false,false) THEN
+  IF NOT app.goal_clarification_valid(NEW.clarification,NEW.protective_conditions,false,false,NEW.target_description) THEN
     RAISE EXCEPTION 'GOAL_CONTRACT_INVALID' USING ERRCODE='23514';
   END IF;
   RETURN NEW;
@@ -365,7 +381,7 @@ BEGIN
 
   -- Already holding this exact Goal version FOR UPDATE; never confirm legacy/unresolved declarations.
   IF NOT EXISTS (SELECT 1 FROM public.goals g WHERE g.id=v_goal_row_id
-    AND app.goal_clarification_valid(g.clarification,g.protective_conditions,true,v_package_binding IS NOT NULL)) THEN
+    AND app.goal_clarification_valid(g.clarification,g.protective_conditions,true,v_package_binding IS NOT NULL,g.target_description)) THEN
     RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID' USING ERRCODE='23514';
   END IF;
 

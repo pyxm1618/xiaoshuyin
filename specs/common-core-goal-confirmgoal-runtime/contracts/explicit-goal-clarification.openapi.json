@@ -1,6 +1,10 @@
 {
   "type": "object",
   "properties": {
+    "statementVersion": {
+      "type": "string",
+      "const": "PERSONAL_GOAL_V2"
+    },
     "intent": {
       "type": "string",
       "enum": [
@@ -9,6 +13,14 @@
         "DURATION_ONLY",
         "UNSURE"
       ]
+    },
+    "observableChange": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "originalExpectation": {
+      "type": "string",
+      "maxLength": 4000
     },
     "reduction": {
       "type": "string",
@@ -36,11 +48,41 @@
                   "maximum": 2147483647
                 }
               },
+              "additionalProperties": false,
               "required": [
                 "kind",
                 "index"
-              ],
-              "additionalProperties": false
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "PROVIDED"
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "condition": {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                "caregiverAction": {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                "observation": {
+                  "type": "string",
+                  "maxLength": 2000
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ]
             },
             {
               "type": "object",
@@ -51,15 +93,39 @@
                 },
                 "reason": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 2000
                 }
               },
+              "additionalProperties": false,
               "required": [
-                "kind",
-                "reason"
-              ],
-              "additionalProperties": false
+                "kind"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "NONE"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "UNKNOWN"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ]
             }
           ]
         },
@@ -78,11 +144,41 @@
                   "maximum": 2147483647
                 }
               },
+              "additionalProperties": false,
               "required": [
                 "kind",
                 "index"
-              ],
-              "additionalProperties": false
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "PROVIDED"
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "condition": {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                "caregiverAction": {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                "observation": {
+                  "type": "string",
+                  "maxLength": 2000
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ]
             },
             {
               "type": "object",
@@ -93,15 +189,39 @@
                 },
                 "reason": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 2000
                 }
               },
+              "additionalProperties": false,
               "required": [
-                "kind",
-                "reason"
-              ],
-              "additionalProperties": false
+                "kind"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "NONE"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "UNKNOWN"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ]
             }
           ]
         },
@@ -120,11 +240,41 @@
                   "maximum": 2147483647
                 }
               },
+              "additionalProperties": false,
               "required": [
                 "kind",
                 "index"
-              ],
-              "additionalProperties": false
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "PROVIDED"
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "condition": {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                "caregiverAction": {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                "observation": {
+                  "type": "string",
+                  "maxLength": 2000
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ]
             },
             {
               "type": "object",
@@ -135,30 +285,45 @@
                 },
                 "reason": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 2000
                 }
               },
+              "additionalProperties": false,
               "required": [
-                "kind",
-                "reason"
-              ],
-              "additionalProperties": false
+                "kind"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "NONE"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "UNKNOWN"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ]
             }
           ]
         }
       },
       "additionalProperties": false
-    },
-    "observableChange": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 2000
     }
   },
-  "required": [
-    "intent",
-    "reduction"
-  ],
   "additionalProperties": false
 }

@@ -32,25 +32,45 @@ export interface GoalParticipantResponsibility {
   evidenceRefs: EvidenceRef[];
 }
 
-export type GoalProtection = {kind:'CONDITION';index:number} | {kind:'NOT_APPLICABLE';reason:string};
+export type GoalProtection =
+  | { kind:'CONDITION';index:number } // legacy draft only
+  | { kind:'PROVIDED';index?:number|undefined;condition?:string|undefined;caregiverAction?:string|undefined;observation?:string|undefined }
+  | { kind:'NOT_APPLICABLE';reason?:string|undefined }
+  | { kind:'NONE'|'UNKNOWN' };
 export const goalProtectionDomains = ['sleep','necessaryLearningOrContact','familyConflict'] as const;
 export type GoalClarification = {
-  intent:'OBSERVABLE_CHANGE'|'OBEDIENCE_ONLY'|'DURATION_ONLY'|'UNSURE';
-  reduction:'YES'|'NO'|'UNSURE';
-  observableChange?:string | undefined;
+  statementVersion?:'PERSONAL_GOAL_V2'|undefined;
+  intent?:'OBSERVABLE_CHANGE'|'OBEDIENCE_ONLY'|'DURATION_ONLY'|'UNSURE'|undefined;
+  reduction?:'YES'|'NO'|'UNSURE'|undefined;
+  observableChange?:string|undefined;
+  originalExpectation?:string|undefined;
   protections?: Partial<Record<typeof goalProtectionDomains[number], GoalProtection | undefined>> | undefined;
 };
-export function validGoalClarification(c:GoalClarification, conditions:string[]):boolean {
-  return ['OBSERVABLE_CHANGE','OBEDIENCE_ONLY','DURATION_ONLY','UNSURE'].includes(c.intent)
-    && ['YES','NO','UNSURE'].includes(c.reduction)
-    && (c.observableChange === undefined || (typeof c.observableChange==='string' && !!c.observableChange.trim() && c.observableChange.length<=2000))
-    && Object.entries(c.protections ?? {}).every(([key,p]) => goalProtectionDomains.some(k=>k===key) && !!p &&
-      (p.kind === 'CONDITION' ? Number.isInteger(p.index) && p.index >= 0 && !!conditions[p.index]?.trim() :
-        p.kind === 'NOT_APPLICABLE' && typeof p.reason === 'string' && !!p.reason.trim() && p.reason.length <= 2000));
+const optionalGoalText = (value:string|undefined,maximum=2000):boolean => value===undefined || (typeof value==='string' && value.length<=maximum);
+function matchingCondition(index:number|undefined,condition:string|undefined,conditions:string[]):boolean {
+  return index!==undefined && Number.isInteger(index) && index>=0 && index<conditions.length &&
+    !!condition?.trim() && conditions[index]===condition;
 }
-export function goalClarificationReady(c:GoalClarification|null|undefined,conditions:string[],digitalUse:boolean):boolean {
-  return !!c && validGoalClarification(c,conditions) && c.intent==='OBSERVABLE_CHANGE' &&
-    c.reduction!=='UNSURE' && (!digitalUse || (!!c.observableChange?.trim() && goalProtectionDomains.every(k=>c.protections?.[k])));
+export function validGoalClarification(c:GoalClarification, conditions:string[]):boolean {
+  return (c.statementVersion===undefined || c.statementVersion==='PERSONAL_GOAL_V2')
+    && (c.intent===undefined || ['OBSERVABLE_CHANGE','OBEDIENCE_ONLY','DURATION_ONLY','UNSURE'].includes(c.intent))
+    && (c.reduction===undefined || ['YES','NO','UNSURE'].includes(c.reduction))
+    && optionalGoalText(c.observableChange) && optionalGoalText(c.originalExpectation,4000)
+    && Object.entries(c.protections ?? {}).every(([key,p]) => goalProtectionDomains.some(k=>k===key) && !!p &&
+      (p.kind==='CONDITION' ? Number.isInteger(p.index) && p.index>=0 && !!conditions[p.index]?.trim() :
+        p.kind==='PROVIDED' ? optionalGoalText(p.condition) && optionalGoalText(p.caregiverAction) && optionalGoalText(p.observation) &&
+          (p.index===undefined || matchingCondition(p.index,p.condition,conditions)) :
+        p.kind==='NOT_APPLICABLE' ? optionalGoalText(p.reason) : p.kind==='NONE'||p.kind==='UNKNOWN'));
+}
+export function goalClarificationReady(c:GoalClarification|null|undefined,conditions:string[],digitalUse:boolean,target:string):boolean {
+  return !!c && validGoalClarification(c,conditions) && c.statementVersion==='PERSONAL_GOAL_V2' &&
+    c.intent==='OBSERVABLE_CHANGE' && (c.reduction==='YES'||c.reduction==='NO') &&
+    !!c.observableChange?.trim() && c.observableChange===target &&
+    (!digitalUse || goalProtectionDomains.every(k=>{
+      const p=c.protections?.[k];
+      return p?.kind==='PROVIDED' ? matchingCondition(p.index,p.condition,conditions) && !!p.caregiverAction?.trim() && !!p.observation?.trim() :
+        p?.kind==='NOT_APPLICABLE' && !!p.reason?.trim();
+    }));
 }
 
 export interface GoalContractInput {

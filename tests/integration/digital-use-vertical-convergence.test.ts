@@ -604,7 +604,7 @@ describe('Digital Use vertical convergence', () => {
     expect(formulation.dependencyRefs?.length).toBeGreaterThan(0);
     return {
       operation: 'SAVE',
-      clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
+      clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"Reduce disruptive evening device use while preserving required study contact.","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
       problemFormulationId: formulation.id,
       problemFormulationVersion: formulation.version,
       baselineRefs: [baseline],
@@ -614,8 +614,7 @@ describe('Digital Use vertical convergence', () => {
         'Track bedtime, conflict intensity, and required-study access.',
       observationWindow: '14 days',
       protectiveConditions: [
-        'Preserve schoolwork and necessary family contact.',
-      ],
+        'Preserve schoolwork and necessary family contact.', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
       parentActions: [
         'Use one agreed transition prompt and avoid escalating conflict.',
       ],

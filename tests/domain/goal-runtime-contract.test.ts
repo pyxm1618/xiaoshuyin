@@ -3,6 +3,8 @@ import {
   assertGoalDependenciesCoverProblemFormulation,
   normalizedGoalContract,
   validateGoalContract,
+  goalClarificationReady,
+  type GoalClarification,
   type DependencyRef,
   type GoalContractInput,
 } from '@xiaoshuyin/domain';
@@ -134,4 +136,13 @@ describe('Common Core Goal contract', () => {
       { type: 'ASSERTION', id: EVIDENCE_ID },
     ]);
   });
+});
+
+it('distinguishes incomplete or contradictory authored drafts from a non-Digital Use goal without inventing three scene protections',()=>{
+  const target='After the shared meal we can agree on one question and record what we each actually said.';
+  const c:GoalClarification={statementVersion:'PERSONAL_GOAL_V2',intent:'OBSERVABLE_CHANGE',reduction:'NO',observableChange:target};
+  expect(goalClarificationReady(c,['Preserve the usual family routine.'],false,target)).toBe(true);
+  expect(goalClarificationReady(c,['Preserve the usual family routine.'],true,target)).toBe(false);
+  expect(goalClarificationReady(c,[],false,'Different version')).toBe(false);
+  expect(goalClarificationReady({...c,statementVersion:undefined},[],false,target)).toBe(false);
 });

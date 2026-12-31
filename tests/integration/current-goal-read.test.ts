@@ -299,14 +299,14 @@ it('serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REV
       headers: { ...commandHeaders(manager.token, 'cgr-save-v1'), 'if-match': `"case-v${ctx.caseVersion}"` },
       payload: {
         operation: 'SAVE',
-        clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
+        clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"Reduce evening phone time","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
         targetDescription: 'Reduce evening phone time',
         observationMethod: 'Family evening log',
         observationWindow: '14 days',
-        protectiveConditions: ['No shaming'],
+        protectiveConditions: ['No shaming', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
         parentActions: ['Turn off Wi-Fi at 21:30'],
         reviewPoint: 'Day 7 review',
         dependencyRefs: formulation.dependencyRefs,
@@ -334,11 +334,11 @@ it('serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REV
       content: {
         state: 'AVAILABLE',
         value: {
-          clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
+          clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"Reduce evening phone time","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
           targetDescription: 'Reduce evening phone time',
           observationMethod: 'Family evening log',
           observationWindow: '14 days',
-          protectiveConditions: ['No shaming'],
+          protectiveConditions: ['No shaming', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
           parentActions: ['Turn off Wi-Fi at 21:30'],
           reviewPoint: 'Day 7 review',
           baselineRefs: { state: 'AVAILABLE', value: [baselineRef] },
@@ -443,14 +443,14 @@ async function setupProtectedGoalScenario(
       headers: { ...commandHeaders(manager.token, 'cgr-prot-v1'), 'if-match': `"case-v${ctx.caseVersion}"` },
       payload: {
         operation: 'SAVE',
-        clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
+        clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"Protected phone boundary","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
         targetDescription: 'Protected phone boundary',
         observationMethod: 'Evening check',
         observationWindow: '7 days',
-        protectiveConditions: ['Supportive dialogue'],
+        protectiveConditions: ['Supportive dialogue', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
         parentActions: ['Gentle reminder at 21:20'],
         reviewPoint: 'Day 7',
         dependencyRefs: formulation.dependencyRefs,
@@ -481,14 +481,14 @@ async function setupProtectedGoalScenario(
       headers: { ...commandHeaders(manager.token, 'cgr-prot-v2'), 'if-match': `"case-v${g1.caseVersion}"` },
       payload: {
         operation: 'SAVE',
-        clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
+        clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"Protected phone boundary","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
         targetDescription: 'Protected phone boundary',
         observationMethod: 'Evening check',
         observationWindow: '7 days',
-        protectiveConditions: ['Supportive dialogue'],
+        protectiveConditions: ['Supportive dialogue', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
         parentActions: ['Gentle reminder at 21:20'],
         reviewPoint: 'Day 7',
         dependencyRefs: [
@@ -897,14 +897,14 @@ it('B-1 / 55P03 / post-commit: recovers DB 42501 via SAVEPOINT without silent RO
       headers: { ...commandHeaders(manager.token, 'cgr-obs-goal'), 'if-match': `"case-v${prot.g2.caseVersion}"` },
       payload: {
         operation: 'SAVE',
-        clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
+        clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"Expiring obs test","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [formulation.evidenceRefs[0]],
         targetDescription: 'Expiring obs test',
         observationMethod: 'Check',
         observationWindow: '7 days',
-        protectiveConditions: ['Calm'],
+        protectiveConditions: ['Calm', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
         parentActions: ['Remind'],
         reviewPoint: 'Day 7',
         dependencyRefs: [
@@ -975,14 +975,14 @@ it('B-2 / Concurrency matrix: samples releaseAt after downstream compliance/cons
       headers: { ...commandHeaders(manager.token, 'b2-save-goal'), 'if-match': `"case-v${ctx.caseVersion}"` },
       payload: {
         operation: 'SAVE',
-        clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
+        clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"B-2 clock & concurrency target","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [formulation.evidenceRefs[0]],
         targetDescription: 'B-2 clock & concurrency target',
         observationMethod: 'Daily check',
         observationWindow: '7 days',
-        protectiveConditions: ['Respectful tone'],
+        protectiveConditions: ['Respectful tone', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
         parentActions: ['Check at 20:00'],
         reviewPoint: 'Day 7',
         dependencyRefs: [
@@ -1456,14 +1456,14 @@ it('B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gate
       headers: { ...commandHeaders(manager.token, 'b3-save-ok'), 'if-match': `"case-v${ctx.caseVersion}"` },
       payload: {
         operation: 'SAVE',
-        clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
+        clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"B-3 matrix goal","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
         targetDescription: 'B-3 matrix goal',
         observationMethod: 'Check',
         observationWindow: '7 days',
-        protectiveConditions: ['Calm'],
+        protectiveConditions: ['Calm', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
         parentActions: ['Remind'],
         reviewPoint: 'Day 7',
         dependencyRefs: b3Deps,
@@ -1512,14 +1512,14 @@ it('B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gate
       headers: { ...commandHeaders(manager.token, 'b3-save-v2'), 'if-match': `"case-v${g1.caseVersion}"` },
       payload: {
         operation: 'SAVE',
-        clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
+        clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"B-3 matrix goal v2","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
         targetDescription: 'B-3 matrix goal v2',
         observationMethod: 'Check',
         observationWindow: '7 days',
-        protectiveConditions: ['Calm'],
+        protectiveConditions: ['Calm', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
         parentActions: ['Remind'],
         reviewPoint: 'Day 7',
         dependencyRefs: b3Deps2,
@@ -1583,14 +1583,14 @@ it('B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gate
       headers: { ...commandHeaders(manager.token, 'b3-save-v4'), 'if-match': `"case-v${g2B3.caseVersion}"` },
       payload: {
         operation: 'SAVE',
-        clarification: {"intent":"OBSERVABLE_CHANGE","observableChange":"At the agreed time we both put the screens away and begin our evening routine together.","reduction":"NO","protections":{"sleep":{"kind":"NOT_APPLICABLE","reason":"This test task takes place during daytime, not during rest."},"necessaryLearningOrContact":{"kind":"CONDITION","index":0},"familyConflict":{"kind":"NOT_APPLICABLE","reason":"The caregiver changes only their own routine and does not enforce a rule on the child."}}} as const,
+        clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"B-3 matrix goal v4","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
         targetDescription: 'B-3 matrix goal v4',
         observationMethod: 'Check',
         observationWindow: '7 days',
-        protectiveConditions: ['Calm'],
+        protectiveConditions: ['Calm', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
         parentActions: ['Remind'],
         reviewPoint: 'Day 7',
         dependencyRefs: b3Deps2,
@@ -1660,24 +1660,31 @@ it('requires persisted explicit clarification at the actual family entry, preser
   try {
     const {app,casePath,manager,formulation,pfId,pfVersion}=ctx;
     let version=ctx.caseVersion;
-    const target='孩子能听话一点？我们其实想用两小时作指标，同时避免晚睡与争执。';
+    const target='孩子愿意和我们一起吃晚饭，自愿按约定过渡；‘听话’不是唯一目的，两小时只是观察指标。';
     const base = {operation:'SAVE',problemFormulationId:pfId,problemFormulationVersion:pfVersion,
       baselineRefs:[formulation.evidenceRefs[0]],targetDescription:target,observationMethod:'一起记录几点睡、是否争执',
       observationWindow:'未来一周',protectiveConditions:['照常睡觉','保留联系','有分歧先暂停'],parentActions:['我先关掉自己的屏幕'],
       reviewPoint:'下个周末一起复盘',dependencyRefs:formulation.dependencyRefs,participantResponsibilities:[]};
     const req=(payload:Record<string,unknown>,key:string,v:number)=>app.inject({method:'POST',url:casePath+'/goals',
       headers:{...auth(manager.token),'idempotency-key':key,'if-match':'"case-v'+v+'"'},payload});
-    const ready={intent:'OBSERVABLE_CHANGE',observableChange:'到了约好的时间能结束游戏，一起坐下吃晚饭。',reduction:'YES',protections:{sleep:{kind:'CONDITION',index:0},
-      necessaryLearningOrContact:{kind:'CONDITION',index:1},familyConflict:{kind:'CONDITION',index:2}}};
+    const ready={"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"孩子愿意和我们一起吃晚饭，自愿按约定过渡；‘听话’不是唯一目的，两小时只是观察指标。","reduction":"YES","protections":{"sleep":{"kind":"PROVIDED","index":0,"condition":"照常睡觉","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":1,"condition":"保留联系","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":2,"condition":"有分歧先暂停","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}};
     const partial={sleep:ready.protections.sleep,familyConflict:ready.protections.familyConflict};
     for(const raw of ['让孩子听话','每天少玩两个小时','Reduce evening phone time']){
-      const drafted=await req({...base,targetDescription:raw,protectiveConditions:['无'],clarification:{intent:'OBSERVABLE_CHANGE',reduction:'NO'}},'only-raw-'+version,version);
+      const exactOld={intent:'OBSERVABLE_CHANGE',reduction:'YES',observableChange:raw==='让孩子听话'?'孩子更听话一些':raw,protections:{sleep:{kind:'CONDITION',index:0},necessaryLearningOrContact:{kind:'CONDITION',index:0},familyConflict:{kind:'CONDITION',index:0}}};
+      const drafted=await req({...base,targetDescription:raw,observationMethod:raw==='让孩子听话'?'每天看孩子有没有按要求照做':'每天观察游戏时长有无减少',protectiveConditions:['无'],clarification:exactOld},'only-raw-'+version,version);
       expect(drafted.statusCode,drafted.body).toBe(201);version=drafted.json().caseVersion;
       const v=await app.inject({method:'GET',url:casePath+'/goals/current',headers:auth(manager.token)});
-      expect(v.json().goal.content.value.targetDescription).toBe(raw);expect(v.json().confirm.decision).toBe('BLOCKED');
+      expect(v.json().goal.content.value.targetDescription).toBe(raw);expect(v.json().goal.content.value.clarification).toEqual(exactOld);expect(v.json().confirm.decision).toBe('BLOCKED');
       expect((await req({operation:'CONFIRM',goalId:drafted.json().goalId,goalVersion:drafted.json().goalVersion},'no-confirm-'+version,version)).statusCode).toBe(409);
     }
-    for (const [i,c] of [{...ready,intent:'DURATION_ONLY'}, {...ready,reduction:'NO',protections:partial},
+    // A declared protection must really identify the exact condition in this version.
+    const wrongCondition=await req({...base,clarification:{...ready,protections:{...ready.protections,sleep:{...ready.protections.sleep,index:1}}}},'wrong-protection-binding-'+version,version);
+    expect(wrongCondition.statusCode,wrongCondition.body).toBe(422);
+    const again=await app.inject({method:'GET',url:casePath+'/goals/current',headers:auth(manager.token)});
+    expect(again.json().caseVersion).toBe(version);
+    for (const [i,c] of [{...ready,observableChange:'另一份互相矛盾的变化'}, {...ready,protections:{...ready.protections,sleep:{kind:'NONE'}}}, {...ready,protections:{...ready.protections,sleep:{kind:'UNKNOWN'}}},
+      {...ready,protections:{...ready.protections,sleep:{kind:'PROVIDED',condition:'照常睡觉',index:0}}}, {observableChange:'尚未做出单选的本人原话'},
+      {...ready,intent:'DURATION_ONLY'}, {...ready,reduction:'NO',protections:partial},
       {intent:'OBSERVABLE_CHANGE',reduction:'NO',observableChange:'完成晚饭交接'},undefined,{intent:'UNSURE',reduction:'NO'}, {intent:'OBEDIENCE_ONLY',reduction:'NO'},
       {intent:'OBSERVABLE_CHANGE',reduction:'UNSURE'}, {...ready,protections:partial},ready].entries()) {
       const payload=c===undefined?base:{...base,clarification:c}; const old=version;const sk='real-save-125-'+i;
