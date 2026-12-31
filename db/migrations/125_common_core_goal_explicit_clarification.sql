@@ -13,6 +13,24 @@ ALTER TABLE public.goals ADD CONSTRAINT goals_protective_conditions_check CHECK 
   )
 );
 
+-- Formal eligibility only. Fixed Unicode Default_Ignorable_Code_Point + Cc
+-- ranges (U+0000 cannot exist in PostgreSQL text), and Unicode White_Space
+-- trim. Original saved text is never normalized or replaced. C collation
+-- makes code-point ranges independent of the application's locale.
+CREATE FUNCTION app.goal_visible_eligibility_text(p_value text) RETURNS text
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $function$
+  SELECT regexp_replace(
+    regexp_replace(COALESCE(p_value,'') COLLATE "C",
+      U&'[\0001-\001F\007F-\009F\00AD\034F\061C\115F-\1160\17B4-\17B5\180B-\180F\200B-\200F\202A-\202E\2060-\206F\3164\FE00-\FE0F\FEFF\FFA0\FFF0-\FFF8\+01BCA0-\+01BCA3\+01D173-\+01D17A\+0E0000-\+0E0FFF]','','g'),
+    U&'^[\0009-\000D\0020\0085\00A0\1680\2000-\200A\2028-\2029\202F\205F\3000]+|[\0009-\000D\0020\0085\00A0\1680\2000-\200A\2028-\2029\202F\205F\3000]+$','','g');
+$function$;
+REVOKE ALL ON FUNCTION app.goal_visible_eligibility_text(text) FROM PUBLIC, xiaoshuyin_app;
+CREATE FUNCTION app.goal_actual_required_text(p_value text) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $function$
+  SELECT app.goal_visible_eligibility_text(p_value) NOT IN ('','无');
+$function$;
+REVOKE ALL ON FUNCTION app.goal_actual_required_text(text) FROM PUBLIC, xiaoshuyin_app;
+
 CREATE FUNCTION app.goal_clarification_valid(c jsonb, conditions jsonb, ready boolean, digital_use boolean, target text)
 RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $function$
 DECLARE item jsonb; k text; part text; idx numeric;
@@ -28,8 +46,9 @@ BEGIN
     IF c ? part AND (jsonb_typeof(c->part) IS DISTINCT FROM 'string' OR length(c->>part)>(CASE WHEN part='originalExpectation' THEN 4000 ELSE 2000 END)) THEN RETURN false; END IF;
   END LOOP;
   IF ready AND (jsonb_array_length(conditions)=0 OR c->>'statementVersion' IS DISTINCT FROM 'PERSONAL_GOAL_V2' OR c->>'intent' IS DISTINCT FROM 'OBSERVABLE_CHANGE'
-    OR COALESCE(c->>'reduction','') NOT IN ('YES','NO') OR COALESCE(c->>'observableChange','') !~ '[^[:space:]]'
-    OR c->>'observableChange' IS DISTINCT FROM target) THEN RETURN false; END IF;
+    OR COALESCE(c->>'reduction','') NOT IN ('YES','NO') OR NOT app.goal_actual_required_text(c->>'observableChange')
+    OR c->>'observableChange' IS DISTINCT FROM target OR NOT app.goal_actual_required_text(target)
+    OR app.goal_visible_eligibility_text(target)='让孩子听话') THEN RETURN false; END IF;
   IF c ? 'protections' AND (jsonb_typeof(c->'protections') IS DISTINCT FROM 'object'
     OR ((c->'protections')-ARRAY['sleep','necessaryLearningOrContact','familyConflict']) <> '{}'::jsonb) THEN RETURN false; END IF;
   FOREACH k IN ARRAY ARRAY['sleep','necessaryLearningOrContact','familyConflict'] LOOP
@@ -47,7 +66,7 @@ BEGIN
       IF (item-ARRAY['kind','index','condition','caregiverAction','observation'])<>'{}'::jsonb THEN RETURN false; END IF;
       FOREACH part IN ARRAY ARRAY['condition','caregiverAction','observation'] LOOP
         IF item ? part AND (jsonb_typeof(item->part) IS DISTINCT FROM 'string' OR length(item->>part)>2000) THEN RETURN false; END IF;
-        IF ready AND digital_use AND COALESCE(item->>part,'') !~ '[^[:space:]]' THEN RETURN false; END IF;
+        IF ready AND digital_use AND NOT app.goal_actual_required_text(item->>part) THEN RETURN false; END IF;
       END LOOP;
       IF item ? 'index' THEN
         IF jsonb_typeof(item->'index') IS DISTINCT FROM 'number' THEN RETURN false; END IF;
@@ -59,7 +78,7 @@ BEGIN
       END IF;
     ELSIF item->>'kind'='NOT_APPLICABLE' THEN
       IF (item-ARRAY['kind','reason'])<>'{}'::jsonb OR (item ? 'reason' AND (jsonb_typeof(item->'reason') IS DISTINCT FROM 'string' OR length(item->>'reason')>2000)) THEN RETURN false; END IF;
-      IF ready AND digital_use AND COALESCE(item->>'reason','') !~ '[^[:space:]]' THEN RETURN false; END IF;
+      IF ready AND digital_use AND NOT app.goal_actual_required_text(item->>'reason') THEN RETURN false; END IF;
     ELSIF item->>'kind' IN ('NONE','UNKNOWN') THEN
       IF (item-ARRAY['kind'])<>'{}'::jsonb OR (ready AND digital_use) THEN RETURN false; END IF;
     ELSE RETURN false; END IF;
@@ -392,7 +411,9 @@ BEGIN
 
   -- Already holding this exact Goal version FOR UPDATE; never confirm legacy/unresolved declarations.
   IF NOT EXISTS (SELECT 1 FROM public.goals g WHERE g.id=v_goal_row_id
-    AND app.goal_clarification_valid(g.clarification,g.protective_conditions,true,v_package_binding IS NOT NULL,g.target_description)) THEN
+    AND app.goal_clarification_valid(g.clarification,g.protective_conditions,true,v_package_binding IS NOT NULL,g.target_description)
+    AND app.goal_actual_required_text(g.observation_method) AND app.goal_actual_required_text(g.observation_window)
+    AND app.goal_actual_required_text(g.review_point)) THEN
     RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID' USING ERRCODE='23514';
   END IF;
 
@@ -423,14 +444,14 @@ BEGIN
 
   FOR v_ref IN SELECT value FROM jsonb_array_elements(v_protective_conditions)
   LOOP
-    IF jsonb_typeof(v_ref)<>'string' OR btrim(v_ref #>> '{}')='' THEN
+    IF jsonb_typeof(v_ref)<>'string' OR NOT app.goal_actual_required_text(v_ref #>> '{}') THEN
       RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID' USING ERRCODE='23514';
     END IF;
   END LOOP;
 
   FOR v_ref IN SELECT value FROM jsonb_array_elements(v_parent_actions)
   LOOP
-    IF jsonb_typeof(v_ref)<>'string' OR btrim(v_ref #>> '{}')='' THEN
+    IF jsonb_typeof(v_ref)<>'string' OR NOT app.goal_actual_required_text(v_ref #>> '{}') THEN
       RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID' USING ERRCODE='23514';
     END IF;
   END LOOP;

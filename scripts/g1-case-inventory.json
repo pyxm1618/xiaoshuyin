@@ -2030,7 +2030,7 @@
   "tests/db/goal-responsibility-evidence-upgrade.test.ts": { "sourceSha256": "e3dbfd0ddec194972173c34af5bf22e37dede197b5e1c00cfd77ba995874c89a", "cases": [
     ["applies migration 044 over a real pre-044 ledger, preserves history, and installs a scoped guard"]
   ] },
-  "tests/db/goal-runtime-schema.test.ts": { "sourceSha256": "3e931b85412827dd6b76bfc8ba19ae95c38c53552b0994b6a1a3ab2657640987", "cases": [
+  "tests/db/goal-runtime-schema.test.ts": { "sourceSha256": "2c2ed539e4598bb43510e79ef580ff79b9253dc7e0e64efb9bff3f51dbafa3ac", "cases": [
     ["Common Core Goal DB guards","binds privileged ConfirmGoal to the authenticated Account Person"],
     ["Common Core Goal DB guards","binds saved_by_person_id to the authenticated production actor"],
     ["Common Core Goal DB guards","blocks a bound UNDER_14 Digital Use target even with valid guardian consent and no ACTIVE participation"],
@@ -2044,7 +2044,7 @@
     ["Common Core Goal DB guards","rejects constructing a pre-confirmed Goal through the runtime role"],
     ["Common Core Goal DB guards","writes the Case, Goal, Case Event and Business Audit in the persistence primitive"]
   ] },
-  "tests/db/goal-self-responsibility-commit.test.ts": { "sourceSha256": "85cbf0eeada82af7f037cef642fca2ff9bb133977efb62d5726e2e129af9e33b", "cases": [
+  "tests/db/goal-self-responsibility-commit.test.ts": { "sourceSha256": "df236ff3697c9d287610b6b9b97a3af937505d662f321943f025c1587dbf33b3", "cases": [
     ["maintains exact Goal responsibility on expire a Goal-only baseline"],
     ["maintains exact Goal responsibility on retract"],
     ["maintains exact Goal responsibility on withdraw with dependency"],
@@ -2373,7 +2373,7 @@
     ["T007 current confirmed caregiver return PostgreSQL boundaries","NR3 migrates the empty database with stable historical privileges and an exact no-op rerun"],
     ["T007 current confirmed caregiver return PostgreSQL boundaries","NR3 migrates the populated database with stable historical privileges and an exact no-op rerun"]
   ] },
-  "tests/db/phase4-caregiver-draft-persistence.test.ts": { "sourceSha256": "822df7756401fb7db4a78ab71e684cff78a5baeb932f0befda9af748fb02d640", "cases": [
+  "tests/db/phase4-caregiver-draft-persistence.test.ts": { "sourceSha256": "42e0fcb2f61c4a5806b8ec4fa39b79bc4e80d2565c5947a4017c8a2d75957d9c", "cases": [
     ["Phase 4 immutable draft persistence in PostgreSQL","binds the exact Case, Goal, selection, and caregiver and denies activation through raw writes"],
     ["Phase 4 immutable draft persistence in PostgreSQL","grants only scoped table reads and tracks the draft gateway migration"],
     ["Phase 4 immutable draft persistence in PostgreSQL","keeps historical rows readable and withholds both new writes after Formulation review invalidation"],
@@ -3102,7 +3102,7 @@
     ["Slice 34 A-TECH-v1 closed candidate","parses only the exact canonical A1001 sleep-impact field"],
     ["Slice 34 A-TECH-v1 closed candidate","rejects naked IDs, other fields, free text, malformed JSON and false Facts"]
   ] },
-  "tests/domain/goal-runtime-contract.test.ts": { "sourceSha256": "2578dcc01d1c8cc7b52648174290304ebda9dbdfadf9c62e86ce747b0dff56c8", "cases": [
+  "tests/domain/goal-runtime-contract.test.ts": { "sourceSha256": "7db778beb4deeab168c3acfe8d0f0ce53591c2c57834131cb46c4ce237b0df8e", "cases": [
     ["Common Core Goal contract","accepts Problem Formulation requiring PACKAGE:DIGITAL_USE:v1 and requires candidate to cover it"],
     ["Common Core Goal contract","accepts authorized PACKAGE dependency in Goal contract"],
     ["Common Core Goal contract","accepts the complete frozen minimum contract"],
@@ -3121,7 +3121,10 @@
     ["Common Core Goal contract","rejects invalid PACKAGE dependency format: empty version"],
     ["Common Core Goal contract","rejects unsupported Goal CONTENT_VERSION dependency in the domain"],
     ["Common Core Goal contract","rejects unsupported Goal POLICY dependency in the domain"],
-    ["Common Core Goal contract","requires traceable Evidence for represented participant responsibility"]
+    ["Common Core Goal contract","requires traceable Evidence for represented participant responsibility"],
+    ["distinguishes incomplete or contradictory authored drafts from a non-Digital Use goal without inventing three scene protections"],
+    ["formal Goal rejects the exact Authority example, whole no-content answers and Unicode-visible emptiness while preserving drafts and legitimate containing words"],
+    ["permits an explicitly structured empty protective draft only for SAVE, not legacy or formal validation"]
   ] },
   "tests/domain/goal-self-responsibility.test.ts": { "sourceSha256": "1d311e3b14599a3e78274bb35443381828c3ebda5654a6326c2bcd03057ff386", "cases": [
     ["§2 participation Goal responsibility transport","keeps the legacy reply and receipt separate from the new discriminators"],
@@ -4209,7 +4212,7 @@
     ["case primary switch conflicts (T726)","returns 404 for a missing target and a malformed uuid"],
     ["case primary switch conflicts (T726)","shape errors (422) win over a stale view (which would be 409)"]
   ] },
-  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "0ee50da398779020f6cdf44425e6d3cb69fc0c941d10b34fd9ce76005c282014", "cases": [
+  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "f32e8d45f2f01d1fa6cfc25ac073bcb4c8b0ab604cca515fa2acc88d08d55636", "cases": [
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","binds CONTINUE feedback to its exact review checkpoint (new feedback false)"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","binds CONTINUE feedback to its exact review checkpoint (new feedback true)"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels only exact live queue jobs and leaves all mismatched, terminal and other Family rows untouched"],
@@ -4542,7 +4545,7 @@
     ["Consent Request Integration (T052)","T052: no family → 404"],
     ["Consent Request Integration (T052)","T052: response and DB contain no child PII"]
   ] },
-  "tests/integration/consent-revoke-serialization.test.ts": { "sourceSha256": "99650b4d13e7ea4eeec62004aeadef2a11f587e6de69a329a3f8d3fe23e88088", "cases": [
+  "tests/integration/consent-revoke-serialization.test.ts": { "sourceSha256": "36200b7f304348f5153df054264e6df08fcbe16efece55b6481d81bcdfe19e47", "cases": [
     ["T074 lawful Consent revocation serialization","MAJOR-01 preserves unauthorized and invalid-ref denials before a held Family fence"],
     ["T074 lawful Consent revocation serialization","MAJOR-01 refreshes current refs after the Family wait and never migrates an existing group"],
     ["T074 lawful Consent revocation serialization","MAJOR-01 rolls back conflict propagation and retries the same refs without new receipts or unrelated changes"],
@@ -4664,11 +4667,13 @@
     ["Current Family Determinism (G11)","guardian consent grant → 409 on ambiguity"],
     ["Current Family Determinism (G11)","guardian consent request → 409 on ambiguity"]
   ] },
-  "tests/integration/current-goal-read.test.ts": { "sourceSha256": "36c72e690c309f5e42f54d2714ecb062a926ffde416b7ccf44bf8ea2cf52b6ed", "cases": [
+  "tests/integration/current-goal-read.test.ts": { "sourceSha256": "db7e2bbbe108688711f6dd0b27f2d873969c52dc2216dc944effe60e8db90e4f", "cases": [
     ["B-1 / 55P03 / post-commit: recovers DB 42501 via SAVEPOINT without silent ROLLBACK, retries 55P03 once and 500s on exhaustion, and enforces post-commit expiry short-circuit"],
     ["B-2 / Concurrency matrix: samples releaseAt after downstream compliance/consent/scene locks and proves two-winner serialization for hard disable/re-enable and real HTTP writers"],
     ["B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gates, MASKED content/boundFormulation, and dual-client stale confirm rejection"],
+    ["RR8 actual authored Goal qualification rejects four exact independent examples and visible empty protected fields without rewriting raw drafts"],
     ["gates protected 059 confirmation behind the finite bridge, checks expiry & DB clock skew, and proves two-winner concurrency with zero writes"],
+    ["requires persisted explicit clarification at the actual family entry, preserves raw words, replay and the useful metric"],
     ["serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REVIEW preservation, old-F binding separation, no HEAD, and zero business writes"]
   ] },
   "tests/integration/data-request-own-message-scope.test.ts": { "sourceSha256": "889f1476e2eedef9f24a216f975d765ee11d745eb1448f5440184147a7e436e7", "cases": [
@@ -4772,7 +4777,7 @@
     ["Slice 15 authority-reconciled A5001 runtime","subject drift and control-plane drift fail closed with zero A5001 truth"],
     ["Slice 15 authority-reconciled A5001 runtime","test-only exact package completes A5001 atomically and leaves A5002 untouched"]
   ] },
-  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "d312b54439342074e124bca69009fb87cf36365ed28aebd44ac6c781b7afa370", "cases": [
+  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "3e459cfa0e68f73c9b2ff778867cf4d596cfa256f8b302b5854d015a491a4934", "cases": [
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","A1000 bounds detached eligibility snapshot calls and recovers after fallback"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","A1000 bounds detached policy snapshot calls and recovers after fallback"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","A1000 configured returns full frozen body with stable facts, same-adult relogin and RETURN_MAIN"],
@@ -5042,7 +5047,7 @@
     ["Slice 13 FAMILY_ALLIANCE evidence capacity","preserves long feasibility, progress and help originals with separate note references"],
     ["Slice 13 FAMILY_ALLIANCE evidence capacity","round trips capacity boundaries, corrections and public validation over real TCP and PostgreSQL"]
   ] },
-  "tests/integration/digital-use-family-alliance-runtime.test.ts": { "sourceSha256": "da938764bb22e012c4770d6421d7717e1b3ed2aed7e0cb744f90e20c1ba0789c", "cases": [
+  "tests/integration/digital-use-family-alliance-runtime.test.ts": { "sourceSha256": "bee30707f03a7685f9ce43215c17b2d24f0c8a26cc44e30f8355a5cdb308f57a", "cases": [
     ["Slice 13 FAMILY_ALLIANCE canonical runtime","AS-01..AS-13 executes legal entry, parallel target management and all ten exact target families"],
     ["Slice 13 FAMILY_ALLIANCE canonical runtime","AS-03/06/09/38 preserves A3000, A3002 and help/reselection history on re-entry"],
     ["Slice 13 FAMILY_ALLIANCE canonical runtime","AS-05/31/32/33 gives stable idempotent A3002 semantics and one current selection truth"],
@@ -5246,11 +5251,42 @@
     ["T1218 Digital Use runtime hardening","serializes duplicate TIMELINE artifact revisions under concurrent inserts"],
     ["T1218 Digital Use runtime hardening","serializes mutually-exclusive A2004 branch responses to exactly one legal next node"]
   ] },
-  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "59ba5035d7fe98d927c0b107f85badd292223957d304dedf34ef5c4da16f27fc", "cases": [
+  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "d461f9487846336c41bf902ca8959fb6f6b0b38eec9ab29e65eb03b68d42c2ae", "cases": [
     ["Digital Use vertical convergence","A3000 serves six original v2 hints on first and cold reads without writing or gating the six answers"],
     ["Digital Use vertical convergence","Golden E2E reaches real authority boundary without business-state fabrication"],
     ["Digital Use vertical convergence","T1 canonical deterministic E2E reaches PLANNING only through formal ConfirmGoal"],
     ["Digital Use vertical convergence","exposes every formal Phone Contract / Roleplay runtime route in canonical OpenAPI and keeps malformed requests at 422"],
+    ["Digital Use vertical convergence","family multistep recovery actual confirmed old formulation retains prior history in GOALS through DECLINED"],
+    ["Digital Use vertical convergence","family multistep recovery actual confirmed old formulation retains prior history in GOALS through F"],
+    ["Digital Use vertical convergence","family multistep recovery actual confirmed old formulation retains prior history in GOALS through UNKNOWN"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route false/01002/DECLINED/A"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route false/01002/DECLINED/B"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route false/01002/F/A"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route false/01002/F/B"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route false/01002/UNKNOWN/A"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route false/01002/UNKNOWN/B"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route false/01003/DECLINED/A"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route false/01003/DECLINED/B"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route false/01003/F/A"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route false/01003/F/B"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route false/01003/UNKNOWN/A"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route false/01003/UNKNOWN/B"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route true/01002/DECLINED/B"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route true/01002/F/B"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route true/01002/UNKNOWN/B"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route true/01003/DECLINED/B"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route true/01003/F/B"],
+    ["Digital Use vertical convergence","family multistep recovery actual final evidence and usable route true/01003/UNKNOWN/B"],
+    ["Digital Use vertical convergence","family review correction A to B recalculates the already answered relationship without a new statement"],
+    ["Digital Use vertical convergence","family review correction A to C recalculates the already answered relationship without a new statement"],
+    ["Digital Use vertical convergence","family review correction A to D recalculates the already answered relationship without a new statement"],
+    ["Digital Use vertical convergence","family review correction A to E recalculates the already answered relationship without a new statement"],
+    ["Digital Use vertical convergence","family review correction B to A recalculates the already answered relationship without a new statement"],
+    ["Digital Use vertical convergence","family review correction C to A recalculates the already answered relationship without a new statement"],
+    ["Digital Use vertical convergence","family review correction D to A recalculates the already answered relationship without a new statement"],
+    ["Digital Use vertical convergence","family review correction E to A recalculates the already answered relationship without a new statement"],
+    ["Digital Use vertical convergence","family review correction retained edge impact=false binds only the corrected inputs and replays once"],
+    ["Digital Use vertical convergence","family review correction retained edge impact=true binds only the corrected inputs and replays once"],
     ["Digital Use vertical convergence","holds new work in both legacy lanes until the exact repaired solution is complete"],
     ["Digital Use vertical convergence","holds the synthetic external acquireApproval lease until HTTP answer settlement"],
     ["Digital Use vertical convergence","holds the synthetic external acquireQualification lease until HTTP answer settlement"],
@@ -5459,19 +5495,21 @@
     ["FE002 service entry and bounded consent recovery","notice: anonymous callers receive the exact body and evidence statements"],
     ["FE002 service entry and bounded consent recovery","revocation and superseded grants restore the current REVOKED fact, not a historical grant"]
   ] },
-  "tests/integration/first-goal-baseline-recovery.test.ts": { "sourceSha256": "1d11e3ff2e51464e36b677fe86b1b60b67ee01278c92546ab8e3ab501202a185", "cases": [
+  "tests/integration/first-goal-baseline-recovery.test.ts": { "sourceSha256": "6b8fd961f6a51138c43930008f411dd7cd57d17f28d9544d3cc354b42a11f6ab", "cases": [
     ["F package binding must authorize recording, replay, original reading and selected SAVE"],
+    ["RR5 explicit withdrawn last protection becomes the actual current draft across cold login; a genuinely completed successor alone may confirm"],
     ["each actual processing subject, including the valid minor target, must have effective age authority now"],
+    ["holds an old confirm across an edit, recovers the author original on fresh login, and commits the repaired current goal only once"],
     ["new credentials, Case/F, adult and cutoff are independently required; a marked source never falls back to ordinary SAVE"],
     ["one new prospective original survives real logout and relogin; GET and selection do not SAVE or confirm"],
     ["same-household non-manager and missing or inapplicable processing authority do not reveal or adopt an original"],
     ["top and RELEASEd child markers cannot be recovered until physical COMMIT; rollback and ACL leave no provenance"],
     ["two committed marks stay ambiguous even when the current source RLS hides the other, and hard deletion does not choose a survivor"]
   ] },
-  "tests/integration/goal-self-responsibility.test.ts": { "sourceSha256": "41971d03f8f269bbe71f4551773524e7a2748febbb5c322ffc83caaf98c4152d", "cases": [
+  "tests/integration/goal-self-responsibility.test.ts": { "sourceSha256": "640a49e5721d4aed780c18c8bf88cccf4b4fe4dc3158b78187e89c74cd73efe8", "cases": [
     ["records and retracts an active minor’s explicit Goal responsibility while preserving ordinary replies"]
   ] },
-  "tests/integration/goal-target-compliance-finding2.test.ts": { "sourceSha256": "81db8c813fea3de308cd8f4d8e08944d0fceec4a2face25640eda47829ccb77b", "cases": [
+  "tests/integration/goal-target-compliance-finding2.test.ts": { "sourceSha256": "670b82e4487fc88ca516f19ec0620a7f047d0b4c9602d96a4b19481d22a70511", "cases": [
     ["A/#2 Goal compliance includes the bound Digital Use target","blocks Goal Confirm when the bound non-participant target drifts after Save"],
     ["A/#2 Goal compliance includes the bound Digital Use target","blocks Goal Save after a bound non-participant target drifts to UNKNOWN"],
     ["A/#2 Goal compliance includes the bound Digital Use target","does not promote a parent observation of an active child to the child’s commitment"]
@@ -6133,13 +6171,14 @@
     ["T3816 confirmed return attachment over TCP","rolls back a failed settlement and converges racing requests without extending the lifetime"],
     ["T3816 confirmed return attachment over TCP","skips locked expiry, retries a failed sweep on the registered interval, and preserves the original review"]
   ] },
-  "tests/integration/own-observed-member-names.test.ts": { "sourceSha256": "aeed1a663fe8fb583373bf2ffd87e088f39c273c96dcbbe5274d48e791defa89", "cases": [
+  "tests/integration/own-observed-member-names.test.ts": { "sourceSha256": "0dc1ec0b61787168cb8041c79d7f3d15f2e2e47404c8c55cb763a329be85404d", "cases": [
     ["U03 exact own observation (ordinary app role, loopback TCP)","a real source from another family involving exactly the same person and account cannot be re-used under new family context"],
     ["U03 exact own observation (ordinary app role, loopback TCP)","a warm snapshot echo or deleted source does not prove authorship; a retained older than 90d receipt still does"],
     ["U03 exact own observation (ordinary app role, loopback TCP)","actual concurrent warm replacement invalidates an in-flight conditional edit without superseding the replacement"],
     ["U03 exact own observation (ordinary app role, loopback TCP)","cold same person with no cached child, value or idempotency key gets original, changes it exactly once then cold-reads new reference"],
     ["U03 exact own observation (ordinary app role, loopback TCP)","entered request whose real test session expires behind a target lock cannot release a name or commit a conditional write"],
     ["U03 exact own observation (ordinary app role, loopback TCP)","foreign author on same source, ambiguous current rows and a different source on the same target never become owned names"],
+    ["U03 exact own observation (ordinary app role, loopback TCP)","identifies an older explicitly chosen own creation after cold login, never a roster guess; records once and returns the proven named origin"],
     ["U03 exact own observation (ordinary app role, loopback TCP)","malformed tags, extra field, other actor/family or future adult source fail closed; unknown inputs never acquire identifiers"],
     ["U03 exact own observation (ordinary app role, loopback TCP)","missing or malformed settled 204 proof never restarts an edit or makes the current successor visible"],
     ["U03 exact own observation (ordinary app role, loopback TCP)","page limit is based only on 21 eligible observations; same labels never collapse, authority is revalidated on the next page"],
@@ -6328,7 +6367,7 @@
     ["U09 current own pending confirmation recovery over TCP","waits for a writer-first same-version feasibility transition instead of returning a stale pending reference"],
     ["U09 current own pending confirmation recovery over TCP","will not pick an earlier pending plan when the real all-format head is not a narrow action plan"]
   ] },
-  "tests/integration/phase4-caregiver-execution-feedback.test.ts": { "sourceSha256": "7f1d9f2a9d5248fc16e66a713aad15fab8b1da087785fe9f7839b2d2337d7818", "cases": [
+  "tests/integration/phase4-caregiver-execution-feedback.test.ts": { "sourceSha256": "551aad4b89d3faac6452acf71b5a1a1810f3e338ced849955a1045bffb776c24", "cases": [
     ["T007 real network caregiver execution feedback","EF11 rejects correctly signed contradictory raw JSON, types, scope, expiry and cross-domain MACs"],
     ["T007 real network caregiver execution feedback","EF11 rejects each modified MAC byte over real HTTP (mac-first)"],
     ["T007 real network caregiver execution feedback","EF11 rejects each modified MAC byte over real HTTP (mac-fourth)"],
@@ -6448,7 +6487,7 @@
     ["T007 Complete exact additive OpenAPI contract","rejects wrong completion version"],
     ["T007 Complete exact additive OpenAPI contract","rejects wrong resume source revision"]
   ] },
-  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "03229f67cfb4089bbda57fe9e5c104c8ce8d0d974185b06129062932f01bc9f9", "cases": [
+  "tests/integration/phase4-caregiver-review-complete.test.ts": { "sourceSha256": "343771c116bfb1b8312129652246b532344ab627c41cf8117df9885353770a29", "cases": [
     ["T007 CASE_OVERALL complete and three real follow-throughs","RG-AS01 reassesses the exact corrected Goal once"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","RG-AS01 reassesses the exact original Goal once"],
     ["T007 CASE_OVERALL complete and three real follow-throughs","RG-AS01 reassesses the exact propagated Goal once"],
@@ -6752,7 +6791,7 @@
     ["problem formulation public surface (Slice 8)","registers exactly the four frozen formulation operations"],
     ["problem formulation public surface (Slice 8)","registers no internal command as a public route"]
   ] },
-  "tests/integration/problem-formulations-t835-idempotency.test.ts": { "sourceSha256": "d31268c0460272eb496e83235b8fd1896000a7225725717702fc0385c07b94dd", "cases": [
+  "tests/integration/problem-formulations-t835-idempotency.test.ts": { "sourceSha256": "9936a560308349f73e6e7d5bdfcf29f58670bac89f85a054283f0f4e1f086521", "cases": [
     ["T835 complete six-command idempotency","confirm: deterministic post-auth 4xx is persisted and replays after world change"],
     ["T835 complete six-command idempotency","confirm: same key + different payload is a mismatch with no mutation"],
     ["T835 complete six-command idempotency","confirm: same-key replay, concurrent same-key, exact audit"],
@@ -6762,6 +6801,7 @@
     ["T835 complete six-command idempotency","dispute: deterministic post-auth 4xx is persisted and replays after world change"],
     ["T835 complete six-command idempotency","dispute: same key + different payload is a mismatch with no mutation"],
     ["T835 complete six-command idempotency","dispute: same-key replay, concurrent same-key, exact audit"],
+    ["T835 complete six-command idempotency","family review U06 uses an actual own statement, then separately binds it as a pending factor; losing the version cannot silently change it"],
     ["T835 complete six-command idempotency","present: deterministic post-auth 4xx is persisted and replays after world change"],
     ["T835 complete six-command idempotency","present: same key + different payload is a mismatch with no mutation"],
     ["T835 complete six-command idempotency","present: same-key replay, concurrent same-key, exact audit"],
@@ -7538,7 +7578,7 @@
     ["Slice 11 current Digital Use authority regression","keeps purpose-separated duration and functional evidence instead of one total-duration gate"],
     ["Slice 11 current Digital Use authority regression","refuses total-duration-only and historical-band-only triage regardless of proposed outcome"]
   ] },
-  "tests/scenes/digital-use/digital-use-node-content.test.ts": { "sourceSha256": "dd8197a1b0ac75100e1d532b16e2623770e64eb397ccdb9884e35dc6d97808a9", "cases": [
+  "tests/scenes/digital-use/digital-use-node-content.test.ts": { "sourceSha256": "34a25fcf580a8666aa6a384f82e032114097083c55906557162003db0eef47a8", "cases": [
     ["R07 Digital Use node content registry","B04-38-A serves only the frozen A1001 product facts with exact provenance"],
     ["R07 Digital Use node content registry","B04-38-B rejects invalid A1001 registration \"bad\""],
     ["R07 Digital Use node content registry","B04-38-B rejects invalid A1001 registration null"],
@@ -7557,7 +7597,9 @@
     ["R07 Digital Use node content registry","R07-REG-04 professional questionnaire nodes fail closed without fabricated content (B04-38-G)"],
     ["R07 Digital Use node content registry","R07-REG-05 structured and unregistered nodes return the explicit missing list"],
     ["R07 Digital Use node content registry","binds family-facing A2002 choices and A2003 prompts to their exact Authority rows"],
-    ["R07 Digital Use node content registry","delivers the versioned A4001 product statements in the order accepted by the response"]
+    ["R07 Digital Use node content registry","delivers the versioned A4001 product statements in the order accepted by the response"],
+    ["R07 Digital Use node content registry","does not publish placeholder help for A3093"],
+    ["R07 Digital Use node content registry","does not publish placeholder help for A3103"]
   ] },
   "tests/scenes/digital-use/family-alliance-acceptance-evidence.test.ts": { "sourceSha256": "1c00d9973b91b630ce078168d72862ebfa8a16c60ce1af6b5c3c2db1f39bd22d", "cases": [
     ["Slice 13 acceptance evidence map","keeps acceptance ownership inside approved Slice13 and upstream-owner test surfaces"],
@@ -7583,6 +7625,12 @@
   ] },
   "tests/scenes/digital-use/family-alliance-requirement-traceability.test.ts": { "sourceSha256": "0a991c556de63090017eefaffdf5d32593dacee416a4229b679afc2a823a7bad", "cases": [
     ["Slice 13 frozen requirement traceability","keeps exactly S13-FR-001 through S13-FR-035 mechanically linked to tasks and evidence"]
+  ] },
+  "tests/scenes/digital-use/family-review-triage.test.ts": { "sourceSha256": "7d1d7da6b3400411e5324969b492c7a4fcc705bb5bc74e13f9c17d2551ae774b", "cases": [
+    ["family review: retain collection meaning and unresolved reasons","carries equivalent unordered selections through the formulation handoff without changing source or hiding disputes"],
+    ["family review: retain collection meaning and unresolved reasons","gives independent direct positive precedence, then conflict, then missing over all 64 combinations"],
+    ["family review: retain collection meaning and unresolved reasons","keeps actual conflict, explicit dispute, and malformed duplicate selections as conflict"],
+    ["family review: retain collection meaning and unresolved reasons","preserves both original accounts while agreeing on all 15 unordered pairs, including F"]
   ] },
   "tests/scenes/digital-use/graph-validation.test.ts": { "sourceSha256": "24dd3024f364e361fa2251f62bd1d9b5a7a84b8f69e26737183816aad9e3641f", "cases": [
     ["Slice 11 core manifest validators","passes the canonical manifest structural/target/branch checks"],

@@ -141,10 +141,10 @@ describe('Common Core Goal contract', () => {
 it('distinguishes incomplete or contradictory authored drafts from a non-Digital Use goal without inventing three scene protections',()=>{
   const target='After the shared meal we can agree on one question and record what we each actually said.';
   const c:GoalClarification={statementVersion:'PERSONAL_GOAL_V2',intent:'OBSERVABLE_CHANGE',reduction:'NO',observableChange:target};
-  expect(goalClarificationReady(c,['Preserve the usual family routine.'],false,target)).toBe(true);
-  expect(goalClarificationReady(c,['Preserve the usual family routine.'],true,target)).toBe(false);
-  expect(goalClarificationReady(c,[],false,'Different version')).toBe(false);
-  expect(goalClarificationReady({...c,statementVersion:undefined},[],false,target)).toBe(false);
+  expect(goalClarificationReady(c,['Preserve the usual family routine.'],false,target,valid())).toBe(true);
+  expect(goalClarificationReady(c,['Preserve the usual family routine.'],true,target,valid())).toBe(false);
+  expect(goalClarificationReady(c,[],false,'Different version',valid())).toBe(false);
+  expect(goalClarificationReady({...c,statementVersion:undefined},[],false,target,valid())).toBe(false);
 });
 
 it('permits an explicitly structured empty protective draft only for SAVE, not legacy or formal validation',()=>{
@@ -156,5 +156,29 @@ it('permits an explicitly structured empty protective draft only for SAVE, not l
     expect(()=>validateGoalContract(draft)).toThrow(/protectiveConditions/);
   }
   const adopted={statementVersion:'PERSONAL_GOAL_V2',intent:'OBSERVABLE_CHANGE',reduction:'NO',observableChange:blank.targetDescription} as const;
-  expect(goalClarificationReady(adopted,[],false,blank.targetDescription)).toBe(false);
+  expect(goalClarificationReady(adopted,[],false,blank.targetDescription,blank)).toBe(false);
+});
+
+
+it('formal Goal rejects the exact Authority example, whole no-content answers and Unicode-visible emptiness while preserving drafts and legitimate containing words',()=>{
+ const target='不再只要求孩子听话，减少实际冲突并记录入睡时间';
+ const input={...valid(),targetDescription:target,protectiveConditions:['维持原睡眠','必要学习联系可用','有冲突先暂停']};
+ const protections=Object.fromEntries(['sleep','necessaryLearningOrContact','familyConflict'].map((key,i)=>[key,{kind:'PROVIDED' as const,index:i,condition:input.protectiveConditions[i],caregiverAction:'本人按约行动',observation:'本人观察实际情况'}]));
+ const c:GoalClarification={statementVersion:'PERSONAL_GOAL_V2',intent:'OBSERVABLE_CHANGE',reduction:'YES',observableChange:target,protections};
+ expect(goalClarificationReady(c,input.protectiveConditions,true,target,input)).toBe(true);
+ for(const raw of ['让孩子听话','\u200b让孩子听话\uFEFF','无','\u200b','\u2060\uFE0F\u{E0100}','\u3000\u200b']){
+  const draft={...input,targetDescription:raw,clarification:{...c,observableChange:raw}};
+  expect(()=>validateGoalContract(draft,'DRAFT_SAVE')).not.toThrow();expect(goalClarificationReady(draft.clarification,draft.protectiveConditions,true,raw,draft)).toBe(false);
+ }
+ for(const value of ['无','\u200b','\u{E0100}\uFEFF']){
+  for(const field of ['observationMethod','observationWindow','reviewPoint'] as const){const draft={...input,[field]:value};expect(goalClarificationReady(c,input.protectiveConditions,true,target,draft)).toBe(false);}
+  expect(goalClarificationReady(c,input.protectiveConditions,true,target,{...input,parentActions:[value]})).toBe(false);
+  expect(goalClarificationReady({...c,protections:{...protections,sleep:{...protections.sleep!,caregiverAction:value}}},input.protectiveConditions,true,target,input)).toBe(false);
+  expect(goalClarificationReady({...c,protections:{...protections,sleep:{...protections.sleep!,observation:value}}},input.protectiveConditions,true,target,input)).toBe(false);
+  expect(goalClarificationReady({...c,protections:{...protections,sleep:{kind:'NOT_APPLICABLE',reason:value}}},input.protectiveConditions,true,target,input)).toBe(false);
+ }
+ // Do not ban Chinese words, valid numbers with actual protections, emoji sequences or inclusive Unicode shaping.
+ for(const raw of ['每天少玩两个小时','不再只要求孩子听话','共同安排学习联系，无额外冲突','晚饭👩‍👧一起坐下','家庭 العربية 文字']){
+  expect(goalClarificationReady({...c,observableChange:raw},input.protectiveConditions,true,raw,input)).toBe(true);
+ }
 });

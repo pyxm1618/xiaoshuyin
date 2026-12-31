@@ -903,7 +903,7 @@ export async function confirmGoal(
             }
 
             await assertCurrentFormulationExecutionBasis(tx, formulation);
-            if (!goalClarificationReady(goal.clarification, goal.protective_conditions,(await getScenePackageBinding(tx,input.caseId))!==null,goal.target_description)) throw httpError('CASE_PHASE_CONFLICT','Goal needs explicit clarification');
+            if (!goalClarificationReady(goal.clarification, goal.protective_conditions,(await getScenePackageBinding(tx,input.caseId))!==null,goal.target_description,{observationMethod:goal.observation_method,observationWindow:goal.observation_window,parentActions:goal.parent_actions,reviewPoint:goal.review_point})) throw httpError('CASE_PHASE_CONFLICT','Goal needs explicit clarification');
             await assertStoredGoalCurrent(tx, {
               caseId: input.caseId,
               actorPersonId: input.actor.personId,
@@ -1528,7 +1528,7 @@ export async function getCurrentGoalView(
         confirmDecision = { decision: 'BLOCKED' };
       } else if (goalSummary.state !== 'PRESENT' || goalSummary.content.state !== 'AVAILABLE') {
         confirmDecision = {decision:'UNKNOWN'};
-      } else if (!goalClarificationReady(activeGoal.clarification, activeGoal.protective_conditions,digitalUseGoal,activeGoal.target_description)) {
+      } else if (!goalClarificationReady(activeGoal.clarification, activeGoal.protective_conditions,digitalUseGoal,activeGoal.target_description,{observationMethod:activeGoal.observation_method,observationWindow:activeGoal.observation_window,parentActions:activeGoal.parent_actions,reviewPoint:activeGoal.review_point})) {
         confirmDecision = {decision:'BLOCKED'};
       } else {
         let nonProtectedGoalExpiry: Date | null = null;

@@ -675,7 +675,8 @@ export async function insertA2001FirstAnswerLink(tx: Tx, input: A2001FirstAnswer
 export async function getLatestDigitalUseNodeCompletionRoute(
   tx: Tx,
   caseId: string,
-  nodeCode: string
+  nodeCode: string,
+  scenePackageVersion?: string
 ): Promise<{ nextNodeCode: string | null; nodeRevision: number } | null> {
   const { rows } = await tx.query<{ next_node_code: string | null; node_revision: number }>(
     `SELECT NULLIF(metadata->>'nextNodeCode','') AS next_node_code,
@@ -684,9 +685,10 @@ export async function getLatestDigitalUseNodeCompletionRoute(
       WHERE case_id = $1
         AND event_type = 'CASE_DIGITAL_USE_NODE_COMPLETED'
         AND metadata->>'nodeCode' = $2
+        AND ($3::text IS NULL OR metadata->>'scenePackageVersion' = $3)
       ORDER BY occurred_at DESC, id DESC
       LIMIT 1`,
-    [caseId, nodeCode]
+    [caseId, nodeCode, scenePackageVersion ?? null]
   );
   const row = rows[0];
   return row ? { nextNodeCode: row.next_node_code, nodeRevision: row.node_revision } : null;

@@ -62,14 +62,31 @@ export function validGoalClarification(c:GoalClarification, conditions:string[])
           (p.index===undefined || matchingCondition(p.index,p.condition,conditions)) :
         p.kind==='NOT_APPLICABLE' ? optionalGoalText(p.reason) : p.kind==='NONE'||p.kind==='UNKNOWN'));
 }
-export function goalClarificationReady(c:GoalClarification|null|undefined,conditions:string[],digitalUse:boolean,target:string):boolean {
-  return conditions.length>0 && !!c && validGoalClarification(c,conditions) && c.statementVersion==='PERSONAL_GOAL_V2' &&
+// Eligibility projection only: preserve the person's exact stored/returned raw text.
+// Unicode Default_Ignorable_Code_Point / Cc are invisible for this check; trim
+// Unicode White_Space at the ends. No natural-language classification is used.
+function goalVisibleEligibilityText(value:string|undefined):string {
+  return (value??'').replace(/[\p{Default_Ignorable_Code_Point}\p{Cc}]/gu,'').replace(/^\p{White_Space}+|\p{White_Space}+$/gu,'');
+}
+function goalActualRequiredText(value:string|undefined):boolean {
+  const visible=goalVisibleEligibilityText(value);
+  // Product §2.6: a whole required answer stating no content is not an actual measure.
+  return visible!==''&&visible!=='无';
+}
+type GoalFormalTextFields = Pick<GoalContractInput,'observationMethod'|'observationWindow'|'parentActions'|'reviewPoint'>;
+export function goalClarificationReady(c:GoalClarification|null|undefined,conditions:string[],digitalUse:boolean,target:string,fields:GoalFormalTextFields):boolean {
+  return conditions.length>0&&conditions.every(goalActualRequiredText)&&goalActualRequiredText(target)&&
+    // Explicit exact Authority example; do not ban a word, substring, paraphrase or legitimate combined goal.
+    goalVisibleEligibilityText(target)!=='让孩子听话'&&goalActualRequiredText(fields.observationMethod)&&
+    goalActualRequiredText(fields.observationWindow)&&fields.parentActions.length>0&&fields.parentActions.every(goalActualRequiredText)&&goalActualRequiredText(fields.reviewPoint)&&
+    !!c && validGoalClarification(c,conditions) && c.statementVersion==='PERSONAL_GOAL_V2' &&
     c.intent==='OBSERVABLE_CHANGE' && (c.reduction==='YES'||c.reduction==='NO') &&
-    !!c.observableChange?.trim() && c.observableChange===target &&
+    goalActualRequiredText(c.observableChange) && c.observableChange===target &&
     (!digitalUse || goalProtectionDomains.every(k=>{
       const p=c.protections?.[k];
-      return p?.kind==='PROVIDED' ? matchingCondition(p.index,p.condition,conditions) && !!p.caregiverAction?.trim() && !!p.observation?.trim() :
-        p?.kind==='NOT_APPLICABLE' && !!p.reason?.trim();
+      return p?.kind==='PROVIDED' ? matchingCondition(p.index,p.condition,conditions)&&goalActualRequiredText(p.condition)&&
+        goalActualRequiredText(p.caregiverAction)&&goalActualRequiredText(p.observation) :
+        p?.kind==='NOT_APPLICABLE' && goalActualRequiredText(p.reason);
     }));
 }
 

@@ -1712,3 +1712,44 @@ it('requires persisted explicit clarification at the actual family entry, preser
     }
   } finally {await ctx.cleanup();}
 });
+
+
+it('RR8 actual authored Goal qualification rejects four exact independent examples and visible empty protected fields without rewriting raw drafts',async()=>{
+ const ctx=await setupDigitalUseConfirmedFormulationScenario();try{
+  const {app,casePath,manager,formulation,pfId,pfVersion,adminPool,caseId}=ctx;let version=ctx.caseVersion;
+  const base={operation:'SAVE',problemFormulationId:pfId,problemFormulationVersion:pfVersion,baselineRefs:[formulation.evidenceRefs[0]],
+    targetDescription:'减少晚间使用对睡眠的影响',observationMethod:'记录实际入睡安排与争执',observationWindow:'未来一周',
+    protectiveConditions:['维持原来睡眠安排','保留必要学习联系','有分歧时先停'],parentActions:['我按约结束自己的提醒'],reviewPoint:'下周末回顾',dependencyRefs:formulation.dependencyRefs,participantResponsibilities:[]};
+  const domains=['sleep','necessaryLearningOrContact','familyConflict'];const protections=Object.fromEntries(domains.map((k,i)=>[k,{kind:'PROVIDED',index:i,condition:base.protectiveConditions[i],caregiverAction:'本人具体如何保留该条件',observation:'本人记录条件是否仍可用'}]));
+  const declaration=(target:string,parts:any=protections)=>({statementVersion:'PERSONAL_GOAL_V2',intent:'OBSERVABLE_CHANGE',reduction:'YES',observableChange:target,protections:parts});
+  const req=(payload:Record<string,unknown>,key:string)=>app.inject({method:'POST',url:casePath+'/goals',headers:{...auth(manager.token),'idempotency-key':key,'if-match':'"case-v'+version+'"'},payload});
+  const none=Object.fromEntries(domains.map((k,i)=>[k,{kind:'PROVIDED',index:i,condition:'无',caregiverAction:'无',observation:'无'}]));
+  const na=Object.fromEntries(domains.map(k=>[k,{kind:'NOT_APPLICABLE',reason:'无'}]));
+  const cases:any[]=[
+    {...base,targetDescription:'让孩子听话',observationMethod:'看他是否服从',parentActions:['要求他服从'],clarification:declaration('让孩子听话')},
+    {...base,targetDescription:'每天少玩两个小时',protectiveConditions:['无','无','无'],clarification:declaration('每天少玩两个小时',none)},
+    {...base,targetDescription:'每天少玩两个小时',clarification:declaration('每天少玩两个小时',na)},
+    {...base,targetDescription:'\u200b',clarification:declaration('\u200b')},
+    {...base,observationMethod:'\u2060\uFE0F\u{E0100}',clarification:declaration(base.targetDescription)},
+    {...base,parentActions:['无'],clarification:declaration(base.targetDescription)},
+    {...base,clarification:declaration(base.targetDescription,{...protections,sleep:{...protections.sleep,observation:'\u200b'}})},
+  ];
+  const inspect=async(id:string,v:number)=>(await adminPool.query('SELECT version,target_description,observation_method,parent_actions,protective_conditions,clarification,confirmation_state::text FROM goals WHERE goal_id=$1 AND case_id=$2 AND version=$3',[id,caseId,v])).rows[0];
+  const history:any[]=[];
+  for(const [i,raw] of cases.entries()){
+   const saved=await req(raw,'rr8-raw-'+i);expect(saved.statusCode,saved.body).toBe(201);const row=saved.json();version=row.caseVersion;
+   const read=await app.inject({method:'GET',url:casePath+'/goals/current',headers:auth(manager.token)});expect(read.statusCode,read.body).toBe(200);
+   for(const field of ['targetDescription','observationMethod','parentActions','protectiveConditions','clarification'])expect(read.json().goal.content.value[field]).toEqual(raw[field]);
+   expect(read.json().confirm.decision).toBe('BLOCKED');expect((await req({operation:'CONFIRM',goalId:row.goalId,goalVersion:row.goalVersion},'rr8-denied-'+i)).statusCode).toBe(409);
+   const pool=new pg.Pool({connectionString:process.env.DATABASE_URL});try{await expect(withRlsTransaction(pool,{familyId:ctx.familyId,accountId:manager.accountId,personId:manager.personId,purpose:'FAMILY_MANAGEMENT'},tx=>tx.query('SELECT app.confirm_goal_transition($1,$2,$3,$4,$5)',[caseId,version,row.goalId,row.goalVersion,manager.personId]))).rejects.toMatchObject({code:'23514',message:'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID'});}finally{await pool.end();}
+   const state=(await adminPool.query('SELECT phase::text AS phase,version FROM cases WHERE id=$1',[caseId])).rows[0];expect(state).toMatchObject({phase:'GOALS',version});
+   for(const old of history)expect(await inspect(row.goalId,old.version)).toEqual(old);history.push(await inspect(row.goalId,row.goalVersion));
+  }
+  // Keep the explicit valid number target with actual meaningful protections and the containing-word positive.
+  const numeric=await req({...base,targetDescription:'每天少玩两个小时',clarification:declaration('每天少玩两个小时')},'rr8-legitimate-metric');expect(numeric.statusCode,numeric.body).toBe(201);version=numeric.json().caseVersion;
+  expect((await app.inject({method:'GET',url:casePath+'/goals/current',headers:auth(manager.token)})).json().confirm.decision).toBe('ALLOWED');
+  const positive='不再只要求孩子听话，减少冲突并观察入睡时间，观察两小时仅作量度';const saved=await req({...base,targetDescription:positive,clarification:declaration(positive)},'rr8-real-positive');expect(saved.statusCode,saved.body).toBe(201);const row=saved.json();version=row.caseVersion;
+  const current=await app.inject({method:'GET',url:casePath+'/goals/current',headers:auth(manager.token)});expect(current.json().confirm.decision).toBe('ALLOWED');const confirm=await req({operation:'CONFIRM',goalId:row.goalId,goalVersion:row.goalVersion},'rr8-valid-confirm');expect(confirm.statusCode,confirm.body).toBe(200);expect(confirm.json().phase).toBe('PLANNING');
+  for(const old of history)expect(await inspect(row.goalId,old.version)).toEqual(old);
+ }finally{await ctx.cleanup();}
+},60000);
