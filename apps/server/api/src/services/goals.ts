@@ -27,6 +27,8 @@ import {
   getSceneNodeState,
   getScenePackageBinding,
   goalContractFromRow,
+  goalClarificationReady,
+  type GoalClarification,
   hashPayload,
   insertGoalAudit,
   insertGoalVersion,
@@ -901,6 +903,7 @@ export async function confirmGoal(
             }
 
             await assertCurrentFormulationExecutionBasis(tx, formulation);
+            if (!goalClarificationReady(goal.clarification, goal.protective_conditions)) throw httpError('CASE_PHASE_CONFLICT','Goal needs explicit clarification');
             await assertStoredGoalCurrent(tx, {
               caseId: input.caseId,
               actorPersonId: input.actor.personId,
@@ -974,6 +977,7 @@ export type BoundFormulationReadSummary =
   | { state: 'UNAVAILABLE' };
 
 export interface GoalReadContent {
+  clarification?:GoalClarification;
   targetDescription: string;
   observationMethod: string;
   observationWindow: string;
@@ -1252,6 +1256,7 @@ async function buildGoalContentDisclosure(
   return {
     state: 'AVAILABLE',
     value: {
+      ...(goal.clarification ? {clarification:goal.clarification} : {}),
       targetDescription: goal.target_description,
       observationMethod: goal.observation_method,
       observationWindow: goal.observation_window,
@@ -1494,6 +1499,10 @@ export async function getCurrentGoalView(
         confirmDecision = { decision: 'UNKNOWN' };
       } else if (!currentFormulationResult.executionBasisUsable || !complianceAllowed) {
         confirmDecision = { decision: 'BLOCKED' };
+      } else if (goalSummary.state !== 'PRESENT' || goalSummary.content.state !== 'AVAILABLE') {
+        confirmDecision = {decision:'UNKNOWN'};
+      } else if (!goalClarificationReady(activeGoal.clarification, activeGoal.protective_conditions)) {
+        confirmDecision = {decision:'BLOCKED'};
       } else {
         let nonProtectedGoalExpiry: Date | null = null;
         let gatesOk = confirmStaticOk;

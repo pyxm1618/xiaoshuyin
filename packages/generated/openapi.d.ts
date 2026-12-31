@@ -1768,6 +1768,41 @@ export interface components {
                     /** @constant */
                     state: "AVAILABLE";
                     value: {
+                        clarification?: {
+                            /** @enum {string} */
+                            intent: "OBSERVABLE_CHANGE" | "OBEDIENCE_ONLY" | "UNSURE";
+                            /** @enum {string} */
+                            reduction: "YES" | "NO" | "UNSURE";
+                            protections?: {
+                                sleep?: {
+                                    /** @constant */
+                                    kind: "CONDITION";
+                                    index: number;
+                                } | {
+                                    /** @constant */
+                                    kind: "NOT_APPLICABLE";
+                                    reason: string;
+                                };
+                                necessaryLearningOrContact?: {
+                                    /** @constant */
+                                    kind: "CONDITION";
+                                    index: number;
+                                } | {
+                                    /** @constant */
+                                    kind: "NOT_APPLICABLE";
+                                    reason: string;
+                                };
+                                familyConflict?: {
+                                    /** @constant */
+                                    kind: "CONDITION";
+                                    index: number;
+                                } | {
+                                    /** @constant */
+                                    kind: "NOT_APPLICABLE";
+                                    reason: string;
+                                };
+                            };
+                        };
                         targetDescription: string;
                         observationMethod: string;
                         observationWindow: string;
@@ -21672,6 +21707,41 @@ export interface operations {
                 "application/json": {
                     /** @constant */
                     operation: "SAVE";
+                    clarification?: {
+                        /** @enum {string} */
+                        intent: "OBSERVABLE_CHANGE" | "OBEDIENCE_ONLY" | "UNSURE";
+                        /** @enum {string} */
+                        reduction: "YES" | "NO" | "UNSURE";
+                        protections?: {
+                            sleep?: {
+                                /** @constant */
+                                kind: "CONDITION";
+                                index: number;
+                            } | {
+                                /** @constant */
+                                kind: "NOT_APPLICABLE";
+                                reason: string;
+                            };
+                            necessaryLearningOrContact?: {
+                                /** @constant */
+                                kind: "CONDITION";
+                                index: number;
+                            } | {
+                                /** @constant */
+                                kind: "NOT_APPLICABLE";
+                                reason: string;
+                            };
+                            familyConflict?: {
+                                /** @constant */
+                                kind: "CONDITION";
+                                index: number;
+                            } | {
+                                /** @constant */
+                                kind: "NOT_APPLICABLE";
+                                reason: string;
+                            };
+                        };
+                    };
                     /** Format: uuid */
                     problemFormulationId: string;
                     problemFormulationVersion: number;

@@ -1644,3 +1644,37 @@ it('B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gate
     await ctx.cleanup();
   }
 }, 60_000);
+
+it('requires persisted explicit clarification at the actual family entry, preserves raw words, replay and the useful metric', async () => {
+  const ctx = await setupDigitalUseConfirmedFormulationScenario();
+  try {
+    const {app,casePath,manager,formulation,pfId,pfVersion}=ctx;
+    let version=ctx.caseVersion;
+    const target='孩子能听话一点？我们其实想用两小时作指标，同时避免晚睡与争执。';
+    const base = {operation:'SAVE',problemFormulationId:pfId,problemFormulationVersion:pfVersion,
+      baselineRefs:[formulation.evidenceRefs[0]],targetDescription:target,observationMethod:'一起记录几点睡、是否争执',
+      observationWindow:'未来一周',protectiveConditions:['照常睡觉','保留联系','有分歧先暂停'],parentActions:['我先关掉自己的屏幕'],
+      reviewPoint:'下个周末一起复盘',dependencyRefs:formulation.dependencyRefs,participantResponsibilities:[]};
+    const req=(payload:Record<string,unknown>,key:string,v:number)=>app.inject({method:'POST',url:casePath+'/goals',
+      headers:{...auth(manager.token),'idempotency-key':key,'if-match':'"case-v'+v+'"'},payload});
+    const ready={intent:'OBSERVABLE_CHANGE',reduction:'YES',protections:{sleep:{kind:'CONDITION',index:0},
+      necessaryLearningOrContact:{kind:'CONDITION',index:1},familyConflict:{kind:'CONDITION',index:2}}};
+    const partial={sleep:ready.protections.sleep,familyConflict:ready.protections.familyConflict};
+    for (const [i,c] of [undefined,{intent:'UNSURE',reduction:'NO'}, {intent:'OBEDIENCE_ONLY',reduction:'NO'},
+      {intent:'OBSERVABLE_CHANGE',reduction:'UNSURE'}, {...ready,protections:partial},ready].entries()) {
+      const payload=c===undefined?base:{...base,clarification:c}; const old=version;const sk='real-save-125-'+i;
+      const saved=await req(payload,sk,version);expect(saved.statusCode,saved.body).toBe(201);const row=saved.json();version=row.caseVersion;
+      const replay=await req(payload,sk,old);expect(replay.statusCode,replay.body).toBe(201);expect(replay.json()).toEqual(row);
+      const different=await req({...base,clarification:{intent:'UNSURE',reduction:'UNSURE'}},sk,old);expect(different.statusCode,different.body).toBe(409);
+      const view=await app.inject({method:'GET',url:casePath+'/goals/current',headers:auth(manager.token)});expect(view.statusCode,view.body).toBe(200);
+      expect(view.json().goal.content.value.targetDescription).toBe(target);
+      expect(view.json().goal.content.value.clarification).toEqual(c);
+      const ok=c===ready;
+      expect(view.json().confirm.decision).toBe(ok?'ALLOWED':'BLOCKED');
+      const cmd={operation:'CONFIRM',goalId:row.goalId,goalVersion:row.goalVersion};
+      const answer=await req(cmd,'real-confirm-125-'+i,version);expect(answer.statusCode,answer.body).toBe(ok?200:409);
+      if(ok){expect(answer.json().phase).toBe('PLANNING');expect((await req(cmd,'real-confirm-125-'+i,version)).json()).toEqual(answer.json());}
+      else {const read=await app.inject({method:'GET',url:casePath+'/goals/current',headers:auth(manager.token)});expect(read.json().goal.confirmationState).toBe('UNCONFIRMED');expect(read.json().save.decision).toBe('ALLOWED');}
+    }
+  } finally {await ctx.cleanup();}
+});

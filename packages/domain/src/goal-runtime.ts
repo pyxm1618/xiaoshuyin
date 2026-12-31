@@ -32,7 +32,28 @@ export interface GoalParticipantResponsibility {
   evidenceRefs: EvidenceRef[];
 }
 
+export type GoalProtection = {kind:'CONDITION';index:number} | {kind:'NOT_APPLICABLE';reason:string};
+export const goalProtectionDomains = ['sleep','necessaryLearningOrContact','familyConflict'] as const;
+export type GoalClarification = {
+  intent:'OBSERVABLE_CHANGE'|'OBEDIENCE_ONLY'|'UNSURE';
+  reduction:'YES'|'NO'|'UNSURE';
+  protections?: Partial<Record<typeof goalProtectionDomains[number], GoalProtection | undefined>> | undefined;
+};
+export function validGoalClarification(c:GoalClarification, conditions:string[]):boolean {
+  return ['OBSERVABLE_CHANGE','OBEDIENCE_ONLY','UNSURE'].includes(c.intent)
+    && ['YES','NO','UNSURE'].includes(c.reduction)
+    && (c.reduction === 'YES' || c.protections === undefined)
+    && Object.entries(c.protections ?? {}).every(([key,p]) => goalProtectionDomains.some(k=>k===key) && !!p &&
+      (p.kind === 'CONDITION' ? Number.isInteger(p.index) && p.index >= 0 && !!conditions[p.index]?.trim() :
+        p.kind === 'NOT_APPLICABLE' && typeof p.reason === 'string' && !!p.reason.trim() && p.reason.length <= 2000));
+}
+export function goalClarificationReady(c:GoalClarification|null|undefined,conditions:string[]):boolean {
+  return !!c && validGoalClarification(c,conditions) && c.intent==='OBSERVABLE_CHANGE' &&
+    (c.reduction==='NO' || (c.reduction==='YES' && goalProtectionDomains.every(k=>c.protections?.[k])));
+}
+
 export interface GoalContractInput {
+  clarification?:GoalClarification;
   problemFormulationId: string;
   problemFormulationVersion: number;
   baselineRefs: EvidenceRef[];
@@ -47,6 +68,7 @@ export interface GoalContractInput {
 }
 
 export interface GoalRow {
+  clarification?:GoalClarification|null;
   id: string;
   goal_id: string;
   family_id: string;
@@ -209,6 +231,7 @@ export function validateGoalContract(input: GoalContractInput): void {
     throw goalError('VALIDATION_ERROR', 'observationWindow is required');
   }
   assertTextArray(input.protectiveConditions, 'protectiveConditions');
+  if(input.clarification && !validGoalClarification(input.clarification,input.protectiveConditions)) throw goalError('VALIDATION_ERROR','Goal clarification does not match this version');
   assertTextArray(input.parentActions, 'parentActions');
   if (!nonBlank(input.reviewPoint)) {
     throw goalError('VALIDATION_ERROR', 'reviewPoint is required');
@@ -259,6 +282,7 @@ export function goalContractFromRow(row: GoalRow): GoalContractInput {
     problemFormulationId: row.problem_formulation_id,
     problemFormulationVersion: row.problem_formulation_version,
     baselineRefs: row.baseline_refs,
+    ...(row.clarification ? {clarification:row.clarification} : {}),
     targetDescription: row.target_description,
     observationMethod: row.observation_method,
     observationWindow: row.observation_window,
@@ -276,7 +300,7 @@ const GOAL_COLUMNS =
   'problem_formulation_version, baseline_refs, target_description, ' +
   'observation_method, observation_window, protective_conditions, ' +
   'parent_actions, review_point, dependency_refs, ' +
-  'participant_responsibilities, saved_by_person_id, ' +
+  'participant_responsibilities, clarification, saved_by_person_id, ' +
   'confirmed_by_person_id, confirmed_at, supersedes_version, ' +
   'created_at, updated_at';
 
@@ -345,10 +369,10 @@ export async function insertGoalVersion(
     'problem_formulation_id, problem_formulation_version, ' +
     'baseline_refs, target_description, observation_method, observation_window, ' +
     'protective_conditions, parent_actions, review_point, dependency_refs, ' +
-    'participant_responsibilities, saved_by_person_id, supersedes_version' +
+    'participant_responsibilities, saved_by_person_id, supersedes_version, clarification' +
     ') VALUES (' +
     'COALESCE($1::uuid, uuidv7()), $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, ' +
-    '$11::jsonb, $12::jsonb, $13, $14::jsonb, $15::jsonb, $16, $17' +
+    '$11::jsonb, $12::jsonb, $13, $14::jsonb, $15::jsonb, $16, $17, $18::jsonb' +
     ') RETURNING ' +
     GOAL_COLUMNS;
   const { rows } = await tx.query<GoalRow>(sql, [
@@ -369,6 +393,7 @@ export async function insertGoalVersion(
     JSON.stringify(contract.participantResponsibilities),
     input.savedByPersonId,
     input.supersedesVersion,
+    input.contract.clarification ? JSON.stringify(input.contract.clarification) : null,
   ]);
   const row = rows[0];
   if (!row) throw new Error('GOAL_INSERT_RETURNED_NO_ROW');

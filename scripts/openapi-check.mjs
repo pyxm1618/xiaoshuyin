@@ -904,6 +904,13 @@ function main() {
     return doc;
   }
   for (const doc of frozenDocs) {
+    if (doc.label === 'common-core-goal-confirmgoal-runtime') {
+      const c=JSON.parse(readFileSync(join(ROOT,'specs/common-core-goal-confirmgoal-runtime/contracts/explicit-goal-clarification.openapi.json'),'utf8'));
+      const save=doc.spec.paths['/api/v1/cases/{id}/goals'].post.requestBody.content['application/json'].schema.oneOf[0].properties;
+      const read=doc.spec.components.schemas.CurrentGoalResponse.properties.goal.oneOf[2].properties.content.oneOf[0].properties.value.properties;
+      if (save.operation.const!=='SAVE' || !save.targetDescription || !read.targetDescription || save.clarification || read.clarification) fail('Unexpected frozen Goal shape');
+      save.clarification=c; read.clarification=c;
+    }
     if (doc.label === 'phase4-caregiver-execution-feedback') withExecutionDecline(doc.spec, 'CaregiverReportedExecution');
     if (doc.label === 'phase4-caregiver-review-open-read') withExecutionDecline(doc.spec, 'ReportedExecution');
   }

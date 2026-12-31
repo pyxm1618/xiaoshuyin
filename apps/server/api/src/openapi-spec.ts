@@ -38,7 +38,7 @@ import {
   professionalCandidateQuery, professionalCandidateList, professionalReleasedVersionList, staffGrantRequest, staffMeResponse, staffMutationResponse, staffTargetSelectionResponse,
   staffCurrentHoldParams, staffCurrentHoldResponse,
 } from './staff-authority/schemas.js';
-import { CurrentGoalResponse } from './routes/goals.js';
+import { CurrentGoalResponse, GoalExplicitClarification } from './routes/goals.js';
 import {
   HistoricalProblemPrimary,
   ModelConsentChoice, ModelConsentReceipt, ModelConsentView, ModelConsentWithdrawal, OwnModelDecisions,
@@ -2193,6 +2193,7 @@ export function buildOpenApiDocument() {
               additionalProperties: false,
               properties: {
                 operation: { type: 'string', const: 'SAVE' },
+                clarification: toJsonSchema(GoalExplicitClarification),
                 problemFormulationId: { type: 'string', format: 'uuid' },
                 problemFormulationVersion: {
                   type: 'integer',

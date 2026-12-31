@@ -48,11 +48,22 @@ const ParticipantResponsibility = z.strictObject({
   evidenceRefs: z.array(EvidenceRef).min(1),
 });
 
+const protection = z.discriminatedUnion('kind', [
+  z.strictObject({kind:z.literal('CONDITION'),index:z.number().int().min(0).max(MAX_INT)}),
+  z.strictObject({kind:z.literal('NOT_APPLICABLE'),reason:z.string().min(1).max(2000)}),
+]);
+export const GoalExplicitClarification = z.strictObject({
+  intent:z.enum(['OBSERVABLE_CHANGE','OBEDIENCE_ONLY','UNSURE']),
+  reduction:z.enum(['YES','NO','UNSURE']),
+  protections:z.strictObject({sleep:protection.optional(),necessaryLearningOrContact:protection.optional(),familyConflict:protection.optional()}).optional(),
+});
+
 export const SaveGoalRequest = z.strictObject({
   operation: z.literal('SAVE'),
   problemFormulationId: UUID,
   problemFormulationVersion: z.number().int().min(1).max(MAX_INT),
   baselineRefs: z.array(EvidenceRef).min(1),
+  clarification: GoalExplicitClarification.optional(),
   targetDescription: z.string().min(1).max(4000),
   observationMethod: z.string().min(1).max(4000),
   observationWindow: z.string().min(1).max(2000),
@@ -141,6 +152,7 @@ const ReadParticipantResponsibility = z.strictObject({
 });
 
 const GoalReadContent = z.strictObject({
+  clarification: GoalExplicitClarification.optional(),
   targetDescription: z.string().min(1).max(4000),
   observationMethod: z.string().min(1).max(4000),
   observationWindow: z.string().min(1).max(2000),
@@ -370,6 +382,7 @@ export function registerGoalRoutes(
               problemFormulationId: body.problemFormulationId,
               problemFormulationVersion: body.problemFormulationVersion,
               baselineRefs: body.baselineRefs,
+              ...(body.clarification ? {clarification: body.clarification} : {}),
               targetDescription: body.targetDescription,
               observationMethod: body.observationMethod,
               observationWindow: body.observationWindow,

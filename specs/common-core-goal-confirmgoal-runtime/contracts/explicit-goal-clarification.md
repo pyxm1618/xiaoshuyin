@@ -1,0 +1,7 @@
+# 当前 Goal：正式确认前的本人澄清（候选 125）
+
+来源 Docs/V1产品需求.md §2.6。以下只描述工程合同，不判断临床合格。
+- SAVE 保留本人填写的 targetDescription、已有 observationMethod/window、baselineRefs、protectiveConditions、parentActions、reviewPoint、来源与版本。原来可保存的原话、草稿继续可以保存。新增可选严格结构 clarification：本人选择 intent=OBSERVABLE_CHANGE / OBEDIENCE_ONLY / UNSURE，reduction=YES / NO / UNSURE。无默认同意。只有 YES 允许给 sleep、necessaryLearningOrContact、familyConflict 填具体保护项：CONDITION 引用本 Goal 的非空 protectiveConditions 条目下标，或 NOT_APPLICABLE 加其本人明确理由。缺项不是“不适用”。不把自由文本翻译成分类、不禁词、不自动生成建议。未澄清仍为草稿；不得忽略其他原有保护或要求新诊断/治疗依据。
+- CONFIRM 仍只收原 operation、goalId、goalVersion 及已有 If-Match/幂等键。不在确认时补写任何内容。本人通过原授权 SAVE 形成澄清，使用现有 saved_by_person_id，Case/formulation/原专业门全部不变。只有当前真实锁定版本保留的选择为 OBSERVABLE_CHANGE 且是否减时已知，若 YES 则三项均明确，才可继续其余所有既有门。仅服从、未知、未提供、缺保护不推进，留 GOALS，能另存后继版本。AI 不代填、不判断真实动机。旧已确认历史不回填或重判。
+- 持久化仅前向 125：给 goals 增一可空 JSONB，旧行保持空，不改旧迁移。它必须与其他内容一样不可就地更新，原 SAVE 归一/幂等哈希仅在存在新字段时包含其内容；旧无澄清请求必须保持原字节/哈希兼容；同一个事务、锁顺序不改变，以 059 最新 app.confirm_goal_transition 和 039 最新 goals_update_guard 为准，不覆写历史迁移或责任证明。前者的最后确认门也查受锁的该版本。由原 GET 同可见性、同本人/家庭权限返回真实澄清，GET 的 confirm.decision 独立判断：对可合法核验的当前未确认版本，澄清缺失或不符合则 BLOCKED；不可披露或不能判定沿既有中性语义，不返回 ALLOWED、可行动 basis 或私密理由。前端仅在原本可披露时展示。MASKED 不输出；不额外开放 U07 基线原文来源。
+- 测试：隔离普通 PG 角色实际 SAVE→GET→CONFIRM 及末端守卫。原话保留；无/未知/仅服从/缺保护不得进入 PLANNING；合法减时+现实改善，虽提及“听话/两小时”仍可通过，NO 不要求虚构三项；原 GCR-008：仍有权的同键同请求成功重放必须返回原结果且零新写，同键改变澄清则冲突；没有该字段的历史请求不换哈希。失权、过期及遮蔽维持旧拒绝/中性边界。实际验证 GET 本版可判不合格为 BLOCKED、不可披露不给行动依据，并核对前后端双生成同步。旧已确认不动，旧草案可另 SAVE。121→124→125 真实升级及全新迁移对照、原历史与校验和不变。前端绝不默认选择，确认前回读当前版本。无真实家庭、真机、外部模型或生产。
