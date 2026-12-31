@@ -64,9 +64,10 @@ export function validGoalClarification(c:GoalClarification, conditions:string[])
 }
 // Eligibility projection only: preserve the person's exact stored/returned raw text.
 // Unicode Default_Ignorable_Code_Point / Cc are invisible for this check; trim
-// Unicode White_Space at the ends. No natural-language classification is used.
+// Unicode White_Space and Punctuation at the outer boundary. Interior content
+// and actual persisted text stay exact; no natural-language classification.
 function goalVisibleEligibilityText(value:string|undefined):string {
-  return (value??'').replace(/[\p{Default_Ignorable_Code_Point}\p{Cc}]/gu,'').replace(/^\p{White_Space}+|\p{White_Space}+$/gu,'');
+  return (value??'').replace(/[\p{Default_Ignorable_Code_Point}\p{Cc}]/gu,'').replace(/^[\p{White_Space}\p{Punctuation}]+|[\p{White_Space}\p{Punctuation}]+$/gu,'');
 }
 function goalActualRequiredText(value:string|undefined):boolean {
   const visible=goalVisibleEligibilityText(value);

@@ -3102,7 +3102,7 @@
     ["Slice 34 A-TECH-v1 closed candidate","parses only the exact canonical A1001 sleep-impact field"],
     ["Slice 34 A-TECH-v1 closed candidate","rejects naked IDs, other fields, free text, malformed JSON and false Facts"]
   ] },
-  "tests/domain/goal-runtime-contract.test.ts": { "sourceSha256": "7db778beb4deeab168c3acfe8d0f0ce53591c2c57834131cb46c4ce237b0df8e", "cases": [
+  "tests/domain/goal-runtime-contract.test.ts": { "sourceSha256": "97d5e1de38eeae93a7ffce24e2c0a5793fd39d72eb478238e277f74c3319070f", "cases": [
     ["Common Core Goal contract","accepts Problem Formulation requiring PACKAGE:DIGITAL_USE:v1 and requires candidate to cover it"],
     ["Common Core Goal contract","accepts authorized PACKAGE dependency in Goal contract"],
     ["Common Core Goal contract","accepts the complete frozen minimum contract"],
@@ -4667,7 +4667,7 @@
     ["Current Family Determinism (G11)","guardian consent grant → 409 on ambiguity"],
     ["Current Family Determinism (G11)","guardian consent request → 409 on ambiguity"]
   ] },
-  "tests/integration/current-goal-read.test.ts": { "sourceSha256": "db7e2bbbe108688711f6dd0b27f2d873969c52dc2216dc944effe60e8db90e4f", "cases": [
+  "tests/integration/current-goal-read.test.ts": { "sourceSha256": "35e17f9300216f55958f4d04eda624540e3e4f9663134e51cb87cab28653fcf7", "cases": [
     ["B-1 / 55P03 / post-commit: recovers DB 42501 via SAVEPOINT without silent ROLLBACK, retries 55P03 once and 500s on exhaustion, and enforces post-commit expiry short-circuit"],
     ["B-2 / Concurrency matrix: samples releaseAt after downstream compliance/consent/scene locks and proves two-winner serialization for hard disable/re-enable and real HTTP writers"],
     ["B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gates, MASKED content/boundFormulation, and dual-client stale confirm rejection"],

@@ -166,11 +166,11 @@ it('formal Goal rejects the exact Authority example, whole no-content answers an
  const protections=Object.fromEntries(['sleep','necessaryLearningOrContact','familyConflict'].map((key,i)=>[key,{kind:'PROVIDED' as const,index:i,condition:input.protectiveConditions[i],caregiverAction:'本人按约行动',observation:'本人观察实际情况'}]));
  const c:GoalClarification={statementVersion:'PERSONAL_GOAL_V2',intent:'OBSERVABLE_CHANGE',reduction:'YES',observableChange:target,protections};
  expect(goalClarificationReady(c,input.protectiveConditions,true,target,input)).toBe(true);
- for(const raw of ['让孩子听话','\u200b让孩子听话\uFEFF','无','\u200b','\u2060\uFE0F\u{E0100}','\u3000\u200b']){
+ for(const raw of ['让孩子听话','\u200b让孩子听话\uFEFF','让孩子听话。','（让孩子听话！）','“让孩子听话”','……',' \u200b让孩子听话. \uFEFF','无','无。','（无！）','？！','\u200b','\u2060\uFE0F\u{E0100}','\u3000\u200b']){
   const draft={...input,targetDescription:raw,clarification:{...c,observableChange:raw}};
   expect(()=>validateGoalContract(draft,'DRAFT_SAVE')).not.toThrow();expect(goalClarificationReady(draft.clarification,draft.protectiveConditions,true,raw,draft)).toBe(false);
  }
- for(const value of ['无','\u200b','\u{E0100}\uFEFF']){
+ for(const value of ['无','无。','“无”','(无!)','　《 无。 》　','？！','\u200b','\u{E0100}\uFEFF']){
   for(const field of ['observationMethod','observationWindow','reviewPoint'] as const){const draft={...input,[field]:value};expect(goalClarificationReady(c,input.protectiveConditions,true,target,draft)).toBe(false);}
   expect(goalClarificationReady(c,input.protectiveConditions,true,target,{...input,parentActions:[value]})).toBe(false);
   expect(goalClarificationReady({...c,protections:{...protections,sleep:{...protections.sleep!,caregiverAction:value}}},input.protectiveConditions,true,target,input)).toBe(false);
@@ -178,7 +178,7 @@ it('formal Goal rejects the exact Authority example, whole no-content answers an
   expect(goalClarificationReady({...c,protections:{...protections,sleep:{kind:'NOT_APPLICABLE',reason:value}}},input.protectiveConditions,true,target,input)).toBe(false);
  }
  // Do not ban Chinese words, valid numbers with actual protections, emoji sequences or inclusive Unicode shaping.
- for(const raw of ['每天少玩两个小时','不再只要求孩子听话','共同安排学习联系，无额外冲突','晚饭👩‍👧一起坐下','家庭 العربية 文字']){
+ for(const raw of ['每天少玩两个小时','不再只要求孩子听话','共同安排学习联系，无额外冲突','晚饭👩‍👧一起坐下','家庭 العربية 文字','不再只要求孩子听话。','无额外冲突，正常睡眠。','共同观察两小时（仅作量度）。','关注C++学习的实际安排。']){
   expect(goalClarificationReady({...c,observableChange:raw},input.protectiveConditions,true,raw,input)).toBe(true);
  }
 });
