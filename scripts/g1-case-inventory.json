@@ -2924,7 +2924,7 @@
     ["T1207 Assessment start/resume decision","fails closed on non-primary, stale, held, closed and later phases"],
     ["T1207 Assessment start/resume decision","starts only from INTAKE and resumes only from ASSESSMENT"]
   ] },
-  "tests/domain/digital-use-family-alliance-content.test.ts": { "sourceSha256": "96bcab781108b2df6c39715c8e1a7377a0e8ff33b735cdbd1e84fb4840b1eedb", "cases": [
+  "tests/domain/digital-use-family-alliance-content.test.ts": { "sourceSha256": "85c89660973e7454d29a65b49ece6a1ca21e9875b2adbbf35e4d98f574662545", "cases": [
     ["Family Alliance product-authority content","Finding #4: Family Alliance compliance gate binds to target child","requires target child resolution and fails closed when target is missing"],
     ["Family Alliance product-authority content","delivers the six original explanations only on the current A3000 projection, preserving v1 and every other help node"],
     ["Family Alliance product-authority content","fails closed for stale versions or nodes without an authoritative body"],
