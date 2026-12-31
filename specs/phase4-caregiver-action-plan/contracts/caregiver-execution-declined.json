@@ -1,0 +1,12 @@
+{
+  "authority": "Docs/V1产品需求.md §2.10; Docs/V1技术设计.md §拒答与未知; 2026-12-31 用户复审 U13/V1-C09",
+  "scope": "Only the reporting caregiver explicitly declines to give their own degree of execution. This supersedes the T007 pre-extension enum in caregiver-execution-feedback.md lines 48/50, not actor authority, task status, clinical evaluation, review decisions or any permission. UNKNOWN remains an expressed lack of knowledge, and no row remains no report. No reason, evidence or other optional field is required. Optional voluntarily supplied information is retained subject to existing validation.",
+  "sourceEnum": [
+    "UNKNOWN",
+    "IN_PROGRESS",
+    "PARTIAL",
+    "COMPLETED",
+    "NOT_EXECUTED"
+  ],
+  "addition": "DECLINED"
+}

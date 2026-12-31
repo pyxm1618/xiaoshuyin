@@ -45,7 +45,8 @@ function missingReason(
 function classifyRows<T>(
   rows: readonly SceneEvidenceStatementRow[],
   code: string,
-  parser: (value: unknown) => TriageEvidenceState<T> | null
+  parser: (value: unknown) => TriageEvidenceState<T> | null,
+  meaningKey: (value: T) => string = canonicalJson,
 ): TriageEvidenceState<T> {
   const selected = rows.filter((row) => row.content.startsWith(prefix(code)));
   if (selected.length === 0) return { kind: 'MISSING', reason: 'NO_RECORD' };
@@ -79,7 +80,7 @@ function classifyRows<T>(
   );
   if (values.length > 0) {
     const distinctValues = new Map(
-      values.map((item) => [canonicalJson(item.value), item])
+      values.map((item) => [meaningKey(item.value), item])
     );
     if (distinctValues.size > 1) {
       return { kind: 'CONFLICT', reason: 'CONTRADICTORY' };
@@ -174,7 +175,9 @@ export function projectIntegratedTriageEvidence(
   rows: readonly SceneEvidenceStatementRow[],
 ): IntegratedTriageEvidence {
   return {
-    emotion01002: classifyRows(rows, '01002.emotion', parseEmotion),
+    // Order is provenance on each original response, not part of the option set.
+    emotion01002: classifyRows(rows, '01002.emotion', parseEmotion,
+      (options) => canonicalJson([...options].sort())),
     family01003: classifyRows(rows, '01003.family_relationship', parseFamily),
     directImpact: {
       sleep: classifyRows(rows, 'a1001.impact.sleep', parseImpact),

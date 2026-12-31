@@ -1014,7 +1014,7 @@ describe('T007 real network caregiver execution feedback', () => {
     const f = await activeFixture();
     const before = await executionSnapshot(f);
     const actualTask = (await tasks(f)).json().items[0].id;
-    const reports = [report(f), report(f, { taskId: actualTask, executionState: 'NOT_EXECUTED', barriers: ['不愿回答原因。'] }),
+    const reports = [report(f), report(f, { executionState: 'DECLINED' }), report(f, { taskId: actualTask, executionState: 'NOT_EXECUTED', barriers: ['不愿回答原因。'] }),
       report(f, { taskId: actualTask, executionState: 'COMPLETED', observedChanges: ['屏幕时间下降，但睡眠更差。'], newConcerns: ['冲突升级，尚未判断。'] })];
     const ids: string[] = [];
     for (const body of reports) {

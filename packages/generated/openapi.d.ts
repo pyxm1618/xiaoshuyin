@@ -3190,7 +3190,7 @@ export interface components {
             id: string;
         }[];
         /** @enum {string} */
-        CaregiverReportedExecution: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+        CaregiverReportedExecution: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
         CaregiverCheckinRequest: {
             /** Format: uuid */
             clientSubmissionId: string;
@@ -3199,7 +3199,7 @@ export interface components {
             /** Format: uuid */
             taskId?: string;
             /** @enum {string} */
-            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
             barriers: string[];
             observedChanges: string[];
             newConcerns: string[];
@@ -3230,7 +3230,7 @@ export interface components {
             planVersionId: string;
             taskId: string | null;
             /** @enum {string} */
-            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
             barriers: string[];
             observedChanges: string[];
             newConcerns: string[];
@@ -3291,7 +3291,7 @@ export interface components {
                 planVersionId: string;
                 taskId: string | null;
                 /** @enum {string} */
-                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                 barriers: string[];
                 observedChanges: string[];
                 newConcerns: string[];
@@ -3870,7 +3870,7 @@ export interface components {
                     planVersionId: string;
                     taskId: string | null;
                     /** @enum {string} */
-                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                     barriers: string[];
                     observedChanges: string[];
                     newConcerns: string[];
@@ -3918,7 +3918,7 @@ export interface components {
                 id: string;
             }[];
             /** @enum {string} */
-            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
             benefits: {
                 /** @enum {string} */
                 type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -4225,7 +4225,7 @@ export interface components {
                         planVersionId: string;
                         taskId: string | null;
                         /** @enum {string} */
-                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                         barriers: string[];
                         observedChanges: string[];
                         newConcerns: string[];
@@ -4273,7 +4273,7 @@ export interface components {
                     id: string;
                 }[];
                 /** @enum {string} */
-                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                 benefits: {
                     /** @enum {string} */
                     type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -4913,7 +4913,7 @@ export interface components {
                     planVersionId: string;
                     taskId: string | null;
                     /** @enum {string} */
-                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                     barriers: string[];
                     observedChanges: string[];
                     newConcerns: string[];
@@ -4961,7 +4961,7 @@ export interface components {
                 id: string;
             }[];
             /** @enum {string} */
-            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
             benefits: {
                 /** @enum {string} */
                 type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -5274,7 +5274,7 @@ export interface components {
                     planVersionId: string;
                     taskId: string | null;
                     /** @enum {string} */
-                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                     barriers: string[];
                     observedChanges: string[];
                     newConcerns: string[];
@@ -5322,7 +5322,7 @@ export interface components {
                 id: string;
             }[];
             /** @enum {string} */
-            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
             benefits: {
                 /** @enum {string} */
                 type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -5625,7 +5625,7 @@ export interface components {
                     planVersionId: string;
                     taskId: string | null;
                     /** @enum {string} */
-                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                     barriers: string[];
                     observedChanges: string[];
                     newConcerns: string[];
@@ -5673,7 +5673,7 @@ export interface components {
                 id: string;
             }[];
             /** @enum {string} */
-            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
             benefits: {
                 /** @enum {string} */
                 type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -5989,7 +5989,7 @@ export interface components {
                         planVersionId: string;
                         taskId: string | null;
                         /** @enum {string} */
-                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                         barriers: string[];
                         observedChanges: string[];
                         newConcerns: string[];
@@ -6037,7 +6037,7 @@ export interface components {
                     id: string;
                 }[];
                 /** @enum {string} */
-                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                 benefits: {
                     /** @enum {string} */
                     type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -6340,7 +6340,7 @@ export interface components {
                         planVersionId: string;
                         taskId: string | null;
                         /** @enum {string} */
-                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                         barriers: string[];
                         observedChanges: string[];
                         newConcerns: string[];
@@ -6388,7 +6388,7 @@ export interface components {
                     id: string;
                 }[];
                 /** @enum {string} */
-                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                 benefits: {
                     /** @enum {string} */
                     type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -6700,7 +6700,7 @@ export interface components {
                         planVersionId: string;
                         taskId: string | null;
                         /** @enum {string} */
-                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                         barriers: string[];
                         observedChanges: string[];
                         newConcerns: string[];
@@ -6748,7 +6748,7 @@ export interface components {
                     id: string;
                 }[];
                 /** @enum {string} */
-                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                 benefits: {
                     /** @enum {string} */
                     type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -7266,7 +7266,7 @@ export interface components {
                     planVersionId: string;
                     taskId: string | null;
                     /** @enum {string} */
-                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                     barriers: string[];
                     observedChanges: string[];
                     newConcerns: string[];
@@ -7314,7 +7314,7 @@ export interface components {
                 id: string;
             }[];
             /** @enum {string} */
-            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
             benefits: {
                 /** @enum {string} */
                 type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -7617,7 +7617,7 @@ export interface components {
                     planVersionId: string;
                     taskId: string | null;
                     /** @enum {string} */
-                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                     barriers: string[];
                     observedChanges: string[];
                     newConcerns: string[];
@@ -7665,7 +7665,7 @@ export interface components {
                 id: string;
             }[];
             /** @enum {string} */
-            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
             benefits: {
                 /** @enum {string} */
                 type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -8177,7 +8177,7 @@ export interface components {
                         planVersionId: string;
                         taskId: string | null;
                         /** @enum {string} */
-                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                         barriers: string[];
                         observedChanges: string[];
                         newConcerns: string[];
@@ -8225,7 +8225,7 @@ export interface components {
                     id: string;
                 }[];
                 /** @enum {string} */
-                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                 benefits: {
                     /** @enum {string} */
                     type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -8528,7 +8528,7 @@ export interface components {
                         planVersionId: string;
                         taskId: string | null;
                         /** @enum {string} */
-                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                         barriers: string[];
                         observedChanges: string[];
                         newConcerns: string[];
@@ -8576,7 +8576,7 @@ export interface components {
                     id: string;
                 }[];
                 /** @enum {string} */
-                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                 benefits: {
                     /** @enum {string} */
                     type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -8888,7 +8888,7 @@ export interface components {
                         planVersionId: string;
                         taskId: string | null;
                         /** @enum {string} */
-                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                         barriers: string[];
                         observedChanges: string[];
                         newConcerns: string[];
@@ -8936,7 +8936,7 @@ export interface components {
                     id: string;
                 }[];
                 /** @enum {string} */
-                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                 benefits: {
                     /** @enum {string} */
                     type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -22615,7 +22615,7 @@ export interface operations {
                             planVersionId: string;
                             taskId: string | null;
                             /** @enum {string} */
-                            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                             barriers: string[];
                             observedChanges: string[];
                             newConcerns: string[];

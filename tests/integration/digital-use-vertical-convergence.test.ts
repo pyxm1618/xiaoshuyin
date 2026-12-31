@@ -1561,6 +1561,43 @@ describe('Digital Use vertical convergence', () => {
     expect(caseReadback.rows[0]).toEqual({ phase: 'GOALS', status: 'OPEN' });
   });
 
+  it.each(['B','C','D','E'].flatMap(option => [
+    ['A',option,'A2001','A2002'],[option,'A','A2002','A2001'],
+  ]))(
+    'family review correction %s to %s recalculates the already answered relationship without a new statement',
+    async (initial,corrected,oldNode,newNode) => {
+      const f=await fixture('family-review-'+initial+'-'+corrected);
+      await respondNode(f,'A1001',a1001(false));
+      await respondNode(f,'01002',{state:'KNOWN',selections:[initial]});
+      const before=await respondNode(f,'01003',{state:'KNOWN',selection:'A'});
+      const old=before.nodes.find((item:any)=>item.nodeCode===oldNode);
+      expect(old?.status).toBe('AVAILABLE');
+      const statements=()=>admin.query("select id from assertions where case_id=$1 and content like 'DUA:v1:01003.family_relationship:%' order by id",[f.caseId]);
+      const original=(await statements()).rows;
+      expect(original).toHaveLength(1);
+      const after=await respondNode(f,'01002',{state:'KNOWN',selections:[corrected]});
+      for(const view of [after,await getScene(f)]) {
+        expect(view.nodes.find((n:any)=>n.nodeCode===newNode)?.status).toBe('AVAILABLE');
+        expect(view.nodes.find((n:any)=>n.nodeCode===oldNode)?.status).toBe('SKIPPED');
+      }
+      expect((await statements()).rows).toEqual(original);
+      // The same current inputs given directly must reach the same ordinary branch.
+      const direct = await fixture('direct-'+initial+'-'+corrected);
+      await respondNode(direct, 'A1001', a1001(false));
+      await respondNode(direct, '01002', {state:'KNOWN',selections:[corrected]});
+      const directResult = await respondNode(direct, '01003', {state:'KNOWN',selection:'A'});
+      const active = (view:any) => view.activeNodes.map((n:any)=>n.nodeCode).sort();
+      expect(active(after)).toEqual(active(directResult));
+      const stale=await app.inject({method:'POST',url:`/api/v1/cases/${f.caseId}/scene/nodes/${oldNode}/responses`,
+        headers:commandHeaders(f.manager.token,'stale-'+crypto.randomUUID()),payload:{
+          targetPersonId:f.targetPersonId,expectedCaseVersion:before.caseVersion,expectedNodeRevision:old.revision,
+          expectedScenePackageVersion:before.scenePackageVersion,response:{choice:'OTHER_CONTENT'},
+        }});
+      expect(stale.statusCode,stale.body).toBe(409);
+      expect(['STALE_NODE_REVISION','SCENE_NODE_UNREACHABLE']).toContain(stale.json().code);
+    }
+  );
+
   it('recovers INSUFFICIENT Evidence in place without false completion', async () => {
     const f = await fixture('insufficient');
     await respondNode(f, 'A1001', a1001(false));

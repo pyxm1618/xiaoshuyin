@@ -79,6 +79,7 @@ import {
 } from './digital-use-assessment.js';
 import {
   applyDigitalUseNodeSemantics,
+  deriveRelationshipDecision,
   shouldPrepareProblemFormulationHandoff,
 } from './digital-use-node-semantics.js';
 import { loadIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
@@ -322,6 +323,61 @@ async function advanceHeldIntegratedTriageAfterCorrection(
     nextNodeCode,
     terminalCode,
   });
+}
+
+/**
+ * 01002 and 01003 are successive questions, but both feed the decision made
+ * after 01003. A correction leaving the first edge unchanged still changes
+ * the inputs of the second edge. Do not resubmit 01003 or invent an answer.
+ * Family/Case and command guards are held by the original 01002 transaction.
+ */
+async function refreshExistingRelationshipDecision(
+  tx: pg.PoolClient, input: CompleteDigitalUseNodeInput, targetPersonId: string,
+  inputRefs: readonly StoredSceneRef[],
+): Promise<void> {
+  const current = await getSceneNodeState(tx, input.caseId, '01003', true);
+  if (!current || current.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION) return;
+  const prior = await getLatestDigitalUseNodeCompletionRoute(tx, input.caseId, '01003');
+  if (!prior || (!isRecoverableTriageProjection('01003', current.status) && current.status !== 'AVAILABLE')) return;
+  const semantic = await deriveRelationshipDecision({tx,caseId:input.caseId,targetPersonId,currentInputRefs:inputRefs});
+  await assertSemanticRefs(tx, input, semantic);
+  const route = semantic.progression === 'ROUTE'
+    ? routeSemantic(resolveDigitalUseRuntimeNode('01003'), semantic) : undefined;
+  const next = route?.kind === 'NODE' ? route.nextNodeCode : null;
+  // A new A2003 transition requires the existing PRESENT owner/approval
+  // transaction. Never mint a formulation or open its destination here.
+  if (next === 'A2003' && (prior.nextNodeCode !== next || current.status !== 'COMPLETED')) {
+    await convergeSupersededTriageRoute(tx, {caseId:input.caseId,sourceNodeCode:'01003',
+      newNextNodeCode:null,branchReasonCode:'INTEGRATED_TRIAGE_INSUFFICIENT',nextInputRefs:inputRefs});
+    if (current.status !== 'AVAILABLE') {
+      const held = await casReevaluateSceneNodeState(tx,{caseId:input.caseId,nodeCode:'01003',scenePackageVersion:DIGITAL_USE_PACKAGE_VERSION,
+        expectedRevision:current.revision,status:'IN_PROGRESS',branchReasonCodes:['INTEGRATED_TRIAGE_INSUFFICIENT'],
+        inputRefs,outputRefs:semantic.outputRefs});
+      if (!held) throw nodeError('STALE_NODE_REVISION');
+    }
+    return;
+  }
+  const reason = route?.reasonCode ?? semantic.blockReasonCode ?? semantic.holdReasonCode;
+  if (!reason) throw nodeError('SCENE_ROUTE_UNRESOLVED');
+  const status = route ? 'COMPLETED' : semantic.progression === 'BLOCKED' ? 'BLOCKED' : 'IN_PROGRESS';
+  const fields = {caseId:input.caseId,nodeCode:'01003',scenePackageVersion:DIGITAL_USE_PACKAGE_VERSION,
+    expectedRevision:current.revision,branchReasonCodes:[reason],inputRefs,outputRefs:semantic.outputRefs};
+  const updated = current.status === 'AVAILABLE'
+    ? (status === 'IN_PROGRESS' ? await casRecordSceneNodeProgress(tx,fields) : await casCompleteSceneNodeState(tx,{...fields,status}))
+    : await casReevaluateSceneNodeState(tx,{...fields,status});
+  if (!updated) throw nodeError('STALE_NODE_REVISION');
+  await convergeSupersededTriageRoute(tx,{caseId:input.caseId,sourceNodeCode:'01003',newNextNodeCode:next,
+    branchReasonCode:reason,nextInputRefs:nextInputRefs(semantic)});
+  if (next && (next !== prior.nextNodeCode || current.status !== 'COMPLETED')) {
+    await materializeRoutedSceneNode(tx,{familyId:input.familyId,caseId:input.caseId,
+      scenePackageVersion:DIGITAL_USE_PACKAGE_VERSION,nodeCode:next,predecessorNodeCode:'01003',
+      targetSourceNodeCode:resolveDigitalUseRuntimeNode(next).sourceNodeCode,reasonCode:reason,inputRefs:nextInputRefs(semantic)});
+  }
+  const receipt = {familyId:input.familyId,caseId:input.caseId,actorAccountId:input.actor.accountId,
+    scenePackageVersion:DIGITAL_USE_PACKAGE_VERSION,nodeCode:'01003',nodeRevision:updated.revision,
+    routeReasonCode:reason,nextNodeCode:next,terminalCode:route?.kind==='TERMINAL'?route.terminalCode:null};
+  await insertDigitalUseNodeCompletedEvent(tx,{...receipt,inputRefs,outputRefs:semantic.outputRefs});
+  await insertDigitalUseNodeCompletedAudit(tx,receipt);
 }
 
 function manifestDescendants(nodeCode: string): ReadonlySet<string> {
@@ -1856,6 +1912,9 @@ export async function completeDigitalUseNodeResponse(
                 reasonCode: route.reasonCode,
                 inputRefs: nextInputRefs(semantic),
               });
+              if (reevaluatingTriage && node.nodeCode === '01002' && next.nodeCode === '01003') {
+                await refreshExistingRelationshipDecision(tx, input, targetPersonId, nextInputRefs(semantic));
+              }
               if (
                 node.nodeCode === 'A2007' &&
                 routed.node_code === 'A2010' &&

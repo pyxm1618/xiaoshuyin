@@ -893,6 +893,20 @@ function main() {
     spec: Bun.YAML.parse(readFileSync(doc.path, 'utf-8')),
   }));
 
+  const executionExtension = JSON.parse(readFileSync(join(ROOT,
+    'specs/phase4-caregiver-action-plan/contracts/caregiver-execution-declined.json'), 'utf8'));
+  function withExecutionDecline(doc, name) {
+    const schema = doc.components?.schemas?.[name];
+    if (executionExtension.addition !== 'DECLINED' || !equal(executionExtension.sourceEnum,
+      ['UNKNOWN','IN_PROGRESS','PARTIAL','COMPLETED','NOT_EXECUTED']) ||
+      !equal(schema?.enum, executionExtension.sourceEnum)) fail('Unexpected starting reported execution contract: ' + name);
+    schema.enum = [...executionExtension.sourceEnum, executionExtension.addition];
+    return doc;
+  }
+  for (const doc of frozenDocs) {
+    if (doc.label === 'phase4-caregiver-execution-feedback') withExecutionDecline(doc.spec, 'CaregiverReportedExecution');
+    if (doc.label === 'phase4-caregiver-review-open-read') withExecutionDecline(doc.spec, 'ReportedExecution');
+  }
   const collidingSchemaNames = collectCollidingSchemaNames(frozenDocs);
   const modelExtension = join(ROOT, 'specs/001-family-identity-core/contracts/a2001-model-purpose.openapi.yaml');
   checkModelConsent(generated, Bun.YAML.parse(readFileSync(modelExtension,'utf-8')),
@@ -1007,7 +1021,7 @@ function main() {
       let result;
       try {
         const total = Bun.YAML.parse(readFileSync(join(ROOT,'specs','phase4-caregiver-action-plan','contracts','caregiver-action-plan.openapi.yaml'),'utf-8'));
-        result = compareReviewCompleteOpenApi(doc.spec, total, generated);
+        result = compareReviewCompleteOpenApi(doc.spec, withExecutionDecline(total, 'ReportedExecution'), generated);
       } catch (error) { fail(error.message); }
       for (const op of result.operations) unionOps.add(op);
       for (const name of result.schemas) unionSchemas.add(name);

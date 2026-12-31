@@ -35108,7 +35108,8 @@
                                       "IN_PROGRESS",
                                       "PARTIAL",
                                       "COMPLETED",
-                                      "NOT_EXECUTED"
+                                      "NOT_EXECUTED",
+                                      "DECLINED"
                                     ]
                                   },
                                   "barriers": {
@@ -43685,7 +43686,8 @@
           "IN_PROGRESS",
           "PARTIAL",
           "COMPLETED",
-          "NOT_EXECUTED"
+          "NOT_EXECUTED",
+          "DECLINED"
         ]
       },
       "CaregiverCheckinRequest": {
@@ -43713,7 +43715,8 @@
               "IN_PROGRESS",
               "PARTIAL",
               "COMPLETED",
-              "NOT_EXECUTED"
+              "NOT_EXECUTED",
+              "DECLINED"
             ]
           },
           "barriers": {
@@ -43856,7 +43859,8 @@
               "IN_PROGRESS",
               "PARTIAL",
               "COMPLETED",
-              "NOT_EXECUTED"
+              "NOT_EXECUTED",
+              "DECLINED"
             ]
           },
           "barriers": {
@@ -44133,7 +44137,8 @@
                     "IN_PROGRESS",
                     "PARTIAL",
                     "COMPLETED",
-                    "NOT_EXECUTED"
+                    "NOT_EXECUTED",
+                    "DECLINED"
                   ]
                 },
                 "barriers": {
@@ -46579,7 +46584,8 @@
                         "IN_PROGRESS",
                         "PARTIAL",
                         "COMPLETED",
-                        "NOT_EXECUTED"
+                        "NOT_EXECUTED",
+                        "DECLINED"
                       ]
                     },
                     "barriers": {
@@ -46921,7 +46927,8 @@
               "IN_PROGRESS",
               "PARTIAL",
               "COMPLETED",
-              "NOT_EXECUTED"
+              "NOT_EXECUTED",
+              "DECLINED"
             ]
           },
           "benefits": {
@@ -48282,7 +48289,8 @@
                               "IN_PROGRESS",
                               "PARTIAL",
                               "COMPLETED",
-                              "NOT_EXECUTED"
+                              "NOT_EXECUTED",
+                              "DECLINED"
                             ]
                           },
                           "barriers": {
@@ -48624,7 +48632,8 @@
                     "IN_PROGRESS",
                     "PARTIAL",
                     "COMPLETED",
-                    "NOT_EXECUTED"
+                    "NOT_EXECUTED",
+                    "DECLINED"
                   ]
                 },
                 "benefits": {
@@ -51361,7 +51370,8 @@
                         "IN_PROGRESS",
                         "PARTIAL",
                         "COMPLETED",
-                        "NOT_EXECUTED"
+                        "NOT_EXECUTED",
+                        "DECLINED"
                       ]
                     },
                     "barriers": {
@@ -51703,7 +51713,8 @@
               "IN_PROGRESS",
               "PARTIAL",
               "COMPLETED",
-              "NOT_EXECUTED"
+              "NOT_EXECUTED",
+              "DECLINED"
             ]
           },
           "benefits": {
@@ -53105,7 +53116,8 @@
                             "IN_PROGRESS",
                             "PARTIAL",
                             "COMPLETED",
-                            "NOT_EXECUTED"
+                            "NOT_EXECUTED",
+                            "DECLINED"
                           ]
                         },
                         "barriers": {
@@ -53447,7 +53459,8 @@
                   "IN_PROGRESS",
                   "PARTIAL",
                   "COMPLETED",
-                  "NOT_EXECUTED"
+                  "NOT_EXECUTED",
+                  "DECLINED"
                 ]
               },
               "benefits": {
@@ -54798,7 +54811,8 @@
                             "IN_PROGRESS",
                             "PARTIAL",
                             "COMPLETED",
-                            "NOT_EXECUTED"
+                            "NOT_EXECUTED",
+                            "DECLINED"
                           ]
                         },
                         "barriers": {
@@ -55140,7 +55154,8 @@
                   "IN_PROGRESS",
                   "PARTIAL",
                   "COMPLETED",
-                  "NOT_EXECUTED"
+                  "NOT_EXECUTED",
+                  "DECLINED"
                 ]
               },
               "benefits": {
@@ -56556,7 +56571,8 @@
                                       "IN_PROGRESS",
                                       "PARTIAL",
                                       "COMPLETED",
-                                      "NOT_EXECUTED"
+                                      "NOT_EXECUTED",
+                                      "DECLINED"
                                     ]
                                   },
                                   "barriers": {
@@ -56898,7 +56914,8 @@
                             "IN_PROGRESS",
                             "PARTIAL",
                             "COMPLETED",
-                            "NOT_EXECUTED"
+                            "NOT_EXECUTED",
+                            "DECLINED"
                           ]
                         },
                         "benefits": {
@@ -58249,7 +58266,8 @@
                                       "IN_PROGRESS",
                                       "PARTIAL",
                                       "COMPLETED",
-                                      "NOT_EXECUTED"
+                                      "NOT_EXECUTED",
+                                      "DECLINED"
                                     ]
                                   },
                                   "barriers": {
@@ -58591,7 +58609,8 @@
                             "IN_PROGRESS",
                             "PARTIAL",
                             "COMPLETED",
-                            "NOT_EXECUTED"
+                            "NOT_EXECUTED",
+                            "DECLINED"
                           ]
                         },
                         "benefits": {
@@ -59993,7 +60012,8 @@
                                   "IN_PROGRESS",
                                   "PARTIAL",
                                   "COMPLETED",
-                                  "NOT_EXECUTED"
+                                  "NOT_EXECUTED",
+                                  "DECLINED"
                                 ]
                               },
                               "barriers": {
@@ -60335,7 +60355,8 @@
                         "IN_PROGRESS",
                         "PARTIAL",
                         "COMPLETED",
-                        "NOT_EXECUTED"
+                        "NOT_EXECUTED",
+                        "DECLINED"
                       ]
                     },
                     "benefits": {
@@ -62464,7 +62485,8 @@
                                 "IN_PROGRESS",
                                 "PARTIAL",
                                 "COMPLETED",
-                                "NOT_EXECUTED"
+                                "NOT_EXECUTED",
+                                "DECLINED"
                               ]
                             },
                             "barriers": {
@@ -62806,7 +62828,8 @@
                       "IN_PROGRESS",
                       "PARTIAL",
                       "COMPLETED",
-                      "NOT_EXECUTED"
+                      "NOT_EXECUTED",
+                      "DECLINED"
                     ]
                   },
                   "benefits": {
@@ -64157,7 +64180,8 @@
                                 "IN_PROGRESS",
                                 "PARTIAL",
                                 "COMPLETED",
-                                "NOT_EXECUTED"
+                                "NOT_EXECUTED",
+                                "DECLINED"
                               ]
                             },
                             "barriers": {
@@ -64499,7 +64523,8 @@
                       "IN_PROGRESS",
                       "PARTIAL",
                       "COMPLETED",
-                      "NOT_EXECUTED"
+                      "NOT_EXECUTED",
+                      "DECLINED"
                     ]
                   },
                   "benefits": {
@@ -66672,7 +66697,8 @@
                                           "IN_PROGRESS",
                                           "PARTIAL",
                                           "COMPLETED",
-                                          "NOT_EXECUTED"
+                                          "NOT_EXECUTED",
+                                          "DECLINED"
                                         ]
                                       },
                                       "barriers": {
@@ -67014,7 +67040,8 @@
                                 "IN_PROGRESS",
                                 "PARTIAL",
                                 "COMPLETED",
-                                "NOT_EXECUTED"
+                                "NOT_EXECUTED",
+                                "DECLINED"
                               ]
                             },
                             "benefits": {
@@ -68365,7 +68392,8 @@
                                           "IN_PROGRESS",
                                           "PARTIAL",
                                           "COMPLETED",
-                                          "NOT_EXECUTED"
+                                          "NOT_EXECUTED",
+                                          "DECLINED"
                                         ]
                                       },
                                       "barriers": {
@@ -68707,7 +68735,8 @@
                                 "IN_PROGRESS",
                                 "PARTIAL",
                                 "COMPLETED",
-                                "NOT_EXECUTED"
+                                "NOT_EXECUTED",
+                                "DECLINED"
                               ]
                             },
                             "benefits": {
@@ -70109,7 +70138,8 @@
                                       "IN_PROGRESS",
                                       "PARTIAL",
                                       "COMPLETED",
-                                      "NOT_EXECUTED"
+                                      "NOT_EXECUTED",
+                                      "DECLINED"
                                     ]
                                   },
                                   "barriers": {
@@ -70451,7 +70481,8 @@
                             "IN_PROGRESS",
                             "PARTIAL",
                             "COMPLETED",
-                            "NOT_EXECUTED"
+                            "NOT_EXECUTED",
+                            "DECLINED"
                           ]
                         },
                         "benefits": {

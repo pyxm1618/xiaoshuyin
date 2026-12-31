@@ -400,6 +400,14 @@ async function handle01003(
     parsed.data
   );
 
+  return deriveRelationshipDecision(context);
+}
+
+// A change to upstream evidence must not be recorded as a second response by
+// the person who answered the relationship question. Only read current sources.
+export async function deriveRelationshipDecision(
+  context: Pick<DigitalUseNodeSemanticsContext, 'tx' | 'caseId' | 'targetPersonId' | 'currentInputRefs'>
+): Promise<DigitalUseNodeSemanticResult> {
   // Always classify the write-after current Evidence snapshot. A submitted
   // UNKNOWN/DECLINED value cannot hide another current conflict, and a usable
   // approved current value is not downgraded merely because this actor is
@@ -475,7 +483,7 @@ async function handle01003(
 
 
 function propagatedRefs(
-  context: DigitalUseNodeSemanticsContext,
+  context: Pick<DigitalUseNodeSemanticsContext, 'currentInputRefs'>,
   added: readonly StoredSceneRef[]
 ): StoredSceneRef[] {
   const seen = new Set<string>();
