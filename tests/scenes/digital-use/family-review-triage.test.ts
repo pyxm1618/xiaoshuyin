@@ -1,3 +1,4 @@
+import {analyzeCurrentEvidence} from '../../../apps/server/api/src/services/digital-use-problem-formulation.js';
 import {describe, expect, it} from 'vitest';
 import {evaluateIntegratedTriage, type EmotionOption, type TriageEvidenceState} from '@xiaoshuyin/scenes/digital-use';
 import {projectIntegratedTriageEvidence} from '../../../apps/server/api/src/services/digital-use-triage-evidence.js';
@@ -30,6 +31,16 @@ describe('family review: retain collection meaning and unresolved reasons',()=>{
     for(const rows of [[row(['B','F'],'one'),row(['C','F'],'two')],
       [{...row(['A','F'],'one'),confirmation_status:'DISPUTED'}],[row(['A','A'],'one')]]) {
       expect(projectIntegratedTriageEvidence(rows).emotion01002.kind).toBe('CONFLICT');
+    }
+  });
+  it('carries equivalent unordered selections through the formulation handoff without changing source or hiding disputes',()=>{
+    for(const a of ['A','B','C','D','E']) {
+      const rows=[row([a,'F'],'one'),row(['F',a],'two')];
+      const raw=rows.map(r=>r.content);
+      expect(analyzeCurrentEvidence(rows)).toMatchObject({ok:true});
+      expect(rows.map(r=>r.content)).toEqual(raw);
+      expect(analyzeCurrentEvidence([rows[0]!,row(['F'],'two')])).toMatchObject({ok:false,reasonCode:'PROBLEM_FORMULATION_EVIDENCE_CONFLICT'});
+      expect(analyzeCurrentEvidence([rows[0]!,{...rows[1]!,confirmation_status:'DISPUTED'}])).toMatchObject({ok:false});
     }
   });
   it('gives independent direct positive precedence, then conflict, then missing over all 64 combinations',()=>{

@@ -167,7 +167,7 @@ describe('T074 lawful Consent revocation serialization', () => {
     });
     expect(confirmed.statusCode, confirmed.body).toBe(200);
     const payload = {
-      operation: 'SAVE', problemFormulationId: formulation.id,
+      operation: 'SAVE', clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const, problemFormulationId: formulation.id,
       problemFormulationVersion: formulation.version, baselineRefs: [evidence],
       targetDescription: 'T074 adult-owned Goal', observationMethod: 'Record the adult action.',
       observationWindow: '14 days', protectiveConditions: ['Keep private sources private.'],

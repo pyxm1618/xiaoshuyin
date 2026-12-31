@@ -106,7 +106,7 @@ function classifyRows<T>(
   return { kind: 'MISSING', reason: 'UNKNOWN' };
 }
 
-function parseEmotion(value: unknown): TriageEvidenceState<readonly EmotionOption[]> | null {
+export function parseEmotion(value: unknown): TriageEvidenceState<readonly EmotionOption[]> | null {
   if (typeof value !== 'object' || value === null) return null;
   const row = value as { state?: unknown; selections?: unknown };
   const reason = typeof row.state === 'string' ? missingReason(row.state) : null;

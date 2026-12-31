@@ -604,6 +604,7 @@ describe('Digital Use vertical convergence', () => {
     expect(formulation.dependencyRefs?.length).toBeGreaterThan(0);
     return {
       operation: 'SAVE',
+      clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
       problemFormulationId: formulation.id,
       problemFormulationVersion: formulation.version,
       baselineRefs: [baseline],

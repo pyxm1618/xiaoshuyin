@@ -1,3 +1,4 @@
+import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/intake-publication.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
@@ -298,6 +299,7 @@ it('serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REV
       headers: { ...commandHeaders(manager.token, 'cgr-save-v1'), 'if-match': `"case-v${ctx.caseVersion}"` },
       payload: {
         operation: 'SAVE',
+        clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
@@ -332,6 +334,7 @@ it('serves GET /api/v1/cases/:id/goals/current with strict disclosure, NEEDS_REV
       content: {
         state: 'AVAILABLE',
         value: {
+          clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
           targetDescription: 'Reduce evening phone time',
           observationMethod: 'Family evening log',
           observationWindow: '14 days',
@@ -440,6 +443,7 @@ async function setupProtectedGoalScenario(
       headers: { ...commandHeaders(manager.token, 'cgr-prot-v1'), 'if-match': `"case-v${ctx.caseVersion}"` },
       payload: {
         operation: 'SAVE',
+        clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
@@ -477,6 +481,7 @@ async function setupProtectedGoalScenario(
       headers: { ...commandHeaders(manager.token, 'cgr-prot-v2'), 'if-match': `"case-v${g1.caseVersion}"` },
       payload: {
         operation: 'SAVE',
+        clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
@@ -892,6 +897,7 @@ it('B-1 / 55P03 / post-commit: recovers DB 42501 via SAVEPOINT without silent RO
       headers: { ...commandHeaders(manager.token, 'cgr-obs-goal'), 'if-match': `"case-v${prot.g2.caseVersion}"` },
       payload: {
         operation: 'SAVE',
+        clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [formulation.evidenceRefs[0]],
@@ -969,6 +975,7 @@ it('B-2 / Concurrency matrix: samples releaseAt after downstream compliance/cons
       headers: { ...commandHeaders(manager.token, 'b2-save-goal'), 'if-match': `"case-v${ctx.caseVersion}"` },
       payload: {
         operation: 'SAVE',
+        clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [formulation.evidenceRefs[0]],
@@ -1449,6 +1456,7 @@ it('B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gate
       headers: { ...commandHeaders(manager.token, 'b3-save-ok'), 'if-match': `"case-v${ctx.caseVersion}"` },
       payload: {
         operation: 'SAVE',
+        clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
@@ -1504,6 +1512,7 @@ it('B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gate
       headers: { ...commandHeaders(manager.token, 'b3-save-v2'), 'if-match': `"case-v${g1.caseVersion}"` },
       payload: {
         operation: 'SAVE',
+        clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
@@ -1574,6 +1583,7 @@ it('B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gate
       headers: { ...commandHeaders(manager.token, 'b3-save-v4'), 'if-match': `"case-v${g2B3.caseVersion}"` },
       payload: {
         operation: 'SAVE',
+        clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
         problemFormulationId: pfId,
         problemFormulationVersion: pfVersion,
         baselineRefs: [baselineRef],
@@ -1673,6 +1683,15 @@ it('requires persisted explicit clarification at the actual family entry, preser
       expect(view.json().confirm.decision).toBe(ok?'ALLOWED':'BLOCKED');
       const cmd={operation:'CONFIRM',goalId:row.goalId,goalVersion:row.goalVersion};
       const answer=await req(cmd,'real-confirm-125-'+i,version);expect(answer.statusCode,answer.body).toBe(ok?200:409);
+      if (!ok) {
+        // This is the ordinary role, not the app-level preflight; expected final DB guard alone.
+        const pool=new pg.Pool({connectionString:process.env.DATABASE_URL});
+        try {
+          await expect(withRlsTransaction(pool,{familyId:ctx.familyId,accountId:manager.accountId,personId:manager.personId,purpose:'FAMILY_MANAGEMENT'},tx=>
+            tx.query('SELECT app.confirm_goal_transition($1,$2,$3,$4,$5)',[ctx.caseId,version,row.goalId,row.goalVersion,manager.personId])
+          )).rejects.toMatchObject({code:'23514',message:'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID'});
+        } finally {await pool.end();}
+      }
       if(ok){expect(answer.json().phase).toBe('PLANNING');expect((await req(cmd,'real-confirm-125-'+i,version)).json()).toEqual(answer.json());}
       else {const read=await app.inject({method:'GET',url:casePath+'/goals/current',headers:auth(manager.token)});expect(read.json().goal.confirmationState).toBe('UNCONFIRMED');expect(read.json().save.decision).toBe('ALLOWED');}
     }

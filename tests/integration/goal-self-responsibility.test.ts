@@ -153,7 +153,7 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
     const currentCase = await app.inject({ method: 'GET', url: casePath, headers: auth(manager.token) });
     expect(currentCase.statusCode, currentCase.body).toBe(200);
     const savedPayload = {
-      operation: 'SAVE', problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
+      operation: 'SAVE', clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const, problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
       baselineRefs: [formulation.evidenceRefs[0]],
       targetDescription: 'Reduce evening disruption while preserving needed contact.',
       observationMethod: 'Observe bedtime and required-contact access.', observationWindow: '14 days',
@@ -224,7 +224,7 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
     expect(replay.statusCode, replay.body).toBe(201);
     expect(replay.json()).toEqual(retraction.json());
 
-    const saveSharedGoal = (assertionId: string, requestKey: string) => {
+    const saveSharedGoal = (assertionId: string, requestKey: string, changedClarification = false) => {
       const evidence = { type: 'ASSERTION', id: assertionId };
       return app.inject({
         method: 'POST', url: `${casePath}/goals`,
@@ -234,6 +234,7 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
         },
         payload: {
           ...savedPayload,
+          ...(changedClarification ? {clarification:{intent:'OBEDIENCE_ONLY',reduction:'NO'}} : {}),
           dependencyRefs: [...savedPayload.dependencyRefs, { type: 'EVIDENCE', evidence }],
           participantResponsibilities: [{
             personId: targetPersonId,
@@ -252,6 +253,8 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
     });
     expect(renewed.statusCode, renewed.body).toBe(201);
     const renewedAssertionId = renewed.json().assertionId;
+    const changed=await saveSharedGoal(renewedAssertionId,'goal-other-basis',true);
+    expect(changed.statusCode,changed.body).toBe(409);
     const sharedGoal = await saveSharedGoal(renewedAssertionId, 'goal-save-with-current-commitment');
     expect(sharedGoal.statusCode, sharedGoal.body).toBe(201);
     expect(sharedGoal.json()).toMatchObject({

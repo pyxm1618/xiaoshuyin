@@ -97,6 +97,7 @@ describe('A/#2 Goal compliance includes the bound Digital Use target',()=>{
     )).rows[0].id as string;
 
     const contract:GoalContractInput={
+      clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const,
       problemFormulationId:formulationId,
       problemFormulationVersion:1,
       baselineRefs:[{type:'ASSERTION',id:evidenceId}],

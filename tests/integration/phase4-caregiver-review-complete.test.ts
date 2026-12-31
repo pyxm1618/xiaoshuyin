@@ -759,7 +759,7 @@ describe('T007 CASE_OVERALL complete and three real follow-throughs', () => {
     const after = await effects(f); expect(after.kase.phase).toBe('GOALS'); expect(after.goals).toEqual([oldGoal]);
     expect(oldGoal).toMatchObject({ lifecycle_status: 'ACTIVE', confirmation_state: 'CONFIRMED', review_state: 'NEEDS_REVIEW' });
     const save = await request({ method: 'POST', url: `/api/v1/cases/${f.caseId}/goals`, headers: headers(f, confirmed.json().caseVersion),
-      payload: { operation: 'SAVE', problemFormulationId: current.json().current.id, problemFormulationVersion: current.json().current.version,
+      payload: { operation: 'SAVE', clarification: {intent:'OBSERVABLE_CHANGE',reduction:'NO'} as const, problemFormulationId: current.json().current.id, problemFormulationVersion: current.json().current.version,
         baselineRefs: [{ type: 'DIALOGUE_MESSAGE', id: f.messageId }], targetDescription: '不得在本任务偷偷替换已确认目标。',
         observationMethod: '本人记录', observationWindow: '14天', protectiveConditions: ['必要联系'], parentActions: ['本人回应'],
         reviewPoint: '原约定复盘', dependencyRefs: current.json().current.dependencyRefs, participantResponsibilities: [] } });

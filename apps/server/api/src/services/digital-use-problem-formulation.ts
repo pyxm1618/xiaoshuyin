@@ -6,6 +6,7 @@
  * problem_formulations table directly.
  */
 import type pg from 'pg';
+import {parseEmotion} from './digital-use-triage-evidence.js';
 import {
   canonicalDependencies,
   canonicalEvidenceRefs,
@@ -115,7 +116,7 @@ type CurrentEvidenceAnalysis =
     }
   | Exclude<ProblemFormulationCandidateDecision, { ok: true }>;
 
-function analyzeCurrentEvidence(rows: AssessmentRows): CurrentEvidenceAnalysis {
+export function analyzeCurrentEvidence(rows: AssessmentRows): CurrentEvidenceAnalysis {
   const knownByCode = new Map<string, { value: unknown; row: AssessmentRows[number] }[]>();
   const unknownKeys = new Set<string>();
   const unknowns: ProblemFormulationContent['unknowns'] = [];
@@ -154,7 +155,14 @@ function analyzeCurrentEvidence(rows: AssessmentRows): CurrentEvidenceAnalysis {
   for (const [code, reports] of knownByCode) {
     const impact = impactLabels.get(code);
     const duration = durationLabels.get(code);
-    const values = new Set(reports.map(({ value }) => canonicalJson(value)));
+    const values = new Set(reports.map(({ value }) => {
+      // Only the validated choices are unordered. Keep all other fields and the original attestation.
+      if (code === '01002.emotion' && value !== null && typeof value === 'object') {
+        const emotion=parseEmotion(value);
+        if (emotion?.kind === 'VALUE') return canonicalJson({...value, selections:[...emotion.value].sort()});
+      }
+      return canonicalJson(value);
+    }));
     const groupIds = new Set(reports.map(({ row }) => row.conflict_group_id).filter((id) => id !== null));
     const disputed = reports.some(({ row }) => row.confirmation_status === 'DISPUTED');
 
