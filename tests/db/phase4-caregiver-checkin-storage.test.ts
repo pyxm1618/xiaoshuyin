@@ -70,9 +70,9 @@ describe('Phase 4 caregiver Checkin storage', () => {
       `SELECT pg_get_constraintdef(oid) AS declaration FROM pg_constraint
         WHERE conrelid='public.checkins'::regclass AND conname='checkins_execution_state_check'`,
     );
-    expect(constraints[0].declaration).toContain(
-      "ARRAY['UNKNOWN'::text, 'IN_PROGRESS'::text, 'PARTIAL'::text, 'COMPLETED'::text, 'NOT_EXECUTED'::text]",
-    );
+    expect(constraints).toEqual([{ declaration:
+      "CHECK ((execution_state = ANY (ARRAY['UNKNOWN'::text, 'IN_PROGRESS'::text, 'PARTIAL'::text, 'COMPLETED'::text, 'NOT_EXECUTED'::text, 'DECLINED'::text])))",
+    }]);
     const { rows: triggers } = await admin.query(
       `SELECT pg_get_triggerdef(oid) AS declaration FROM pg_trigger
         WHERE tgrelid='public.checkins'::regclass AND tgname='checkins_history_immutable'`,

@@ -1318,7 +1318,7 @@
     ["Slice 34 Group A — static scope boundary","rejects packages/domain/src/family-memory.ts declaring export const derivedMemories = pgTable('derived_memories', {});"],
     ["Slice 34 Group A — static scope boundary","rejects packages/domain/src/memory.ts declaring export const derivedMemories = pgTable('derived_memories', {});\nexport const memorySourceLinks = pgTable('memory_source_links', {});"]
   ] },
-  "tests/architecture/goal-runtime-boundaries.test.ts": { "sourceSha256": "b78ab1c910ce48e8e7260edab31f29430ab29f7357a0a572f837c3a24438c52f", "cases": [
+  "tests/architecture/goal-runtime-boundaries.test.ts": { "sourceSha256": "dd6a6f9438cbeaf9003d57e301c752970d834127fe1467ae8e0bf76b3e528c38", "cases": [
     ["Common Core Goal authority boundaries","has exactly one production GOALS -> PLANNING writer"],
     ["Common Core Goal authority boundaries","keeps the privileged transition behind the formal authoritative gates"],
     ["Common Core Goal authority boundaries","places the A2010 COMPLETED gate before the owned transition"],
@@ -2221,7 +2221,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "b64569c7a9bfa16c5b22e39ea6e1ccdb23cb9c637319dbcf78868c0187fc9df8", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "92e969f9ace65e343b9cedd5956c6ba947b1a0ce7a7fbfa46ee59b48f17f6bd3", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies 116 once to the exact 115 predecessor ledger and rejects changed reader signature or access"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
@@ -2356,7 +2356,7 @@
     ["Slice 19 real PostgreSQL 18 + pgvector readiness","rejects invalid vector dimensions in the real database"],
     ["Slice 19 real PostgreSQL 18 + pgvector readiness","uses PostgreSQL major 18 with the exact installed pgvector version"]
   ] },
-  "tests/db/phase4-caregiver-checkin-storage.test.ts": { "sourceSha256": "970f528fcc805643b6d9183e93fffdcb1cfa949fe9977af40f6ae4c1e83156b7", "cases": [
+  "tests/db/phase4-caregiver-checkin-storage.test.ts": { "sourceSha256": "c0dd87954aab892949fe61740edcc3831bc0588f785ecc6235e9312517c8ef48", "cases": [
     ["Phase 4 caregiver Checkin storage","binds authors and optional Tasks to the exact PlanVersion, Case and Family"],
     ["Phase 4 caregiver Checkin storage","clones the Safety insert fence to the actual PG18 dedicated queue partition"],
     ["Phase 4 caregiver Checkin storage","closes raw writer, private Safety consumers, credentials and role escape"],
@@ -4212,7 +4212,7 @@
     ["case primary switch conflicts (T726)","returns 404 for a missing target and a malformed uuid"],
     ["case primary switch conflicts (T726)","shape errors (422) win over a stale view (which would be 409)"]
   ] },
-  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "f32e8d45f2f01d1fa6cfc25ac073bcb4c8b0ab604cca515fa2acc88d08d55636", "cases": [
+  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "3329863d5c1c34bcb2f1c9e3b209560671db732dd7f13e68fb0cd3687d4259b4", "cases": [
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","binds CONTINUE feedback to its exact review checkpoint (new feedback false)"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","binds CONTINUE feedback to its exact review checkpoint (new feedback true)"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels only exact live queue jobs and leaves all mismatched, terminal and other Family rows untouched"],
@@ -6080,7 +6080,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "42f9eb7f30fd1c0b0baf6fb3fabc173a157a5d9cf0f426db3261b3f9edddfac9", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "fdfdfddb194cd0f255682c436ed358e07b578a6fc155970aee56438293a70982", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -6132,6 +6132,9 @@
     ["U17 resumed return exact additive frozen comparator","rejects accept-two without relaxing any legacy projection"],
     ["U17 resumed return exact additive frozen comparator","rejects cancelled without relaxing any legacy projection"],
     ["U17 resumed return exact additive frozen comparator","rejects changed-header without relaxing any legacy projection"],
+    ["U17 resumed return exact additive frozen comparator","rejects execution-extra-state outside the sole approved reported-execution addition"],
+    ["U17 resumed return exact additive frozen comparator","rejects execution-missing-decline outside the sole approved reported-execution addition"],
+    ["U17 resumed return exact additive frozen comparator","rejects execution-replaced-unknown outside the sole approved reported-execution addition"],
     ["U17 resumed return exact additive frozen comparator","rejects identity without relaxing any legacy projection"],
     ["U17 resumed return exact additive frozen comparator","rejects missing-time without relaxing any legacy projection"],
     ["U17 resumed return exact additive frozen comparator","rejects old-continue without relaxing any legacy projection"],
@@ -6455,13 +6458,15 @@
     ["T007 caregiver relogin execution and review over TCP","RE2 rejects ambiguous selectors on both reads with the original error contract"],
     ["T007 caregiver relogin execution and review over TCP","RE4 reads reservation states only with the current signed Case and Plan scope"]
   ] },
-  "tests/integration/phase4-caregiver-review-complete-openapi.test.ts": { "sourceSha256": "52fe110ffd545804dab2b9dfea1329fc9864d6b14ccaf6680e779e3d93bcdeff", "cases": [
+  "tests/integration/phase4-caregiver-review-complete-openapi.test.ts": { "sourceSha256": "d0d036d0d2b5b12262a86afbd790a58c09f299007e30c8a3009596558edd82e9", "cases": [
     ["T007 Complete exact additive OpenAPI contract","compares actual registered Fastify Zod bodies/responses/query with the generated contract"],
     ["T007 Complete exact additive OpenAPI contract","preserves the entire original OPEN contract and accepts only the frozen completion/history delta"],
     ["T007 Complete exact additive OpenAPI contract","rejects arbitrary time pattern"],
+    ["T007 Complete exact additive OpenAPI contract","rejects changed original state in the forwarded reported-execution schema"],
     ["T007 Complete exact additive OpenAPI contract","rejects client supplied pause authority"],
     ["T007 Complete exact additive OpenAPI contract","rejects extra COMPLETE property"],
     ["T007 Complete exact additive OpenAPI contract","rejects extra action"],
+    ["T007 Complete exact additive OpenAPI contract","rejects missing approved refusal in the forwarded reported-execution schema"],
     ["T007 Complete exact additive OpenAPI contract","rejects missing completion time"],
     ["T007 Complete exact additive OpenAPI contract","rejects missing default collection"],
     ["T007 Complete exact additive OpenAPI contract","rejects missing required next node"],
@@ -6482,6 +6487,7 @@
     ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift unrestricted condition"],
     ["T007 Complete exact additive OpenAPI contract","rejects protection observation drift wrong review revision"],
     ["T007 Complete exact additive OpenAPI contract","rejects route-level union, error, header, query and method drift"],
+    ["T007 Complete exact additive OpenAPI contract","rejects unapproved additional state in the forwarded reported-execution schema"],
     ["T007 Complete exact additive OpenAPI contract","rejects unbounded version"],
     ["T007 Complete exact additive OpenAPI contract","rejects weakened original OPEN"],
     ["T007 Complete exact additive OpenAPI contract","rejects wrong completion version"],

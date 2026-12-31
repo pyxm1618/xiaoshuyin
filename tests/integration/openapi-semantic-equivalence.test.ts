@@ -344,8 +344,8 @@ it('U17 resumed return keeps the exact disjoint selector, six-digit UTC and hone
 describe('U17 resumed return exact additive frozen comparator', () => {
   const harness = `
     import { readFileSync } from 'node:fs';
-    import { compareSubset } from './scripts/openapi-check.mjs';
-    const frozen = Bun.YAML.parse(readFileSync('specs/phase4-caregiver-action-plan/contracts/caregiver-execution-feedback.openapi.yaml','utf8'));
+    import { compareSubset, withExecutionDecline } from './scripts/openapi-check.mjs';
+    const frozen = withExecutionDecline(Bun.YAML.parse(readFileSync('specs/phase4-caregiver-action-plan/contracts/caregiver-execution-feedback.openapi.yaml','utf8')), 'CaregiverReportedExecution');
     const generated = JSON.parse(readFileSync('packages/generated/openapi.json','utf8'));
     const endpoint = generated.paths['/api/v1/cases/{id}/followups'];
     const response = endpoint.get.responses['200'];
@@ -354,6 +354,9 @@ describe('U17 resumed return exact additive frozen comparator', () => {
     const unavailable = union[3].anyOf[0];
     switch (process.argv[1]) {
       case 'valid': break;
+      case 'execution-missing-decline': generated.components.schemas.CaregiverReportedExecution.enum.pop(); break;
+      case 'execution-extra-state': generated.components.schemas.CaregiverReportedExecution.enum.push('UNAPPROVED'); break;
+      case 'execution-replaced-unknown': generated.components.schemas.CaregiverReportedExecution.enum[0] = 'UNAPPROVED'; break;
       case 'selector': endpoint.parameters[2].schema.enum.push('UNKNOWN'); break;
       case 'accept-two': endpoint.get.parameters = [{name:'extra',in:'query'}]; break;
       case 'required-plan': endpoint.parameters[1].required = true; break;
@@ -380,6 +383,14 @@ describe('U17 resumed return exact additive frozen comparator', () => {
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain('U17 direct comparator completed');
   });
+  it.each(['execution-missing-decline','execution-extra-state','execution-replaced-unknown'])(
+    'rejects %s outside the sole approved reported-execution addition', (probe) => {
+      const result = run(probe);
+      expect(result.error).toBeUndefined();
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stderr).toContain('[phase4-caregiver-execution-feedback] components.schemas.CaregiverReportedExecution differs');
+      expect(result.stdout).not.toContain('U17 direct comparator completed');
+    });
   it.each(['selector', 'accept-two', 'required-plan', 'cancelled', 'time', 'identity',
     'missing-time', 'unavailable-expanded', 'old-default', 'old-continue', 'old-review-entry', 'changed-header'
   ])('rejects %s without relaxing any legacy projection', (probe) => {

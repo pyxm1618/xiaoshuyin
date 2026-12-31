@@ -782,6 +782,28 @@ async function assertFinding15SecurityDefinerPosture(
       app_access: false, app_columns: false, unauthorized_access: false, unauthorized_columns: false,
     })));
   }
+  const goalClarificationApplied = (await client.query(
+    'SELECT 1 FROM schema_migrations WHERE filename=$1',
+    ['125_common_core_goal_explicit_clarification.sql'])).rowCount === 1;
+  if (goalClarificationApplied) {
+    expectedDefiners['app.guard_goal_explicit_clarification'] = {
+      searchPath: 'pg_catalog, pg_temp', appExecute: false,
+    };
+  }
+  // Assert presence iff the exact forward migration was applied, including
+  // the real row guard and its independently frozen trigger boundary.
+  const { rows: clarificationTriggers } = await client.query(`
+    SELECT n.nspname AS function_schema, p.proname AS function_name,
+      t.tgenabled AS enabled, t.tgtype::integer AS trigger_type,
+      ARRAY(SELECT a.attname::text FROM unnest(t.tgattr::smallint[]) AS col(attnum)
+        JOIN pg_attribute a ON a.attrelid=t.tgrelid AND a.attnum=col.attnum) AS update_columns
+    FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE t.tgrelid=to_regclass('public.goals') AND NOT t.tgisinternal
+      AND t.tgname='goals_guard_explicit_clarification'`);
+  expect(clarificationTriggers).toEqual(goalClarificationApplied ? [{
+    function_schema: 'app', function_name: 'guard_goal_explicit_clarification',
+    enabled: 'O', trigger_type: 23, update_columns: ['clarification'],
+  }] : []);
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -792,6 +814,9 @@ async function assertFinding15SecurityDefinerPosture(
     const expected = expectedDefiners[key]!;
     if (key === 'app.read_definition_creation') {
       expect(row).toMatchObject({ signature: 'uuid', result_type: 'jsonb', volatility: 'v' });
+    }
+    if (key === 'app.guard_goal_explicit_clarification') {
+      expect(row).toMatchObject({ signature: '', result_type: 'trigger', volatility: 'v' });
     }
     if (key === 'app.check_definition_creation' || key === 'app.check_definition_publication') {
       expect(row).toMatchObject({ signature: '', result_type: 'trigger', volatility: 'v' });

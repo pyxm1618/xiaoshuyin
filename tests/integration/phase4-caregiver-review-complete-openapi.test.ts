@@ -5,13 +5,17 @@ import { describe, expect, it } from 'vitest';
 import { buildApp } from '../../apps/server/api/src/app.js';
 // @ts-expect-error - plain .mjs verification helper without type declarations
 import { canonicalReviewSchema, compareReviewCompleteOpenApi } from '../../scripts/lib/review-openapi-equivalence.mjs';
+// @ts-expect-error - plain .mjs verification helper without type declarations
+import { withExecutionDecline } from '../../scripts/openapi-check.mjs';
 
 const contracts = 'specs/phase4-caregiver-action-plan/contracts/';
 // Zod belongs to the contracts workspace, not the root's devDependencies.
 const { z } = createRequire(new URL('../../packages/contracts/package.json', import.meta.url))('zod');
-const [opened, total] = JSON.parse(execFileSync('bun', ['-e',
+const [frozenOpened, frozenTotal] = JSON.parse(execFileSync('bun', ['-e',
   'console.log(JSON.stringify(await Promise.all(process.argv.slice(1).map(async path=>Bun.YAML.parse(await Bun.file(path).text())))))',
   contracts + 'caregiver-review-open-read.openapi.yaml', contracts + 'caregiver-action-plan.openapi.yaml'], { encoding: 'utf8' }));
+const opened = withExecutionDecline(frozenOpened, 'ReportedExecution');
+const total = withExecutionDecline(frozenTotal, 'ReportedExecution');
 const generated = JSON.parse(readFileSync('packages/generated/openapi.json', 'utf8'));
 const path = '/api/v1/cases/{id}/reviews';
 
@@ -20,6 +24,24 @@ const path = '/api/v1/cases/{id}/reviews';
 describe('T007 Complete exact additive OpenAPI contract', () => {
   it('preserves the entire original OPEN contract and accepts only the frozen completion/history delta', () => {
     expect(compareReviewCompleteOpenApi(opened, total, generated).operations).toEqual([`GET ${path}`, `POST ${path}`]);
+  });
+
+  it.each([
+    ['missing approved refusal', (values: string[]) => values.pop()],
+    ['unapproved additional state', (values: string[]) => values.push('UNAPPROVED')],
+    ['changed original state', (values: string[]) => { values[0] = 'UNAPPROVED'; }],
+  ])('rejects %s in the forwarded reported-execution schema', (_name, change) => {
+    // Review projections embed the exact reported-execution vocabulary in
+    // both the current aggregate and its immutable checkin snapshots.
+    const fields = [
+      (schemas: any) => schemas.CaregiverReviewOpenView.properties.executionState.enum,
+      (schemas: any) => schemas.CaregiverReviewOpenView.properties.executionSnapshot.properties.checkins.items.properties.executionState.enum,
+    ];
+    for (const field of fields) {
+      const changed = structuredClone(generated);
+      change(field(changed.components.schemas));
+      expect(() => compareReviewCompleteOpenApi(opened, total, changed)).toThrow(/Review/);
+    }
   });
 
   it.each([

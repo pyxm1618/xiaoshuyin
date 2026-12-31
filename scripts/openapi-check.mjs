@@ -874,6 +874,21 @@ export function compareSubset(frozen, generated, label, collidingSchemaNames, op
   };
 }
 
+// The sole approved forward extension of the two frozen reported-execution
+// schemas. Export the same exact overlay for direct comparator callers;
+// do not alter any old frozen YAML or drop other fields/statuses.
+export function withExecutionDecline(doc, name) {
+  const executionExtension = JSON.parse(readFileSync(join(ROOT,
+    'specs/phase4-caregiver-action-plan/contracts/caregiver-execution-declined.json'), 'utf8'));
+  const schema = doc.components?.schemas?.[name];
+  if (!['CaregiverReportedExecution','ReportedExecution'].includes(name) ||
+    executionExtension.addition !== 'DECLINED' || !equal(executionExtension.sourceEnum,
+    ['UNKNOWN','IN_PROGRESS','PARTIAL','COMPLETED','NOT_EXECUTED']) ||
+    !equal(schema?.enum, executionExtension.sourceEnum)) fail('Unexpected starting reported execution contract: ' + name);
+  schema.enum = [...executionExtension.sourceEnum, executionExtension.addition];
+  return doc;
+}
+
 function main() {
   if (!existsSync(GENERATED)) fail('generated artifact missing. Run `bun run openapi:generate` first.');
   for (const doc of FROZEN_DOCS) {
@@ -893,16 +908,6 @@ function main() {
     spec: Bun.YAML.parse(readFileSync(doc.path, 'utf-8')),
   }));
 
-  const executionExtension = JSON.parse(readFileSync(join(ROOT,
-    'specs/phase4-caregiver-action-plan/contracts/caregiver-execution-declined.json'), 'utf8'));
-  function withExecutionDecline(doc, name) {
-    const schema = doc.components?.schemas?.[name];
-    if (executionExtension.addition !== 'DECLINED' || !equal(executionExtension.sourceEnum,
-      ['UNKNOWN','IN_PROGRESS','PARTIAL','COMPLETED','NOT_EXECUTED']) ||
-      !equal(schema?.enum, executionExtension.sourceEnum)) fail('Unexpected starting reported execution contract: ' + name);
-    schema.enum = [...executionExtension.sourceEnum, executionExtension.addition];
-    return doc;
-  }
   for (const doc of frozenDocs) {
     if(doc.label==='001-own-observed-member-names'){
       const ext=JSON.parse(readFileSync(join(ROOT,'specs/001-family-identity-core/contracts/own-created-unnamed-teen.openapi.json'),'utf8'));
