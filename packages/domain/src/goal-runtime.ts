@@ -63,7 +63,7 @@ export function validGoalClarification(c:GoalClarification, conditions:string[])
         p.kind==='NOT_APPLICABLE' ? optionalGoalText(p.reason) : p.kind==='NONE'||p.kind==='UNKNOWN'));
 }
 export function goalClarificationReady(c:GoalClarification|null|undefined,conditions:string[],digitalUse:boolean,target:string):boolean {
-  return !!c && validGoalClarification(c,conditions) && c.statementVersion==='PERSONAL_GOAL_V2' &&
+  return conditions.length>0 && !!c && validGoalClarification(c,conditions) && c.statementVersion==='PERSONAL_GOAL_V2' &&
     c.intent==='OBSERVABLE_CHANGE' && (c.reduction==='YES'||c.reduction==='NO') &&
     !!c.observableChange?.trim() && c.observableChange===target &&
     (!digitalUse || goalProtectionDomains.every(k=>{
@@ -229,7 +229,7 @@ export function assertGoalDependenciesCoverProblemFormulation(
   }
 }
 
-export function validateGoalContract(input: GoalContractInput): void {
+export function validateGoalContract(input: GoalContractInput, mode:'FORMAL'|'DRAFT_SAVE'='FORMAL'): void {
   if (!UUID.test(input.problemFormulationId)) {
     throw goalError('VALIDATION_ERROR', 'problemFormulationId is invalid');
   }
@@ -251,7 +251,9 @@ export function validateGoalContract(input: GoalContractInput): void {
   if (!nonBlank(input.observationWindow)) {
     throw goalError('VALIDATION_ERROR', 'observationWindow is required');
   }
-  assertTextArray(input.protectiveConditions, 'protectiveConditions');
+  const incompleteDraft=mode==='DRAFT_SAVE' && input.protectiveConditions.length===0
+    && input.clarification!==undefined && input.clarification!==null;
+  if (!incompleteDraft) assertTextArray(input.protectiveConditions, 'protectiveConditions');
   if(input.clarification && !validGoalClarification(input.clarification,input.protectiveConditions)) throw goalError('VALIDATION_ERROR','Goal clarification does not match this version');
   assertTextArray(input.parentActions, 'parentActions');
   if (!nonBlank(input.reviewPoint)) {

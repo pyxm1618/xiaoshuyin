@@ -2224,7 +2224,7 @@ export function buildOpenApiDocument() {
                 },
                 protectiveConditions: {
                   type: 'array',
-                  minItems: 1,
+                  minItems: 0,
                   items: { type: 'string', minLength: 1, maxLength: 2000 },
                 },
                 parentActions: {

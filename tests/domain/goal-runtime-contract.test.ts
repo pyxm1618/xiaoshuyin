@@ -146,3 +146,15 @@ it('distinguishes incomplete or contradictory authored drafts from a non-Digital
   expect(goalClarificationReady(c,[],false,'Different version')).toBe(false);
   expect(goalClarificationReady({...c,statementVersion:undefined},[],false,target)).toBe(false);
 });
+
+it('permits an explicitly structured empty protective draft only for SAVE, not legacy or formal validation',()=>{
+  const blank={...valid(),protectiveConditions:[]};
+  expect(()=>validateGoalContract(blank,'DRAFT_SAVE')).toThrow(/protectiveConditions/);
+  for(const clarification of [{},{protections:{sleep:{kind:'UNKNOWN'} as const}}]){
+    const draft={...blank,clarification};
+    expect(()=>validateGoalContract(draft,'DRAFT_SAVE')).not.toThrow();
+    expect(()=>validateGoalContract(draft)).toThrow(/protectiveConditions/);
+  }
+  const adopted={statementVersion:'PERSONAL_GOAL_V2',intent:'OBSERVABLE_CHANGE',reduction:'NO',observableChange:blank.targetDescription} as const;
+  expect(goalClarificationReady(adopted,[],false,blank.targetDescription)).toBe(false);
+});

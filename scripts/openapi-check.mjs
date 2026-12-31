@@ -920,6 +920,10 @@ function main() {
       const save=doc.spec.paths['/api/v1/cases/{id}/goals'].post.requestBody.content['application/json'].schema.oneOf[0].properties;
       const read=doc.spec.components.schemas.CurrentGoalResponse.properties.goal.oneOf[2].properties.content.oneOf[0].properties.value.properties;
       if (save.operation.const!=='SAVE' || !save.targetDescription || !read.targetDescription || save.clarification || read.clarification) fail('Unexpected frozen Goal shape');
+      if(save.protectiveConditions?.minItems!==1||read.protectiveConditions?.minItems!==1) fail('Unexpected frozen Goal minimum protection array');
+      // Only the wire's draft SAVE/current view admits an empty array. The legacy/draft
+      // distinction and formal confirmation continue to be enforced in the domain and DB.
+      save.protectiveConditions.minItems=0;read.protectiveConditions.minItems=0;
       save.clarification=c; read.clarification=c;
     }
     if (doc.label === 'phase4-caregiver-execution-feedback') withExecutionDecline(doc.spec, 'CaregiverReportedExecution');

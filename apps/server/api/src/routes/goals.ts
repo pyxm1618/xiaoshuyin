@@ -74,7 +74,7 @@ export const SaveGoalRequest = z.strictObject({
   targetDescription: z.string().min(1).max(4000),
   observationMethod: z.string().min(1).max(4000),
   observationWindow: z.string().min(1).max(2000),
-  protectiveConditions: z.array(z.string().min(1).max(2000)).min(1),
+  protectiveConditions: z.array(z.string().min(1).max(2000)).min(0),
   parentActions: z.array(z.string().min(1).max(2000)).min(1),
   reviewPoint: z.string().min(1).max(2000),
   dependencyRefs: z.array(GoalDependencyRef).min(1),
@@ -163,7 +163,7 @@ const GoalReadContent = z.strictObject({
   targetDescription: z.string().min(1).max(4000),
   observationMethod: z.string().min(1).max(4000),
   observationWindow: z.string().min(1).max(2000),
-  protectiveConditions: z.array(z.string().min(1).max(2000)).min(1),
+  protectiveConditions: z.array(z.string().min(1).max(2000)).min(0),
   parentActions: z.array(z.string().min(1).max(2000)).min(1),
   reviewPoint: z.string().min(1).max(2000),
   baselineRefs: z.discriminatedUnion('state', [

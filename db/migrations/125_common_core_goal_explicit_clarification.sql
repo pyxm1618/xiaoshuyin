@@ -2,6 +2,17 @@
 -- Do not annotate historical versions. 039 immutable guard, 059 responsibility and authority remain active.
 ALTER TABLE public.goals ADD COLUMN clarification jsonb;
 
+-- Only an explicitly structured, unconfirmed draft may record that no actual protection
+-- has yet been established. Existing rows and the original confirmed minimum are unchanged.
+ALTER TABLE public.goals DROP CONSTRAINT goals_protective_conditions_check;
+ALTER TABLE public.goals ADD CONSTRAINT goals_protective_conditions_check CHECK (
+  jsonb_typeof(protective_conditions)='array' AND (
+    jsonb_array_length(protective_conditions)>=1 OR
+    (confirmation_state='UNCONFIRMED' AND clarification IS NOT NULL
+      AND jsonb_typeof(clarification)='object')
+  )
+);
+
 CREATE FUNCTION app.goal_clarification_valid(c jsonb, conditions jsonb, ready boolean, digital_use boolean, target text)
 RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $function$
 DECLARE item jsonb; k text; part text; idx numeric;
@@ -16,7 +27,7 @@ BEGIN
   FOREACH part IN ARRAY ARRAY['observableChange','originalExpectation'] LOOP
     IF c ? part AND (jsonb_typeof(c->part) IS DISTINCT FROM 'string' OR length(c->>part)>(CASE WHEN part='originalExpectation' THEN 4000 ELSE 2000 END)) THEN RETURN false; END IF;
   END LOOP;
-  IF ready AND (c->>'statementVersion' IS DISTINCT FROM 'PERSONAL_GOAL_V2' OR c->>'intent' IS DISTINCT FROM 'OBSERVABLE_CHANGE'
+  IF ready AND (jsonb_array_length(conditions)=0 OR c->>'statementVersion' IS DISTINCT FROM 'PERSONAL_GOAL_V2' OR c->>'intent' IS DISTINCT FROM 'OBSERVABLE_CHANGE'
     OR COALESCE(c->>'reduction','') NOT IN ('YES','NO') OR COALESCE(c->>'observableChange','') !~ '[^[:space:]]'
     OR c->>'observableChange' IS DISTINCT FROM target) THEN RETURN false; END IF;
   IF c ? 'protections' AND (jsonb_typeof(c->'protections') IS DISTINCT FROM 'object'

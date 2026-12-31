@@ -518,3 +518,55 @@ it('each actual processing subject, including the valid minor target, must have 
     expect((await c.save(record.body.id)).status).toBe(201);
   }finally{await c.cleanup()}
 },90000);
+
+it('RR5 explicit withdrawn last protection becomes the actual current draft across cold login; a genuinely completed successor alone may confirm',async()=>{
+ const c=await origin(true);
+ try {
+  const raw=await c.post();expect(raw.status).toBe(201);
+  let token=c.token,version=c.caseVersion;
+  const req=(body:unknown,v=version,key=randomUUID())=>c.req('POST',c.casePath+'/goals',token,body,{'If-Match':'"case-v'+v+'"','Idempotency-Key':key});
+  const read=()=>c.req('GET',c.casePath+'/goals/current',token);
+  const target='本人白天先听完再回应，不要求孩子改变睡觉或联系安排';
+  const condition='只在原本约定的早晨交谈，不影响原有安排';
+  const ready={statementVersion:'PERSONAL_GOAL_V2',intent:'OBSERVABLE_CHANGE',observableChange:target,reduction:'NO',protections:{
+   sleep:{kind:'PROVIDED',index:0,condition,caregiverAction:'本人只在约定早晨沟通',observation:'本人核对原作息是否保持'},
+   necessaryLearningOrContact:{kind:'NOT_APPLICABLE',reason:'只记录成人自己的回应，不改变学习或联系安排'},
+   familyConflict:{kind:'NOT_APPLICABLE',reason:'不要求别人参与新协商，只核对本人一次既有回应'}}};
+  const base={operation:'SAVE',problemFormulationId:c.pfId,problemFormulationVersion:c.pfVersion,baselineRefs:[{type:'DIALOGUE_MESSAGE',id:raw.body.id}],
+    targetDescription:target,observationMethod:'本人约定时间后核对一条记录',observationWindow:'下一周',
+    protectiveConditions:[condition],parentActions:['本人先听完再回应'],reviewPoint:'下周本人回看',dependencyRefs:c.formulation.dependencyRefs,participantResponsibilities:[]};
+  const v1=await req({...base,clarification:ready});expect(v1.status,JSON.stringify(v1.body)).toBe(201);version=v1.body.caseVersion;
+  expect((await read()).body.confirm.decision).toBe('ALLOWED');
+  const old= (await c.adminPool.query('SELECT target_description,protective_conditions,clarification,observation_method,parent_actions FROM goals WHERE goal_id=$1 AND version=1',[v1.body.goalId])).rows[0];
+  const previousVersion=version, key=randomUUID();
+  const withdrawn={...base,protectiveConditions:[],clarification:{...ready,protections:{...ready.protections,sleep:{kind:'UNKNOWN'}}}};
+  const v2=await req(withdrawn,version,key);expect(v2.status,JSON.stringify(v2.body)).toBe(201);version=v2.body.caseVersion;
+  expect(v2.body).toMatchObject({goalVersion:2,confirmationState:'UNCONFIRMED',phase:'GOALS'});
+  expect((await req({operation:'CONFIRM',goalId:v1.body.goalId,goalVersion:1})).status).toBe(409);
+  expect((await c.req('POST','/api/v1/auth/logout',token)).status).toBe(204);
+  const fresh=await c.req('POST','/api/v1/auth/wechat',undefined,{code:issueCode(c.subject)});expect(fresh.status).toBe(200);token=fresh.body.sessionToken;
+  const cold=await read();expect(cold.status).toBe(200);expect(cold.body.goal.content.value).toMatchObject({protectiveConditions:[],clarification:withdrawn.clarification,parentActions:base.parentActions});
+  expect(cold.body.confirm).toEqual({decision:'BLOCKED'});expect(cold.body.save.decision).toBe('ALLOWED');expect(cold.body.goal.goalVersion).toBe(2);expect(cold.body.caseVersion).toBe(version);
+  expect((await req(withdrawn,previousVersion,key)).body).toEqual(v2.body);
+  expect((await req({operation:'CONFIRM',goalId:v2.body.goalId,goalVersion:2})).status).toBe(409);
+  const {withRlsTransaction}=await import('../../apps/server/api/src/db/tx.js');
+  const pool=new pg.Pool({connectionString:process.env.DATABASE_URL});
+  try{
+    await expect(withRlsTransaction(pool,{familyId:c.familyId,accountId:c.manager.accountId,personId:c.manager.personId,purpose:'FAMILY_MANAGEMENT'},tx=>tx.query('SELECT app.confirm_goal_transition($1,$2,$3,$4,$5)',[c.caseId,version,v2.body.goalId,2,c.manager.personId]))).rejects.toMatchObject({code:'23514',message:'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID'});
+  }finally{await pool.end();}
+  const invalidLegacy=await req({...base,protectiveConditions:[]});expect(invalidLegacy.status,JSON.stringify(invalidLegacy.body)).toBe(422);
+  expect((await read()).body.caseVersion).toBe(version);
+  const v3=await req({...base,protectiveConditions:[],clarification:{}});expect(v3.status,JSON.stringify(v3.body)).toBe(201);version=v3.body.caseVersion;
+  expect((await read()).body.goal.content.value.clarification).toEqual({});expect((await read()).body.confirm).toEqual({decision:'BLOCKED'});
+  const v4=await req({...base,clarification:ready});expect(v4.status,JSON.stringify(v4.body)).toBe(201);version=v4.body.caseVersion;
+  expect((await read()).body.confirm.decision).toBe('ALLOWED');const command={operation:'CONFIRM',goalId:v4.body.goalId,goalVersion:4},confirmKey=randomUUID();
+  const done=await req(command,version,confirmKey);expect(done.status,JSON.stringify(done.body)).toBe(200);expect(done.body.phase).toBe('PLANNING');
+  expect((await req(command,version,confirmKey)).body).toEqual(done.body);
+  expect((await c.adminPool.query('SELECT target_description,protective_conditions,clarification,observation_method,parent_actions FROM goals WHERE goal_id=$1 AND version=1',[v1.body.goalId])).rows[0]).toEqual(old);
+  expect((await c.adminPool.query('SELECT version,lifecycle_status,confirmation_state,protective_conditions FROM goals WHERE case_id=$1 ORDER BY version',[c.caseId])).rows).toEqual([
+    {version:1,lifecycle_status:'SUPERSEDED',confirmation_state:'UNCONFIRMED',protective_conditions:[condition]},
+    {version:2,lifecycle_status:'SUPERSEDED',confirmation_state:'UNCONFIRMED',protective_conditions:[]},
+    {version:3,lifecycle_status:'SUPERSEDED',confirmation_state:'UNCONFIRMED',protective_conditions:[]},
+    {version:4,lifecycle_status:'ACTIVE',confirmation_state:'CONFIRMED',protective_conditions:[condition]}]);
+ }finally{await c.cleanup();}
+},90000);

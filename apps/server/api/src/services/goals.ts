@@ -705,7 +705,7 @@ export async function saveGoal(
   input: SaveGoalInput
 ): Promise<GoalCommandResult> {
   try {
-    validateGoalContract(input.contract);
+    validateGoalContract(input.contract,'DRAFT_SAVE');
 
     return await withRlsTransaction(
       pool,
