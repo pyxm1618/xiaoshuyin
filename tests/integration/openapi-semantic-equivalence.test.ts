@@ -18,7 +18,8 @@ import { beforeAll, describe, it, expect } from 'vitest';
 import { OwnReturnHistoryResponse, OwnReturnHistoryDetail } from '../../packages/contracts/src/data-request-schemas.js';
 import { CaregiverCurrentResumedReturn } from '../../packages/contracts/src/caregiver-action-plan-schemas.js';
 import { GoalExplicitClarification } from '../../apps/server/api/src/routes/goals.js';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
@@ -344,7 +345,8 @@ it('U17 resumed return keeps the exact disjoint selector, six-digit UTC and hone
 
 describe('U17 resumed return exact additive frozen comparator', () => {
   const harness = `
-    import { readFileSync } from 'node:fs';
+    import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
     import { compareSubset, withExecutionDecline } from './scripts/openapi-check.mjs';
     const frozen = withExecutionDecline(Bun.YAML.parse(readFileSync('specs/phase4-caregiver-action-plan/contracts/caregiver-execution-feedback.openapi.yaml','utf8')), 'CaregiverReportedExecution');
     const generated = JSON.parse(readFileSync('packages/generated/openapi.json','utf8'));
@@ -804,6 +806,36 @@ it('keeps the private A4011 GET and POST additive with no new generic response f
 });
 
 
+it('M1 private recheck generated TypeScript keeps the exact single action and safe first item',()=>{
+  const folder=mkdtempSync(join(tmpdir(),'xsy-m1-action-type-test-'));
+  try {
+    const file=join(folder,'check.ts');
+    const types=join(ROOT,'packages/generated/openapi');
+    writeFileSync(file,`
+      import type {paths} from ${JSON.stringify(types)};
+      type Scene=paths['/api/v1/cases/{id}/scene']['get']['responses'][200]['content']['application/json'];
+      type Recheck=Extract<Scene,{status:'AVAILABLE',manualReview:string}>;
+      type Actions=Recheck['allowedActions'];
+      const one: Actions=['RECHECK_PROBLEM_FORMULATION'];
+      // @ts-expect-error empty collection cannot stand in for the singleton action
+      const empty: Actions=[];
+      // @ts-expect-error multiple actions cannot stand in for the singleton action
+      const two: Actions=['RECHECK_PROBLEM_FORMULATION','RECHECK_PROBLEM_FORMULATION'];
+      declare const received: Actions;
+      const first:'RECHECK_PROBLEM_FORMULATION'=received[0];
+      const exact:(value:['RECHECK_PROBLEM_FORMULATION'])=>void=()=>{};
+      exact(received);
+    `);
+    const result=spawnSync(process.execPath,[join(ROOT,'node_modules/typescript/bin/tsc'),
+      '--noEmit','--strict','--noUncheckedIndexedAccess','--skipLibCheck','--target','ES2020',
+      '--module','esnext','--moduleResolution','bundler',file],{cwd:ROOT,encoding:'utf8',timeout:15000});
+    expect(result.error).toBeUndefined();
+    expect(result.status,result.stdout+' '+result.stderr).toBe(0);
+  } finally {
+    rmSync(folder,{recursive:true,force:true});
+  }
+});
+
 describe('M1 private same-case recheck additive comparator',()=>{
   const harness=`
     import {readFileSync} from 'node:fs';
@@ -853,7 +885,8 @@ describe('035 CONTACT_SELECTION exact additive frozen comparator', () => {
   // separate Bun process because the production compareSubset fail() exits.
   // Mutations are in memory; no production schema or fixture is rewritten.
   const harness = `
-    import { readFileSync } from 'node:fs';
+    import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
     import { compareSubset } from './scripts/openapi-check.mjs';
     const frozen = Bun.YAML.parse(readFileSync('specs/035-referral-foundation/contracts/referrals-api.openapi.yaml','utf8'));
     const generated = JSON.parse(readFileSync('packages/generated/openapi.json','utf8'));

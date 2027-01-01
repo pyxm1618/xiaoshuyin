@@ -20,3 +20,5 @@ Owner 2027-01-01 12:53:52 原文“同意，本关保留该项未验证”。严
 
 ### 已审运行语义不变的生成契约表示收敛（2027-01-01）
 完整后端实际独立技术审通过对象 `eb371e6fc1eff20322497c3e3dbcffe0930d4b49` / tree `eb4780b54e453f7d68463dcd6ca6614f7fa2b7a0`，独审原票 SHA256 `e5649b3852e9b5695d317b6683fa9f20c86bce9b37facb86093c205bed0dc21a`。前端既有保护合同编译器/治理在真实私有技术探针中拒 `if/then`、`prefixItems`/`items:false`；原API实际Zod、HTTP业务、权限、响应body均不改。共享生成端把AVAILABLE、PRESENTED_RECHECK各按 manualReview AUTOMATIC_ONLY(原items必须空) 与另外两个enum严格互斥分支表达，单literal固定元组精确表示为数组min=max=1及唯一literal元素。整个生成文档除两新view成员等价展开外无其它语义差量。实际原FE保护生成器及治理等价函数在非正式、独立探针中接受，原旧正规保护不需新增权限；仍需真实BE受保护合入→独立正式前端同步/规划/实施。保持真实B NOT VERIFIED裁决与其它验收。生成契约差额单独冻结、独立验证等价后才消费；本条不把前端私有探针称正式同步/产品验收或M1 PASS。
+
+独立生成表示终端差额审 `b225d713` 原票SHA256 `0a97f481d08f98bcadb5a1c7c48c199b843e714d1a3c81fbd8a6c419f7be1376`：运行JSON/原FE保护验证通过，唯一HOLD为默认openapi-typescript把min=max=1数组静态降为任意长度数组，实际TS可接收0/2且旧可安全首项的合法消费者在新类型编译报错。只在现生成器的由公开JSON derive 的临时类型投影将两个严格AVAILABLE已核单元素结构归一为等价精确tuple输入，不改公开JSON/运行Zod、不手修生成件、不全局开启arrayLength/影响其它schema；实际生成.d.ts差量仅两处恢复原singleton，原运行与保护等价验证继承。新增真实tsc定向验证0/2拒、1允、首项非空以及精确单元组函数可消费，正式当前流程新独立差额复审。此为共享生成技术保真，不改其它任何产品/权限/验收，也不进入正式FE sync。

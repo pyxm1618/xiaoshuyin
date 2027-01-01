@@ -6194,7 +6194,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "0e5315e0a2bfd5a0c07d5cf441e8de8fba3f004d415c9dc4bf79f26266c6e3aa", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "fb9efcfe7d0d4c8625d936cffa5cb12c4c3be32d07a75f71ce08e99d0a4fb73a", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -6235,6 +6235,7 @@
     ["Current confirmed return dueAt timestamp pattern","requires six UTC fraction digits only on the arranged response"],
     ["Current confirmed return dueAt timestamp pattern","requires the same six UTC fraction digits on the scheduled Review entry"],
     ["M1 Goal V3 preserves V2, adopts the exact scoped wire extension and independently checks both original timestamps"],
+    ["M1 private recheck generated TypeScript keeps the exact single action and safe first item"],
     ["M1 private same-case recheck additive comparator","keeps original A2001/A4011/default branches and exact new private response/strict write"],
     ["M1 private same-case recheck additive comparator","rejects automatic-manual-leak without modifying historical contracts"],
     ["M1 private same-case recheck additive comparator","rejects feedback-drift without modifying historical contracts"],

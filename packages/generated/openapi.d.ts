@@ -18490,7 +18490,9 @@ export interface operations {
                         })[];
                         /** @constant */
                         status: "AVAILABLE";
-                        allowedActions: "RECHECK_PROBLEM_FORMULATION"[];
+                        allowedActions: [
+                            "RECHECK_PROBLEM_FORMULATION"
+                        ];
                         currentBasis: {
                             primaryProblem: string;
                             alternativeExplanations: string[];
@@ -18534,7 +18536,9 @@ export interface operations {
                         })[];
                         /** @constant */
                         status: "AVAILABLE";
-                        allowedActions: "RECHECK_PROBLEM_FORMULATION"[];
+                        allowedActions: [
+                            "RECHECK_PROBLEM_FORMULATION"
+                        ];
                         currentBasis: {
                             primaryProblem: string;
                             alternativeExplanations: string[];
