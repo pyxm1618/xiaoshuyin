@@ -17,6 +17,7 @@
 import { beforeAll, describe, it, expect } from 'vitest';
 import { OwnReturnHistoryResponse, OwnReturnHistoryDetail } from '../../packages/contracts/src/data-request-schemas.js';
 import { CaregiverCurrentResumedReturn } from '../../packages/contracts/src/caregiver-action-plan-schemas.js';
+import { GoalExplicitClarification } from '../../apps/server/api/src/routes/goals.js';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -631,6 +632,41 @@ it('U18 checks four exact original export history timestamps and disjoint READY 
   expect(new Set(checkedOwnReturnHistoryTimes()).size).toBe(4);
 });
 
+// M1's own source proof records the exact timestamp of the original row, not
+// a generic offset-aware clock or a user-edited date. Check the two exact
+// mirrored Goal V3 fields before excluding only those object identities from 007.
+function checkedGoalV3ObservationTimes() {
+  const contract=JSON.parse(readFileSync(join(ROOT,
+    'specs/common-core-goal-confirmgoal-runtime/m1-current-goal-observation-source/contract.openapi.json'),'utf8'));
+  const save=timestampSpec.paths['/api/v1/cases/{id}/goals'].post.requestBody.content['application/json'].schema.oneOf[0].properties;
+  const read=timestampSpec.components.schemas.CurrentGoalResponse.properties.goal.oneOf[2].properties.content.oneOf[0].properties.value.properties;
+  const find=(obj:any)=>obj.properties.realityChange.properties.baseline.properties.recordedAt;
+  const frozenV3=contract.clarificationV3;
+  const oldV2=JSON.parse(readFileSync(join(ROOT,
+    'specs/common-core-goal-confirmgoal-runtime/contracts/explicit-goal-clarification.openapi.json'),'utf8'));
+  expect(save.clarification).toEqual({anyOf:[oldV2,frozenV3]});
+  expect(read.clarification).toEqual({anyOf:[oldV2,frozenV3]});
+  expect(save.currentObservationSelection).toEqual(contract.selection);
+  expect(timestampSpec.components.schemas.CurrentGoalResponse.properties.ownCurrentObservation).toEqual(contract.ownCurrentObservation);
+  const times=[find(save.clarification.anyOf[1]),find(read.clarification.anyOf[1])];
+  for(const field of times){
+    expect(field).toEqual(find(frozenV3));
+    const valid=['2026-11-07T08:45:02.000Z','2028-02-29T23:59:59.123Z'];
+    const invalid=['2026-11-07T08:45:02Z','2026-11-07T08:45:02.123456Z',
+      '2026-11-07T08:45:02.123+08:00','2026-02-29T08:45:02.123Z'];
+    for(const value of [...valid,...invalid]){
+      const expected=valid.includes(value);
+      expect(new RegExp(field.pattern).test(value),value).toBe(expected);
+      expect(GoalExplicitClarification.safeParse({statementVersion:'PERSONAL_GOAL_V3',
+        adoption:'DRAFT',realityChange:{baseline:{recordedAt:value}}}).success,value).toBe(expected);
+    }
+  }
+  return times;
+}
+it('M1 Goal V3 preserves V2, adopts the exact scoped wire extension and independently checks both original timestamps',()=>{
+  expect(new Set(checkedGoalV3ObservationTimes()).size).toBe(2);
+});
+
 describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const yaml = readFileSync(
     join(
@@ -667,6 +703,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   );
   let resumedReturnTime: ReturnType<typeof checkedCurrentResumedReturnTime>;
   let ownReturnHistoryTimes: ReturnType<typeof checkedOwnReturnHistoryTimes> = [];
+  let goalV3ObservationTimes: ReturnType<typeof checkedGoalV3ObservationTimes> = [];
   let generatedPatterns: string[] = [];
   beforeAll(() => {
     resumedReturnTime = checkedCurrentResumedReturnTime();
@@ -674,6 +711,8 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
     ownReturnHistoryTimes = checkedOwnReturnHistoryTimes();
     expect(new Set(ownReturnHistoryTimes).size).toBe(4);
     for (const field of ownReturnHistoryTimes) individuallyCheckedTimes.add(field);
+    goalV3ObservationTimes=checkedGoalV3ObservationTimes();
+    for(const field of goalV3ObservationTimes) individuallyCheckedTimes.add(field);
     generatedPatterns = [...collectPatterns({ ...generated, paths: historicalPaths })]
       .filter((pattern) => pattern.includes('T(?:'));
   });
@@ -689,7 +728,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   it('never exempts an unregistered offset-aware lookalike from the old timestamp check', () => {
     for (const field of [...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt, withdrawalClosedAt,
       ...exportDueTimes, ...scopeVerificationTimes, ...Object.values(generatedSourceChoiceTimes), ...modelOffsetTimes, modelHistoryTime,
-      resumedReturnTime, ...ownReturnHistoryTimes]) {
+      resumedReturnTime, ...ownReturnHistoryTimes, ...goalV3ObservationTimes]) {
       expect(collectPatterns(field)).toEqual(new Set());
       const lookalike = { properties: { updatedAt: { ...field } } };
       const patterns = collectPatterns(lookalike);

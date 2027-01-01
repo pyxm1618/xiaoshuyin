@@ -1266,6 +1266,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Default read, exact own first baseline (both baseline parameters), or exact own current observation (all three observation parameters). These alternatives are mutually exclusive; partial or mixed query forms are rejected. */
         get: operations["getCurrentGoal"];
         put?: never;
         post?: never;
@@ -1743,6 +1744,39 @@ export interface components {
                 recordedAt: string;
                 content: string;
             };
+            ownCurrentObservation?: {
+                /** @constant */
+                state: "UNAVAILABLE";
+            } | {
+                /** @constant */
+                state: "AVAILABLE";
+                /** @enum {string} */
+                kind: "PENDING" | "ADOPTED";
+                /** Format: uuid */
+                caseId: string;
+                caseVersion: number;
+                /** Format: uuid */
+                goalId: string;
+                goalVersion: number;
+                /** Format: uuid */
+                formulationId: string;
+                formulationVersion: number;
+                /** Format: uuid */
+                messageId: string;
+                /** Format: date-time */
+                recordedAt: string;
+                content: string;
+                proof: {
+                    /** @constant */
+                    kind: "DIRECT";
+                    /** Format: uuid */
+                    selectionToken: string;
+                } | {
+                    /** @constant */
+                    kind: "RESPONSIBILITY_SUCCESSOR";
+                    adoptedGoalVersion: number;
+                };
+            };
             currentFormulation: {
                 /** @constant */
                 state: "AVAILABLE";
@@ -1864,6 +1898,253 @@ export interface components {
                                 } | {
                                     /** @constant */
                                     kind: "UNKNOWN";
+                                };
+                            };
+                        } | {
+                            /** @constant */
+                            statementVersion: "PERSONAL_GOAL_V3";
+                            /** @enum {string} */
+                            adoption: "DRAFT" | "ADOPTED";
+                            /** @enum {string} */
+                            intent?: "OBSERVABLE_CHANGE" | "OBEDIENCE_ONLY" | "DURATION_ONLY" | "UNSURE";
+                            originalExpectation?: string;
+                            observableChange?: string;
+                            /** @enum {string} */
+                            reduction?: "YES" | "NO" | "UNSURE";
+                            protections?: {
+                                sleep?: {
+                                    /** @constant */
+                                    kind: "CONDITION";
+                                    index: number;
+                                } | {
+                                    /** @constant */
+                                    kind: "PROVIDED";
+                                    index?: number;
+                                    condition?: string;
+                                    caregiverAction?: string;
+                                    observation?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NOT_APPLICABLE";
+                                    reason?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NONE";
+                                } | {
+                                    /** @constant */
+                                    kind: "UNKNOWN";
+                                };
+                                necessaryLearningOrContact?: {
+                                    /** @constant */
+                                    kind: "CONDITION";
+                                    index: number;
+                                } | {
+                                    /** @constant */
+                                    kind: "PROVIDED";
+                                    index?: number;
+                                    condition?: string;
+                                    caregiverAction?: string;
+                                    observation?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NOT_APPLICABLE";
+                                    reason?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NONE";
+                                } | {
+                                    /** @constant */
+                                    kind: "UNKNOWN";
+                                };
+                                familyConflict?: {
+                                    /** @constant */
+                                    kind: "CONDITION";
+                                    index: number;
+                                } | {
+                                    /** @constant */
+                                    kind: "PROVIDED";
+                                    index?: number;
+                                    condition?: string;
+                                    caregiverAction?: string;
+                                    observation?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NOT_APPLICABLE";
+                                    reason?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NONE";
+                                } | {
+                                    /** @constant */
+                                    kind: "UNKNOWN";
+                                };
+                            };
+                            realityChange?: {
+                                definition?: {
+                                    /** @enum {string} */
+                                    who?: "SELF" | "ASSESSMENT_TARGET" | "SELF_AND_TARGET";
+                                    context?: string;
+                                    event?: string;
+                                    recognizer?: string;
+                                };
+                                measurement?: {
+                                    /** @enum {string} */
+                                    kind?: "EVENT_COUNT" | "OCCURRENCE" | "TIME_OF_DAY" | "DURATION";
+                                    episodeStart?: string;
+                                    episodeEnd?: string;
+                                    /** @enum {string} */
+                                    countUnit?: "TIMES" | "DAYS" | "ITEMS";
+                                    clockOriginMinute?: number;
+                                    /** @enum {string} */
+                                    unit?: "SECOND" | "MINUTE";
+                                };
+                                baseline?: {
+                                    ref?: {
+                                        /** @constant */
+                                        type: "DIALOGUE_MESSAGE";
+                                        /** Format: uuid */
+                                        id: string;
+                                    } | {
+                                        /** @constant */
+                                        type: "ASSERTION";
+                                        /** Format: uuid */
+                                        id: string;
+                                    } | {
+                                        /** @constant */
+                                        type: "OBSERVATION";
+                                        /** Format: uuid */
+                                        id: string;
+                                    };
+                                    /** Format: date-time */
+                                    recordedAt?: string;
+                                    reportWindow?: string;
+                                    reportClause?: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                    windowSpan?: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                    contextSpan?: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                    eventSpan?: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                    valueSpan?: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                    value?: number | boolean;
+                                };
+                                comparison?: {
+                                    /** @enum {string} */
+                                    direction?: "DECREASE" | "INCREASE" | "EARLIER" | "LATER" | "BECOME_PRESENT" | "BECOME_ABSENT" | "TARGET";
+                                    threshold?: number | boolean;
+                                };
+                                provenance?: {
+                                    context?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
+                                    event?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
+                                    recognizer?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
+                                    observationMethod?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
+                                    observationWindow?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
+                                    reviewPoint?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
+                                    originalExpectation?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
+                                    reportWindow?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
+                                    parentAction?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
                                 };
                             };
                         };
@@ -3149,6 +3430,26 @@ export interface components {
             formulationId: string;
             formulationVersion: number;
             content: string;
+        } | {
+            /** @constant */
+            mode: "CURRENT_GOAL_OBSERVATION";
+            content: string;
+            expectedCaseVersion: number;
+            /** Format: uuid */
+            formulationId: string;
+            formulationVersion: number;
+            /** Format: uuid */
+            goalId: string;
+            goalVersion: number;
+            selection: {
+                /** @constant */
+                action: "RECORD_IF_NONE";
+            } | {
+                /** @constant */
+                action: "REPLACE_PENDING";
+                /** Format: uuid */
+                expectedSelectionToken: string;
+            };
         };
         CreateCaseMessageResponse: {
             /** Format: uuid */
@@ -14988,6 +15289,8 @@ export interface operations {
             header: {
                 /** @description 关键命令幂等键（§8.5）。同 key 不同 payload → 409。 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKeyHeader"];
+                /** @description Required only for CURRENT_GOAL_OBSERVATION; must equal the exact canonical case version in that request. All existing message recording modes are unchanged. */
+                "If-Match"?: string;
             };
             path: {
                 id: string;
@@ -21705,6 +22008,9 @@ export interface operations {
             query?: {
                 baselineForGoalId?: string;
                 baselineForGoalVersion?: number;
+                observationForGoalId?: string;
+                observationForGoalVersion?: number;
+                observationKind?: "PENDING" | "ADOPTED";
             };
             header?: never;
             path: {
@@ -21717,6 +22023,7 @@ export interface operations {
             /** @description Current Common Core Goal projection and SAVE/CONFIRM readiness */
             200: {
                 headers: {
+                    "Cache-Control": "no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -21866,6 +22173,262 @@ export interface operations {
                                 kind: "UNKNOWN";
                             };
                         };
+                    } | {
+                        /** @constant */
+                        statementVersion: "PERSONAL_GOAL_V3";
+                        /** @enum {string} */
+                        adoption: "DRAFT" | "ADOPTED";
+                        /** @enum {string} */
+                        intent?: "OBSERVABLE_CHANGE" | "OBEDIENCE_ONLY" | "DURATION_ONLY" | "UNSURE";
+                        originalExpectation?: string;
+                        observableChange?: string;
+                        /** @enum {string} */
+                        reduction?: "YES" | "NO" | "UNSURE";
+                        protections?: {
+                            sleep?: {
+                                /** @constant */
+                                kind: "CONDITION";
+                                index: number;
+                            } | {
+                                /** @constant */
+                                kind: "PROVIDED";
+                                index?: number;
+                                condition?: string;
+                                caregiverAction?: string;
+                                observation?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NOT_APPLICABLE";
+                                reason?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NONE";
+                            } | {
+                                /** @constant */
+                                kind: "UNKNOWN";
+                            };
+                            necessaryLearningOrContact?: {
+                                /** @constant */
+                                kind: "CONDITION";
+                                index: number;
+                            } | {
+                                /** @constant */
+                                kind: "PROVIDED";
+                                index?: number;
+                                condition?: string;
+                                caregiverAction?: string;
+                                observation?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NOT_APPLICABLE";
+                                reason?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NONE";
+                            } | {
+                                /** @constant */
+                                kind: "UNKNOWN";
+                            };
+                            familyConflict?: {
+                                /** @constant */
+                                kind: "CONDITION";
+                                index: number;
+                            } | {
+                                /** @constant */
+                                kind: "PROVIDED";
+                                index?: number;
+                                condition?: string;
+                                caregiverAction?: string;
+                                observation?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NOT_APPLICABLE";
+                                reason?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NONE";
+                            } | {
+                                /** @constant */
+                                kind: "UNKNOWN";
+                            };
+                        };
+                        realityChange?: {
+                            definition?: {
+                                /** @enum {string} */
+                                who?: "SELF" | "ASSESSMENT_TARGET" | "SELF_AND_TARGET";
+                                context?: string;
+                                event?: string;
+                                recognizer?: string;
+                            };
+                            measurement?: {
+                                /** @enum {string} */
+                                kind?: "EVENT_COUNT" | "OCCURRENCE" | "TIME_OF_DAY" | "DURATION";
+                                episodeStart?: string;
+                                episodeEnd?: string;
+                                /** @enum {string} */
+                                countUnit?: "TIMES" | "DAYS" | "ITEMS";
+                                clockOriginMinute?: number;
+                                /** @enum {string} */
+                                unit?: "SECOND" | "MINUTE";
+                            };
+                            baseline?: {
+                                ref?: {
+                                    /** @constant */
+                                    type: "DIALOGUE_MESSAGE";
+                                    /** Format: uuid */
+                                    id: string;
+                                } | {
+                                    /** @constant */
+                                    type: "ASSERTION";
+                                    /** Format: uuid */
+                                    id: string;
+                                } | {
+                                    /** @constant */
+                                    type: "OBSERVATION";
+                                    /** Format: uuid */
+                                    id: string;
+                                };
+                                /** Format: date-time */
+                                recordedAt?: string;
+                                reportWindow?: string;
+                                reportClause?: {
+                                    start: number;
+                                    end: number;
+                                };
+                                windowSpan?: {
+                                    start: number;
+                                    end: number;
+                                };
+                                contextSpan?: {
+                                    start: number;
+                                    end: number;
+                                };
+                                eventSpan?: {
+                                    start: number;
+                                    end: number;
+                                };
+                                valueSpan?: {
+                                    start: number;
+                                    end: number;
+                                };
+                                value?: number | boolean;
+                            };
+                            comparison?: {
+                                /** @enum {string} */
+                                direction?: "DECREASE" | "INCREASE" | "EARLIER" | "LATER" | "BECOME_PRESENT" | "BECOME_ABSENT" | "TARGET";
+                                threshold?: number | boolean;
+                            };
+                            provenance?: {
+                                context?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                                event?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                                recognizer?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                                observationMethod?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                                observationWindow?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                                reviewPoint?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                                originalExpectation?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                                reportWindow?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                                parentAction?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                            };
+                        };
+                    };
+                    currentObservationSelection?: {
+                        /** @enum {string} */
+                        action: "ADOPT_PENDING" | "CARRY_PENDING" | "CARRY_ADOPTED" | "DISCARD_PENDING";
+                        /** Format: uuid */
+                        goalId: string;
+                        goalVersion: number;
+                        /** Format: uuid */
+                        expectedSelectionToken: string;
                     };
                     /** Format: uuid */
                     problemFormulationId: string;

@@ -38,7 +38,7 @@ import {
   professionalCandidateQuery, professionalCandidateList, professionalReleasedVersionList, staffGrantRequest, staffMeResponse, staffMutationResponse, staffTargetSelectionResponse,
   staffCurrentHoldParams, staffCurrentHoldResponse,
 } from './staff-authority/schemas.js';
-import { CurrentGoalResponse, GoalExplicitClarification } from './routes/goals.js';
+import { CurrentGoalResponse, GoalExplicitClarification, SaveGoalRequest } from './routes/goals.js';
 import {
   HistoricalProblemPrimary,
   ModelConsentChoice, ModelConsentReceipt, ModelConsentView, ModelConsentWithdrawal, OwnModelDecisions,
@@ -1354,6 +1354,9 @@ export function buildOpenApiDocument() {
             schema: { type: 'string', format: 'uuid' },
           },
           paramRef('IdempotencyKeyHeader'),
+          { name: 'If-Match', in: 'header', required: false,
+            description: 'Required only for CURRENT_GOAL_OBSERVATION; must equal the exact canonical case version in that request. All existing message recording modes are unchanged.',
+            schema: { type: 'string', pattern: '^"case-v[1-9][0-9]{0,9}"$' } },
         ],
         requestBody: refBody('CreateCaseMessageRequest'),
         responses: {
@@ -2164,12 +2167,20 @@ export function buildOpenApiDocument() {
         tags: ['case'],
         operationId: 'getCurrentGoal',
         security: [{ bearerAuth: [] }],
-        parameters: [paramRef('CaseId'),{name:'baselineForGoalId',in:'query',required:false,schema:{type:'string',format:'uuid'}},{name:'baselineForGoalVersion',in:'query',required:false,schema:{type:'integer',minimum:1,maximum:2147483647}}],
+        parameters: [
+          paramRef('CaseId'),
+          {name:'baselineForGoalId',in:'query',required:false,schema:{type:'string',format:'uuid'}},
+          {name:'baselineForGoalVersion',in:'query',required:false,schema:{type:'integer',minimum:1,maximum:2147483647}},
+          {name:'observationForGoalId',in:'query',required:false,schema:{type:'string',format:'uuid'}},
+          {name:'observationForGoalVersion',in:'query',required:false,schema:{type:'integer',minimum:1,maximum:2147483647}},
+          {name:'observationKind',in:'query',required:false,schema:{type:'string',enum:['PENDING','ADOPTED']}},
+        ],
+        description: 'Default read, exact own first baseline (both baseline parameters), or exact own current observation (all three observation parameters). These alternatives are mutually exclusive; partial or mixed query forms are rejected.',
         responses: {
-          '200': jsonResponse(
-            'Current Common Core Goal projection and SAVE/CONFIRM readiness',
-            ref('CurrentGoalResponse')
-          ),
+          '200': {
+            ...jsonResponse('Current Common Core Goal projection and SAVE/CONFIRM readiness', ref('CurrentGoalResponse')),
+            headers: { 'Cache-Control': { required: true, schema: { type: 'string', const: 'no-store' } } },
+          },
           '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
           '404': refResponse('Current Family or Case unavailable', 'Error'),
           '409': refResponse('Current Family is ambiguous', 'Error'),
@@ -2196,6 +2207,7 @@ export function buildOpenApiDocument() {
               properties: {
                 operation: { type: 'string', const: 'SAVE' },
                 clarification: toJsonSchema(GoalExplicitClarification),
+                currentObservationSelection: toJsonSchema(SaveGoalRequest.shape.currentObservationSelection.unwrap()),
                 problemFormulationId: { type: 'string', format: 'uuid' },
                 problemFormulationVersion: {
                   type: 'integer',
@@ -2214,12 +2226,10 @@ export function buildOpenApiDocument() {
                 },
                 observationMethod: {
                   type: 'string',
-                  minLength: 1,
                   maxLength: 4000,
                 },
                 observationWindow: {
                   type: 'string',
-                  minLength: 1,
                   maxLength: 2000,
                 },
                 protectiveConditions: {
@@ -2229,12 +2239,10 @@ export function buildOpenApiDocument() {
                 },
                 parentActions: {
                   type: 'array',
-                  minItems: 1,
                   items: { type: 'string', minLength: 1, maxLength: 2000 },
                 },
                 reviewPoint: {
                   type: 'string',
-                  minLength: 1,
                   maxLength: 2000,
                 },
                 dependencyRefs: {

@@ -929,7 +929,27 @@ function main() {
       // Only the wire's draft SAVE/current view admits an empty array. The legacy/draft
       // distinction and formal confirmation continue to be enforced in the domain and DB.
       save.protectiveConditions.minItems=0;read.protectiveConditions.minItems=0;
-      save.clarification=c; read.clarification=c;
+      // M1 preserves the old V2 wire object as an exact union member. Only
+      // the explicitly frozen Goal V3 draft/selection and own-source view are
+      // additive. Preserve the original formal eligibility in the runtime.
+      const m1=JSON.parse(readFileSync(join(ROOT,'specs/common-core-goal-confirmgoal-runtime/m1-current-goal-observation-source/contract.openapi.json'),'utf8'));
+      save.clarification={anyOf:[c,m1.clarificationV3]};
+      read.clarification={anyOf:[c,m1.clarificationV3]};
+      save.currentObservationSelection=m1.selection;
+      query.push(...m1.observationReadQuery);
+      doc.spec.components.schemas.CurrentGoalResponse.properties.ownCurrentObservation=m1.ownCurrentObservation;
+      for (const [name, draftSchema] of Object.entries(m1.draftRelaxation)) {
+        const oldSave=save[name],oldRead=read[name];
+        const {minLength: saveText, minItems: saveCount, ...saveRest}=oldSave;
+        const {minLength: readText, minItems: readCount, ...readRest}=oldRead;
+        if (!equal(saveRest,draftSchema) || !equal(readRest,draftSchema) ||
+            !equal([saveText ?? saveCount,readText ?? readCount],[1,1]))
+          fail('M1 Goal draft relaxation is not the bounded frozen wire extension: '+name);
+        save[name]=draftSchema; read[name]=draftSchema;
+      }
+      const currentGoalPath='/api/v1/cases/{id}/goals/current';
+      if (!equal(generated.paths[currentGoalPath].get.responses['200'].headers,m1.currentCacheControl))
+        fail('M1 exact current Goal no-store contract differs');
     }
     if (doc.label === 'phase4-caregiver-execution-feedback') withExecutionDecline(doc.spec, 'CaregiverReportedExecution');
     if (doc.label === 'phase4-caregiver-review-open-read') withExecutionDecline(doc.spec, 'ReportedExecution');
@@ -962,6 +982,11 @@ function main() {
   const original003 = structuredClone(generated);
   const variants = original003.components.schemas.CreateCaseMessageRequest.anyOf;
   const conflicts = original003.paths[messagePath].post.responses['409'].content['application/json'].schema.oneOf;
+  const observation=JSON.parse(readFileSync(join(ROOT,'specs/003-evidence-core/m1-current-goal-observation-source/contract.openapi.json'),'utf8'));
+  const parameters=original003.paths[messagePath].post.parameters;
+  if (variants.length !== 5 || !equal(variants.pop(),observation.explicitRecord)
+      || parameters.length!==3 || !equal(parameters.pop(),observation.conditionalCaseVersionHeader))
+    fail('M1 exact new current Goal observation command/conditional header differs');
   if (!equal(generated.paths[baselinePath],baseline.receiptOperation)
       || !equal(feedback.FirstGoalBaselineReceipt,baseline.receipt)
       || variants.length !== 4 || !equal(variants.pop(),baseline.explicitRecord)
