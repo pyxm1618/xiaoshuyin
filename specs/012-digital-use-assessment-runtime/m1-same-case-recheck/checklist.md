@@ -23,3 +23,7 @@
 - [ ] NARROW-02：新 GET/POST 真实同事务 SQL family+case+固定25 field codes+正确 subject/target/actor，显式metadata列无payload/原文或whole row；三类当前合法来源（包括a2003.actor和target observed_effect）及必要其他来源与 group 全体meta/真实 lineage/现权先核。未授权、案内无关人/另户、伪prefix未调用原文读取；不可读的必要source或未证完整组绝不是无记录，当前真实合法完整组保原分流。
 - [ ] NARROW-03：实际合法 source/全部必要group锁权及真实id匹配以后才逐个 getSceneEvidenceText 精确case+authorized ASSERTION id，纯原projectIntegratedTriageEvidence/evaluateIntegratedTriage和candidate同snapshot，禁止新路径绕宽取或再次原首次PRESENT/题源租约。案例验证未获授权一侧及实际停/过期/被更正、真正分歧、拒答和缺失原各状态，失败零非法新理解/原文/后继。
 - [ ] NARROW-04：真实普通PG/HTTP记录SQL列/参数与实际调用次序、节点引用/候选refs；真实已获准 current a2003本人四字段与 target observed_effect保持，未来起效源及最后可能等待锁后真正时间边界双序，真实源撤权/expiry和 group/新源变动导致旧候选拒绝；GET只读现权且不会被时钟过期释放旧正文。旧first PRESENT/旧无view、普通答题、更正/IPQ、after-advice、共享013/016 contracts真实回归；不以mock/测试数或源码静态作为功能PASS。
+
+
+- [ ] C02-REF-VIEW：同一真现权008引用投影供精确既有AVAILABLE/PRESENTED_RECHECK与普通当前读，原字保留在原版，纯追加/待核/真实本人已处理分别说明，旧源/人/记录时刻不明不给正文及误认；绝不把rendered body/引用当新自动Evidence、临床材料、历史通用读取或缓存写入。真实原本人确认新合法自动依据不解决旧待核。
+- [ ] C02-REF-CONTROL：真实原curl/HTTP ordinary current→confirm/correction/dispute/暂缓/重登、原纯追加/替换/重叠真可达；当前必要源/全用途Consent停和仅原旧版独有源失权两个不同真案，后者不泄旧原文且当前依法可继续，若不能证明实际依赖区别明确NOT VERIFIED不冒充。旧无view、普通答案/after-advice、原狭读源权和IPQ边界不改。
