@@ -4682,7 +4682,11 @@
     ["Current Family Determinism (G11)","guardian consent grant → 409 on ambiguity"],
     ["Current Family Determinism (G11)","guardian consent request → 409 on ambiguity"]
   ] },
-  "tests/integration/current-goal-observation-source.test.ts": { "sourceSha256": "b872aeeb3a22dbd97c87c2a7361e697ea566f6f41a12732d076e7fa8d1181f17", "cases": [
+  "tests/integration/current-goal-observation-source.test.ts": { "sourceSha256": "0d585ce5436bf270ea0ecfa3cb61f551634e00137e9aeacbd24ac54402c5f2eb", "cases": [
+    ["Goal M1.4 clock grammar resolves only uniquely compatible hour candidates"],
+    ["Goal M1.4 exact actual source quantity: 'A2 R2 EXACT_24H_1130'"],
+    ["Goal M1.4 exact actual source quantity: 'A2 R2 NOON_1130_ORIGINAL'"],
+    ["Goal M1.4 exact actual source quantity: 'A2 R2 NOON_NOT_2330'"],
     ["Goal M1.4 exact actual source quantity: 'A2 complete 13次'"],
     ["Goal M1.4 exact actual source quantity: 'A2 cut 13次 to 3次'"],
     ["Goal M1.4 exact actual source quantity: 'A2 explicit 120分钟'"],
@@ -4691,6 +4695,13 @@
     ["Goal M1.4 exact actual source quantity: 'A2 两小时 expressed as 120 minutes'"],
     ["Goal M1.4 exact actual source quantity: 'approximate duration is not exact'"],
     ["Goal M1.4 exact actual source quantity: 'clock 22:30 clipped to 2:30'"],
+    ["Goal M1.4 exact actual source quantity: 'clock ambiguous 上午十二点半 stays unconfir…'"],
+    ["Goal M1.4 exact actual source quantity: 'clock contradictory 中午23:30 stays unc…'"],
+    ["Goal M1.4 exact actual source quantity: 'clock contradictory 凌晨13:30 stays unc…'"],
+    ["Goal M1.4 exact actual source quantity: 'clock midnight 晚上十二点半 is not 12:30'"],
+    ["Goal M1.4 exact actual source quantity: 'clock 下午13:30 is not shifted twice'"],
+    ["Goal M1.4 exact actual source quantity: 'clock 下午一点半 equals 13:30'"],
+    ["Goal M1.4 exact actual source quantity: 'clock 中午十二点半 is noon'"],
     ["Goal M1.4 exact actual source quantity: 'clock 晚上十点三十分 prefix clipped'"],
     ["Goal M1.4 exact actual source quantity: 'clock 晚上十点三十分'"],
     ["Goal M1.4 exact actual source quantity: 'complete duration unit 分钟 not truncat…'"],
@@ -4713,6 +4724,10 @@
     ["Goal M1.4 exact actual source quantity: 'fullwidth １３次'"],
     ["Goal M1.4 exact actual source quantity: 'half hour exactly thirty minutes'"],
     ["Goal M1.4 exact actual source quantity: 'negative partial -3次'"],
+    ["Goal M1.4 exact actual source quantity: 'occurrence ambiguous alternative ques…'"],
+    ["Goal M1.4 exact actual source quantity: 'occurrence ambiguous double negation …'"],
+    ["Goal M1.4 exact actual source quantity: 'occurrence ambiguous question suffix …'"],
+    ["Goal M1.4 exact actual source quantity: 'occurrence complete 发生了 actual true'"],
     ["Goal M1.4 exact actual source quantity: 'occurrence 未发生 actual false'"],
     ["Goal M1.4 exact actual source quantity: 'occurrence 未发生 clipped to 发生'"],
     ["Goal M1.4 exact actual source quantity: 'occurrence 没有发生 clipped to 有发生'"],
@@ -6794,13 +6809,19 @@
     ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","limits real series growth: SDK overflow prevents precise windows without changing request success"],
     ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","uses the existing full application and real HTTP, without adding a metrics endpoint or changing access"]
   ] },
-  "tests/integration/problem-formulation-m1-manual-provenance.test.ts": { "sourceSha256": "d65963263ae19c7a0869614da217e1abf086dcdec7c7e0d26012125baebf3b95", "cases": [
+  "tests/integration/problem-formulation-m1-manual-provenance.test.ts": { "sourceSha256": "551ed011586e72357a4d508446a572dc4eec83fe10fc5952f81cd9c803cf7108", "cases": [
     ["C02 reference-only same-case HTTP originals and actual internal central: append"],
     ["C02 reference-only same-case HTTP originals and actual internal central: appendTwice"],
     ["C02 reference-only same-case HTTP originals and actual internal central: consentAfter"],
     ["C02 reference-only same-case HTTP originals and actual internal central: consentBefore"],
     ["C02 reference-only same-case HTTP originals and actual internal central: deleteWait"],
     ["C02 reference-only same-case HTTP originals and actual internal central: duplicate"],
+    ["C02 reference-only same-case HTTP originals and actual internal central: duplicateHistorical"],
+    ["C02 reference-only same-case HTTP originals and actual internal central: duplicateReduction"],
+    ["C02 reference-only same-case HTTP originals and actual internal central: partialDelete"],
+    ["C02 reference-only same-case HTTP originals and actual internal central: partialEdit"],
+    ["C02 reference-only same-case HTTP originals and actual internal central: postRefPartialDelete"],
+    ["C02 reference-only same-case HTTP originals and actual internal central: reorder"],
     ["C02 reference-only same-case HTTP originals and actual internal central: replaceCorrect"],
     ["C02 reference-only same-case HTTP originals and actual internal central: replaceDispute"],
     ["C02 reference-only same-case HTTP originals and actual internal central: risk"]
