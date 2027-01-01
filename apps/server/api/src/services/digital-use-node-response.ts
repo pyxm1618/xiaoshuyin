@@ -52,6 +52,7 @@ import {
   CompleteDigitalUseNodeAfterAdviceRequest,
   type CompleteDigitalUseNodeAfterAdviceRequestType,
   type CompleteDigitalUseNodeRequestType,
+  isProblemFormulationRecheckIntent,
   type DigitalUseSceneResponseType,
 } from '@xiaoshuyin/contracts';
 import { withDrizzleRlsTransaction, type SafetyDrizzleTx } from '../db/drizzle-tx.js';
@@ -1336,6 +1337,15 @@ export async function completeDigitalUseNodeResponse(
     ) => Promise<void>;
   } = {}
 ): Promise<DigitalUseSceneResponseType> {
+  if (isProblemFormulationRecheckIntent(input.response)) {
+    if (input.nodeCode !== '01003') throw nodeError('SCENE_RESPONSE_INVALID');
+    // The single Core owner supplies this branch in the complete combined
+    // candidate. Until then, never enter the ordinary answer transaction.
+    throw nodeError('DEPENDENCY_UNAVAILABLE');
+  }
+  if (input.nodeCode === '01003' && Object.hasOwn(input.response, 'action')) {
+    throw nodeError('SCENE_RESPONSE_INVALID');
+  }
   const afterAdviceRequest = parseContinueAfterAdviceInstruction(input);
   const scope = {
     familyId: input.familyId,

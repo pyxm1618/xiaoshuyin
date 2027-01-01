@@ -421,3 +421,40 @@ describe('T1216 Digital Use Problem Formulation handoff', () => {
     expect(source).not.toMatch(/UPDATE\s+problem_formulations/i);
   });
 });
+
+it('M1 deterministic current-source construction is not a first-PRESENT authorization or proof', async () => {
+  const {buildDigitalUseProblemFormulationRecheckDraft,analyzeCurrentEvidence,isLiveDeterministicPrimary} =
+    await import('../../apps/server/api/src/services/digital-use-problem-formulation.js');
+  const context={
+    actor:{accountId:'00000000-0000-7000-8000-000000000001',personId:actorPersonId},
+    familyId:'00000000-0000-7000-8000-000000000003',caseId,
+  };
+  // Pure fixture content is NOT authorized Evidence. The caller of the future
+  // recheck supplier must first select authorized exact source IDs, without
+  // reading unrelated or inaccessible DUA answer bodies.
+  const r=(selection:string)=>[
+    row('00000000-0000-7000-8000-000000000011','a1001.impact.sleep',{state:'KNOWN',impacted:true}),
+    row('00000000-0000-7000-8000-000000000013','01002.emotion',{state:'KNOWN',selections:['A']}),
+    row('00000000-0000-7000-8000-000000000014','01003.family_relationship',{state:'KNOWN',selection})
+  ];
+  prepareProblemFormulationInTransaction.mockClear();
+  presentProblemFormulationInTransaction.mockClear();
+  listCurrentSceneEvidenceStatements.mockClear();
+  const make=(selection:string)=>{
+    const rows=r(selection);
+    const analysis=analyzeCurrentEvidence(rows);
+    if(!analysis.ok)throw new Error('unexpected fixture failure');
+    const carrier={type:'DIALOGUE_MESSAGE' as const,id:carrierId};
+    return buildDigitalUseProblemFormulationRecheckDraft({ok:true,carrier, refs:[
+      carrier,...rows.map(({id})=>({type:'ASSERTION' as const,id}))
+    ],analysis});
+  };
+  const a=make('A'),b=make('B');
+  expect(b.alternativeExplanations[0].text).not.toBe(a.alternativeExplanations[0].text);
+  expect(b.primaryProblem).toEqual(a.primaryProblem);
+  expect(b.dependencyRefs).toEqual([{type:'PACKAGE',key:'DIGITAL_USE',version:'v1'}]);
+  expect(prepareProblemFormulationInTransaction).not.toHaveBeenCalled();
+  expect(presentProblemFormulationInTransaction).not.toHaveBeenCalled();
+  expect(listCurrentSceneEvidenceStatements).not.toHaveBeenCalled();
+  expect(isLiveDeterministicPrimary({} as never,{...context,content:b},b.primaryProblem.text)).toBe(false);
+});

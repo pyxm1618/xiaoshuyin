@@ -291,12 +291,11 @@ export async function readDigitalUseProblemFormulationSources(
   return { ok: true, carrier, refs, analysis };
 }
 
-export async function buildDigitalUseProblemFormulationCandidate(
-  tx: pg.PoolClient,
-  input: { actor: { accountId: string; personId: string }; familyId: string; caseId: string }
-): Promise<ProblemFormulationCandidateDecision> {
-  const sources = await readDigitalUseProblemFormulationSources(tx, input);
-  if (!sources.ok) return sources;
+/** Pure deterministic content construction. No publication/PRESENT receipt,
+ * authority assertion, idempotency slot, or mutable actor proof is created. */
+function constructDigitalUseProblemFormulationContent(
+  sources: Extract<Awaited<ReturnType<typeof readDigitalUseProblemFormulationSources>>, { ok: true }>
+): ProblemFormulationContent {
   const { carrier, refs, analysis } = sources;
   const supportedImpacts = analysis.keyFactors.length > 0;
   const impactSummary = analysis.keyFactors.map(({ text }) => text).join('');
@@ -327,7 +326,29 @@ export async function buildDigitalUseProblemFormulationCandidate(
     }],
     dependencyRefs: [],
   };
+  return content;
+}
 
+/** A current-Evidence draft for the 008 owner, NOT permission to write or
+ * evidence of a PRESENT. The owner must supply current authorized transaction
+ * scope, establish real correction lineage and evaluate all required sources
+ * and mandatory dependencies before it may use this content. */
+export function buildDigitalUseProblemFormulationRecheckDraft(
+  sources: Extract<Awaited<ReturnType<typeof readDigitalUseProblemFormulationSources>>, { ok: true }>
+): ProblemFormulationContent {
+  return {
+    ...constructDigitalUseProblemFormulationContent(sources),
+    dependencyRefs: [{ type: 'PACKAGE', key: 'DIGITAL_USE', version: DIGITAL_USE_PACKAGE_VERSION }],
+  };
+}
+
+export async function buildDigitalUseProblemFormulationCandidate(
+  tx: pg.PoolClient,
+  input: { actor: { accountId: string; personId: string }; familyId: string; caseId: string }
+): Promise<ProblemFormulationCandidateDecision> {
+  const sources = await readDigitalUseProblemFormulationSources(tx, input);
+  if (!sources.ok) return sources;
+  const content = constructDigitalUseProblemFormulationContent(sources);
   const prepared = await prepareProblemFormulationInTransaction(tx, {
     actor: input.actor,
     familyId: input.familyId,

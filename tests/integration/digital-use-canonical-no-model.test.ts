@@ -2276,6 +2276,64 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         expect(await snapshot()).toEqual(before);
       });
 
+      it('M1 review opt-in preserves real ordinary and after-advice HTTP reads and is strictly read-only when inapplicable', async () => {
+        const { f, manager, path, read, view, snapshot, post, rejected } = await prepareContinuation();
+        const outsider = await login(httpClient, 'm1-recheck-outsider-' + crypto.randomUUID());
+        expect((await createFamily(httpClient, outsider.token, 'm1-unrelated')).statusCode).toBe(201);
+        const ordinary = await read('/scene');
+        const stable = await snapshot();
+        const recheckView = '/scene?view=PROBLEM_FORMULATION_RECHECK';
+        const trace = vi.spyOn(pg.Client.prototype, 'query');
+        try {
+          for (let i = 0; i < 2; i++) {
+            const r = await http({method:'GET',url:path+recheckView,headers:auth(manager.token)});
+            expect(r.statusCode,r.body).toBe(200);
+            expect(r.headers['cache-control']).toBe('private, no-store');
+            // This is an ASSESSMENT / after-advice Case, not an affected
+            // GOALS formulation. The recheck path is legitimately inapplicable.
+            expect(r.json()).toEqual({status:'UNAVAILABLE'});
+          }
+          const sql=trace.mock.calls.map(([q])=>typeof q==='string'?q:'');
+          expect(sql.filter(q=>q==='SET TRANSACTION READ ONLY')).toHaveLength(2);
+          expect(sql.filter(q=>q==='BEGIN ISOLATION LEVEL REPEATABLE READ')).toHaveLength(2);
+          expect(sql.some(q=>/FOR (?:NO KEY |KEY )?(?:UPDATE|SHARE)|pg_advisory/i.test(q))).toBe(false);
+        } finally { trace.mockRestore(); }
+        for (const suffix of [
+          recheckView+'&view=PROBLEM_FORMULATION_RECHECK',recheckView+'&v%69ew=A2001_AFTER_ADVICE',
+          recheckView+'&extra=1',recheckView+'&%5F%5Fproto%5F%5F=x',
+          '/scene?view=&view=PROBLEM_FORMULATION_RECHECK',
+        ]){
+          const result=await http({method:'GET',url:path+suffix,headers:auth(manager.token)});
+          expect(result.headers['cache-control']).toBe('private, no-store');
+          rejected(result,422,'VALIDATION_ERROR');
+        }
+        for(const [headers,status,code] of [
+          [{},401,'UNAUTHENTICATED'],[auth(outsider.token),404,'CASE_NOT_FOUND']
+        ] as const){
+          const denied=await http({method:'GET',url:path+recheckView,headers});
+          expect(denied.headers['cache-control']).toBe('private, no-store');
+          rejected(denied,status,code);
+        }
+        const recheckBody={targetPersonId:f.targetPersonId,expectedCaseVersion:ordinary.caseVersion,
+          expectedNodeRevision:1, expectedScenePackageVersion:'v1', response:{
+            action:'RECHECK_PROBLEM_FORMULATION',expectedFormulationId:crypto.randomUUID(),
+            expectedFormulationVersion:1,manualReviewAction:'RECHECK_CURRENT_BASIS'
+          }};
+        for(const [node,body] of [
+          ['A2001',recheckBody],['01002',recheckBody],
+          ['01003',{...recheckBody,response:{...recheckBody.response,selection:'B'}}],
+          ['01003',{...recheckBody,expectedSelectionRevision:1}],
+          ['01003',{...recheckBody,response:{...recheckBody.response,action:'UNKNOWN_RECHECK'}}],
+        ] as const){
+          const result=await post(body,crypto.randomUUID(),manager,node);
+          expect(result.statusCode,result.body).toBe(422);
+          expect(result.body).not.toContain(recheckBody.response.expectedFormulationId);
+        }
+        expect(await read('/scene')).toEqual(ordinary);
+        expect(await read(adviceView,'AVAILABLE')).toEqual(view);
+        expect(await snapshot()).toEqual(stable);
+      });
+
       it('R10 after advice: another adult in the same family cannot read or use the original offer', async () => {
         const { f, path, read, view, snapshot, post, rejected } = await prepareContinuation();
         const adult = await loginWithLabel(httpClient, 'continuation-adult');
