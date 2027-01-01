@@ -37,7 +37,7 @@ export async function withPre126ChildGoal<T>(check:(basis:Basis)=>Promise<T>) {
     created=true;
     await maintenance.query(`ALTER DATABASE "${database}" SET jit TO off`);
     const tar = join(scratch,'old.tar');
-    run(root,'git',['archive','--format=tar','--output='+tar,original,'apps','packages','tests','scripts','db','specs','vitest.config.ts','package.json','bun.lock','tsconfig.base.json']);
+    run(root,'git',['archive','--format=tar','--output='+tar,original,'apps','packages','tests','scripts','db','specs','Docs','vitest.config.ts','package.json','bun.lock','tsconfig.base.json']);
     run(scratch,'tar',['-xf',tar]);
     // Reuse the locked third-party install, preserving relative workspace
     // links so the old service cannot accidentally execute today's domain.
@@ -90,7 +90,8 @@ export async function withPre126ChildGoal<T>(check:(basis:Basis)=>Promise<T>) {
     expect(historical).toContainEqual(expect.objectContaining({case_id:cases[0]!.caseId,source_id:expect.any(String),
       source_kind:'SELF_STATEMENT',subject_person_id:cases[0]!.targetPersonId,source_person_id:cases[0]!.targetPersonId}));
     // Apply the real current migration and compare both actual histories.
-    run(root,process.execPath,['scripts/db-migrate.mjs'],{...env,MIGRATIONS_DIR:join(root,'db/migrations')});
+    cpSync(join(root,'db/migrations',newMigration), join(scratch,'db/migrations',newMigration), { errorOnExist:true, force:false });
+    run(root,process.execPath,['scripts/db-migrate.mjs'],{...env,MIGRATIONS_DIR:join(scratch,'db/migrations')});
     const afterLedger=await ledger();
     expect(afterLedger.filter(row=>row.filename!==newMigration)).toEqual(beforeLedger);
     expect(afterLedger.filter(row=>row.filename===newMigration)).toHaveLength(1);
