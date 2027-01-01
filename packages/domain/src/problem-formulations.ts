@@ -14,7 +14,7 @@ import type { PoolClient } from 'pg';
 import { getCaseForUpdate, type CaseRow, type CasePhaseValue } from './cases.js';
 import { canonicalJson, hashPayload } from './idempotency.js';
 import { decideOrdinaryProgression } from './safety/guard.js';
-import { listCurrentSceneEvidenceStatements, readDigitalUseAssessmentTarget } from './scene-runtime-repository.js';
+import { getSceneEvidenceText, listCurrentSceneEvidenceStatements, readDigitalUseAssessmentTarget, type SceneEvidenceStatementRow } from './scene-runtime-repository.js';
 
 type Tx = PoolClient;
 
@@ -535,6 +535,118 @@ export async function listFormulationAccessibleEvidenceRefs(
   return canonicalEvidenceRefs(rows);
 }
 
+interface RecheckTriageScope {
+  familyId: string;
+  caseId: string;
+  targetPersonId: string;
+  asOf: Date;
+}
+
+interface RecheckConflictReadScope extends RecheckTriageScope {
+  authorizedTriageRefs: readonly EvidenceRef[];
+}
+
+type DigitalUseConflictReportRow = Pick<SceneEvidenceStatementRow,
+  'id' | 'subject_person_id' | 'confirmation_status' | 'conflict_group_id' | 'content'>;
+
+// Match the existing current-target DUA adapter, but enumerate only refs
+// before acquiring source authority. Never interpret a partially accessible
+// triage snapshot: an omitted report could change conflict or priority.
+const RECHECK_DUA_CASE_SCOPE = `a.family_id = $1 AND a.case_id = $2
+  AND a.kind = 'STATEMENT' AND a.content LIKE 'DUA:v1:%'
+  AND NOT EXISTS (SELECT 1 FROM assertions successor WHERE successor.supersedes_id = a.id)`;
+const RECHECK_TRIAGE_SCOPE = `${RECHECK_DUA_CASE_SCOPE} AND a.subject_person_id = $3
+  AND (a.valid_from IS NULL OR a.valid_from <= $4)
+  AND (a.valid_until IS NULL OR a.valid_until > $4)`;
+
+export async function listAccessibleDigitalUseRecheckTriageRefs(
+  tx: Tx,
+  input: RecheckTriageScope
+): Promise<EvidenceRef[] | null> {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT a.id FROM assertions a WHERE ${RECHECK_TRIAGE_SCOPE}`,
+    [input.familyId, input.caseId, input.targetPersonId, input.asOf]
+  );
+  const refs = canonicalEvidenceRefs(rows.map(({ id }) => ({ type: 'ASSERTION', id })));
+  const allowed = await listFormulationAccessibleEvidenceRefs(tx, input.caseId, refs);
+  return allowed.length === refs.length ? refs : null;
+}
+
+export async function readAccessibleDigitalUseRecheckTriage(
+  tx: Tx,
+  input: RecheckTriageScope
+): Promise<{ refs: EvidenceRef[]; rows: SceneEvidenceStatementRow[]; nextSourceActivationAt: Date | null } | null> {
+  const refs = await listAccessibleDigitalUseRecheckTriageRefs(tx, input);
+  if (refs === null) return null;
+  // The current target triage and the existing deterministic candidate's own
+  // A200x reports (except target-owned observed_effect) can gain a source
+  // through time alone. Read only the earliest possible activation metadata
+  // under the held Family/Case owner locks; no pending source body or ID is
+  // disclosed, including sources not individually available to this actor.
+  // Anchor at transaction_timestamp(), not the later triage sample: the
+  // existing candidate reader uses now() for its current Evidence windows.
+  const { rows: [activation] } = await tx.query<{ next_activation_at: Date | null }>(
+    `SELECT MIN(a.valid_from) AS next_activation_at FROM assertions a
+      WHERE ${RECHECK_DUA_CASE_SCOPE}
+        AND (a.subject_person_id = $3 OR
+          (a.subject_person_id = app_person_id()
+            AND starts_with(a.content, 'DUA:v1:a200')
+            AND NOT starts_with(a.content, 'DUA:v1:a2003.observed_effect:')))
+        AND a.valid_from > transaction_timestamp()
+        AND (a.valid_until IS NULL OR a.valid_until > a.valid_from)`,
+    [input.familyId, input.caseId, input.targetPersonId]
+  );
+  if (!activation || (activation.next_activation_at !== null &&
+      (!(activation.next_activation_at instanceof Date) || !Number.isFinite(activation.next_activation_at.getTime())))) return null;
+  const { rows } = await tx.query<SceneEvidenceStatementRow>(
+    `SELECT a.id, a.family_id, a.case_id, a.subject_person_id, a.source_person_id,
+            a.content, a.confirmation_status, a.conflict_group_id, a.recorded_at
+       FROM assertions a WHERE ${RECHECK_TRIAGE_SCOPE} AND a.id = ANY($5::uuid[])
+      ORDER BY a.recorded_at ASC, a.id ASC`,
+    [input.familyId, input.caseId, input.targetPersonId, input.asOf, refs.map(({ id }) => id)]
+  );
+  if (rows.length !== refs.length) return null;
+  return { refs, rows, nextSourceActivationAt: activation.next_activation_at };
+}
+
+/**
+ * C01's conflict check has the same locked current target basis as triage.
+ * Select only report metadata (never the whole Case's assertion bodies), then
+ * require the entire relevant set to be present in that authorized basis and
+ * still source-accessible. Existing source access includes all group peers.
+ */
+async function readDigitalUseRecheckConflictReports(
+  tx: Tx,
+  scope: RecheckConflictReadScope
+): Promise<DigitalUseConflictReportRow[]> {
+  const { rows: metadata } = await tx.query<Omit<DigitalUseConflictReportRow, 'content'>>(
+    `SELECT a.id, a.subject_person_id, a.confirmation_status, a.conflict_group_id
+       FROM assertions a WHERE ${RECHECK_TRIAGE_SCOPE}
+         AND (a.content ~ '^DUA:v1:a1001[.]duration[.][^:]*:'
+           OR starts_with(a.content, 'DUA:v1:a1001.impact.sleep:')
+           OR starts_with(a.content, 'DUA:v1:a1001.impact.study_or_necessary_affairs:')
+           OR starts_with(a.content, 'DUA:v1:a1001.impact.real_world_activity_displacement:'))
+       ORDER BY a.recorded_at ASC, a.id ASC`,
+    [scope.familyId, scope.caseId, scope.targetPersonId, scope.asOf]
+  );
+  const refs = canonicalEvidenceRefs(metadata.map(({ id }) => ({ type: 'ASSERTION', id })));
+  const triageKeys = new Set(scope.authorizedTriageRefs.map(canonicalEvidenceKey));
+  const allowed = await listFormulationAccessibleEvidenceRefs(tx, scope.caseId, refs);
+  if (allowed.length !== refs.length || refs.some((ref) => !triageKeys.has(canonicalEvidenceKey(ref)))) {
+    throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'formulation source is unavailable for this purpose');
+  }
+
+  const reports: DigitalUseConflictReportRow[] = [];
+  for (const row of metadata) {
+    const content = await getSceneEvidenceText(tx, { caseId: scope.caseId, ref: { type: 'ASSERTION', id: row.id } });
+    if (content === null) {
+      throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'formulation source is unavailable for this purpose');
+    }
+    reports.push({ ...row, content });
+  }
+  return reports;
+}
+
 export async function resolveEvidenceRefs(
   tx: Tx,
   caseId: string,
@@ -748,6 +860,24 @@ export async function validateFormulationContent(
   caseId: string,
   content: ProblemFormulationContent
 ): Promise<AuthoritativeEvidenceSet> {
+  return validateFormulationContentCore(tx, caseId, content);
+}
+
+/** Only the locked 008 C01 same-case recheck uses this target-scoped reader. */
+export async function validateDigitalUseRecheckFormulationContent(
+  tx: Tx,
+  scope: RecheckConflictReadScope,
+  content: ProblemFormulationContent
+): Promise<AuthoritativeEvidenceSet> {
+  return validateFormulationContentCore(tx, scope.caseId, content, scope);
+}
+
+async function validateFormulationContentCore(
+  tx: Tx,
+  caseId: string,
+  content: ProblemFormulationContent,
+  recheckScope?: RecheckConflictReadScope
+): Promise<AuthoritativeEvidenceSet> {
   if (content.evidenceRefs.length < 1) {
     throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'evidenceRefs is empty');
   }
@@ -869,7 +999,7 @@ export async function validateFormulationContent(
     }
   }
 
-  await validateFormulationConflicts(tx, caseId, content, authoritative);
+  await validateFormulationConflictsCore(tx, caseId, content, authoritative, undefined, undefined, recheckScope);
   return authoritative;
 }
 
@@ -881,13 +1011,25 @@ export async function validateFormulationConflicts(
   confirmedSourceOwner?: string,
   asOf?: Date
 ): Promise<void> {
+  return validateFormulationConflictsCore(tx, caseId, content, authoritative, confirmedSourceOwner, asOf);
+}
+
+async function validateFormulationConflictsCore(
+  tx: Tx,
+  caseId: string,
+  content: ProblemFormulationContent,
+  authoritative: AuthoritativeEvidenceSet,
+  confirmedSourceOwner?: string,
+  asOf?: Date,
+  recheckScope?: RecheckConflictReadScope
+): Promise<void> {
   const positiveSupport = [
     ...(content.primaryProblem.evidenceRefs ?? []),
     ...content.keyFactors.flatMap((factor) => factor.evidenceRefs),
   ];
   const coveredConflictGroups = new Set<string>();
   const { reportConflicts, groupIds } = await conflictingDigitalUseReportSets(
-    tx, caseId, content, authoritative, positiveSupport, confirmedSourceOwner
+    tx, caseId, content, authoritative, positiveSupport, confirmedSourceOwner, recheckScope
   );
   for (const conflict of content.conflicts) {
     await validateConflictItem(tx, caseId, conflict, authoritative, reportConflicts, asOf);
@@ -977,17 +1119,23 @@ async function conflictingDigitalUseReportSets(
   content: ProblemFormulationContent,
   authoritative: AuthoritativeEvidenceSet,
   positiveSupport: readonly EvidenceRef[],
-  confirmedSourceOwner?: string
+  confirmedSourceOwner?: string,
+  recheckScope?: RecheckConflictReadScope
 ): Promise<{ reportConflicts: Map<string, Set<string>>; groupIds: Set<string> }> {
   const reportConflicts = new Map<string, Set<string>>();
   const groupIds = new Set<string>();
   const target = await readDigitalUseAssessmentTarget(tx, caseId);
+  if (recheckScope && (recheckScope.caseId !== caseId || target !== recheckScope.targetPersonId)) {
+    throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'formulation source is unavailable for this purpose');
+  }
   if (target === null && !authoritative.refs.some(({ type }) => type === 'ASSERTION')) {
     return { reportConflicts, groupIds };
   }
   const snapshot = new Set(authoritative.refs.map(canonicalEvidenceKey));
   const support = new Set(positiveSupport.map(canonicalEvidenceKey));
-  const reportRows = await listCurrentSceneEvidenceStatements(tx, caseId, 'DUA:v1:a1001.');
+  const reportRows = recheckScope
+    ? await readDigitalUseRecheckConflictReports(tx, recheckScope)
+    : await listCurrentSceneEvidenceStatements(tx, caseId, 'DUA:v1:a1001.');
   const fields = new Map<string, {
     code: string;
     reports: { ref: EvidenceRef; payload: string; groupId: string | null; disputed: boolean }[];
@@ -1775,6 +1923,61 @@ export async function readUniquePrimaryOrigin(tx:Tx, familyId:string, resourceId
                          'CASE_PROBLEM_FORMULATION_MATERIAL_CHANGE_RESOLVED') LIMIT 2`,
     [familyId,resourceId]);
   return rows.length===1 ? rows[0]! : null;
+}
+
+
+export type DigitalUseRecheckOrigin = 'INITIAL' | 'AUTOMATIC_RECHECK' | 'MANUAL_OR_UNCERTAIN';
+
+/**
+ * C01-R4: scope the immutable creation/dispute origin to the exact
+ * formulation in the already-locked, ordinary Family/Case transaction.
+ * This projection never publishes audit metadata or historical text. In
+ * particular, it does not reuse or broaden primaryDisclosure authority.
+ */
+export async function readDigitalUseRecheckOrigin(tx: Tx, input: {
+  familyId: string;
+  caseId: string;
+  formulationId: string;
+  formulationVersion: number;
+  supersedesVersion: number | null;
+}): Promise<DigitalUseRecheckOrigin> {
+  const uncertain = 'MANUAL_OR_UNCERTAIN' as const;
+  const current = await getProblemFormulationByVersion(tx, input.caseId, input.formulationVersion);
+  if (!current || current.id !== input.formulationId || current.family_id !== input.familyId ||
+      current.case_id !== input.caseId || current.supersedes_version !== input.supersedesVersion) return uncertain;
+  const {rows} = await tx.query<{
+    event_type: string;
+    trigger: string | null;
+    decision: string | null;
+    from_id: string | null;
+    from_version: unknown;
+    successor_id: string | null;
+    successor_version: unknown;
+  }>(`
+    SELECT event_type, metadata->>'trigger' AS trigger,
+           metadata->>'reviewDecision' AS decision,
+           metadata->>'formulationId' AS from_id, metadata->'formulationVersion' AS from_version,
+           metadata->>'successorId' AS successor_id, metadata->'successorVersion' AS successor_version
+      FROM business_audit_events
+     WHERE family_id=$1 AND resource_type='PROBLEM_FORMULATION' AND resource_id=$2
+       AND event_type IN ('CASE_PROBLEM_FORMULATION_PRESENTED','CASE_PROBLEM_FORMULATION_CORRECTED',
+                          'CASE_PROBLEM_FORMULATION_MATERIAL_CHANGE_RESOLVED','CASE_PROBLEM_FORMULATION_DISPUTED')
+     LIMIT 2
+  `, [input.familyId, current.id]);
+  if (rows.length !== 1) return uncertain;
+  const origin = rows[0]!;
+  if (current.supersedes_version === null) {
+    return current.version === 1 && origin.event_type === 'CASE_PROBLEM_FORMULATION_PRESENTED' &&
+      origin.from_version === current.version ? 'INITIAL' : uncertain;
+  }
+  const predecessor = await getProblemFormulationByVersion(tx, input.caseId, current.supersedes_version);
+  if (!predecessor || predecessor.family_id !== input.familyId || predecessor.case_id !== input.caseId ||
+      predecessor.status !== 'SUPERSEDED' || current.version !== predecessor.version + 1) return uncertain;
+  return origin.event_type === 'CASE_PROBLEM_FORMULATION_MATERIAL_CHANGE_RESOLVED' &&
+    origin.trigger === 'DIGITAL_USE_01003_MATERIAL_RECHECK/v1' && origin.decision === 'MATERIAL_CHANGE' &&
+    origin.from_id === predecessor.id && origin.from_version === predecessor.version &&
+    origin.successor_id === current.id && origin.successor_version === current.version
+    ? 'AUTOMATIC_RECHECK' : uncertain;
 }
 
 export async function insertProblemFormulationAudit(
