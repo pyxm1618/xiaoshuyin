@@ -1,0 +1,26 @@
+# M1.4 Plan — 003 当前未确认目标的本人观察来源
+联合规划候选；仅 M1-OS-01–04 / Goal GB01–05，精确 Spec Head c3f4971e448c45bc5aae1c533f6e8e1151758ae7/tree 71492412a913bbc7d0931aed2376f5dcb1e06eab（精确继承07f648a8），003根/子 73f4b32affa4093edf1d5015f73b80d2bb362176 / 4e7e8d27ae83c6a71710ca275ce374e9b2f62e3a，Goal根/子 d9457397c5037b32548d93c8e6f336e0da091cd7 / 5cafb15f42b49ae0b2f5febbc0598fb5ef53e606。父 #528 1c7be5f6 未正式合入。本件非发布、开发已完成、适用准入已生效或产品通过。
+
+## Upstream Traceability
+U07、V1-C02/C05/C20/C21/C22/C28、产品§2.6/§17/§18、技术§9/§28.11、原003 FR009/010/021、原 first-goal-baseline 与 current-own-goal-baseline、原 Goal M1-G01–07/GR01–08 及此联合 GSR01–09。真实旧原话 scope 与收敛根权限保持，不从当前本人 raw 猜先前已授权。仅当前本人未确认目标补实际观察，不推进阶段和 M2。
+
+## Constitution Check
+003 feature owner 既有已登记 case-message-route apps/server/api/src/routes/messages.ts、shared-contracts-schemas packages/contracts/src/schemas.ts、shared-dialogue-message-writer packages/domain/src/internal/message-writer.ts。原 raw recordDialogueMessage 与原 insertDialogueMessage/insertAuditEvent 使用，不扩其它通用 writer/读范围。必要的 Goals 专用存证/选择/末端门只由 Goal owner 在既有 goal-runtime/service/routes 和 #528 实际合入后的精确126 承担。共享 openapi-spec/generated/OpenAPI/G1/change binding 由总管单一写入，不各工位并行。原059/125真实责任专属后继的有限只读来源延续由Goal owner单独核严，不增加003模式、存证事件或孩子读取他人原话权限。没有新迁移号、新 registry PR、通用权限/RLS/消息表/120/099/125/原Authority变更。
+必须先有 #528 的真正 protected merge 与真实适用联合规划A1/开发授权；现有原业务验证/测试准备可独立。实际需改变未定的已登记 production path、一般消息权限或额外迁移时先实证缺口，回原owner有限准入，不偷偷塞进126。此范围仅 raw 源事务与目的绑定，Goal 正式资格/观测和版本由原 Goal owner 唯一判断，003 不决定目标、专业、角色或AI。
+
+## Implementation Plan
+### 窄 request/receipt
+在原 createCaseMessage 现有 POST /api/v1/cases/:id/messages 增一个 strict 新 mode CURRENT_GOAL_OBSERVATION。body = {mode, content, expectedCaseVersion, formulationId, formulationVersion, goalId, goalVersion, selection}；原 content 守 UUID/长度/非空/UTF16 合法性；goal/F 与 Case 版为所见值，服务端认证/account/person/Family/role/期限及真实目标归属不从 body 取得。新 mode 独立要求现行 Case If-Match（沿 Goal 原 ETag 形状、必须与 expectedCaseVersion 一致；旧模式不要求该新 header）。selection 严格判别 {action:RECORD_IF_NONE} 或 {action:REPLACE_PENDING,expectedSelectionToken}；opaque token 只能来自本案当前 Goal 精确合法 pending 读，不是 messageId/任意历史 UUID。未选多个/旧版/新旧 token 不匹配均拒绝，不选“最新”；不存在合法 pending 或已经由真实权源证明旧 pending 不可用，明确新记录可按 RECORD_IF_NONE；不能把不确定或多候选误当不存在。已采用的当前目标不受暂存新的 pending 自动影响。
+没有输入原 sourceId/actor/派生内容/采用状态，不给普通历史消息补标签；原 legacy、INITIAL_PROBLEM_STATEMENT、DIALOGUE、FIRST_GOAL_BASELINE schemas/idempotency/响应原样。成功继续返回原严格201最小 {id,caseId,recordedAt}，没有正文、Goal资格或额外标记回显；冷重登用 Goal 自身精确 opt-in。新 mode 在已有 mode dispatcher 明确分支，不落入一般 raw、DIALOGUE admission 或 FIRST_GOAL_BASELINE；严格未知字段/错 header/错 scope 原错误与 anti-enumeration，不以 500 冒充缺源。
+
+### 一个真实物理记录交易
+1. 复用原 CASE_MESSAGE_CREATE 命名空间，独立 mode 域分离的新 hash 明确绑定真实 actor/account/person/Family/Case、F/Goal/期望 Case 版本、实际选择 token、原字节内容/作用域。原旧 hash 不改、不增默认字段；用原 locked idempotent transaction，先认证、当前 family、真实 CASE_READ 预判，候选无关幂等键和当期 Account/Person 锁，真实 SELF_IDENTITY 仅核本人身份/epoch/not-after、不得查家庭业务；恢复 FAMILY_MANAGEMENT 再按原 Goal/Case owner Family→Case→current F→active exact Goal，确认 OPEN/primary/GOALS、本人 saved_by、ACTIVE/UNCONFIRMED/CURRENT、F CONFIRMED/CURRENT 可作为执行依据、CASE_SAVE_GOAL、原主体成年/合规/用途/Consent/Safety 和当前 Case/F/Goal/source；不能仅凭 CASE_READ/RLS 或同家判断。锁定真实会话期限/当前权利、全部有效来源与期限，原数据库释放时间在整个业务写及回执已完成后最后核至提交；错版/失权/真实不可用/过期安全拒绝，无额外权限。
+2. 在该**同一物理交易同一连接**内，原 Goal owner 126 的窄 prepare 开启一次 prospective capture intent（见 Goal 联合Plan/SQL）。它绑定 exact current Goal row/F/Case/本人、当前期待选择与原文本的可核摘要、真实 DB top-level xid8/pid，不存原语、不返泛用权。原 003 调已存在 recordDialogueMessage 写实际新原 raw 原字（DB 新分配 id/time），同一 writer 插唯一真正 MESSAGE_RECORDED 事件；不改 raw writer 原权限、表、schema之外一般消息语义、不写事实/Observation/模型，不重用120。新 binding settle 只在同一交易同一连接、真实原 writer 返回的内部 id 后执行，依 DB 实证而不是信任 TS 参数：prospective intent 已在这次真正写入之前、实际消息和唯一同事务审计分别实际新 INSERT、scope/时间/主体/原字摘要匹配，非已存在 UUID 或原已录 ordinary 的事后贴标。具体可证物理序参 Goal 计划；若隔离实验证明任何旧行或未实际写审计可伪造，立即 FAIL/回有限设计，不放行。bind 失败、实际新消息或审计失败、回执/commit 或最终时效门失败，一并回滚本次消息、audit、prospective binding、selection 与幂等结果；防止未结算 opening guard 或未建真实关联漏出数据。
+3. 绑定只持久化为当前 exact Goal 的本人 pending 选择及原源引用；明确合法替换仅改本版本 pending 选择历史、原消息保留，已有正式结构及实际 adopted basis 不因记录改动；无 Goal/Case version 或 phase 写，不自动进入 SAVE/CONFIRM。新的事务只有在此前实际 COMMIT 后才能采用，same txn 的 record 或当前 THIS_SAVE 数字/旧receipt绝不充已提交 source。原状态/版本保持，成功返回最小201。
+4. 新 mode 的同键同参在现势资格和真实同一 selected source/正确收据范围可读时仅复用原结果、不重做消息或关联。失权、原确切候选换代或源不可用按当前防护拒绝、不覆盖合法旧收据、不返回旧内容；即使另 SAVE 故障，本次已独立成功报事实仍留可合法读的 pending/历史，可从当前同案再核。旧 mode/历史合法 success hash/receipt 完全保持。真实响应丢失须按现势读/原键核，不猜或换键重复记录。
+
+## Single-writer grouping
+003独立拥有本轮既有 messages route、strict message schema 新模式、明确定向内部 writer/read helper；Goal owner 独立维护126、exact Goal current/readiness/SAVE/CONFIRM。真实 #528 merge+联合A1+适用Owner授权后才实施，锁定同一连接及Goal owner 接口再并行，测试路径按 Goal联合Plan，以真实普通PG新旧消息同事务专项及原真实旧路径保全。原 shared repository 保留，未确定新物理proof或path需要确切有限准入；共同OpenAPI、G1、bindings由总管一次统一生成。
+
+## Verification Plan
+普通隔离PG app role 真实 HTTP/普通角色直接 SQL 的同案正负，先与原第一基线、普通/A2001/首述回执对照，原 #528/126 未真实准入前只准备测试。新真实消息+A同物理事件和marker+201最小，原Goal内容/采用/F/Case phase或版未自动更改；第二交易后真实 Goal采用另版，最终新确切本人目标成功；测试 003 原本不能给 active 草稿第一基线、ordinary消息不能事后绑定。直接角色实际 old ordinary/其它户人F、旧/错 UUID、当前新 raw 但无 audit/假audit/错误事务或 guard 顺序、同 txn 先标后采用、两窗/撤权限和 expiry/失效/停止/删除、一旦绑定失败全 rollback；仅旧已提交消息存在而无 marker 不能冒真。新 raw 在一旦正常独立 COMMIT 后，后来 SAVE 失败保正常原消息，不能冲回或把待稿充已采用。验收 GSR01–09 与原 G01–07/GR01–08 各自结果只在真实同一后端树/真实 FE 合同同步后核，明确具体旧/新场景合法性、状态、祖先/实际权限与原有数据权利。适用 CI/独立新 Audit2/Owner 合并另记。

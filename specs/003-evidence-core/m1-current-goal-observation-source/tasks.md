@@ -1,0 +1,5 @@
+# 003联合有限任务（未实施）
+- [ ] M1OS-R01 [REQ:U07,V1-C02,V1-C05,V1-C20,M1-OS-01,M1-OS-03,M1-GSR01,M1-GSR03] 新严格mode, header, Case/F/Goal/current scope、明确选择、原幂等和原raw/public响应保持。 [VERIFY:真实定向红测原active第一基线拒、普通旧消息无绑定、错body/旧/他家拒；旧mode/hash和公开回执兼容。]
+- [ ] M1OS-R02 [REQ:U07,V1-C21,V1-C22,M1-OS-02,M1-OS-03,M1-GSR01,M1-GSR03,M1-GSR06] 以原003 writer+原实际审计、同物理交易通过Goal owner prospective prepare/settle，不重标历史、不改Goal。 [VERIFY:普通PG及真实HTTP，实际row/audit/绑定本txn、当前先后顺序、旧/同事务前写/缺审计/假scope等失败及原rollback、无消息/绑定重复。]
+- [ ] M1OS-R03 [REQ:U07,V1-C20,V1-C21,V1-C22,V1-C28,M1-OS-03,M1-OS-04,M1-GSR04,M1-GSR05,M1-GSR06,M1-GSR07] 真实会话/撤权expiry保护、替换/重登、双窗和同键/异参，现权只读 Goal owner 关联，不放开普通历史。 [VERIFY:真request/普通PG两序与最后结算；真实旧消息/目标/F/Case历史、合法新源pending且不自动采用；停止/删除/遮蔽/只类型拒且无资料泄露。]
+- [ ] M1OS-R04 [REQ:U07,V1-C05,M1-GSR02,M1-GSR08,M1-GSR09,M1-OS-04] 联合无権扩张准入、唯一manifest / contract / G1 写窗口，正式BE合入后由FE006正常同步，不跨仓旁路。 [VERIFY:#528真实合后、联合Spec/A1/适用授权、当前正式后端同案全链真实PG/HTTP、新独立A2及适用CI/Owner合并合后；FE真实读取并明确采用和重登；两当事人真GSR09无额外003源/marker/采纳，孩子不能读取家长原语。]
