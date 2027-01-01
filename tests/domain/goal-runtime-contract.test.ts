@@ -4,6 +4,7 @@ import {
   normalizedGoalContract,
   validateGoalContract,
   goalClarificationReady,
+  goalObservationComparison,
   type GoalClarification,
   type DependencyRef,
   type GoalContractInput,
@@ -165,20 +166,50 @@ it('formal Goal rejects the exact Authority example, whole no-content answers an
  const input={...valid(),targetDescription:target,protectiveConditions:['维持原睡眠','必要学习联系可用','有冲突先暂停']};
  const protections=Object.fromEntries(['sleep','necessaryLearningOrContact','familyConflict'].map((key,i)=>[key,{kind:'PROVIDED' as const,index:i,condition:input.protectiveConditions[i],caregiverAction:'本人按约行动',observation:'本人观察实际情况'}]));
  const c:GoalClarification={statementVersion:'PERSONAL_GOAL_V2',intent:'OBSERVABLE_CHANGE',reduction:'YES',observableChange:target,protections};
- expect(goalClarificationReady(c,input.protectiveConditions,true,target,input)).toBe(true);
+ expect(goalClarificationReady(c,input.protectiveConditions,false,target,input)).toBe(true);
+ const v3:GoalClarification={...c,statementVersion:'PERSONAL_GOAL_V3',adoption:'ADOPTED',realityChange:{
+   definition:{who:'SELF_AND_TARGET',context:'睡前',event:'争执',recognizer:'双方提高音量打断'},
+   measurement:{kind:'EVENT_COUNT',countUnit:'TIMES',episodeStart:'提高音量打断',episodeEnd:'恢复正常交流'},
+   baseline:{ref:{type:'DIALOGUE_MESSAGE',id:EVIDENCE_ID},recordedAt:'2026-12-31T10:00:00.000Z',reportWindow:'本周',
+     reportClause:{start:0,end:8},windowSpan:{start:0,end:2},contextSpan:{start:2,end:4},eventSpan:{start:4,end:6},valueSpan:{start:6,end:8},value:3},
+   comparison:{direction:'DECREASE'},
+ }};
+ expect(goalClarificationReady(v3,input.protectiveConditions,true,target,input)).toBe(true);
  for(const raw of ['让孩子听话','\u200b让孩子听话\uFEFF','让孩子听话。','（让孩子听话！）','“让孩子听话”','……',' \u200b让孩子听话. \uFEFF','无','无。','（无！）','？！','\u200b','\u2060\uFE0F\u{E0100}','\u3000\u200b']){
   const draft={...input,targetDescription:raw,clarification:{...c,observableChange:raw}};
-  expect(()=>validateGoalContract(draft,'DRAFT_SAVE')).not.toThrow();expect(goalClarificationReady(draft.clarification,draft.protectiveConditions,true,raw,draft)).toBe(false);
+  expect(()=>validateGoalContract(draft,'DRAFT_SAVE')).not.toThrow();expect(goalClarificationReady(draft.clarification,draft.protectiveConditions,false,raw,draft)).toBe(false);
  }
  for(const value of ['无','无。','“无”','(无!)','　《 无。 》　','？！','\u200b','\u{E0100}\uFEFF']){
-  for(const field of ['observationMethod','observationWindow','reviewPoint'] as const){const draft={...input,[field]:value};expect(goalClarificationReady(c,input.protectiveConditions,true,target,draft)).toBe(false);}
-  expect(goalClarificationReady(c,input.protectiveConditions,true,target,{...input,parentActions:[value]})).toBe(false);
-  expect(goalClarificationReady({...c,protections:{...protections,sleep:{...protections.sleep!,caregiverAction:value}}},input.protectiveConditions,true,target,input)).toBe(false);
-  expect(goalClarificationReady({...c,protections:{...protections,sleep:{...protections.sleep!,observation:value}}},input.protectiveConditions,true,target,input)).toBe(false);
-  expect(goalClarificationReady({...c,protections:{...protections,sleep:{kind:'NOT_APPLICABLE',reason:value}}},input.protectiveConditions,true,target,input)).toBe(false);
+  for(const field of ['observationMethod','observationWindow','reviewPoint'] as const){const draft={...input,[field]:value};expect(goalClarificationReady(c,input.protectiveConditions,false,target,draft)).toBe(false);}
+  expect(goalClarificationReady(c,input.protectiveConditions,false,target,{...input,parentActions:[value]})).toBe(false);
+  expect(goalClarificationReady({...v3,protections:{...protections,sleep:{...protections.sleep!,caregiverAction:value}}},input.protectiveConditions,true,target,input)).toBe(false);
+  expect(goalClarificationReady({...v3,protections:{...protections,sleep:{...protections.sleep!,observation:value}}},input.protectiveConditions,true,target,input)).toBe(false);
+  expect(goalClarificationReady({...v3,protections:{...protections,sleep:{kind:'NOT_APPLICABLE',reason:value}}},input.protectiveConditions,true,target,input)).toBe(false);
  }
  // Do not ban Chinese words, valid numbers with actual protections, emoji sequences or inclusive Unicode shaping.
  for(const raw of ['每天少玩两个小时','不再只要求孩子听话','共同安排学习联系，无额外冲突','晚饭👩‍👧一起坐下','家庭 العربية 文字','不再只要求孩子听话。','无额外冲突，正常睡眠。','共同观察两小时（仅作量度）。','关注C++学习的实际安排。']){
-  expect(goalClarificationReady({...c,observableChange:raw},input.protectiveConditions,true,raw,input)).toBe(true);
+  expect(goalClarificationReady({...c,observableChange:raw},input.protectiveConditions,false,raw,input)).toBe(true);
  }
+});
+
+it('M1.4 preserves old text drafts but requires the actual V3 observation for new Digital Use confirmations',()=>{
+ const target='让孩子更听话';
+ const input={...valid(),targetDescription:target,protectiveConditions:['维持原睡眠','必要学习联系可用','有冲突先暂停']};
+ const protections=Object.fromEntries(['sleep','necessaryLearningOrContact','familyConflict'].map((key,i)=>[key,{kind:'PROVIDED' as const,index:i,condition:input.protectiveConditions[i],caregiverAction:'本人按约行动',observation:'本人观察实际情况'}]));
+ const old:GoalClarification={statementVersion:'PERSONAL_GOAL_V2',intent:'OBSERVABLE_CHANGE',reduction:'NO',observableChange:target,protections};
+ expect(()=>validateGoalContract({...input,clarification:old},'DRAFT_SAVE')).not.toThrow();
+ expect(goalClarificationReady(old,input.protectiveConditions,true,target,input)).toBe(false);
+ expect(goalClarificationReady(old,input.protectiveConditions,false,target,input)).toBe(true);
+});
+
+it('M1.4 compares same-definition observations in four typed ways without assigning a clinical score',()=>{
+ expect(goalObservationComparison('EVENT_COUNT',{direction:'DECREASE'},3,1)).toBe(true);
+ expect(goalObservationComparison('EVENT_COUNT',{direction:'DECREASE'},3,3)).toBe(false);
+ expect(goalObservationComparison('EVENT_COUNT',{direction:'DECREASE'},3,true)).toBe(false);
+ expect(goalObservationComparison('OCCURRENCE',{direction:'BECOME_PRESENT'},false,true)).toBe(true);
+ expect(goalObservationComparison('OCCURRENCE',{direction:'BECOME_PRESENT'},true,true)).toBe(false);
+ expect(goalObservationComparison('TIME_OF_DAY',{direction:'EARLIER'},10,1430,720)).toBe(true); // 00:10 -> 23:50 within one night
+ expect(goalObservationComparison('TIME_OF_DAY',{direction:'EARLIER'},10,1430,0)).toBe(false);
+ expect(goalObservationComparison('DURATION',{direction:'DECREASE'},25,10)).toBe(true);
+ expect(goalObservationComparison('DURATION',{direction:'TARGET',threshold:10},25,10)).toBe(true);
 });
