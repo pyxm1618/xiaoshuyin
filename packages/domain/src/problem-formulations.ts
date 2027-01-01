@@ -2102,3 +2102,158 @@ export async function validateReassessmentBasis(
 }
 
 
+
+// M1 C02: field-specific history identities and references. No public caller
+// can supply these references; only the 008 creation-row owner may persist them.
+export interface ManualReviewRef {
+  version: number;
+  id: string;
+  eventId: string;
+  index: number;
+  digest: string;
+  kind: 'RETAINED_APPEND'|'SEPARATE_REVIEW'|'REMOVED';
+}
+export interface ManualReviewRecord {
+  mode: 'AUTOMATIC_ONLY'|'PRESERVABLE_APPEND'|'SEPARATE_REVIEW_REQUIRED';
+  refs: ManualReviewRef[];
+  rootId: string;
+  rootVersion: number;
+}
+export interface ManualReviewHeader {
+  id: string; familyId: string; caseId: string; version: number;
+  status: ProblemFormulationStatus; reviewState: ProblemFormulationReviewState;
+  sceneFit: string; evidenceRefs: EvidenceRef[]; dependencyRefs: DependencyRef[];
+  sourceRefs: EvidenceRef[]; conflictGroupIds:string[]; supersedesVersion:number|null;
+}
+export async function readManualReviewHeaders(tx:Tx, input:{familyId:string;caseId:string;version?:number}):Promise<ManualReviewHeader[]> {
+  const {rows}=await tx.query<ManualReviewHeader>(`
+    SELECT p.id,p.family_id AS "familyId",p.case_id AS "caseId",p.version,p.status,
+      p.review_state AS "reviewState",p.scene_fit AS "sceneFit",p.evidence_refs AS "evidenceRefs",
+      p.dependency_refs AS "dependencyRefs",p.supersedes_version AS "supersedesVersion",
+      (p.evidence_refs || coalesce(p.primary_problem->'evidenceRefs','[]'::jsonb)
+        || coalesce((SELECT jsonb_agg(r) FROM jsonb_array_elements(p.key_factors || p.unknowns || p.conflicts) k
+           CROSS JOIN LATERAL jsonb_array_elements(coalesce(k->'evidenceRefs','[]'::jsonb)) r),'[]'::jsonb)
+        || coalesce((SELECT jsonb_agg(d->'evidence') FROM jsonb_array_elements(p.dependency_refs) d WHERE d->>'type'='EVIDENCE'),'[]'::jsonb)) AS "sourceRefs",
+      ARRAY(SELECT DISTINCT x->>'conflictGroupId' FROM jsonb_array_elements(p.conflicts) x WHERE x ? 'conflictGroupId') AS "conflictGroupIds"
+    FROM problem_formulations p WHERE p.family_id=$1 AND p.case_id=$2
+      AND p.family_id=app_family_id() AND app_current_purpose()='FAMILY_MANAGEMENT'
+      AND ($3::integer IS NULL AND p.status<>'SUPERSEDED' OR p.version=$3)
+    LIMIT 2`,[input.familyId,input.caseId,input.version??null]);
+  return rows;
+}
+
+export interface ManualReviewCreation {
+  eventId:string; actorAccountId:string; occurredAt:Date;
+  caseVersion:number; kind:'INITIAL'|'CORRECTION'|'RECHECK'; disputed:boolean;
+  record:ManualReviewRecord|null; fromStatus:string|null;
+}
+function isManualReviewRecord(value:unknown):value is ManualReviewRecord {
+  const r=value as ManualReviewRecord|null;
+  return !!r && ['AUTOMATIC_ONLY','PRESERVABLE_APPEND','SEPARATE_REVIEW_REQUIRED'].includes(r.mode)
+    && typeof r.rootId==='string' && Number.isSafeInteger(r.rootVersion)
+    && Array.isArray(r.refs) && r.refs.every(x=>x && typeof x.id==='string' &&
+      typeof x.eventId==='string' && Number.isSafeInteger(x.version) && x.version>0 &&
+      Number.isSafeInteger(x.index) && x.index>=0 && /^[0-9a-f]{64}$/.test(x.digest) &&
+      ['RETAINED_APPEND','SEPARATE_REVIEW','REMOVED'].includes(x.kind));
+}
+
+/** Independently count both immutable creation histories before pairing.
+ * Never select a competing audit away via an inner join/filter on actor.
+ * All timestamp matching occurs in SQL at original database precision. */
+export async function readManualReviewCreation(tx:Tx,h:ManualReviewHeader):Promise<ManualReviewCreation|null>{
+  const {rows:events}=await tx.query<{
+    id:string;actor_account_id:string;occurred_at:Date;event_type:string;case_version:number;
+    from_version:number|null;from_status:string|null;to_status:string|null;
+  }>(`SELECT id,actor_account_id,occurred_at,event_type,
+          (metadata->>'version')::integer AS case_version,
+          (metadata->>'fromFormulationVersion')::integer AS from_version,
+          metadata->>'fromStatus' AS from_status,metadata->>'toStatus' AS to_status
+    FROM case_events WHERE family_id=$1 AND case_id=$2
+      AND ((event_type='CASE_PROBLEM_FORMULATION_PRESENTED' AND metadata->'formulationVersion'=to_jsonb($3::integer))
+        OR (event_type='CASE_PROBLEM_FORMULATION_CORRECTED' AND metadata->'toFormulationVersion'=to_jsonb($3::integer))) LIMIT 2`,
+    [h.familyId,h.caseId,h.version]);
+  const e=events[0];
+  if(events.length!==1||!e||!Number.isSafeInteger(e.case_version))return null;
+  const {rows:audits}=await tx.query<{
+    paired:boolean;event_type:string;trigger:string|null;decision:string|null;
+    from_id:string|null;from_version:number|null;successor_id:string|null;successor_version:number|null;record:unknown;
+  }>(`SELECT (actor_account_id=$3 AND occurred_at=(SELECT occurred_at FROM case_events WHERE id=$4)
+       AND metadata->'version'=to_jsonb($5::integer)
+       AND (CASE event_type WHEN 'CASE_PROBLEM_FORMULATION_PRESENTED' THEN metadata->'formulationVersion'=to_jsonb($6::integer)
+          AND metadata->>'fromPhase'='ASSESSMENT' AND metadata->>'toPhase'='PROBLEM_FORMULATION'
+         WHEN 'CASE_PROBLEM_FORMULATION_CORRECTED' THEN metadata->'fromFormulationVersion'=to_jsonb($7::integer)
+          AND metadata->'toFormulationVersion'=to_jsonb($6::integer) AND metadata->>'fromStatus'=$8 AND metadata->>'toStatus'='PRESENTED'
+         ELSE true END)) AS paired,
+      event_type,metadata->>'trigger' AS trigger,metadata->>'reviewDecision' AS decision,
+      metadata->>'formulationId' AS from_id,(metadata->>'formulationVersion')::integer AS from_version,
+      metadata->>'successorId' AS successor_id,(metadata->>'successorVersion')::integer AS successor_version,
+      metadata->'manualReview' AS record
+    FROM business_audit_events WHERE family_id=$1 AND resource_type='PROBLEM_FORMULATION' AND resource_id=$2
+      AND event_type IN ('CASE_PROBLEM_FORMULATION_PRESENTED','CASE_PROBLEM_FORMULATION_CORRECTED','CASE_PROBLEM_FORMULATION_MATERIAL_CHANGE_RESOLVED') LIMIT 2`,
+    [h.familyId,h.id,e.actor_account_id,e.id,e.case_version,h.version,h.supersedesVersion,e.from_status]);
+  const a=audits[0];if(audits.length!==1||!a?.paired)return null;
+  const {rows:[proof]}=await tx.query<{time_ok:boolean;disputed:boolean}>(`
+    SELECT created_at=(SELECT occurred_at FROM case_events WHERE id=$4) AS time_ok,
+      EXISTS(SELECT 1 FROM case_events WHERE family_id=$1 AND case_id=$2
+        AND event_type='CASE_PROBLEM_FORMULATION_DISPUTED' AND metadata->'formulationVersion'=to_jsonb($5::integer)) AS disputed
+    FROM problem_formulations WHERE family_id=$1 AND case_id=$2 AND id=$3 AND version=$5`,
+    [h.familyId,h.caseId,h.id,e.id,h.version]);
+  if(!proof?.time_ok)return null;
+  let kind:ManualReviewCreation['kind'];
+  if(e.event_type==='CASE_PROBLEM_FORMULATION_PRESENTED' && a.event_type===e.event_type && h.version===1 && h.supersedesVersion===null)kind='INITIAL';
+  else if(e.event_type==='CASE_PROBLEM_FORMULATION_CORRECTED' && e.from_version===h.supersedesVersion && e.to_status==='PRESENTED'){
+    if(a.event_type===e.event_type && ['PRESENTED','DISPUTED'].includes(e.from_status??''))kind='CORRECTION';
+    else if(a.event_type==='CASE_PROBLEM_FORMULATION_MATERIAL_CHANGE_RESOLVED'&&a.trigger==='DIGITAL_USE_01003_MATERIAL_RECHECK/v1'&&a.decision==='MATERIAL_CHANGE'
+      && a.from_version===h.supersedesVersion&&a.successor_id===h.id&&a.successor_version===h.version&&e.from_status==='CONFIRMED'){
+      const old=await readManualReviewHeaders(tx,{familyId:h.familyId,caseId:h.caseId,version:h.supersedesVersion!});
+      if(old.length!==1||old[0]?.id!==a.from_id||old[0].status!=='SUPERSEDED')return null;
+      kind='RECHECK';
+    }else return null;
+  }else return null;
+  if(a.record!==null&&!isManualReviewRecord(a.record))return null;
+  return {eventId:e.id,actorAccountId:e.actor_account_id,occurredAt:e.occurred_at,caseVersion:e.case_version,
+    kind,disputed:proof.disputed,record:isManualReviewRecord(a.record)?a.record:null,fromStatus:e.from_status};
+}
+
+/** Initial creation must belong to the actual scene command's settlement,
+ * not just an internal presentation with coincident text or a first-primary marker. */
+export async function hasManualReviewInitialSceneOrigin(tx:Tx,h:ManualReviewHeader,creation:ManualReviewCreation):Promise<boolean>{
+  const {rows:[r]}=await tx.query<{n:number}>(`SELECT count(*)::integer AS n FROM case_events
+    WHERE family_id=$1 AND case_id=$2 AND actor_account_id=$3
+      AND occurred_at=(SELECT occurred_at FROM case_events WHERE id=$4)
+      AND event_type='CASE_DIGITAL_USE_NODE_COMPLETED'
+      AND metadata->>'scenePackageVersion'='v1' AND metadata->>'nodeCode' IN ('01003','A2000','A2001','A2002','A2003')`,
+    [h.familyId,h.caseId,creation.actorAccountId,creation.eventId]);
+  return !!r&&r.n>0;
+}
+export async function verifyManualReviewSelf(tx:Tx,h:ManualReviewHeader,creation:ManualReviewCreation,actor:{personId:string;accountId:string}):Promise<boolean>{
+  if(creation.actorAccountId!==actor.accountId)return false;
+  const {rows:[r]}=await tx.query<{ok:boolean}>(`SELECT EXISTS(SELECT 1 FROM persons p
+    JOIN cases c ON c.family_id=$1 AND c.id=$2 AND c.created_by_person_id=p.id
+    WHERE p.id=$3 AND p.account_id=$4 AND p.id=app_person_id() AND p.account_id=app_account_id()
+      AND (SELECT count(*) FROM case_events WHERE family_id=$1 AND case_id=$2 AND event_type='CASE_CREATED')=1
+      AND EXISTS(SELECT 1 FROM case_events WHERE family_id=$1 AND case_id=$2 AND actor_account_id=$4
+        AND event_type='CASE_CREATED' AND occurred_at<=(SELECT occurred_at FROM case_events WHERE id=$5))) AS ok`,
+    [h.familyId,h.caseId,actor.personId,actor.accountId,creation.eventId]);
+  return r?.ok===true;
+}
+
+/** 099's exact own-message authority continues through transaction commit.
+ * Collect only selected source identities, never message/statement bodies. */
+export async function lockManualReviewSourceMessages(tx:Tx,h:ManualReviewHeader):Promise<boolean>{
+  const refs=canonicalEvidenceRefs(h.sourceRefs);
+  const direct=refs.filter(x=>x.type==='DIALOGUE_MESSAGE').map(x=>x.id);
+  const assertions=refs.filter(x=>x.type==='ASSERTION').map(x=>x.id);
+  const observations=refs.filter(x=>x.type==='OBSERVATION').map(x=>x.id);
+  const {rows}=await tx.query<{message_id:string|null}>(`
+    SELECT source_message_id AS message_id FROM assertions WHERE family_id=$1 AND case_id=$2 AND id=ANY($3::uuid[])
+    UNION ALL SELECT source_message_id AS message_id FROM observations WHERE family_id=$1 AND case_id=$2 AND id=ANY($4::uuid[])`,
+    [h.familyId,h.caseId,assertions,observations]);
+  if(rows.length!==assertions.length+observations.length)return false;
+  const ids=[...new Set([...direct,...rows.flatMap(x=>x.message_id?[x.message_id]:[])])].sort();
+  for(const id of ids){
+    const {rows:[r]}=await tx.query<{allowed:boolean}>('SELECT app.lock_own_message_for_use($1,$2,$3) AS allowed',[h.familyId,h.caseId,id]);
+    if(!r?.allowed)return false;
+  }
+  return true;
+}
