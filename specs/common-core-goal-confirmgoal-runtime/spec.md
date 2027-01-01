@@ -130,3 +130,6 @@ This prerequisite branch intentionally contains no production/runtime implementa
 
 ### Acceptance
 GCR-014–018 use the finite internal/HTTP contract in [participant-goal-responsibility.md](contracts/participant-goal-responsibility.md), supplemented by the existing 004 and 003 projections. Explicit confirmation binds only one child action. A parent may save/confirm a Goal containing only their own responsibility or no child undertaking without new child participation. The existing legal adult positive and arbitrary private response negative must stay green. Any authority conflict or inability to isolate this narrow source at database and consumer boundaries stops the candidate before implementation.
+
+## M1-1.4 本人明确的可观察现实生活变化（有限 Spec）
+[Scope / Specify / Clarify / Acceptance](m1-observable-life-change/spec.md)：Owner 2027-01-01 的正式产品裁决，补既有 Goal 唯一 owner 的本人采用与可复盘定义，不扩专业规则、资料读取或后续阶段；原 Authority 和历史版本保留。待 Plan AI1 精确冻结、Plan AI2 审核及 Mode B 有限独立准入。
