@@ -26,6 +26,7 @@ import {
   InternalError,
   PG_INTEGER_MAX,
 } from '@xiaoshuyin/contracts';
+import { verifyToken } from '../auth/session-token.js';
 import { withIdentityTransaction } from '../db/tx.js';
 import { requireCurrentFamily } from '../family-context.js';
 import { readIdempotencyKey } from '../idempotency.js';
@@ -34,7 +35,7 @@ import {
   confirmProblemFormulation,
   correctProblemFormulation,
   disputeProblemFormulation,
-  getCurrentProblemFormulationView, readHistoricalPrimary,
+  getCurrentProblemFormulationView, readHistoricalPrimary, readPublicManualCurrent, manualFormulationResponseExpiry,
 } from '../services/problem-formulations.js';
 import type pg from 'pg';
 
@@ -118,13 +119,21 @@ export function registerProblemFormulationRoutes(
   pool: pg.Pool, sessionSecret: string
 ): void {
   const deadlines = new WeakMap<FastifyReply, {sessionUntil: number; sourceUntil: number | null}>();
+  const manualSend = async (_req:unknown,reply:FastifyReply,payload:unknown)=>{
+    const deadline=deadlines.get(reply);if(!deadline)return payload;
+    deadlines.delete(reply);
+    const now=Date.now();
+    if(now>=deadline.sessionUntil)throw httpError('UNAUTHENTICATED');
+    if(deadline.sourceUntil!==null&&now>=deadline.sourceUntil)throw httpError('CASE_PHASE_CONFLICT');
+    return payload;
+  };
   app.get(
     '/api/v1/cases/:id/problem-formulations/current',
     {
       onRequest: app.authenticate,
       exposeHeadRoute: false,
       onSend: async (req,reply,payload) => {
-        if (reply.statusCode===200 && (req.query as {view?:string}).view==='HISTORICAL_PRIMARY') {
+        if (reply.statusCode===200 && deadlines.has(reply)) {
           const deadline = deadlines.get(reply);
           deadlines.delete(reply);
           if (!deadline) throw httpError('INTERNAL_ERROR');
@@ -168,6 +177,8 @@ export function registerProblemFormulationRoutes(
           return reply.header('Cache-Control','private, no-store').status(200).send(result.body);
         }
         const familyId = await resolveFamily(pool, actor.accountId, actor.personId);
+        const projected=await readPublicManualCurrent({pool,actor:{accountId:actor.accountId,personId:actor.personId},familyId,caseId,sessionSecret,authorizationHeader:req.headers.authorization});
+        if(projected){deadlines.set(reply,{sessionUntil:projected.sessionUntil,sourceUntil:projected.sourceUntil});return reply.header('Cache-Control','private, no-store').header('ETag',`"case-v${projected.body.caseVersion}"`).status(200).send(projected.body)}
         const body = await getCurrentProblemFormulationView(pool, {
           actor: { accountId: actor.accountId, personId: actor.personId },
           familyId,
@@ -187,6 +198,7 @@ export function registerProblemFormulationRoutes(
     '/api/v1/cases/:id/problem-formulations/:version/confirm',
     {
       onRequest: app.authenticate,
+      onSend:manualSend,
       schema: {
         operationId: 'confirmProblemFormulation',
         summary: 'Confirm the current Problem Formulation',
@@ -214,7 +226,10 @@ export function registerProblemFormulationRoutes(
       const idempotencyKey = readIdempotencyKey(req);
       try {
         const familyId = await resolveFamily(pool, actor.accountId, actor.personId);
+        const session=verifyToken(req.headers.authorization?.replace(/^Bearer /i,'')??'',sessionSecret,-1);
+        if(!session)throw httpError('UNAUTHENTICATED');
         const result = await confirmProblemFormulation(pool, {
+          session,
           actor: { accountId: actor.accountId, personId: actor.personId },
           familyId,
           caseId,
@@ -223,6 +238,8 @@ export function registerProblemFormulationRoutes(
           formulationVersion: params.version,
           body: req.body as { note?: string },
         });
+        const sourceUntil=manualFormulationResponseExpiry(result.body);
+        if(sourceUntil!==undefined){deadlines.set(reply,{sessionUntil:session.exp*1000,sourceUntil});reply.header('Cache-Control','private, no-store')}
         return send(reply, result);
       } catch (error) {
         sendError(reply, error);
@@ -234,6 +251,7 @@ export function registerProblemFormulationRoutes(
     '/api/v1/cases/:id/problem-formulations/:version/dispute',
     {
       onRequest: app.authenticate,
+      onSend:manualSend,
       schema: {
         operationId: 'disputeProblemFormulation',
         summary: 'Dispute the current Problem Formulation',
@@ -261,7 +279,10 @@ export function registerProblemFormulationRoutes(
       const idempotencyKey = readIdempotencyKey(req);
       try {
         const familyId = await resolveFamily(pool, actor.accountId, actor.personId);
+        const session=verifyToken(req.headers.authorization?.replace(/^Bearer /i,'')??'',sessionSecret,-1);
+        if(!session)throw httpError('UNAUTHENTICATED');
         const result = await disputeProblemFormulation(pool, {
+          session,
           actor: { accountId: actor.accountId, personId: actor.personId },
           familyId,
           caseId,
@@ -270,6 +291,8 @@ export function registerProblemFormulationRoutes(
           formulationVersion: params.version,
           body: req.body as { note?: string },
         });
+        const sourceUntil=manualFormulationResponseExpiry(result.body);
+        if(sourceUntil!==undefined){deadlines.set(reply,{sessionUntil:session.exp*1000,sourceUntil});reply.header('Cache-Control','private, no-store')}
         return send(reply, result);
       } catch (error) {
         sendError(reply, error);
@@ -281,6 +304,7 @@ export function registerProblemFormulationRoutes(
     '/api/v1/cases/:id/problem-formulations/:version/corrections',
     {
       onRequest: app.authenticate,
+      onSend:manualSend,
       schema: {
         operationId: 'correctProblemFormulation',
         summary: 'Create a corrected Problem Formulation version',
@@ -312,7 +336,10 @@ export function registerProblemFormulationRoutes(
       };
       try {
         const familyId = await resolveFamily(pool, actor.accountId, actor.personId);
+        const session=verifyToken(req.headers.authorization?.replace(/^Bearer /i,'')??'',sessionSecret,-1);
+        if(!session)throw httpError('UNAUTHENTICATED');
         const result = await correctProblemFormulation(pool, {
+          session,
           actor: { accountId: actor.accountId, personId: actor.personId },
           familyId,
           caseId,
@@ -322,6 +349,8 @@ export function registerProblemFormulationRoutes(
           changes: body.changes,
           ...(body.note !== undefined ? { note: body.note } : {}),
         });
+        const sourceUntil=manualFormulationResponseExpiry(result.body);
+        if(sourceUntil!==undefined){deadlines.set(reply,{sessionUntil:session.exp*1000,sourceUntil});reply.header('Cache-Control','private, no-store')}
         return send(reply, result);
       } catch (error) {
         sendError(reply, error);
