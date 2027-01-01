@@ -467,6 +467,9 @@ it.each(m1Modes)('C02 reference-only same-case HTTP originals and actual interna
       const v=await current();
       const unchanged=await http('/problem-formulations/'+v.current.version+'/corrections',{changes:{alternativeExplanations:v.current.alternativeExplanations}},undefined,v.caseVersion);
       expect(unchanged.code).toBe(422);expect(await snap()).toEqual(moved);
+      const duplicateEcho=await http('/problem-formulations/'+v.current.version+'/corrections',
+        {changes:{alternativeExplanations:[...v.current.alternativeExplanations,tc(ownText)]}},undefined,v.caseVersion);
+      expect(duplicateEcho.code).toBe(422);expect(await snap()).toEqual(moved);
       const other=await http('/problem-formulations/'+v.current.version+'/corrections',{changes:{reassessmentConditions:[...v.current.reassessmentConditions,{text:'我另行安排时间重新核对。'}]}},undefined,v.caseVersion);
       expect(other.code).toBe(201);
       const raw=await snap();expect(raw.pf.at(-1).alternative_explanations).toEqual([tc(nextAuto)]);
