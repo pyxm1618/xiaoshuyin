@@ -732,13 +732,19 @@ async function classifyManualHistory(tx:Tx,scope:ManualReviewScope,h:ManualRevie
   if(!start)return null;
   let previous=start;
   const inherited=await storedManualRecord(tx,root);
-  let refs:ManualReviewRef[]=[...(inherited?.refs??[])],separate=inherited?.mode==='SEPARATE_REVIEW_REQUIRED';
+  // Reference-only items persisted on a prior recheck/correction are not
+  // part of that row's raw automatic list. Track them separately from the
+  // origins of actual raw personal additions in this history. A subsequent
+  // correction's persisted record must not reset the latter.
+  let persistedRefs:ManualReviewRef[]=[...(inherited?.refs??[])];
+  let rawRefs:ManualReviewRef[]=[];
+  let separate=inherited?.mode==='SEPARATE_REVIEW_REQUIRED';
   let neutral=inherited?.neutral===true;
   for(const line of chain){
     const current=await authorizedHistoryContent(tx,line.header,asOf,registerExpiry);
     if(!current)return null;
     if(line.creation.record){
-      refs=[...line.creation.record.refs];
+      persistedRefs=[...line.creation.record.refs];
       separate ||= line.creation.record.mode==='SEPARATE_REVIEW_REQUIRED';
       neutral ||= line.creation.record.neutral===true;
     }
@@ -749,35 +755,79 @@ async function classifyManualHistory(tx:Tx,scope:ManualReviewScope,h:ManualRevie
     const own=await verifyManualReviewSelf(tx,line.header,line.creation,scope.actor);
     const independent=prefix&&!duplicate&&otherEqual&&!line.creation.disputed&&line.creation.fromStatus!=='DISPUTED'&&own;
     if(!independent)separate=true;
-    // Drop refs to a genuinely deleted/replaced manual item when following
-    // successive real raw corrections; immutable origin history is retained.
-    if(!prefix&&!line.creation.record){
-      refs=refs.filter(ref=>ref.kind==='REMOVED'||(ref.version!==line.header.version-1?false:
-        b.some(x=>itemDigest(x)===ref.digest)));
-    }
+    // Never choose an origin by its age, latest row or new array index.
+    // Match the exact canonical value across adjacent immutable versions.
+    // A unique survivor retains the ORIGINAL version/event/index. Reordering
+    // changes the review mode, not authorship; a repeated value is ambiguous
+    // and must not be treated as an independent freshly authored append.
+    const counts=(items:readonly {text:string}[])=>{
+      const result=new Map<string,number>();
+      for(const item of items){const key=itemDigest(item);result.set(key,(result.get(key)??0)+1)}
+      return result;
+    };
+    const priorCounts=counts(a),nextCounts=counts(b);
+    const commonUnique=(items:readonly {text:string}[])=>items.map(itemDigest).filter(key=>priorCounts.get(key)===1&&nextCounts.get(key)===1);
+    const reordered=!isDeepStrictEqual(commonUnique(a),commonUnique(b));
+    rawRefs=rawRefs.flatMap(ref=>{
+      if(ref.kind==='REMOVED')return [ref];
+      const prior=priorCounts.get(ref.digest)??0,next=nextCounts.get(ref.digest)??0;
+      if(next===0)return []; // actual deletion: no resurrection
+      if(prior===0||prior>1&&next<prior){
+        // With multiple indistinguishable occurrences, a reduction cannot
+        // establish which origin survives. Keep a neutral review item but
+        // do not reattribute a remaining string or recreate the old quote.
+        separate=true;neutral=true;return [];
+      }
+      if(prior>1||next>1||reordered){
+        separate=true;if(prior>1||next>1)neutral=true;
+        return [{...ref,kind:'SEPARATE_REVIEW' as const}];
+      }
+      return [ref];
+    });
+    const created=new Set<string>();
     for(let i=0;i<b.length;i++){
-      const item=b[i]!;
-      if(a.some(x=>sameText(x,item)))continue;
-      refs.push({version:line.header.version,id:line.header.id,eventId:line.creation.eventId,index:i,digest:itemDigest(item),
-        kind:independent?'RETAINED_APPEND':'SEPARATE_REVIEW'});
+      const item=b[i]!,digest=itemDigest(item);
+      const prior=priorCounts.get(digest)??0,next=nextCounts.get(digest)??0;
+      if(prior!==0){
+        // A duplicate added alongside an existing identical entry cannot
+        // be distinguished by array position. The previous reference (if
+        // unambiguously continued) stays historical and separately visible.
+        if(next>prior){separate=true;neutral=true}
+        continue;
+      }
+      if(created.has(digest)){separate=true;neutral=true;continue}
+      created.add(digest);
+      if(next>1){separate=true;neutral=true}
+      // A new exact value absent from the preceding row has one proven
+      // creation event. Multiple identical additions in that same event
+      // may be shown once for separate review, not as independent data.
+      rawRefs.push({version:line.header.version,id:line.header.id,eventId:line.creation.eventId,index:i,digest,
+        kind:independent&&next===1?'RETAINED_APPEND':'SEPARATE_REVIEW'});
     }
-    if(!prefix&&a.some(old=>!b.some(x=>sameText(old,x)))) {
-      // Removed is a neutral item, anchored to the actual removing event, not
-      // an invented quote. The digest is a reference to the removed structure.
-      refs.push({version:line.header.version,id:line.header.id,eventId:line.creation.eventId,index:0,
-        digest:itemDigest({text:a.filter(old=>!b.some(x=>sameText(old,x))).map(x=>x.text).join('')}),kind:'REMOVED'});
+    const removed=[...priorCounts].filter(([digest,count])=>(nextCounts.get(digest)??0)<count);
+    if(removed.length){
+      separate=true;
+      // Only the actual removing event is described. Do not expose a
+      // deleted item or assign it as a new personal quote.
+      rawRefs.push({version:line.header.version,id:line.header.id,eventId:line.creation.eventId,index:0,
+        digest:hashPayload(removed.map(([digest,count])=>({digest,count:count-(nextCounts.get(digest)??0)}))),kind:'REMOVED'});
     }
     if(!own||!otherEqual||line.creation.disputed){separate=true;neutral=true}
     previous=current;
   }
+  // Keep the two provenance ledgers independent. Only deduplicate the
+  // very same immutable origin reference, never two authors/recordings
+  // with matching text.
+  let refs=[...new Map([...persistedRefs,...rawRefs].map(ref=>
+    [`${ref.id}:${ref.eventId}:${ref.index}:${ref.digest}`,ref])).values()];
   const displayed:ManualReviewItem[]=[];for(const ref of refs)displayed.push(await resolveManualRef(tx,scope,ref,asOf,registerExpiry));
-  const duplicateText=new Set<string>();
+  const displayedCounts=new Map<string,number>();
+  for(const item of displayed)if(item.text!==undefined)displayedCounts.set(item.text,(displayedCounts.get(item.text)??0)+1);
   refs=refs.map((ref,i)=>{
     const item=displayed[i];
-    if(ref.kind==='RETAINED_APPEND'&&(!item?.text||candidate.alternativeExplanations.some(x=>x.text===item.text)||duplicateText.has(item.text))){
+    if(ref.kind==='RETAINED_APPEND'&&(!item?.text||candidate.alternativeExplanations.some(x=>x.text===item.text)||(displayedCounts.get(item.text)??0)>1)){
       separate=true;return {...ref,kind:'SEPARATE_REVIEW'};
     }
-    if(item?.text)duplicateText.add(item.text);
     return ref;
   });
   const mode=separate?'SEPARATE_REVIEW_REQUIRED':refs.length?'PRESERVABLE_APPEND':'AUTOMATIC_ONLY';

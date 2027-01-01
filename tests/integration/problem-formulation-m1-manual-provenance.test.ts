@@ -249,9 +249,10 @@ async function setupDigitalUseConfirmedFormulationScenario(
 
 // Private runnable draft; deploy nowhere. DTO test pointers below must be set to
 // the eventual exact 012 DTO fields; no recursive text search to pair note and clock.
-const m1Modes=['append','appendTwice','replaceCorrect','replaceDispute','deleteWait','duplicate','risk','consentBefore','consentAfter'] as const;
+const m1Modes=['append','appendTwice','replaceCorrect','replaceDispute','deleteWait','duplicate','risk','consentBefore','consentAfter','partialDelete','partialEdit','reorder','duplicateHistorical','duplicateReduction'] as const;
 const ownText='本次合成家长还想核对自己的排班是否影响晚间安排。';
 const extraText='另一次补充：周三晚上由我接孩子。';
+const editedText='周三安排变了，改由我周四接孩子。';
 const oldAuto='情绪、家庭关系、学习压力或作息变化也可能影响日常生活，目前还不能判断它们各自的作用。';
 const nextAuto='本次评估记录了亲子沟通或冲突。请核对这些线索，以及学习压力或作息变化，是否更能解释目前的困难。';
 const rv='/scene?view=PROBLEM_FORMULATION_RECHECK',n03='/scene/nodes/01003/responses';
@@ -268,6 +269,11 @@ function checkOrigin(view:any,text:string,clock:string){
 }
 it.each(m1Modes)('C02 reference-only same-case HTTP originals and actual internal central: %s',async mode=>{
   const consentMode=mode==='consentBefore'||mode==='consentAfter';
+  const complex=['partialDelete','partialEdit','reorder','duplicateHistorical','duplicateReduction'].includes(mode);
+  // The composed exact tree must exercise the real registered 012 HTTP
+  // route; standalone 008 tests still use the existing protected internal
+  // owner seam because their original source tree precedes the 012 route.
+  const realPublic=process.env['M1_C02_REAL_PUBLIC']==='1';
   const append=mode==='append'||mode==='appendTwice'||mode==='risk'||consentMode;
   const fx=await setupDigitalUseConfirmedFormulationScenario({confirmFormulation:false,completeA2010:false});
   const {app,adminPool,casePath,caseId,familyId,manager,targetPersonId}=fx;
@@ -293,7 +299,7 @@ it.each(m1Modes)('C02 reference-only same-case HTTP originals and actual interna
     async function http(path:string,body?:any,key?:string,ver?:number,using=token){
       // Independent service fixture for not-yet-wired 012 endpoint only.
       // All ordinary GET/corrections/confirm/dispute and real 01003 answer use TCP.
-      if(path===rv){
+      if(!realPublic&&path===rv){
         const session=verifyToken(using,TEST_SESSION_SECRET,-1);
         if(!session)return {code:401,data:null,cache:null};
         // The real old-session proof is done using the ordinary current route below.
@@ -316,7 +322,7 @@ it.each(m1Modes)('C02 reference-only same-case HTTP originals and actual interna
         const view:any=await r.json();
         return {code:200,data:{...data,caseVersion:view.caseVersion,nodeRevision:view.nodes.find((x:any)=>x.nodeCode==='01003')?.revision},cache:null};
       }
-      if(path===n03&&body?.response?.action==='RECHECK_PROBLEM_FORMULATION'){
+      if(!realPublic&&path===n03&&body?.response?.action==='RECHECK_PROBLEM_FORMULATION'){
         const session=verifyToken(using,TEST_SESSION_SECRET,-1);
         if(!session)return {code:401,data:null,cache:null};
         try {
@@ -370,7 +376,7 @@ it.each(m1Modes)('C02 reference-only same-case HTTP originals and actual interna
     async function confirm(){const x=await current(),url='/problem-formulations/'+x.current.version+'/confirm',k=randomUUID();
       acts.push(()=>http(url,{},k,x.caseVersion));const r=await acts.at(-1)!();expect(r.code,JSON.stringify(r.data)).toBe(200);expect(r.data.current).toMatchObject({id:x.current.id,version:x.current.version,status:'CONFIRMED'});return r.data}
     const first=(await current()).current;expect(first.alternativeExplanations).toEqual([tc(oldAuto)]);
-    const items=append?[tc(oldAuto),tc(ownText)]:mode==='deleteWait'?[tc(oldAuto),tc(ownText)]:mode==='duplicate'?[tc(oldAuto),tc(nextAuto)]:[tc(ownText)];
+    const items=append||complex?[tc(oldAuto),tc(ownText)]:mode==='deleteWait'?[tc(oldAuto),tc(ownText)]:mode==='duplicate'?[tc(oldAuto),tc(nextAuto)]:[tc(ownText)];
     let consentId:string|undefined;
     if(consentMode){
       const request=await createConsentRequest(app,token,'c02-'+randomUUID());
@@ -383,7 +389,42 @@ it.each(m1Modes)('C02 reference-only same-case HTTP originals and actual interna
       // permission to perform an under-14 assessment.
       await correct(first.alternativeExplanations,[...first.dependencyRefs,{type:'CONSENT',id:consentId,version:1}]);
     }
-    const firstOrigin=await correct(items), secondOrigin=mode==='appendTwice'?await correct([...items,tc(extraText)]):mode==='deleteWait'?await correct([tc(oldAuto)]):undefined;
+    const firstOrigin=await correct(items), secondOrigin=mode==='appendTwice'||complex?await correct([...items,tc(extraText)]):mode==='deleteWait'?await correct([tc(oldAuto)]):undefined;
+    let thirdOrigin:Awaited<ReturnType<typeof correct>>|undefined;
+    if(mode==='partialDelete')thirdOrigin=await correct([tc(oldAuto),tc(ownText)]);
+    if(mode==='partialEdit')thirdOrigin=await correct([tc(oldAuto),tc(ownText),tc(editedText)]);
+    if(mode==='reorder')thirdOrigin=await correct([tc(oldAuto),tc(extraText),tc(ownText)]);
+    if(mode==='duplicateHistorical'||mode==='duplicateReduction')thirdOrigin=await correct([tc(oldAuto),tc(ownText),tc(extraText),tc(ownText)]);
+    if(mode==='duplicateReduction')await correct([tc(oldAuto),tc(ownText),tc(extraText)]);
+    if(complex){
+      const prior=await current();
+      const expected=mode==='partialDelete'?[tc(oldAuto),tc(ownText)]:
+        mode==='partialEdit'?[tc(oldAuto),tc(ownText),tc(editedText)]:
+        mode==='reorder'?[tc(oldAuto),tc(extraText),tc(ownText)]:
+        mode==='duplicateHistorical'?[tc(oldAuto),tc(ownText),tc(extraText),tc(ownText)]:[tc(oldAuto),tc(ownText),tc(extraText)];
+      expect(prior.current.alternativeExplanations).toEqual(expected);
+    }
+    function checkComplex(view:any){
+      if(!complex)return;
+      const items=view.items as {kind:string;text?:string}[];
+      const find=(text:string)=>items.filter(x=>x.text===text);
+      if(mode==='partialDelete'||mode==='partialEdit'){
+        checkOrigin(view,ownText,firstOrigin.stamp);
+        expect(find(ownText)[0]?.kind).toBe('RETAINED_APPEND');
+        expect(find(extraText)).toEqual([]);
+        expect(items.some(x=>x.kind==='REMOVED')).toBe(true);
+        if(mode==='partialEdit'){checkOrigin(view,editedText,thirdOrigin!.stamp);expect(find(editedText)[0]?.kind).toBe('SEPARATE_REVIEW')}
+      }else if(mode==='reorder'){
+        checkOrigin(view,ownText,firstOrigin.stamp);checkOrigin(view,extraText,secondOrigin!.stamp);
+        expect(find(ownText)[0]?.kind).toBe('SEPARATE_REVIEW');expect(find(extraText)[0]?.kind).toBe('SEPARATE_REVIEW');
+        expect(items.some(x=>x.kind==='REMOVED')).toBe(false);
+      }else{
+        checkOrigin(view,extraText,secondOrigin!.stamp);
+        expect(items.some(x=>x.kind==='UNAVAILABLE')).toBe(true);
+        if(mode==='duplicateHistorical'){checkOrigin(view,ownText,firstOrigin.stamp);expect(find(ownText)[0]?.kind).toBe('SEPARATE_REVIEW')}
+        else {expect(find(ownText)).toEqual([]);expect(items.some(x=>x.kind==='REMOVED')).toBe(true)}
+      }
+    }
     const old=await confirm(),oldId=old.current.id,oldVersion=old.current.version;
 
     const s=await get('/scene'),n=s.nodes.find((x:any)=>x.nodeCode==='01003');
@@ -402,10 +443,12 @@ it.each(m1Modes)('C02 reference-only same-case HTTP originals and actual interna
     }
     const base=await snap();expect(base.c.phase).toBe('GOALS');expect(base.pf.at(-1)).toMatchObject({id:oldId,review_state:'NEEDS_REVIEW'});
     const view=await get(rv);expect(view).toMatchObject({status:'AVAILABLE',manualReview:append&&!consentMode?'PRESERVABLE_APPEND':'SEPARATE_REVIEW_REQUIRED',formulationId:oldId,formulationVersion:oldVersion,targetPersonId});
-    if(mode!=='deleteWait'&&mode!=='duplicate')checkOrigin(view,ownText,firstOrigin.stamp);
+    if(!complex&&mode!=='deleteWait'&&mode!=='duplicate')checkOrigin(view,ownText,firstOrigin.stamp);
+    checkComplex(view);
     if(mode==='appendTwice'&&secondOrigin)checkOrigin(view,extraText,secondOrigin.stamp);
     if(mode==='deleteWait'){expect(view.items).toContainEqual({kind:'REMOVED'});expect(JSON.stringify(view.items)).not.toContain(ownText)}
-    // Synthetic wrapper does not claim the 012 route Cache-Control contract.expect(await snap()).toEqual(base);
+    if(realPublic)expect((await http(rv)).cache).toMatch(/private.*no-store/);
+    expect(await snap()).toEqual(base);
     const key=randomUUID(),action=append&&!consentMode?'RECHECK_CURRENT_BASIS':'REVIEW_SEPARATELY';
     const body={targetPersonId,expectedCaseVersion:view.caseVersion,expectedNodeRevision:view.nodeRevision,expectedScenePackageVersion:'v1',
       response:{action:'RECHECK_PROBLEM_FORMULATION',expectedFormulationId:oldId,expectedFormulationVersion:oldVersion,manualReviewAction:action}};
@@ -448,9 +491,31 @@ it.each(m1Modes)('C02 reference-only same-case HTTP originals and actual interna
     expect(JSON.stringify(newAudits)).not.toContain(ownText);expect(JSON.stringify(newEvents)).not.toContain(ownText);
     const pv=await get(rv);expect(pv).toMatchObject({status:'PRESENTED_RECHECK',formulationId:newF.id,formulationVersion:newF.version});
     expect(JSON.stringify(pv)).not.toContain(manager.accountId);
-    if(mode!=='deleteWait'&&mode!=='duplicate')checkOrigin(pv,ownText,firstOrigin.stamp);
+    if(!complex&&mode!=='deleteWait'&&mode!=='duplicate')checkOrigin(pv,ownText,firstOrigin.stamp);
+    checkComplex(pv);
     const currentNew=(await current()).current;
-    expect(currentNew.alternativeExplanations).toEqual(append?[tc(nextAuto),tc(ownText),...(secondOrigin?[tc(extraText)]:[])]:[tc(nextAuto)]);
+    const expectedNotes=mode==='partialDelete'||mode==='partialEdit'?[tc(ownText)]:
+      mode==='duplicateHistorical'||mode==='duplicateReduction'?[tc(extraText)]:complex?[]:
+      append?[tc(ownText),...(secondOrigin?[tc(extraText)]:[])]:[];
+    expect(currentNew.alternativeExplanations).toEqual([tc(nextAuto),...expectedNotes]);
+    if(complex){
+      const durable=await sql("SELECT response_body FROM idempotency_keys WHERE actor_account_id=$1 AND command_type='PROBLEM_FORMULATION_REVIEW_RESOLVE' AND response_status=201",[manager.accountId]);
+      expect(durable).toHaveLength(1);
+      for(const text of [ownText,extraText,editedText]){
+        expect(JSON.stringify(newF)).not.toContain(text);
+        expect(JSON.stringify(newAudits)).not.toContain(text);
+        expect(JSON.stringify(durable)).not.toContain(text);
+      }
+      // Retained origin references must point to the actual original
+      // correction creation event/version, not the latest copied row.
+      const mark=newAudits.find((x:any)=>x.event_type==='CASE_PROBLEM_FORMULATION_MATERIAL_CHANGE_RESOLVED').metadata.manualReview;
+      for(const original of [firstOrigin,secondOrigin!]){
+        const survived=mark.refs.filter((x:any)=>x.eventId===original.event&&x.kind!=='REMOVED');
+        const absent=original===firstOrigin?mode==='duplicateReduction':mode==='partialDelete'||mode==='partialEdit';
+        if(absent)expect(survived).toHaveLength(0);
+        else expect(survived).toEqual([expect.objectContaining({id:original.id,version:original.version,eventId:original.event})]);
+      }
+    }
     expect((await http(n03,body,key)).code).toBe(200);expect(await snap()).toEqual(moved);
     expect((await http(n03,other,key)).data.code).toBe('IDEMPOTENCY_PAYLOAD_MISMATCH');
     expect((await http(n03,body,randomUUID())).code).toBe(409);expect(await snap()).toEqual(moved);
@@ -459,7 +524,7 @@ it.each(m1Modes)('C02 reference-only same-case HTTP originals and actual interna
     const revokedSession=token;await cold();
     expect((await http('/problem-formulations/current',undefined,undefined,undefined,revokedSession)).code).toBe(401);
     const oldReplay=await http(n03,body,key,undefined,revokedSession);expect(oldReplay.code).toBe(401);
-    expect((await get(rv)).status).toBe('PRESENTED_RECHECK');expect(await current()).toMatchObject({current:{id:newF.id,status:'PRESENTED'}});
+    const coldView=await get(rv);expect(coldView.status).toBe('PRESENTED_RECHECK');checkComplex(coldView);expect(await current()).toMatchObject({current:{id:newF.id,status:'PRESENTED'}});
     if(mode==='deleteWait'){expect(await snap()).toEqual(moved);return}
     if(mode==='replaceDispute'){const r=await http('/problem-formulations/'+newF.version+'/dispute',{note:'我想保留不同意见。'},undefined,moved.c.version);
       expect(r.code).toBe(200);expect(r.data.current.status).toBe('DISPUTED');await cold();expect((await current()).current.status).toBe('DISPUTED');expect((await snap()).c.phase).toBe('PROBLEM_FORMULATION');return}
@@ -477,6 +542,6 @@ it.each(m1Modes)('C02 reference-only same-case HTTP originals and actual interna
     }
     if(mode==='replaceCorrect'){await correct([tc(nextAuto),tc('我想重新说明：两件事不能混在一起。')]);expect((await current()).current.version).toBe(newF.version+1)}
     await confirm();await cold();const final=await current();expect(final.current.status).toBe('CONFIRMED');
-    expect((await snap()).c.phase).toBe('GOALS');if(append)checkOrigin(await get(rv),ownText,firstOrigin.stamp);
+    expect((await snap()).c.phase).toBe('GOALS');if(append)checkOrigin(await get(rv),ownText,firstOrigin.stamp);if(complex)checkComplex(await get(rv));
   }finally{await pool.end();await fx.cleanup()}
 },120000);
