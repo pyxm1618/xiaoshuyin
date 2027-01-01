@@ -1318,8 +1318,9 @@
     ["Slice 34 Group A — static scope boundary","rejects packages/domain/src/family-memory.ts declaring export const derivedMemories = pgTable('derived_memories', {});"],
     ["Slice 34 Group A — static scope boundary","rejects packages/domain/src/memory.ts declaring export const derivedMemories = pgTable('derived_memories', {});\nexport const memorySourceLinks = pgTable('memory_source_links', {});"]
   ] },
-  "tests/architecture/goal-runtime-boundaries.test.ts": { "sourceSha256": "dd6a6f9438cbeaf9003d57e301c752970d834127fe1467ae8e0bf76b3e528c38", "cases": [
+  "tests/architecture/goal-runtime-boundaries.test.ts": { "sourceSha256": "f944922ea4f2ed08aa887efb799d43f8ca2704c8209c735e370f00d81073ce98", "cases": [
     ["Common Core Goal authority boundaries","has exactly one production GOALS -> PLANNING writer"],
+    ["Common Core Goal authority boundaries","keeps observation proof tables private and the exact witness after legacy authority before the final write"],
     ["Common Core Goal authority boundaries","keeps the privileged transition behind the formal authoritative gates"],
     ["Common Core Goal authority boundaries","places the A2010 COMPLETED gate before the owned transition"],
     ["Common Core Goal authority boundaries","registers only the single public Goal mutation endpoint"]
@@ -1802,6 +1803,9 @@
     ["Database Constraints","same (actor, command, key) second insert rejected"],
     ["Database Constraints","same person cannot create second family (UNIQUE created_by_person_id)"]
   ] },
+  "tests/db/current-goal-observation-source.test.ts": { "sourceSha256": "d28312ebfd541fab5f86ac32148e79fba5010a1f78ea0b93e11217528da2eb38", "cases": [
+    ["keeps actual V2 history, source and old command receipt intact across forward 126; old draft needs a new actual adoption"]
+  ] },
   "tests/db/current-goal-read.test.ts": { "sourceSha256": "fdc67e09d4c6d9927dedb1a41bd79ec1f3664456c841e82f3ad8a61917f18af7", "cases": [
     ["enforces private ACLs on 059/077 predicates and exposes only the finite proof bridge to xiaoshuyin_app"],
     ["rejects retracted protected assertions, conflicted protected assertions, and recovers 42501 via SAVEPOINT without rolling back COMMIT"],
@@ -2030,7 +2034,7 @@
   "tests/db/goal-responsibility-evidence-upgrade.test.ts": { "sourceSha256": "e3dbfd0ddec194972173c34af5bf22e37dede197b5e1c00cfd77ba995874c89a", "cases": [
     ["applies migration 044 over a real pre-044 ledger, preserves history, and installs a scoped guard"]
   ] },
-  "tests/db/goal-runtime-schema.test.ts": { "sourceSha256": "2c2ed539e4598bb43510e79ef580ff79b9253dc7e0e64efb9bff3f51dbafa3ac", "cases": [
+  "tests/db/goal-runtime-schema.test.ts": { "sourceSha256": "6b0aecf0118fa1be9e453266aa24ce808fbc1b9cdc5e511c9e1f8455ac4b4c71", "cases": [
     ["Common Core Goal DB guards","binds privileged ConfirmGoal to the authenticated Account Person"],
     ["Common Core Goal DB guards","binds saved_by_person_id to the authenticated production actor"],
     ["Common Core Goal DB guards","blocks a bound UNDER_14 Digital Use target even with valid guardian consent and no ACTIVE participation"],
@@ -2044,7 +2048,7 @@
     ["Common Core Goal DB guards","rejects constructing a pre-confirmed Goal through the runtime role"],
     ["Common Core Goal DB guards","writes the Case, Goal, Case Event and Business Audit in the persistence primitive"]
   ] },
-  "tests/db/goal-self-responsibility-commit.test.ts": { "sourceSha256": "df236ff3697c9d287610b6b9b97a3af937505d662f321943f025c1587dbf33b3", "cases": [
+  "tests/db/goal-self-responsibility-commit.test.ts": { "sourceSha256": "d983acfcbe232277335fdee56afff6b33d7c7b470ec0733be9284920289e7137", "cases": [
     ["maintains exact Goal responsibility on expire a Goal-only baseline"],
     ["maintains exact Goal responsibility on retract"],
     ["maintains exact Goal responsibility on withdraw with dependency"],
@@ -2221,7 +2225,7 @@
     ["rejects duplicate, foreign, nonfinite and over-window database rows"],
     ["validates query, dictionary and admitted rows before database work"]
   ] },
-  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "92e969f9ace65e343b9cedd5956c6ba947b1a0ce7a7fbfa46ee59b48f17f6bd3", "cases": [
+  "tests/db/migration-atomicity.test.ts": { "sourceSha256": "3d8e8cc984834ccde612a4862e86e2b66e4ac688c5c63fa3cdbd97d48e07c81c", "cases": [
     ["Migration Execution Atomicity (E1 Finding #16)","applies 089 after the exact 088 ledger and rolls back its complete DDL when registration fails"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies 116 once to the exact 115 predecessor ledger and rejects changed reader signature or access"],
     ["Migration Execution Atomicity (E1 Finding #16)","applies only 076 to the exact pre-076 ledger, preserves the original source-event owners and replays as NOOP"],
@@ -2373,7 +2377,7 @@
     ["T007 current confirmed caregiver return PostgreSQL boundaries","NR3 migrates the empty database with stable historical privileges and an exact no-op rerun"],
     ["T007 current confirmed caregiver return PostgreSQL boundaries","NR3 migrates the populated database with stable historical privileges and an exact no-op rerun"]
   ] },
-  "tests/db/phase4-caregiver-draft-persistence.test.ts": { "sourceSha256": "42e0fcb2f61c4a5806b8ec4fa39b79bc4e80d2565c5947a4017c8a2d75957d9c", "cases": [
+  "tests/db/phase4-caregiver-draft-persistence.test.ts": { "sourceSha256": "1a4127e87c677a8e6edc0d8a3da04e9f6ad4ffa03a3426491db6500f7406eefe", "cases": [
     ["Phase 4 immutable draft persistence in PostgreSQL","binds the exact Case, Goal, selection, and caregiver and denies activation through raw writes"],
     ["Phase 4 immutable draft persistence in PostgreSQL","grants only scoped table reads and tracks the draft gateway migration"],
     ["Phase 4 immutable draft persistence in PostgreSQL","keeps historical rows readable and withholds both new writes after Formulation review invalidation"],
@@ -2901,7 +2905,12 @@
     ["Consent internal/public vocabulary boundary","supplemental evidence is purpose-discriminated and rejects guardian shape"],
     ["Consent internal/public vocabulary boundary","the public ConsentRecord / Notice projections stay guardian-only"]
   ] },
-  "tests/domain/digital-use-assessment-contracts.test.ts": { "sourceSha256": "e3645ac4649ee0be86899144797d60ed94e56ea683608f03bfd351f32a8aebb5", "cases": [
+  "tests/domain/digital-use-assessment-contracts.test.ts": { "sourceSha256": "0600a0a1e28f955dbdf6ff78beabf1b7ba23f75db40b5f48bf4dedf3ca5d9f8b", "cases": [
+    ["M1 exact review intent never falls into ordinary assessment submission","accepts only the two actual explicit review intents, never an arbitrary decision"],
+    ["M1 exact review intent never falls into ordinary assessment submission","parses only a single literal opt-in on both raw URL and actual query, without replacing the legacy no-view branch"],
+    ["M1 exact review intent never falls into ordinary assessment submission","preserves old assessment/action and after-advice shape and exact validation"],
+    ["M1 prefilter distinguishes affected, possible presentation and ineligible without treating any as authority"],
+    ["M1 private review view has strict disjoint available/presented shapes and never returns unverifiable historical text"],
     ["T1204 Scene contracts and authorization","authorizes only the existing family-manager Case dimension"],
     ["T1204 Scene contracts and authorization","does not accept client-owned family/package/route authority"],
     ["T1204 Scene contracts and authorization","registers resume/node-response identities in the one idempotency vocabulary"]
@@ -2931,7 +2940,8 @@
     ["Family Alliance product-authority content","resolves every A3000/help content reference to a real frozen authority body"],
     ["Family Alliance product-authority content","retains verbatim authority text rather than metadata-only placeholder content"]
   ] },
-  "tests/domain/digital-use-node-orchestration.test.ts": { "sourceSha256": "13f35767aa89fbfad2115269f7633bf3184be9a7d7c4ee4ddc892055832d2894", "cases": [
+  "tests/domain/digital-use-node-orchestration.test.ts": { "sourceSha256": "1eebdcc3355d6c422806a951e78fd511a6fab77822cd70340d8d251a3c6a3dff", "cases": [
+    ["M1 maps a real missing current understanding to the existing 409 and never disguises an unexpected DB error"],
     ["T1209 canonical node orchestration guards","accepts only resolved Slice 11 router outcomes"],
     ["T1209 canonical node orchestration guards","enforces the current primary/open/version tuple with a monotonic minimum Case phase"]
   ] },
@@ -2968,7 +2978,8 @@
     ["T1213 A2003 / A200401 / A2004-A2009","keeps initial A2003 truth distinct from later explicit continue choice"],
     ["T1213 A2003 / A200401 / A2004-A2009","mechanically routes A2001 advice/continue and A2002 further-assessment through the sole Slice 11 router"]
   ] },
-  "tests/domain/digital-use-problem-formulation-handoff.test.ts": { "sourceSha256": "6c7dd779be4640052c99249c5d36ae8319686ab4851a1195b97b565d7b3ca464", "cases": [
+  "tests/domain/digital-use-problem-formulation-handoff.test.ts": { "sourceSha256": "e55eeda27d26df140d8baf3940a9549fddcf14444b042f5ab12eea3841e7a361", "cases": [
+    ["M1 deterministic current-source construction is not a first-PRESENT authorization or proof"],
     ["T1216 Digital Use Problem Formulation handoff","FND-REM-005: preserves NOT_APPLICABLE as an unknown-like formulation item"],
     ["T1216 Digital Use Problem Formulation handoff","blocks a contested functional dimension only when no other dimension independently supports continuing"],
     ["T1216 Digital Use Problem Formulation handoff","delegates presentation to the Slice 8 caller-owned seam and never writes formulation SQL"],
@@ -2998,7 +3009,8 @@
     ["T1208 authorized Scene/node read contracts","keeps A200401 and fabricated identities non-addressable"],
     ["T1208 authorized Scene/node read contracts","requires server-owned package/case/node state in node response"]
   ] },
-  "tests/domain/digital-use-scene-repository.test.ts": { "sourceSha256": "368cdfb02ad9fc6eb10df132d3b4a5bde651144d76718d390bc72fb6cbdc8467", "cases": [
+  "tests/domain/digital-use-scene-repository.test.ts": { "sourceSha256": "2e8d0a5995342480925adaec796f79b275ceb639de258f9ab79d721ea05ce403", "cases": [
+    ["M1 recheck metadata uses the exact fixed 25-field table and exact actor/target, including current/future/superseded metadata without a body projection"],
     ["T1205 Scene repository primitives","derives exact-ref currentness only from scoped supersession, never created_at or a lock"],
     ["T1205 Scene repository primitives","reads one exact node and optionally locks it without routing"],
     ["T1205 Scene repository primitives","rejects a cross-Case Evidence ref and validates A200401 marker through its Evidence refs"],
@@ -3102,7 +3114,7 @@
     ["Slice 34 A-TECH-v1 closed candidate","parses only the exact canonical A1001 sleep-impact field"],
     ["Slice 34 A-TECH-v1 closed candidate","rejects naked IDs, other fields, free text, malformed JSON and false Facts"]
   ] },
-  "tests/domain/goal-runtime-contract.test.ts": { "sourceSha256": "97d5e1de38eeae93a7ffce24e2c0a5793fd39d72eb478238e277f74c3319070f", "cases": [
+  "tests/domain/goal-runtime-contract.test.ts": { "sourceSha256": "b2f307b7d7868248ac6c5d76aace5fec41e4b8bb5e2cfab34a47d171747be02c", "cases": [
     ["Common Core Goal contract","accepts Problem Formulation requiring PACKAGE:DIGITAL_USE:v1 and requires candidate to cover it"],
     ["Common Core Goal contract","accepts authorized PACKAGE dependency in Goal contract"],
     ["Common Core Goal contract","accepts the complete frozen minimum contract"],
@@ -3122,6 +3134,9 @@
     ["Common Core Goal contract","rejects unsupported Goal CONTENT_VERSION dependency in the domain"],
     ["Common Core Goal contract","rejects unsupported Goal POLICY dependency in the domain"],
     ["Common Core Goal contract","requires traceable Evidence for represented participant responsibility"],
+    ["M1.4 compares same-definition observations in four typed ways without assigning a clinical score"],
+    ["M1.4 only compares actual observation records with the same reporter, subjects, definition, measure and window length"],
+    ["M1.4 preserves old text drafts but requires the actual V3 observation for new Digital Use confirmations"],
     ["distinguishes incomplete or contradictory authored drafts from a non-Digital Use goal without inventing three scene protections"],
     ["formal Goal rejects the exact Authority example, whole no-content answers and Unicode-visible emptiness while preserving drafts and legitimate containing words"],
     ["permits an explicitly structured empty protective draft only for SAVE, not legacy or formal validation"]
@@ -4212,7 +4227,7 @@
     ["case primary switch conflicts (T726)","returns 404 for a missing target and a malformed uuid"],
     ["case primary switch conflicts (T726)","shape errors (422) win over a stale view (which would be 409)"]
   ] },
-  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "3329863d5c1c34bcb2f1c9e3b209560671db732dd7f13e68fb0cd3687d4259b4", "cases": [
+  "tests/integration/case-primary-switch-followup-cancellation.test.ts": { "sourceSha256": "6b3f8b29c4c0b40576550e1e817b2543165452f0470ad62e2b6300dd2dd31a5c", "cases": [
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","binds CONTINUE feedback to its exact review checkpoint (new feedback false)"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","binds CONTINUE feedback to its exact review checkpoint (new feedback true)"],
     ["Phase 4 primary switch follow-up cancellation over TCP HTTP","cancels only exact live queue jobs and leaves all mismatched, terminal and other Family rows untouched"],
@@ -4667,7 +4682,62 @@
     ["Current Family Determinism (G11)","guardian consent grant → 409 on ambiguity"],
     ["Current Family Determinism (G11)","guardian consent request → 409 on ambiguity"]
   ] },
-  "tests/integration/current-goal-read.test.ts": { "sourceSha256": "35e17f9300216f55958f4d04eda624540e3e4f9663134e51cb87cab28653fcf7", "cases": [
+  "tests/integration/current-goal-observation-source.test.ts": { "sourceSha256": "b872aeeb3a22dbd97c87c2a7361e697ea566f6f41a12732d076e7fa8d1181f17", "cases": [
+    ["Goal M1.4 exact actual source quantity: 'A2 complete 13次'"],
+    ["Goal M1.4 exact actual source quantity: 'A2 cut 13次 to 3次'"],
+    ["Goal M1.4 exact actual source quantity: 'A2 explicit 120分钟'"],
+    ["Goal M1.4 exact actual source quantity: 'A2 midnight explicitly 晚上00:30 is 00:…'"],
+    ["Goal M1.4 exact actual source quantity: 'A2 midnight 晚上十二点半 is 00:30'"],
+    ["Goal M1.4 exact actual source quantity: 'A2 两小时 expressed as 120 minutes'"],
+    ["Goal M1.4 exact actual source quantity: 'approximate duration is not exact'"],
+    ["Goal M1.4 exact actual source quantity: 'clock 22:30 clipped to 2:30'"],
+    ["Goal M1.4 exact actual source quantity: 'clock 晚上十点三十分 prefix clipped'"],
+    ["Goal M1.4 exact actual source quantity: 'clock 晚上十点三十分'"],
+    ["Goal M1.4 exact actual source quantity: 'complete duration unit 分钟 not truncat…'"],
+    ["Goal M1.4 exact actual source quantity: 'complete grouped 1,003次'"],
+    ["Goal M1.4 exact actual source quantity: 'complete 一百零三次'"],
+    ["Goal M1.4 exact actual source quantity: 'complete 十三次'"],
+    ["Goal M1.4 exact actual source quantity: 'compound 两小时三十分钟'"],
+    ["Goal M1.4 exact actual source quantity: 'count unit cannot become a day count'"],
+    ["Goal M1.4 exact actual source quantity: 'cut compound to prefix 两小时'"],
+    ["Goal M1.4 exact actual source quantity: 'cut compound to suffix 三十分钟'"],
+    ["Goal M1.4 exact actual source quantity: 'cut grouped 1,003次'"],
+    ["Goal M1.4 exact actual source quantity: 'cut invisible-separated 1 and 3'"],
+    ["Goal M1.4 exact actual source quantity: 'cut 十三次 to 三次'"],
+    ["Goal M1.4 exact actual source quantity: 'decimal duration prefix of compound i…'"],
+    ["Goal M1.4 exact actual source quantity: 'decimal partial 1.3次'"],
+    ["Goal M1.4 exact actual source quantity: 'different dimension 次 not duration'"],
+    ["Goal M1.4 exact actual source quantity: 'duration suffix 左右 not exact'"],
+    ["Goal M1.4 exact actual source quantity: 'exact decimal half hour'"],
+    ["Goal M1.4 exact actual source quantity: 'fractional minute cannot be rounded t…'"],
+    ["Goal M1.4 exact actual source quantity: 'fullwidth １３次'"],
+    ["Goal M1.4 exact actual source quantity: 'half hour exactly thirty minutes'"],
+    ["Goal M1.4 exact actual source quantity: 'negative partial -3次'"],
+    ["Goal M1.4 exact actual source quantity: 'occurrence 未发生 actual false'"],
+    ["Goal M1.4 exact actual source quantity: 'occurrence 未发生 clipped to 发生'"],
+    ["Goal M1.4 exact actual source quantity: 'occurrence 没有发生 clipped to 有发生'"],
+    ["Goal M1.4 exact actual source quantity: 'one and a half hours'"],
+    ["Goal M1.4 exact actual source quantity: 'one minute thirty seconds exact secon…'"],
+    ["Goal M1.4 exact actual source quantity: 'ordinal is not an observed quantity'"],
+    ["Goal M1.4 exact actual source quantity: 'range is not an exact quantity'"],
+    ["Goal M1.4 exact actual source quantity: 'seconds to exact minute duration'"],
+    ["Goal M1.4 exact actual source quantity: 'usual equivalent count unit 三回'"],
+    ["Goal M1.4 exact actual source quantity: 'whole invisible-separated 13'"],
+    ["Goal M1.4 ordinary PG exact BLANK"],
+    ["Goal M1.4 ordinary PG exact CONSENT_REVOKED"],
+    ["Goal M1.4 ordinary PG exact DURATION"],
+    ["Goal M1.4 ordinary PG exact OCCURRENCE"],
+    ["Goal M1.4 ordinary PG exact OLD"],
+    ["Goal M1.4 ordinary PG exact SQL_POSITIVE"],
+    ["Goal M1.4 ordinary PG exact STOPPED"],
+    ["Goal M1.4 ordinary PG exact TIME_OF_DAY"],
+    ["Goal M1.4 ordinary PG exact V3"],
+    ["Goal M1.4 ordinary PG exact WRONG_SOURCE"],
+    ["M1.4 explicitly carries, discards and adopts a selected current source without implicit carry or repeat prompting"],
+    ["M1.4 protected prospective capture rejects old ids, earlier messages in the same transaction, missing audit and unconsumed tickets"],
+    ["M1.4 supplemental source is a different committed authored fact, then explicit current version adoption"]
+  ] },
+  "tests/integration/current-goal-read.test.ts": { "sourceSha256": "ad8538a416858c884910b00967fdce62dce815bc0e8ca2935bdc4a1897eebeab", "cases": [
     ["B-1 / 55P03 / post-commit: recovers DB 42501 via SAVEPOINT without silent ROLLBACK, retries 55P03 once and 500s on exhaustion, and enforces post-commit expiry short-circuit"],
     ["B-2 / Concurrency matrix: samples releaseAt after downstream compliance/consent/scene locks and proves two-winner serialization for hard disable/re-enable and real HTTP writers"],
     ["B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gates, MASKED content/boundFormulation, and dual-client stale confirm rejection"],
@@ -4777,7 +4847,7 @@
     ["Slice 15 authority-reconciled A5001 runtime","subject drift and control-plane drift fail closed with zero A5001 truth"],
     ["Slice 15 authority-reconciled A5001 runtime","test-only exact package completes A5001 atomically and leaves A5002 untouched"]
   ] },
-  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "3e459cfa0e68f73c9b2ff778867cf4d596cfa256f8b302b5854d015a491a4934", "cases": [
+  "tests/integration/digital-use-canonical-no-model.test.ts": { "sourceSha256": "2bc7d9d70b6051000ef92af98df9a50591cb5943d82e4e2b444ccfefcb432b1c", "cases": [
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","A1000 bounds detached eligibility snapshot calls and recovers after fallback"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","A1000 bounds detached policy snapshot calls and recovers after fallback"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","A1000 configured returns full frozen body with stable facts, same-adult relogin and RETURN_MAIN"],
@@ -4800,6 +4870,7 @@
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","After advice subject contract: nonparticipant creator controls availability, commit and original-key replay"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","After advice subject contract: nonparticipant evidence author controls availability, commit and original-key replay"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","After advice subject proof: a real database error cannot become an unavailable offer"],
+    ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","M1 review opt-in preserves real ordinary and after-advice HTTP reads and is strictly read-only when inapplicable"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R1 after advice: ordinary resume and choice stay at home (saved: false)"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R1 after advice: ordinary resume and choice stay at home (saved: true)"],
     ["Slice 12 canonical no-model production orchestration","A2001 W real HTTP and PostgreSQL 18","A1000 frozen professional content read","R10 after advice: GET qualification runs in a PostgreSQL read-only transaction"],
@@ -5074,6 +5145,31 @@
     ["Slice 13 FAMILY_ALLIANCE canonical runtime","R05: Emotion Regulation 1 records progress without feasibility while other targets keep the gate"],
     ["Slice 13 FAMILY_ALLIANCE canonical runtime","authorizes the manager and independently gates the bound target before writing"]
   ] },
+  "tests/integration/digital-use-m1-recheck-narrow-source.test.ts": { "sourceSha256": "acc319d2960cc68f107e30165585d8fa9c91772aa2c716e44061aad2ac6df188", "cases": [
+    ["real M1 narrow source keeps all actual required A1001/01002/01003/A2003 fields and exact current bodies only; unrelated same-case person, wrong subject and fake field excluded"],
+    ["real M1 ordinary differing direct-impact reports with independent sleep support keep both true sides and original ordinary triage"],
+    ["real M1 recheck source cannot treat an RLS-readable but not authorized child first-person report as no conflict"],
+    ["real M1 report involving an additional family source person requires the owner current processing proof before any exact body read"],
+    ["real M1 same-transaction source time fence rejects crossing expiry and fresh transaction reflects exact current report set"],
+    ["real M1 same-transaction source time fence rejects crossing future and fresh transaction reflects exact current report set"],
+    ["real M1 source preflight does not silently omit a known required linked source after real 099 RLS stop; no exact body read"],
+    ["real M1 two accessible differing ordinary reports keep actual conflict; explicit group without proven complete membership stops before bodies"]
+  ] },
+  "tests/integration/digital-use-m1-same-case-recheck.test.ts": { "sourceSha256": "aada57cb917bc719ba5bea3233a062769eb4e943b21c1a177d7a3ab857ff9638", "cases": [
+    ["real 012 same-case recovery / alreadyAtA2010"],
+    ["real 012 same-case recovery / append"],
+    ["real 012 same-case recovery / changed"],
+    ["real 012 same-case recovery / declinedThenChanged"],
+    ["real 012 same-case recovery / direct"],
+    ["real 012 same-case recovery / overlapDispute"],
+    ["real 012 same-case recovery / overlapResume"],
+    ["real 012 same-case recovery / overlapWait"],
+    ["real 012 same-case recovery / retiredQuestion"],
+    ["real 012 same-case recovery / revokeAfter"],
+    ["real 012 same-case recovery / revokeBefore"],
+    ["real 012 same-case recovery / severe01003"],
+    ["real 012 same-case recovery / unknownThenChanged"]
+  ] },
   "tests/integration/digital-use-return-initial-statement-confirmation.test.ts": { "sourceSha256": "048f9ef56846d5bfdc9192c5dca989a7236f59d72782f5aa6043b8ee621e5b9b", "cases": [
     ["Digital Use return and confirmation of the original statement over TCP","checks expiry at the actual post-lock release clock and again before sending"],
     ["Digital Use return and confirmation of the original statement over TCP","keeps the wrong-target retry contract in 'CONFIRMED_PRIOR_INITIAL_PROBLEM_STATE…'"],
@@ -5251,7 +5347,7 @@
     ["T1218 Digital Use runtime hardening","serializes duplicate TIMELINE artifact revisions under concurrent inserts"],
     ["T1218 Digital Use runtime hardening","serializes mutually-exclusive A2004 branch responses to exactly one legal next node"]
   ] },
-  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "d461f9487846336c41bf902ca8959fb6f6b0b38eec9ab29e65eb03b68d42c2ae", "cases": [
+  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "aadf1ecc2c2412f16b5cf7819ce1d07ee3afde6f20c8e3903110536381482163", "cases": [
     ["Digital Use vertical convergence","A3000 serves six original v2 hints on first and cold reads without writing or gating the six answers"],
     ["Digital Use vertical convergence","Golden E2E reaches real authority boundary without business-state fabrication"],
     ["Digital Use vertical convergence","T1 canonical deterministic E2E reaches PLANNING only through formal ConfirmGoal"],
@@ -5495,8 +5591,11 @@
     ["FE002 service entry and bounded consent recovery","notice: anonymous callers receive the exact body and evidence statements"],
     ["FE002 service entry and bounded consent recovery","revocation and superseded grants restore the current REVOKED fact, not a historical grant"]
   ] },
-  "tests/integration/first-goal-baseline-recovery.test.ts": { "sourceSha256": "6b8fd961f6a51138c43930008f411dd7cd57d17f28d9544d3cc354b42a11f6ab", "cases": [
+  "tests/integration/first-goal-baseline-recovery.test.ts": { "sourceSha256": "b0b4d48eb1a61b2cf8cddae9961b433ca12e190bd634c5df33c1d7b6e399a1a3", "cases": [
     ["F package binding must authorize recording, replay, original reading and selected SAVE"],
+    ["M1 003 commits the original, unique MESSAGE_RECORDED, pending link and minimal receipt together, leaving the seen draft unchanged"],
+    ["M1 003 keeps live session authority through the receipt write; racing real logout serializes and rejects the old replay"],
+    ["M1 003 records an explicit observation once without saving a Goal; current receipt, rights and replacement remain exact"],
     ["RR5 explicit withdrawn last protection becomes the actual current draft across cold login; a genuinely completed successor alone may confirm"],
     ["each actual processing subject, including the valid minor target, must have effective age authority now"],
     ["holds an old confirm across an edit, recovers the author original on fresh login, and commits the repaired current goal only once"],
@@ -5506,10 +5605,10 @@
     ["top and RELEASEd child markers cannot be recovered until physical COMMIT; rollback and ACL leave no provenance"],
     ["two committed marks stay ambiguous even when the current source RLS hides the other, and hard deletion does not choose a survivor"]
   ] },
-  "tests/integration/goal-self-responsibility.test.ts": { "sourceSha256": "640a49e5721d4aed780c18c8bf88cccf4b4fe4dc3158b78187e89c74cd73efe8", "cases": [
+  "tests/integration/goal-self-responsibility.test.ts": { "sourceSha256": "63b20d5a9d29e8e0f905f057786e962cf768b4dcd2775e94fe8274e0940e0c69", "cases": [
     ["records and retracts an active minor’s explicit Goal responsibility while preserving ordinary replies"]
   ] },
-  "tests/integration/goal-target-compliance-finding2.test.ts": { "sourceSha256": "670b82e4487fc88ca516f19ec0620a7f047d0b4c9602d96a4b19481d22a70511", "cases": [
+  "tests/integration/goal-target-compliance-finding2.test.ts": { "sourceSha256": "374124a40442ef863bab2b5c9d845b0a6d4add0c1ac86ccf5c5c95211dd1186a", "cases": [
     ["A/#2 Goal compliance includes the bound Digital Use target","blocks Goal Confirm when the bound non-participant target drifts after Save"],
     ["A/#2 Goal compliance includes the bound Digital Use target","blocks Goal Save after a bound non-participant target drifts to UNKNOWN"],
     ["A/#2 Goal compliance includes the bound Digital Use target","does not promote a parent observation of an active child to the child’s commitment"]
@@ -6080,7 +6179,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "fdfdfddb194cd0f255682c436ed358e07b578a6fc155970aee56438293a70982", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "2bee34f7283f8f51c7f69b4011e3472300f71a97303ada87f412e77d5915c197", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -6120,6 +6219,17 @@
     ["Caregiver withdrawal history timestamp pattern","preserves the frozen UTC millisecond pattern at the exact closure response field"],
     ["Current confirmed return dueAt timestamp pattern","requires six UTC fraction digits only on the arranged response"],
     ["Current confirmed return dueAt timestamp pattern","requires the same six UTC fraction digits on the scheduled Review entry"],
+    ["M1 Goal V3 preserves V2, adopts the exact scoped wire extension and independently checks both original timestamps"],
+    ["M1 private same-case recheck additive comparator","keeps original A2001/A4011/default branches and exact new private response/strict write"],
+    ["M1 private same-case recheck additive comparator","rejects automatic-manual-leak without modifying historical contracts"],
+    ["M1 private same-case recheck additive comparator","rejects feedback-drift without modifying historical contracts"],
+    ["M1 private same-case recheck additive comparator","rejects legacy-fallthrough without modifying historical contracts"],
+    ["M1 private same-case recheck additive comparator","rejects missing-state without modifying historical contracts"],
+    ["M1 private same-case recheck additive comparator","rejects old-advice-drift without modifying historical contracts"],
+    ["M1 private same-case recheck additive comparator","rejects old-advice-write-drift without modifying historical contracts"],
+    ["M1 private same-case recheck additive comparator","rejects private-extra without modifying historical contracts"],
+    ["M1 private same-case recheck additive comparator","rejects recheck-unversioned without modifying historical contracts"],
+    ["M1 private same-case recheck additive comparator","rejects wrong-selector without modifying historical contracts"],
     ["OpenAPI semantic normalizer (T097)","a bad fixture that folds the true union is rejected by the comparator"],
     ["OpenAPI semantic normalizer (T097)","generated candidate AFFIRM response carries the fixed 192-char challenge"],
     ["OpenAPI semantic normalizer (T097)","generated candidate-decision is the frozen three-branch decision union"],
@@ -6370,7 +6480,7 @@
     ["U09 current own pending confirmation recovery over TCP","waits for a writer-first same-version feasibility transition instead of returning a stale pending reference"],
     ["U09 current own pending confirmation recovery over TCP","will not pick an earlier pending plan when the real all-format head is not a narrow action plan"]
   ] },
-  "tests/integration/phase4-caregiver-execution-feedback.test.ts": { "sourceSha256": "551aad4b89d3faac6452acf71b5a1a1810f3e338ced849955a1045bffb776c24", "cases": [
+  "tests/integration/phase4-caregiver-execution-feedback.test.ts": { "sourceSha256": "0500d411cf96c709e5c690e64bde10dad73e668498219c3a80b2d6a0941d5986", "cases": [
     ["T007 real network caregiver execution feedback","EF11 rejects correctly signed contradictory raw JSON, types, scope, expiry and cross-domain MACs"],
     ["T007 real network caregiver execution feedback","EF11 rejects each modified MAC byte over real HTTP (mac-first)"],
     ["T007 real network caregiver execution feedback","EF11 rejects each modified MAC byte over real HTTP (mac-fourth)"],
@@ -6683,6 +6793,17 @@
     ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","is disabled for missing/bad endpoint and unsafe exporter environment; blocked, partial and redirect never establish a good window"],
     ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","limits real series growth: SDK overflow prevents precise windows without changing request success"],
     ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","uses the existing full application and real HTTP, without adding a metrics endpoint or changing access"]
+  ] },
+  "tests/integration/problem-formulation-m1-manual-provenance.test.ts": { "sourceSha256": "d65963263ae19c7a0869614da217e1abf086dcdec7c7e0d26012125baebf3b95", "cases": [
+    ["C02 reference-only same-case HTTP originals and actual internal central: append"],
+    ["C02 reference-only same-case HTTP originals and actual internal central: appendTwice"],
+    ["C02 reference-only same-case HTTP originals and actual internal central: consentAfter"],
+    ["C02 reference-only same-case HTTP originals and actual internal central: consentBefore"],
+    ["C02 reference-only same-case HTTP originals and actual internal central: deleteWait"],
+    ["C02 reference-only same-case HTTP originals and actual internal central: duplicate"],
+    ["C02 reference-only same-case HTTP originals and actual internal central: replaceCorrect"],
+    ["C02 reference-only same-case HTTP originals and actual internal central: replaceDispute"],
+    ["C02 reference-only same-case HTTP originals and actual internal central: risk"]
   ] },
   "tests/integration/problem-formulation-material-recheck.test.ts": { "sourceSha256": "3c49e283fe3b0bfed1da0fb9e699d5c4e056eb92ac6b9f23d478294a624b1aec", "cases": [
     ["M1PF C01 an assessment policy that expires while the same transaction awaits its candidate cannot settle that candidate"],
@@ -7915,6 +8036,9 @@
   ] },
   "tests/unit/a2001-model-purpose-openapi.test.ts": { "sourceSha256": "516a32a3e83788018c871b53e085888b9c335a2b14dce82ea436d0738bd1d27c", "cases": [
     ["MP-T5 validates the independent extension, both choice heads and the unmodified guardian branches"]
+  ] },
+  "tests/unit/current-goal-observation-message.test.ts": { "sourceSha256": "9b8ed4a352b53e8e957eed2c9ecab76d21a91250cfea079bfd50d8ba519745ef", "cases": [
+    ["accepts only a purpose-specific new original for the seen current Goal"]
   ] },
   "tests/unit/goal-responsibility-key-provisioning.test.ts": { "sourceSha256": "d0d4be4d54e22c804d68aa84d428bd8d299e0efa70fd2c5e49cc260401942d03", "cases": [
     ["Goal responsibility offline key provisioning","accepts valid 'install' configuration and redacts a connection failure"],
