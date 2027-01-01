@@ -2118,6 +2118,7 @@ export interface ManualReviewRecord {
   refs: ManualReviewRef[];
   rootId: string;
   rootVersion: number;
+  neutral?:boolean;
 }
 export interface ManualReviewHeader {
   id: string; familyId: string; caseId: string; version: number;
@@ -2150,7 +2151,7 @@ export interface ManualReviewCreation {
 function isManualReviewRecord(value:unknown):value is ManualReviewRecord {
   const r=value as ManualReviewRecord|null;
   return !!r && ['AUTOMATIC_ONLY','PRESERVABLE_APPEND','SEPARATE_REVIEW_REQUIRED'].includes(r.mode)
-    && typeof r.rootId==='string' && Number.isSafeInteger(r.rootVersion)
+    && typeof r.rootId==='string' && Number.isSafeInteger(r.rootVersion) && (r.neutral===undefined||r.neutral===true)
     && Array.isArray(r.refs) && r.refs.every(x=>x && typeof x.id==='string' &&
       typeof x.eventId==='string' && Number.isSafeInteger(x.version) && x.version>0 &&
       Number.isSafeInteger(x.index) && x.index>=0 && /^[0-9a-f]{64}$/.test(x.digest) &&
@@ -2211,6 +2212,11 @@ export async function readManualReviewCreation(tx:Tx,h:ManualReviewHeader):Promi
     }else return null;
   }else return null;
   if(a.record!==null&&!isManualReviewRecord(a.record))return null;
+  if(isManualReviewRecord(a.record)){
+    if(a.record.rootVersion>=h.version||a.record.refs.some(ref=>ref.version>=h.version))return null;
+    const root=await readManualReviewHeaders(tx,{familyId:h.familyId,caseId:h.caseId,version:a.record.rootVersion});
+    if(root.length!==1||root[0]?.id!==a.record.rootId)return null;
+  }
   return {eventId:e.id,actorAccountId:e.actor_account_id,occurredAt:e.occurred_at,caseVersion:e.case_version,
     kind,disputed:proof.disputed,record:isManualReviewRecord(a.record)?a.record:null,fromStatus:e.from_status};
 }

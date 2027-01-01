@@ -733,12 +733,14 @@ async function classifyManualHistory(tx:Tx,scope:ManualReviewScope,h:ManualRevie
   let previous=start;
   const inherited=await storedManualRecord(tx,root);
   let refs:ManualReviewRef[]=[...(inherited?.refs??[])],separate=inherited?.mode==='SEPARATE_REVIEW_REQUIRED';
+  let neutral=inherited?.neutral===true;
   for(const line of chain){
     const current=await authorizedHistoryContent(tx,line.header,asOf,registerExpiry);
     if(!current)return null;
     if(line.creation.record){
       refs=[...line.creation.record.refs];
       separate ||= line.creation.record.mode==='SEPARATE_REVIEW_REQUIRED';
+      neutral ||= line.creation.record.neutral===true;
     }
     const a=previous.alternativeExplanations,b=current.alternativeExplanations;
     const otherEqual=isDeepStrictEqual({...previous,alternativeExplanations:[]},{...current,alternativeExplanations:[]});
@@ -765,7 +767,7 @@ async function classifyManualHistory(tx:Tx,scope:ManualReviewScope,h:ManualRevie
       refs.push({version:line.header.version,id:line.header.id,eventId:line.creation.eventId,index:0,
         digest:itemDigest({text:a.filter(old=>!b.some(x=>sameText(old,x))).map(x=>x.text).join('')}),kind:'REMOVED'});
     }
-    if(!own||!otherEqual||line.creation.disputed)separate=true;
+    if(!own||!otherEqual||line.creation.disputed){separate=true;neutral=true}
     previous=current;
   }
   const displayed:ManualReviewItem[]=[];for(const ref of refs)displayed.push(await resolveManualRef(tx,scope,ref,asOf,registerExpiry));
@@ -779,7 +781,7 @@ async function classifyManualHistory(tx:Tx,scope:ManualReviewScope,h:ManualRevie
     return ref;
   });
   const mode=separate?'SEPARATE_REVIEW_REQUIRED':refs.length?'PRESERVABLE_APPEND':'AUTOMATIC_ONLY';
-  return {mode,refs,rootId:root.id,rootVersion:root.version};
+  return {mode,refs,rootId:root.id,rootVersion:root.version,...(neutral?{neutral:true}:{})};
 }
 export async function isDigitalUseRecheckCurrentBasisDisclosable(tx:Tx,input:ManualReviewScope&{formulationId:string;formulationVersion:number;releaseAt:Date;registerExpiry?:(d:Date)=>void}):Promise<boolean>{
   await authorize(tx,{...input,action:'CASE_READ'});
@@ -793,7 +795,9 @@ export async function readDigitalUseManualReview(tx:Tx,input:ManualReviewScope&{
     !await manualHeaderAccessible(tx,h,input.releaseAt,input.registerExpiry))return null;
   const record=input.candidate?await classifyManualHistory(tx,input,h,input.candidate,input.releaseAt,input.registerExpiry):await storedManualRecord(tx,h);
   if(!record)return null;
-  return {manualReview:record.mode,items:await projectManualRecord(tx,input,record,input.releaseAt,input.registerExpiry),presentedRecheck:input.candidate===undefined};
+  const items=await projectManualRecord(tx,input,record,input.releaseAt,input.registerExpiry);
+  if(record.neutral)items.push({kind:'UNAVAILABLE'});
+  return {manualReview:record.mode,items,presentedRecheck:input.candidate===undefined};
 }
 
 // Release-only metadata never enters an envelope, idempotency storage, or
@@ -2314,6 +2318,8 @@ export async function correctProblemFormulation(
             // is not adoption of an identical historical personal remark.
             const digestMatches=incoming.map((item,index)=>({item,index})).filter(x=>itemDigest(x.item)===ref.digest);
             const existingAutomatic=current.alternative_explanations.filter(item=>itemDigest(item)===ref.digest).length;
+            if(digestMatches.length>existingAutomatic+1)
+              throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID','historical reference cannot be duplicated');
             const hit=digestMatches[existingAutomatic]?.index??-1;
             if(hit>=0){
               if(visible?.kind==='UNAVAILABLE')throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID');
