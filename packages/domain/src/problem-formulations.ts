@@ -18,6 +18,19 @@ import { getSceneEvidenceText, listCurrentSceneEvidenceStatements, readDigitalUs
 
 type Tx = PoolClient;
 
+/**
+ * Database adapter for the two authenticated 008 mutation seams. The caller
+ * retains the existing locked account/person, identity assertions, family
+ * resolution and authorization on this same client; this only performs the
+ * existing fixed-purpose context transition, never a family grant.
+ */
+export async function setProblemFormulationFamilyManagementIdentity(
+  tx: Tx,
+  accountId: string
+): Promise<void> {
+  await tx.query('SELECT app.set_identity_context($1, $2)', [accountId, 'FAMILY_MANAGEMENT']);
+}
+
 // Names are allocated here, never supplied by callers. Distinct invocations
 // can share a transaction without releasing or rolling back another savepoint.
 let savepointSequence = 0;

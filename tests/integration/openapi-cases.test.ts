@@ -21,6 +21,10 @@ import {
   A4011FeedbackRequest,
   CompleteDigitalUseNodeAfterAdviceRequest,
   CompleteDigitalUseNodeRequest,
+  CompleteDigitalUseNodeRecheckRequest,
+  DigitalUseSceneNodeSubmissionRequest,
+  DigitalUseProblemFormulationRecheckViewQuery,
+  DigitalUseProblemFormulationRecheckViewResponse,
   DigitalUseAssessmentAfterAdviceAvailableResponse,
   DigitalUseAssessmentAfterAdviceUnavailableResponse,
   DigitalUseAssessmentAfterAdviceViewQuery,
@@ -117,21 +121,26 @@ it('publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D
     .toJSONSchema({ io: 'input', target: 'draft-2020-12', unrepresentable: 'any' });
   const { $schema: _afterAdviceDialect, ...afterAdvice } = CompleteDigitalUseNodeAfterAdviceRequest
     .toJSONSchema({ io: 'input', target: 'draft-2020-12', unrepresentable: 'any' });
+  const { $schema: _recheckDialect, ...recheck } = CompleteDigitalUseNodeRecheckRequest
+    .toJSONSchema({ io: 'input', target: 'draft-2020-12', unrepresentable: 'any' });
   expect(published).toEqual({
     anyOf: [
       {
         ...runtime,
         not: {
           properties: {
-            response: {
-              required: ['action'],
-              properties: { action: { enum: ['EXECUTION_FEEDBACK', 'CONTINUE_AFTER_ADVICE'] } },
-            },
+            response: { anyOf: [
+              { required: ['action'], properties: { action: { enum: ['EXECUTION_FEEDBACK', 'CONTINUE_AFTER_ADVICE', 'RECHECK_PROBLEM_FORMULATION'] } } },
+              { required: ['expectedFormulationId'] },
+              { required: ['expectedFormulationVersion'] },
+              { required: ['manualReviewAction'] },
+            ] },
           },
         },
       },
       feedback,
       afterAdvice,
+      recheck,
     ],
   });
 
@@ -157,6 +166,33 @@ it('publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D
   ]) {
     expect(CompleteDigitalUseNodeRequest.safeParse({ ...firstResponse, ...fields }).success).toBe(false);
   }
+  // M1's strict command is additive and cannot be mistaken for an ordinary
+  // response merely by omitting or falsifying any reserved recheck field.
+  const recheckBody = {
+    ...firstResponse, expectedScenePackageVersion: 'v1',
+    response: { action: 'RECHECK_PROBLEM_FORMULATION',
+      expectedFormulationId: '6f2b76e1-8ef1-4c1f-9a54-3f14b6c6f0a2',
+      expectedFormulationVersion: 2, manualReviewAction: 'RECHECK_CURRENT_BASIS' },
+  };
+  expect(DigitalUseSceneNodeSubmissionRequest.safeParse(firstResponse).success).toBe(true);
+  expect(CompleteDigitalUseNodeRecheckRequest.safeParse(recheckBody).success).toBe(true);
+  expect(DigitalUseSceneNodeSubmissionRequest.safeParse(recheckBody).success).toBe(true);
+  expect(DigitalUseSceneNodeSubmissionRequest.safeParse({ ...recheckBody,
+    response: { ...recheckBody.response, manualReviewAction: 'REVIEW_SEPARATELY' },
+  }).success).toBe(true);
+  for (const fields of [
+    { action: 'RECHECK_PROBLEM_FORMULATION' },
+    { expectedFormulationId: recheckBody.response.expectedFormulationId },
+    { expectedFormulationVersion: 2 },
+    { manualReviewAction: 'REVIEW_SEPARATELY' },
+    { ...recheckBody.response, expectedFormulationVersion: 0 },
+    { ...recheckBody.response, unknown: true },
+    { ...recheckBody.response, action: 'EXIT' },
+  ]) {
+    expect(DigitalUseSceneNodeSubmissionRequest.safeParse({ ...firstResponse,
+      expectedScenePackageVersion: 'v1', response: fields,
+    }).success).toBe(false);
+  }
 });
 
 it('publishes the strict authorized A2001 after-advice Scene view and Zod validation', () => {
@@ -167,7 +203,7 @@ it('publishes the strict authorized A2001 after-advice Scene view and Zod valida
     name: 'view',
     in: 'query',
     required: false,
-    schema: { type: 'string', const: 'A2001_AFTER_ADVICE' },
+    schema: { type: 'string', enum: ['A2001_AFTER_ADVICE','PROBLEM_FORMULATION_RECHECK'] },
   });
 
   expect(DigitalUseAssessmentAfterAdviceViewQuery.safeParse({ view: 'A2001_AFTER_ADVICE' }).success).toBe(true);
@@ -189,7 +225,21 @@ it('publishes the strict authorized A2001 after-advice Scene view and Zod valida
     .toJSONSchema({ io: 'output', target: 'draft-2020-12', unrepresentable: 'any' });
   const { $schema: _unavailableDialect, ...unavailable } = DigitalUseAssessmentAfterAdviceUnavailableResponse
     .toJSONSchema({ io: 'output', target: 'draft-2020-12', unrepresentable: 'any' });
-  expect(success.content['application/json'].schema).toEqual({ anyOf: [scene, available, unavailable] });
+  const recheckContract = JSON.parse(readFileSync(join(process.cwd(),
+    'specs/012-digital-use-assessment-runtime/m1-same-case-recheck/contract.openapi.json'), 'utf-8'));
+  // All three original exact Scene/advice schemas are retained in order;
+  // only the four separately frozen, mutually exclusive new recheck members
+  // are allowed to be appended to the original wire union.
+  expect(recheckContract.recheckViewBranches).toHaveLength(4);
+  expect(success.content['application/json'].schema).toEqual({
+    anyOf: [scene, available, unavailable, ...recheckContract.recheckViewBranches],
+  });
+  expect(DigitalUseProblemFormulationRecheckViewQuery.safeParse({view:'PROBLEM_FORMULATION_RECHECK'}).success).toBe(true);
+  expect(DigitalUseAssessmentAfterAdviceViewQuery.safeParse({view:'PROBLEM_FORMULATION_RECHECK'}).success).toBe(false);
+  for(const query of [{view:'A2001_AFTER_ADVICE'},{view:'problem_formulation_recheck'},
+    {view:'PROBLEM_FORMULATION_RECHECK',extra:true},{view:['PROBLEM_FORMULATION_RECHECK','PROBLEM_FORMULATION_RECHECK']}]) {
+    expect(DigitalUseProblemFormulationRecheckViewQuery.safeParse(query).success).toBe(false);
+  }
   expect(Object.keys(success.headers)).toEqual(['Cache-Control']);
   expect(success.headers['Cache-Control'].schema).toEqual({ type: 'string', const: 'private, no-store' });
 
@@ -262,6 +312,20 @@ it('publishes the strict authorized A2001 after-advice Scene view and Zod valida
     { status: 'UNAVAILABLE', extra: true },
   ]) {
     expect(DigitalUseAssessmentAfterAdviceUnavailableResponse.safeParse(bad).success).toBe(false);
+  }
+  const recheckBody = {
+    caseId:availableBody.caseId,targetPersonId:availableBody.targetPersonId,caseVersion:1,
+    scenePackageVersion:'v1',nodeRevision:1,formulationId:availableBody.caseId,formulationVersion:2,
+    status:'AVAILABLE',manualReview:'AUTOMATIC_ONLY',items:[],
+    allowedActions:['RECHECK_PROBLEM_FORMULATION'],
+    currentBasis:{primaryProblem:'当前合法依据',alternativeExplanations:['当前真实解释']},
+  };
+  expect(DigitalUseProblemFormulationRecheckViewResponse.safeParse(recheckBody).success).toBe(true);
+  expect(DigitalUseAssessmentAfterAdviceViewResponse.safeParse(recheckBody).success).toBe(false);
+  expect(DigitalUseProblemFormulationRecheckViewResponse.safeParse(availableBody).success).toBe(false);
+  for(const bad of [{...recheckBody,allowedActions:[]},{...recheckBody,allowedActions:['RECHECK_PROBLEM_FORMULATION','RECHECK_PROBLEM_FORMULATION']},
+    {...recheckBody,items:[{kind:'REMOVED'}]},{...recheckBody,extra:true}]) {
+    expect(DigitalUseProblemFormulationRecheckViewResponse.safeParse(bad).success).toBe(false);
   }
   expect(DigitalUseAssessmentAfterAdviceViewResponse.safeParse(availableBody).success).toBe(true);
   expect(DigitalUseAssessmentAfterAdviceViewResponse.safeParse({ status: 'UNAVAILABLE' }).success).toBe(true);

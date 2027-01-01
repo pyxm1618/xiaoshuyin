@@ -7,6 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { CreateCaseMessageRequest } from '@xiaoshuyin/contracts';
 
 const spec = JSON.parse(
   readFileSync(join(process.cwd(), 'packages/generated/openapi.json'), 'utf-8')
@@ -66,8 +67,8 @@ describe('Generated OpenAPI — Message operation (T028)', () => {
 
   it('keeps all three prior requests and adds only the explicit first Goal baseline', () => {
     const schema = resolveRef(spec.paths[PATH].post.requestBody.content['application/json'].schema);
-    expect(schema.anyOf).toHaveLength(4);
-    const [legacy, initial, dialogue, baseline] = schema.anyOf;
+    expect(schema.anyOf).toHaveLength(5);
+    const [legacy, initial, dialogue, baseline, observation] = schema.anyOf;
     expect(baseline.additionalProperties).toBe(false);
     expect(baseline.required).toEqual(['mode','expectedCaseVersion','formulationId','formulationVersion','content']);
     expect(baseline.properties.mode.const).toBe('FIRST_GOAL_BASELINE');
@@ -84,6 +85,39 @@ describe('Generated OpenAPI — Message operation (T028)', () => {
     expect(dialogue.properties.firstAnswerChallenge).toEqual({ type: 'string', minLength: 1, maxLength: 128 });
     expect(initial.properties.firstAnswerChallenge).toBeUndefined();
     expect(legacy.properties.firstAnswerChallenge).toBeUndefined();
+    // The former first-only baseline is still its original exact member.
+    // M1's separate current-Goal observation is a new strict opt-in, never
+    // a legacy message, arbitrary source ID or general historical selector.
+    const { $schema: _messageDialect, ...runtime } = CreateCaseMessageRequest
+      .toJSONSchema({ io: 'input', target: 'draft-2020-12', unrepresentable: 'any' });
+    expect(schema).toEqual(runtime);
+    expect(observation.additionalProperties).toBe(false);
+    expect(observation.required).toEqual([
+      'mode', 'content', 'expectedCaseVersion', 'formulationId',
+      'formulationVersion', 'goalId', 'goalVersion', 'selection',
+    ]);
+    expect(observation.properties.mode.const).toBe('CURRENT_GOAL_OBSERVATION');
+    expect(observation.properties.selection.oneOf).toEqual([
+      { type: 'object', properties: { action: { type: 'string', const: 'RECORD_IF_NONE' } },
+        required: ['action'], additionalProperties: false },
+      { type: 'object', properties: { action: { type: 'string', const: 'REPLACE_PENDING' },
+        expectedSelectionToken: observation.properties.goalId },
+        required: ['action', 'expectedSelectionToken'], additionalProperties: false },
+    ]);
+    const id = '6f2b76e1-8ef1-4c1f-9a54-3f14b6c6f0a2';
+    const raw = {mode:'CURRENT_GOAL_OBSERVATION',content:'晚饭后一起散步十分钟',expectedCaseVersion:2,
+      formulationId:id,formulationVersion:1,goalId:id,goalVersion:2};
+    expect(CreateCaseMessageRequest.safeParse({...raw,selection:{action:'RECORD_IF_NONE'}}).success).toBe(true);
+    expect(CreateCaseMessageRequest.safeParse({...raw,selection:{action:'REPLACE_PENDING',expectedSelectionToken:id}}).success).toBe(true);
+    for (const bad of [
+      raw, {...raw,selection:{action:'REPLACE_PENDING'}},
+      {...raw,selection:{action:'RECORD_IF_NONE',expectedSelectionToken:id}},
+      {...raw,selection:{action:'RECORD_IF_NONE'},sourceId:id},
+      {...raw,selection:{action:'RECORD_IF_NONE'},mode:'FIRST_GOAL_BASELINE'},
+      {...raw,selection:{action:'RECORD_IF_NONE'},content:'  '},
+    ]) {
+      expect(CreateCaseMessageRequest.safeParse(bad).success).toBe(false);
+    }
   });
 
   it('provides exactly a read-only authenticated receipt projection and requires the original key', () => {

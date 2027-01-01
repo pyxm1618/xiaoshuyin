@@ -41,6 +41,7 @@ import {
   type ManualReviewHeader, type ManualReviewRecord, type ManualReviewRef, type ManualReviewCreation,
 
   sampleDatabaseReleaseClock,
+  setProblemFormulationFamilyManagementIdentity,
   getSceneNodeState,
   getScenePackageBinding,
   listAccessibleDigitalUseRecheckTriageRefs,
@@ -1258,7 +1259,7 @@ async function withVerifiedManualMutation<T>(pool:pg.Pool,input:MutationInput,wo
     if(!account||!person||person.id!==input.actor.personId||input.session!.accountId!==input.actor.accountId||
       !hasAuthenticatedSessionAuthority({status:account.status,sessionEpoch:account.session_epoch},input.session!.epoch)||
       (await lockPersonForRead(tx,person.id))?.account_id!==input.actor.accountId)throw httpError('UNAUTHENTICATED');
-    await tx.query('SELECT app.set_identity_context($1,$2)',[input.actor.accountId,'FAMILY_MANAGEMENT']);
+    await setProblemFormulationFamilyManagementIdentity(tx, input.actor.accountId);
     await assertIdentityContextMatches(tx,familyManagementRlsContext(input));
     const family=await resolveCurrentFamily(tx,input.actor.personId);
     if(family.status!=='RESOLVED'||family.family.id!==input.familyId)throw httpError('CASE_NOT_FOUND');
@@ -2621,7 +2622,7 @@ export async function recheckDigitalUseProblemFormulation(
       // Existing identity-to-current-Family entry seam: the Account and
       // Person remain pinned in this very transaction; all case business
       // reads/locks/slots use FAMILY_MANAGEMENT after the explicit switch.
-      await tx.query('SELECT app.set_identity_context($1, $2)', [input.actor.accountId, 'FAMILY_MANAGEMENT']);
+      await setProblemFormulationFamilyManagementIdentity(tx, input.actor.accountId);
       await assertIdentityContextMatches(tx, familyManagementRlsContext(input));
       const family = await resolveCurrentFamily(tx, input.actor.personId);
       if (family.status !== 'RESOLVED' || family.family.id !== input.familyId) throw httpError('CASE_NOT_FOUND');

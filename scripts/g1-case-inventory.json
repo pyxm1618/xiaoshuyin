@@ -6138,7 +6138,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "ec78e8620df4bac2f440c727afc3cb0511e1119d7a9ad8e8e3e1827065d53aad", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "9da910f590df709a40e0b610998dfbd4d48265abedd904cab62e8f10cbe54794", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -6169,7 +6169,7 @@
     ["publishes the strict Scene node write body used by A3000 and A3002 (V1-D09/D11, T1304)"],
     ["publishes the strict authorized A2001 after-advice Scene view and Zod validation"]
   ] },
-  "tests/integration/openapi-evidence.test.ts": { "sourceSha256": "0a85ed643b873dba8dd98b8e84d9566b7f8cf69a2819ac35939af7e2181db89a", "cases": [
+  "tests/integration/openapi-evidence.test.ts": { "sourceSha256": "fee5ca9999c6d929ab2f280507264a751296c703bcf8cd5b564a21a572365293", "cases": [
     ["Generated OpenAPI — Message operation (T028)","contains exactly the approved message path and operationId"],
     ["Generated OpenAPI — Message operation (T028)","declares the uuid path parameter and required 8..128 Idempotency-Key header"],
     ["Generated OpenAPI — Message operation (T028)","exposes no generic Evidence / FACT route"],
@@ -6188,7 +6188,7 @@
     ["Generated OpenAPI — Slice 4 participation surface","keeps the frozen state enum"],
     ["Generated OpenAPI — Slice 4 participation surface","public invite projection excludes private identifiers"]
   ] },
-  "tests/integration/openapi-runtime-drift.test.ts": { "sourceSha256": "bd22ec42292603b833f8fc0a978bf40205d96a15241070e705b595fa6451e01b", "cases": [
+  "tests/integration/openapi-runtime-drift.test.ts": { "sourceSha256": "fd7c621c931285c97ede29bfd755cac9e709321a07f3467135268d34de9e7757", "cases": [
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","B04-38-C publishes a non-any A1001 input component without narrowing generic responses"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Case operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
