@@ -14,7 +14,7 @@ import type { PoolClient } from 'pg';
 import { getCaseForUpdate, type CaseRow, type CasePhaseValue } from './cases.js';
 import { canonicalJson, hashPayload } from './idempotency.js';
 import { decideOrdinaryProgression } from './safety/guard.js';
-import { listCurrentSceneEvidenceStatements, readDigitalUseAssessmentTarget, type SceneEvidenceStatementRow } from './scene-runtime-repository.js';
+import { getSceneEvidenceText, listCurrentSceneEvidenceStatements, readDigitalUseAssessmentTarget, type SceneEvidenceStatementRow } from './scene-runtime-repository.js';
 
 type Tx = PoolClient;
 
@@ -542,6 +542,13 @@ interface RecheckTriageScope {
   asOf: Date;
 }
 
+interface RecheckConflictReadScope extends RecheckTriageScope {
+  authorizedTriageRefs: readonly EvidenceRef[];
+}
+
+type DigitalUseConflictReportRow = Pick<SceneEvidenceStatementRow,
+  'id' | 'subject_person_id' | 'confirmation_status' | 'conflict_group_id' | 'content'>;
+
 // Match the existing current-target DUA adapter, but enumerate only refs
 // before acquiring source authority. Never interpret a partially accessible
 // triage snapshot: an omitted report could change conflict or priority.
@@ -600,6 +607,44 @@ export async function readAccessibleDigitalUseRecheckTriage(
   );
   if (rows.length !== refs.length) return null;
   return { refs, rows, nextSourceActivationAt: activation.next_activation_at };
+}
+
+/**
+ * C01's conflict check has the same locked current target basis as triage.
+ * Select only report metadata (never the whole Case's assertion bodies), then
+ * require the entire relevant set to be present in that authorized basis and
+ * still source-accessible. Existing source access includes all group peers.
+ */
+async function readDigitalUseRecheckConflictReports(
+  tx: Tx,
+  scope: RecheckConflictReadScope
+): Promise<DigitalUseConflictReportRow[]> {
+  const { rows: metadata } = await tx.query<Omit<DigitalUseConflictReportRow, 'content'>>(
+    `SELECT a.id, a.subject_person_id, a.confirmation_status, a.conflict_group_id
+       FROM assertions a WHERE ${RECHECK_TRIAGE_SCOPE}
+         AND (a.content ~ '^DUA:v1:a1001[.]duration[.][^:]*:'
+           OR starts_with(a.content, 'DUA:v1:a1001.impact.sleep:')
+           OR starts_with(a.content, 'DUA:v1:a1001.impact.study_or_necessary_affairs:')
+           OR starts_with(a.content, 'DUA:v1:a1001.impact.real_world_activity_displacement:'))
+       ORDER BY a.recorded_at ASC, a.id ASC`,
+    [scope.familyId, scope.caseId, scope.targetPersonId, scope.asOf]
+  );
+  const refs = canonicalEvidenceRefs(metadata.map(({ id }) => ({ type: 'ASSERTION', id })));
+  const triageKeys = new Set(scope.authorizedTriageRefs.map(canonicalEvidenceKey));
+  const allowed = await listFormulationAccessibleEvidenceRefs(tx, scope.caseId, refs);
+  if (allowed.length !== refs.length || refs.some((ref) => !triageKeys.has(canonicalEvidenceKey(ref)))) {
+    throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'formulation source is unavailable for this purpose');
+  }
+
+  const reports: DigitalUseConflictReportRow[] = [];
+  for (const row of metadata) {
+    const content = await getSceneEvidenceText(tx, { caseId: scope.caseId, ref: { type: 'ASSERTION', id: row.id } });
+    if (content === null) {
+      throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'formulation source is unavailable for this purpose');
+    }
+    reports.push({ ...row, content });
+  }
+  return reports;
 }
 
 export async function resolveEvidenceRefs(
@@ -815,6 +860,24 @@ export async function validateFormulationContent(
   caseId: string,
   content: ProblemFormulationContent
 ): Promise<AuthoritativeEvidenceSet> {
+  return validateFormulationContentCore(tx, caseId, content);
+}
+
+/** Only the locked 008 C01 same-case recheck uses this target-scoped reader. */
+export async function validateDigitalUseRecheckFormulationContent(
+  tx: Tx,
+  scope: RecheckConflictReadScope,
+  content: ProblemFormulationContent
+): Promise<AuthoritativeEvidenceSet> {
+  return validateFormulationContentCore(tx, scope.caseId, content, scope);
+}
+
+async function validateFormulationContentCore(
+  tx: Tx,
+  caseId: string,
+  content: ProblemFormulationContent,
+  recheckScope?: RecheckConflictReadScope
+): Promise<AuthoritativeEvidenceSet> {
   if (content.evidenceRefs.length < 1) {
     throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'evidenceRefs is empty');
   }
@@ -936,7 +999,7 @@ export async function validateFormulationContent(
     }
   }
 
-  await validateFormulationConflicts(tx, caseId, content, authoritative);
+  await validateFormulationConflictsCore(tx, caseId, content, authoritative, undefined, undefined, recheckScope);
   return authoritative;
 }
 
@@ -948,13 +1011,25 @@ export async function validateFormulationConflicts(
   confirmedSourceOwner?: string,
   asOf?: Date
 ): Promise<void> {
+  return validateFormulationConflictsCore(tx, caseId, content, authoritative, confirmedSourceOwner, asOf);
+}
+
+async function validateFormulationConflictsCore(
+  tx: Tx,
+  caseId: string,
+  content: ProblemFormulationContent,
+  authoritative: AuthoritativeEvidenceSet,
+  confirmedSourceOwner?: string,
+  asOf?: Date,
+  recheckScope?: RecheckConflictReadScope
+): Promise<void> {
   const positiveSupport = [
     ...(content.primaryProblem.evidenceRefs ?? []),
     ...content.keyFactors.flatMap((factor) => factor.evidenceRefs),
   ];
   const coveredConflictGroups = new Set<string>();
   const { reportConflicts, groupIds } = await conflictingDigitalUseReportSets(
-    tx, caseId, content, authoritative, positiveSupport, confirmedSourceOwner
+    tx, caseId, content, authoritative, positiveSupport, confirmedSourceOwner, recheckScope
   );
   for (const conflict of content.conflicts) {
     await validateConflictItem(tx, caseId, conflict, authoritative, reportConflicts, asOf);
@@ -1044,17 +1119,23 @@ async function conflictingDigitalUseReportSets(
   content: ProblemFormulationContent,
   authoritative: AuthoritativeEvidenceSet,
   positiveSupport: readonly EvidenceRef[],
-  confirmedSourceOwner?: string
+  confirmedSourceOwner?: string,
+  recheckScope?: RecheckConflictReadScope
 ): Promise<{ reportConflicts: Map<string, Set<string>>; groupIds: Set<string> }> {
   const reportConflicts = new Map<string, Set<string>>();
   const groupIds = new Set<string>();
   const target = await readDigitalUseAssessmentTarget(tx, caseId);
+  if (recheckScope && (recheckScope.caseId !== caseId || target !== recheckScope.targetPersonId)) {
+    throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'formulation source is unavailable for this purpose');
+  }
   if (target === null && !authoritative.refs.some(({ type }) => type === 'ASSERTION')) {
     return { reportConflicts, groupIds };
   }
   const snapshot = new Set(authoritative.refs.map(canonicalEvidenceKey));
   const support = new Set(positiveSupport.map(canonicalEvidenceKey));
-  const reportRows = await listCurrentSceneEvidenceStatements(tx, caseId, 'DUA:v1:a1001.');
+  const reportRows = recheckScope
+    ? await readDigitalUseRecheckConflictReports(tx, recheckScope)
+    : await listCurrentSceneEvidenceStatements(tx, caseId, 'DUA:v1:a1001.');
   const fields = new Map<string, {
     code: string;
     reports: { ref: EvidenceRef; payload: string; groupId: string | null; disputed: boolean }[];

@@ -6639,9 +6639,11 @@
     ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","limits real series growth: SDK overflow prevents precise windows without changing request success"],
     ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","uses the existing full application and real HTTP, without adding a metrics endpoint or changing access"]
   ] },
-  "tests/integration/problem-formulation-material-recheck.test.ts": { "sourceSha256": "36b55cd0d1bafa4bfc38cccb44be65e26faf5c26534ba4dc82a7afd2934637a3", "cases": [
+  "tests/integration/problem-formulation-material-recheck.test.ts": { "sourceSha256": "3c49e283fe3b0bfed1da0fb9e699d5c4e056eb92ac6b9f23d478294a624b1aec", "cases": [
     ["M1PF C01 an assessment policy that expires while the same transaction awaits its candidate cannot settle that candidate"],
     ["M1PF C01 another actual correction can recheck a previous automatic successor without claiming a previous manual amendment"],
+    ["M1PF C01 central conflict projection reads only authorized exact target report IDs, not unrelated same-case structured material"],
+    ["M1PF C01 central narrow conflict projection still requires both actual duration reports and preserves valid conflict"],
     ["M1PF C01 earlier manually amended and explicitly confirmed understanding is preserved; current public correction cannot reconcile GOALS NEEDS_REVIEW"],
     ["M1PF C01 future validFrom boundary crossing during post-receipt authority queries rolls back stale candidate (actor source)"],
     ["M1PF C01 future validFrom boundary crossing during post-receipt authority queries rolls back stale candidate (target source)"],
@@ -6655,6 +6657,7 @@
     ["M1PF C01 physical successful receipt UPDATE crosses a real policy deadline and must roll back every write including the receipt"],
     ["M1PF C01 physical successful receipt UPDATE crosses real session expiry independently of assessment policy"],
     ["M1PF C01 rejects unavailable same-case participant structured source before triage body projection (B synthetic contrast)"],
+    ["M1PF C01 rejects unavailable same-case participant structured source before triage body projection (DURATION synthetic contrast)"],
     ["M1PF C01 rejects unavailable same-case participant structured source before triage body projection (F synthetic contrast)"],
     ["M1PF C01 replay rechecks current purpose policy and does not reuse a cached body after policy becomes unknown"],
     ["M1PF C01 stale node, wrong target and another family cannot acquire a candidate; persisted 01003 lineage is required"],

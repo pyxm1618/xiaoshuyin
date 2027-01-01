@@ -79,6 +79,7 @@ import {
   transitionProblemFormulationStatus,
   validateFormulationConflicts,
   validateFormulationContent,
+  validateDigitalUseRecheckFormulationContent,
   revalidateStoredEvidenceDependencies,
   reassessmentBasisFingerprint,
   validateReassessmentBasis,
@@ -2429,7 +2430,10 @@ export async function recheckDigitalUseProblemFormulation(
         const candidate = await supplyCandidate(tx);
         if (!candidate) throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT', 'current review basis unavailable');
         if (candidate.sceneFit !== 'DIGITAL_USE') throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID');
-        const authoritative = await validateAccessibleFormulationContent(tx, input.caseId, candidate);
+        await assertFormulationSourcesAccessible(tx, input.caseId, candidate);
+        const authoritative = await validateDigitalUseRecheckFormulationContent(tx, {
+          ...triageScope, asOf: triageAsOf, authorizedTriageRefs: triage.refs,
+        }, candidate);
         const persons = await processingPersonIds(tx, { actor: input.actor, caseRow, authoritative });
         const compliance = await runComplianceGate(tx, persons, 'PUBLIC');
         const mandatory = mandatoryDependencies(authoritative, compliance);

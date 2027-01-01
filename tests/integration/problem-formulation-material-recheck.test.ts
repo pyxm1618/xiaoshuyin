@@ -6,7 +6,7 @@ import * as central from '../../apps/server/api/src/services/problem-formulation
 import { buildDigitalUseProblemFormulationCandidate, readDigitalUseProblemFormulationSources } from '../../apps/server/api/src/services/digital-use-problem-formulation.js';
 import { projectIntegratedTriageEvidence } from '../../apps/server/api/src/services/digital-use-triage-evidence.js';
 import { evaluateIntegratedTriage } from '@xiaoshuyin/scenes/digital-use';
-import { listFormulationAccessibleEvidenceRefs, readAccessibleDigitalUseRecheckTriage, recordStatement, type ProblemFormulationContent } from '@xiaoshuyin/domain';
+import { listFormulationAccessibleEvidenceRefs, readAccessibleDigitalUseRecheckTriage, recordStatement, lockFamilyForPrimaryDecision, lockCaseForProblemFormulation, validateDigitalUseRecheckFormulationContent, type ProblemFormulationContent } from '@xiaoshuyin/domain';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { signToken, verifyToken } from '../../apps/server/api/src/auth/session-token.js';
@@ -662,7 +662,7 @@ it('M1PF C01 physical successful receipt UPDATE crosses a real policy deadline a
 // resolution, and count SQL statements selecting structured assertion bodies
 // (without inspecting or logging their actual values).
 async function observeC01Sql<T>(pool:pg.Pool, action:()=>Promise<T>,
-  afterQuery?:(statement:string,query:(sql:string,values?:unknown[])=>Promise<any>)=>Promise<void>) {
+  afterQuery?:(statement:string,query:(sql:string,values?:unknown[])=>Promise<any>,parameters:unknown)=>Promise<void>) {
   const originalConnect=pool.connect.bind(pool);
   const familyPurposes:string[]=[];
   let rawStructuredReads=0;
@@ -684,7 +684,7 @@ async function observeC01Sql<T>(pool:pg.Pool, action:()=>Promise<T>,
       const result=await query(sql,...args);
       if(statement==='COMMIT'||statement==='ROLLBACK')settlementPrecedingStatements.push(previousStatement);
       previousStatement=statement;
-      if(afterQuery)await afterQuery(statement,query);
+      if(afterQuery)await afterQuery(statement,query,args[0]);
       return result;
     }) as typeof client.query;
     client.release=((...args:any[])=>{
@@ -713,9 +713,13 @@ it('M1PF C01 performs the first actual Family membership resolution only in FAMI
   }finally{await fx.cleanup()}
 },60_000);
 
-it.each(['B','F'] as const)('M1PF C01 rejects unavailable same-case participant structured source before triage body projection (%s synthetic contrast)',async(selection)=>{
+it.each(['B','F','DURATION'] as const)('M1PF C01 rejects unavailable same-case participant structured source before triage body projection (%s synthetic contrast)',async(selection)=>{
   const fx=await preparedRecheck();
   try{
+    // Preserve an actual earlier authorized set in the duration control.
+    // The central checker itself must independently reject its later gap.
+    const prior=selection==='DURATION'?await currentAuthorizedRecheckFixture(fx):null;
+    const prefix=selection==='DURATION'?'DUA:v1:a1001.duration.learning_research_homework:':'DUA:v1:01003.family_relationship:';
     // Two genuine authenticated subjects in one family and case; use the
     // existing invitation/identity binding and participation response routes.
     const invitation=await invite(fx.app,fx.manager.token,fx.caseId,fx.targetPersonId);
@@ -746,11 +750,12 @@ it.each(['B','F'] as const)('M1PF C01 rejects unavailable same-case participant 
       (family_id,case_id,subject_person_id,source_person_id,source_message_id,source_kind,
        occurred_time_state,confirmation_status,kind,content)
       VALUES ($1,$2,$3,$3,$4,'SELF_STATEMENT','UNKNOWN','UNCONFIRMED','STATEMENT',$5) RETURNING id`,
-      [fx.familyId,fx.caseId,fx.targetPersonId,privateMessage,'DUA:v1:01003.family_relationship:'+JSON.stringify({state:'KNOWN',selection})]);
+      [fx.familyId,fx.caseId,fx.targetPersonId,privateMessage,prefix+JSON.stringify(selection==='DURATION'
+        ?{state:'KNOWN',minutesPerDay:70,certainty:'ESTIMATE'}:{state:'KNOWN',selection})]);
     const {rows:[ownRow]}=await fx.adminPool.query(`SELECT a.id FROM assertions a WHERE a.case_id=$1 AND a.source_person_id=$2
-       AND starts_with(a.content,'DUA:v1:01003.family_relationship:')
+       AND starts_with(a.content,$3)
        AND NOT EXISTS(SELECT 1 FROM assertions s WHERE s.supersedes_id=a.id)`,
-       [fx.caseId,fx.manager.personId]);
+       [fx.caseId,fx.manager.personId,prefix]);
     const ownRef={type:'ASSERTION' as const,id:ownRow.id as string};
     const privateRef={type:'ASSERTION' as const,id:privateRow.id as string};
     const allowed=await withRlsTransaction(fx.pool,{...fx.input.actor,familyId:fx.familyId,purpose:'FAMILY_MANAGEMENT'},
@@ -775,6 +780,27 @@ it.each(['B','F'] as const)('M1PF C01 rejects unavailable same-case participant 
     expect(proof.value.status).toBe(422);
     expect(proof.value.body).toMatchObject({code:'PROBLEM_FORMULATION_EVIDENCE_INVALID'});
     expect(after).toEqual(before);
+    if(prior!==null){
+      // The first triage check already denies this real inaccessible target
+      // report. Independently exercise the new 008 central checker under
+      // the same existing write-path Family/Case locks with only the previously
+      // authorized candidate; it must not read *any* report body to reject.
+      const narrow=await observeCentralConflictProjection(fx,prior.relevant,()=>withRlsTransaction(fx.pool,
+        {...fx.input.actor,familyId:fx.familyId,purpose:'FAMILY_MANAGEMENT'},async(tx)=>{
+          expect(await lockFamilyForPrimaryDecision(tx,fx.familyId)).toBe(true);
+          expect((await lockCaseForProblemFormulation(tx,fx.caseId))?.id).toBe(fx.caseId);
+          const {rows:[clock]}=await tx.query('SELECT clock_timestamp() AS t');
+          return validateDigitalUseRecheckFormulationContent(tx,{familyId:fx.familyId,caseId:fx.caseId,
+            targetPersonId:fx.targetPersonId,asOf:clock.t as Date,authorizedTriageRefs:prior.triageRefs},prior.candidate);
+        }).then(value=>({value,error:null}),error=>({value:null,error})));
+      expect(narrow.value.error).toMatchObject({code:'PROBLEM_FORMULATION_EVIDENCE_INVALID'});
+      expect(narrow.broadBodyReads).toBe(0);
+      expect(narrow.exactIdBodyReads).toBe(0);
+      expect(narrow.rawStructuredReads).toBe(0);
+      expect(await fx.snapshot()).toEqual(before);
+      console.log('C01_CENTRAL_UNAVAILABLE_DURATION '+JSON.stringify({code:narrow.value.error?.code,
+        broadBodyReads:narrow.broadBodyReads,exactIdBodyReads:narrow.exactIdBodyReads,unchanged:true}));
+    }
   }finally{await fx.cleanup()}
 },60_000);
 
@@ -1007,6 +1033,125 @@ it.each(['target','actor'] as const)('M1PF C01 future validFrom boundary crossin
       expect(settled.pf).toHaveLength(2);
       expect(settled.pf.at(-1)?.dependency_refs).toEqual(expect.arrayContaining([{type:'EVIDENCE',evidence:{type:'ASSERTION',id:fx.evidence.id}}]));
       expect(await fx.count()-slotsBefore).toBe(1);
+    }
+  }finally{await fx.cleanup()}
+},60_000);
+
+
+// Isolate 008's actual validation SQL from the historical PRESENT supplier.
+// This is the central seam only: the future 012 supplier must construct its
+// own current candidate under the shared owner locks, not call old PRESENT.
+async function observeCentralConflictProjection<T>(fx:Awaited<ReturnType<typeof preparedRecheck>>,
+  allowed:ReadonlySet<string>, action:()=>Promise<T>) {
+  let broadBodyReads=0,targetExactSetBodyReads=0,exactIdBodyReads=0,unexpectedIdReads=0;
+  const proof=await observeC01Sql(fx.pool,action,async(statement,_query,parameters)=>{
+    const compact=statement.replace(/\s+/g,' ').trim();
+    const raw=compact.search(/\bFROM assertions a\b/i);
+    if(raw>=0&&/\ba\.content\b/.test(compact.slice(0,raw))){
+      if(/a\.subject_person_id\s*=\s*\$3/i.test(compact)&&/a\.id\s*=\s*ANY\(/i.test(compact))targetExactSetBodyReads++;
+      else broadBodyReads++;
+    }
+    if(/^SELECT content FROM assertions WHERE id = \$1 AND case_id = \$2\b/i.test(compact)){
+      exactIdBodyReads++;
+      if(!Array.isArray(parameters)||typeof parameters[0]!=='string'||!allowed.has(parameters[0]))unexpectedIdReads++;
+    }
+  });
+  return {...proof,broadBodyReads,targetExactSetBodyReads,exactIdBodyReads,unexpectedIdReads};
+}
+
+async function currentAuthorizedRecheckFixture(fx:Awaited<ReturnType<typeof preparedRecheck>>){
+  return withRlsTransaction(fx.pool,{...fx.input.actor,familyId:fx.familyId,purpose:'FAMILY_MANAGEMENT'},async(tx)=>{
+    const candidate=await fx.candidate(tx);
+    expect(candidate).not.toBeNull();
+    const {rows:[clock]}=await tx.query('SELECT clock_timestamp() AS t');
+    const triage=await readAccessibleDigitalUseRecheckTriage(tx,{familyId:fx.familyId,caseId:fx.caseId,
+      targetPersonId:fx.targetPersonId,asOf:clock.t as Date});
+    expect(triage).not.toBeNull();
+    const relevant=triage!.rows.filter(row=>
+      /^DUA:v1:a1001\.(?:duration\.[^:]+|impact\.(?:sleep|study_or_necessary_affairs|real_world_activity_displacement)):/s.test(row.content));
+    return {candidate:candidate!,relevant:new Set(relevant.map(row=>row.id)),triageRefs:triage!.refs};
+  });
+}
+
+async function addRecheckStatement(fx:Awaited<ReturnType<typeof preparedRecheck>>,subjectPersonId:string,content:string){
+  return withRlsTransaction(fx.pool,{...fx.input.actor,familyId:fx.familyId,purpose:'FAMILY_MANAGEMENT'},
+    tx=>recordStatement(tx,{familyId:fx.familyId,caseId:fx.caseId,actorAccountId:fx.manager.accountId,
+      actorPersonId:fx.manager.personId,purpose:'FAMILY_MANAGEMENT'},{
+      subjectPersonId,sourcePersonId:fx.manager.personId,
+      sourceKind:subjectPersonId===fx.manager.personId?'SELF_STATEMENT':'OTHER_MEMBER_RELAY',
+      occurredTimeState:'UNKNOWN',confirmationStatus:'UNCONFIRMED',content
+    }));
+}
+
+it('M1PF C01 central conflict projection reads only authorized exact target report IDs, not unrelated same-case structured material',async()=>{
+  const fx=await preparedRecheck();
+  try{
+    // Capture the actual attainable candidate before recording an unrelated,
+    // fully authorized actor-owned statement. The 008 command revalidates its
+    // necessary current target refs under its own locks. The older 012
+    // demonstration preflight is outside this measured scope.
+    const {candidate,relevant}=await currentAuthorizedRecheckFixture(fx);
+    const other=await addRecheckStatement(fx,fx.manager.personId,
+      'DUA:v1:a1001.impact.sleep:'+JSON.stringify({state:'KNOWN',impacted:false}));
+    expect(candidate.evidenceRefs.some(ref=>ref.id===other.id)).toBe(false);
+    expect(relevant.has(other.id)).toBe(false);
+    const before=await fx.snapshot();
+    const count=async()=>Number((await fx.adminPool.query(
+      "SELECT count(*) AS n FROM idempotency_keys WHERE actor_account_id=$1 AND command_type='PROBLEM_FORMULATION_REVIEW_RESOLVE'",
+      [fx.manager.accountId])).rows[0].n);
+    const slotsBefore=await count();
+    const proof=await observeCentralConflictProjection(fx,relevant,
+      ()=>central.recheckDigitalUseProblemFormulation(fx.pool,fx.input,async()=>candidate));
+    console.log('C01_CENTRAL_CONFLICT_SCOPE '+JSON.stringify({status:proof.value.status,broadBodyReads:proof.broadBodyReads,
+      targetExactSetBodyReads:proof.targetExactSetBodyReads,exactIdBodyReads:proof.exactIdBodyReads,unexpectedIdReads:proof.unexpectedIdReads,
+      authorizedTargetReportCount:relevant.size,receiptDelta:await count()-slotsBefore}));
+    expect(proof.value.status).toBe(201);
+    expect(proof.broadBodyReads).toBe(0);
+    expect(proof.targetExactSetBodyReads).toBeGreaterThan(0);
+    expect(proof.exactIdBodyReads).toBe(relevant.size);
+    expect(proof.unexpectedIdReads).toBe(0);
+    expect(proof.settlementPrecedingStatements).toEqual([expect.stringContaining('clock_timestamp() AS release_at')]);
+    expect((await fx.snapshot()).pf).toHaveLength(before.pf.length+1);
+    expect(await count()-slotsBefore).toBe(1);
+  }finally{await fx.cleanup()}
+},60_000);
+
+it('M1PF C01 central narrow conflict projection still requires both actual duration reports and preserves valid conflict',async()=>{
+  const fx=await preparedRecheck();
+  try{
+    const first=await addRecheckStatement(fx,fx.targetPersonId,
+      'DUA:v1:a1001.duration.total_auxiliary:'+JSON.stringify({state:'KNOWN',minutesPerDay:120,certainty:'ESTIMATE'}));
+    const second=await addRecheckStatement(fx,fx.targetPersonId,
+      'DUA:v1:a1001.duration.total_auxiliary:'+JSON.stringify({state:'KNOWN',minutesPerDay:360,certainty:'ESTIMATE'}));
+    const {candidate,relevant}=await currentAuthorizedRecheckFixture(fx);
+    const matching=candidate.conflicts.find(c=>c.evidenceRefs?.some(r=>r.id===first.id)&&c.evidenceRefs?.some(r=>r.id===second.id));
+    expect(matching).toBeDefined();
+    expect(relevant.has(first.id)&&relevant.has(second.id)).toBe(true);
+    const before=await fx.snapshot();
+    const omitted=await observeCentralConflictProjection(fx,relevant,
+      ()=>central.recheckDigitalUseProblemFormulation(fx.pool,fx.input,async()=>({
+        ...candidate,conflicts:candidate.conflicts.filter(c=>c!==matching),
+        evidenceRefs:candidate.evidenceRefs.filter(r=>r.id!==second.id),
+        dependencyRefs:candidate.dependencyRefs.filter(d=>d.type!=='EVIDENCE'||d.evidence.id!==second.id),
+      })));
+    const afterOmitted=await fx.snapshot();
+    expect(omitted.value.status).toBe(422);
+    expect(omitted.value.body).toMatchObject({code:'PROBLEM_FORMULATION_EVIDENCE_INVALID'});
+    expect(afterOmitted).toEqual(before);
+    const accepted=await observeCentralConflictProjection(fx,relevant,
+      ()=>central.recheckDigitalUseProblemFormulation(fx.pool,{...fx.input,idempotencyKey:randomUUID()},async()=>candidate));
+    expect(accepted.value.status).toBe(201);
+    const {rows:[current]}=await fx.adminPool.query('SELECT conflicts FROM problem_formulations WHERE case_id=$1 ORDER BY version DESC LIMIT 1',[fx.caseId]);
+    const preserved=current.conflicts.some((c:any)=>c.evidenceRefs?.some((r:any)=>r.id===first.id)&&c.evidenceRefs?.some((r:any)=>r.id===second.id));
+    expect(preserved).toBe(true);
+    console.log('C01_CENTRAL_DURATION_CONFLICT '+JSON.stringify({omittedStatus:omitted.value.status,acceptedStatus:accepted.value.status,
+      omittedWide:omitted.broadBodyReads,acceptedWide:accepted.broadBodyReads,omittedExact:omitted.exactIdBodyReads,
+      acceptedExact:accepted.exactIdBodyReads,unexpected:omitted.unexpectedIdReads+accepted.unexpectedIdReads,
+      eligibleTargetReports:relevant.size,preserved,unchangedOnRejection:JSON.stringify(afterOmitted)===JSON.stringify(before)}));
+    for(const result of [omitted,accepted]){
+      expect(result.broadBodyReads).toBe(0);
+      expect(result.exactIdBodyReads).toBe(relevant.size);
+      expect(result.unexpectedIdReads).toBe(0);
     }
   }finally{await fx.cleanup()}
 },60_000);
