@@ -505,7 +505,7 @@ it('M1.4 explicitly carries, discards and adopts a selected current source witho
  }finally{await ctx.cleanup();}
 },60000);
 
-type ExactQuantityCase={name:string;source:string;event:string;unitQuote:string;typedValue:number|boolean;measurement:Record<string,unknown>;direction:string;expected:boolean};
+type ExactQuantityCase={name:string;source:string;context?:string;event:string;unitQuote:string;typedValue:number|boolean;measurement:Record<string,unknown>;direction:string;expected:boolean};
 const exactCount={kind:'EVENT_COUNT',countUnit:'TIMES',episodeStart:'开始发生争执',episodeEnd:'恢复正常交流'};
 const durationMinutes={kind:'DURATION',unit:'MINUTE',episodeStart:'开始交谈',episodeEnd:'结束交谈'};
 const durationSeconds={...durationMinutes,unit:'SECOND'};
@@ -547,8 +547,22 @@ const quantityCases:ExactQuantityCase[]=[
  {name:'clock 晚上十点三十分 prefix clipped',source:'昨天晚饭后关灯晚上十点三十分',event:'关灯',unitQuote:'晚上十点',typedValue:1320,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:false},
  {name:'A2 midnight explicitly 晚上00:30 is 00:30',source:'昨天晚饭后关灯晚上00:30',event:'关灯',unitQuote:'晚上00:30',typedValue:30,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:true},
  {name:'A2 midnight 晚上十二点半 is 00:30',source:'昨天晚饭后关灯晚上十二点半',event:'关灯',unitQuote:'晚上十二点半',typedValue:30,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:true},
+ {name:'A2 R2 NOON_1130_ORIGINAL',source:'昨天午饭后收餐桌的时间是中午十一点半',context:'午饭后',event:'收餐桌',unitQuote:'中午十一点半',typedValue:690,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:true},
+ {name:'A2 R2 NOON_NOT_2330',source:'昨天午饭后收餐桌的时间是中午十一点半',context:'午饭后',event:'收餐桌',unitQuote:'中午十一点半',typedValue:1410,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:false},
+ {name:'A2 R2 EXACT_24H_1130',source:'昨天午饭后收餐桌的时间是11:30',context:'午饭后',event:'收餐桌',unitQuote:'11:30',typedValue:690,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:true},
+ {name:'clock 下午一点半 equals 13:30',source:'昨天午饭后收餐桌的时间是下午一点半',context:'午饭后',event:'收餐桌',unitQuote:'下午一点半',typedValue:810,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:true},
+ {name:'clock 下午13:30 is not shifted twice',source:'昨天午饭后收餐桌的时间是下午13:30',context:'午饭后',event:'收餐桌',unitQuote:'下午13:30',typedValue:810,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:true},
+ {name:'clock 中午十二点半 is noon',source:'昨天午饭后收餐桌的时间是中午十二点半',context:'午饭后',event:'收餐桌',unitQuote:'中午十二点半',typedValue:750,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:true},
+ {name:'clock contradictory 中午23:30 stays unconfirmed',source:'昨天午饭后收餐桌的时间是中午23:30',context:'午饭后',event:'收餐桌',unitQuote:'中午23:30',typedValue:1410,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:false},
+ {name:'clock contradictory 凌晨13:30 stays unconfirmed',source:'昨天午饭后收餐桌的时间是凌晨13:30',context:'午饭后',event:'收餐桌',unitQuote:'凌晨13:30',typedValue:810,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:false},
+ {name:'clock ambiguous 上午十二点半 stays unconfirmed',source:'昨天午饭后收餐桌的时间是上午十二点半',context:'午饭后',event:'收餐桌',unitQuote:'上午十二点半',typedValue:30,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:false},
+ {name:'clock midnight 晚上十二点半 is not 12:30',source:'昨天晚饭后关灯时间是晚上十二点半',event:'关灯',unitQuote:'晚上十二点半',typedValue:750,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:false},
  {name:'occurrence 未发生 clipped to 发生',source:'昨天晚饭后交谈未发生',event:'交谈',unitQuote:'发生',typedValue:true,measurement:{kind:'OCCURRENCE'},direction:'BECOME_ABSENT',expected:false},
  {name:'occurrence 没有发生 clipped to 有发生',source:'昨天晚饭后交谈没有发生',event:'交谈',unitQuote:'有发生',typedValue:true,measurement:{kind:'OCCURRENCE'},direction:'BECOME_ABSENT',expected:false},
+ {name:'occurrence ambiguous double negation cannot be clipped to false',source:'昨天晚饭后交谈并不是没有发生',event:'交谈',unitQuote:'没有发生',typedValue:false,measurement:{kind:'OCCURRENCE'},direction:'BECOME_PRESENT',expected:false},
+ {name:'occurrence ambiguous question suffix cannot be clipped to false',source:'昨天晚饭后交谈没有发生吗',event:'交谈',unitQuote:'没有发生',typedValue:false,measurement:{kind:'OCCURRENCE'},direction:'BECOME_PRESENT',expected:false},
+ {name:'occurrence ambiguous alternative question cannot be clipped to false',source:'昨天晚饭后交谈有没有发生',event:'交谈',unitQuote:'没有发生',typedValue:false,measurement:{kind:'OCCURRENCE'},direction:'BECOME_PRESENT',expected:false},
+ {name:'occurrence complete 发生了 actual true',source:'昨天晚饭后交谈发生了',event:'交谈',unitQuote:'发生了',typedValue:true,measurement:{kind:'OCCURRENCE'},direction:'BECOME_ABSENT',expected:true},
  {name:'occurrence 未发生 actual false',source:'昨天晚饭后交谈未发生',event:'交谈',unitQuote:'未发生',typedValue:false,measurement:{kind:'OCCURRENCE'},direction:'BECOME_PRESENT',expected:true},
 ];
 it.each(quantityCases)('Goal M1.4 exact actual source quantity: $name',async t=>{
@@ -568,21 +582,39 @@ it.each(quantityCases)('Goal M1.4 exact actual source quantity: $name',async t=>
    expect(first.status,JSON.stringify(first.body)).toBe(201);
    const ref={type:'DIALOGUE_MESSAGE',id:first.body.id};
    const declaration={statementVersion:'PERSONAL_GOAL_V3',adoption:'ADOPTED',reduction:'NO',originalExpectation:'我原先希望孩子听话，少玩两小时',protections:clarificationProtections,
-     realityChange:{definition:{who:'SELF',context:'晚饭后',event:t.event,recognizer:'本人核对实际发生的生活事件和结束情况'},measurement:t.measurement,
+     realityChange:{definition:{who:'SELF',context:t.context??'晚饭后',event:t.event,recognizer:'本人核对实际发生的生活事件和结束情况'},measurement:t.measurement,
        baseline:{ref,recordedAt:first.body.recordedAt,reportWindow:'昨天',reportClause:slice(t.source,t.source),windowSpan:slice(t.source,'昨天'),
-          contextSpan:slice(t.source,'晚饭后'),eventSpan:slice(t.source,t.event),valueSpan:slice(t.source,t.unitQuote),value:t.typedValue},
+          contextSpan:slice(t.source,t.context??'晚饭后'),eventSpan:slice(t.source,t.event),valueSpan:slice(t.source,t.unitQuote),value:t.typedValue},
        comparison:{direction:t.direction}}};
-   const saved=await req('/goals',{operation:'SAVE',problemFormulationId:pfId,problemFormulationVersion:pfVersion,
+   const savePayload={operation:'SAVE',problemFormulationId:pfId,problemFormulationVersion:pfVersion,
      baselineRefs:[ref],dependencyRefs:[...formulation.dependencyRefs,{type:'EVIDENCE',evidence:ref}],participantResponsibilities:[],
      targetDescription:'不再只要求听话，按本人实际生活记录观察变化，两小时只是原期待',
-     observationMethod:'本人按实际定义和口径记录'+t.event,observationWindow:'下一周',reviewPoint:'周日',parentActions:['我先和家人商量安排'],protectiveConditions:protections,clarification:declaration},ctx.caseVersion);
+     observationMethod:'本人按实际定义和口径记录'+t.event,observationWindow:'下一周',reviewPoint:'周日',parentActions:['我先和家人商量安排'],protectiveConditions:protections,clarification:declaration};
+   const saved=await req('/goals',savePayload,ctx.caseVersion);
    const read=await req('/goals/current');
    if(!t.expected){
      expect(saved.status,JSON.stringify({source:t.source,saved:saved.body})).toBe(409);
+     if(t.name==='A2 R2 NOON_NOT_2330')expect(saved.body.code).toBe('CASE_PHASE_CONFLICT');
      expect(read.body.goal.state).toBe('ABSENT');
      expect(read.body.confirm.decision).toBe('BLOCKED');
      expect((await req('/messages/first-goal-baseline-receipt')).body).toMatchObject({state:'AVAILABLE',content:t.source,messageId:first.body.id});
      expect((await ctx.adminPool.query('SELECT phase,version FROM cases WHERE id=$1',[caseId])).rows[0]).toEqual({phase:'GOALS',version:ctx.caseVersion});
+     if(t.name==='clock ambiguous 上午十二点半 stays unconfirmed'){
+       // The parent's unchanged original and still-unresolved candidate can
+       // be saved as a draft, but neither HTTP nor the ordinary PG final
+       // gate can treat the unclarified time as an adopted observation.
+       const clarification={...declaration,adoption:'DRAFT'};
+       const draft=await req('/goals',{...savePayload,clarification},ctx.caseVersion);
+       expect(draft.status,JSON.stringify(draft.body)).toBe(201);
+       const current=await req('/goals/current');
+       expect(current.body.goal.content.value.clarification).toEqual(clarification);
+       expect(current.body.confirm.decision).toBe('BLOCKED');
+       expect((await req('/goals',{operation:'CONFIRM',goalId:draft.body.goalId,goalVersion:draft.body.goalVersion},draft.body.caseVersion)).status).toBe(409);
+       await expect(withRlsTransaction(pool,{familyId:ctx.familyId,accountId:manager.accountId,personId:manager.personId,purpose:'FAMILY_MANAGEMENT'},tx=>
+         tx.query('SELECT app.confirm_goal_transition($1,$2,$3,$4,$5)',[caseId,draft.body.caseVersion,draft.body.goalId,draft.body.goalVersion,manager.personId]))).rejects.toMatchObject({code:'23514'});
+       expect((await ctx.adminPool.query('SELECT c.phase,g.confirmation_state,m.content FROM cases c JOIN goals g ON g.case_id=c.id JOIN dialogue_messages m ON m.id=$3 WHERE c.id=$1 AND g.goal_id=$2',[caseId,draft.body.goalId,first.body.id])).rows[0])
+         .toEqual({phase:'GOALS',confirmation_state:'UNCONFIRMED',content:t.source});
+     }
    }else{
      expect(saved.status,JSON.stringify({source:t.source,saved:saved.body})).toBe(201);
      expect(read.body.confirm.decision).toBe('ALLOWED');
@@ -597,6 +629,58 @@ it.each(quantityCases)('Goal M1.4 exact actual source quantity: $name',async t=>
      const recorded=(await ctx.adminPool.query("SELECT g.confirmation_state,c.phase,g.clarification->'realityChange'->'baseline'->'value' AS observed FROM goals g JOIN cases c ON c.id=g.case_id WHERE g.goal_id=$1 AND g.version=$2",
        [saved.body.goalId,saved.body.goalVersion])).rows[0];
      expect(recorded).toEqual({confirmation_state:'CONFIRMED',phase:'PLANNING',observed:t.typedValue});
+     expect((await ctx.adminPool.query('SELECT content FROM dialogue_messages WHERE id=$1 AND case_id=$2',[first.body.id,caseId])).rows[0].content).toBe(t.source);
    }
  }finally{await pool.end();await ctx.cleanup();}
+},60000);
+
+// Read-only private parser verification: independently specify the complete
+// 0–23 hour result for the supported qualifiers in the same minute. This
+// tests the real migration function, not an application-side replica.
+// The authenticated HTTP cases above still test the ordinary-role writes.
+it('Goal M1.4 clock grammar resolves only uniquely compatible hour candidates',async()=>{
+  const admin=new pg.Pool({connectionString:process.env.TEST_ADMIN_DATABASE_URL});
+  const nil=null;
+  const morning=[0,1,2,3,4,5,6,7,8,9,10,11,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil];
+  const hoursByQualifier:Record<string,(number|null)[]>={
+    上午:morning,早上:morning,早晨:morning,
+    凌晨:[0,1,2,3,4,5,6,nil,nil,nil,nil,nil,0,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil],
+    中午:[nil,13,nil,nil,nil,nil,nil,nil,nil,nil,nil,11,12,13,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil],
+    下午:[nil,13,14,15,16,17,18,19,20,21,22,23,12,13,14,15,16,17,18,19,20,21,22,23],
+    晚上:[0,1,2,3,4,17,18,19,20,21,22,23,0,nil,nil,nil,nil,17,18,19,20,21,22,23],
+  };
+  const han=['零','一','二','三','四','五','六','七','八','九','十','十一','十二','十三','十四','十五','十六','十七','十八','十九','二十','二十一','二十二','二十三'];
+  const fixtures:{body:string;span:{start:number;end:number};expected:number|null}[]=[];
+  const add=(quote:string,expected:number|null,body='本人记录完成时间是'+quote+'。')=>fixtures.push({body,span:slice(body,quote),expected});
+  for(const [qualifier,row] of Object.entries(hoursByQualifier)){
+    expect(row,qualifier).toHaveLength(24);
+    for(const [hour,result] of row.entries()){
+      const value=result===null?null:result*60+30;
+      add(qualifier+String(hour).padStart(2,'0')+':30',value);
+      add(qualifier+han[hour]+'点半',value);
+      if(hour<10)add(qualifier+hour+':30',value);
+    }
+  }
+  for(let hour=0;hour<24;hour++){
+    add(String(hour).padStart(2,'0')+':30',hour*60+30);
+    add(han[hour]+'点半',hour===0||hour>12?hour*60+30:null);
+  }
+  add('上午０４：３０',270);
+  add('下午 13:30',810);
+  add('晚上十点三十分',1350);
+  add('中午十一点三十分',690);
+  add('上午9:75',null);
+  add('凌晨24:00',null);
+  add('11:30',null,'本人记录完成时间是中午11:30。');
+  add('4:30',null,'本人记录完成时间是早晨4:30。');
+  add('凌晨3:30',null,'本人记录完成时间是下午凌晨3:30。');
+  add('下午13:30',null,'本人记录完成时间是下午13:30:05。');
+  add('中午十一点半',null,'本人记录完成时间是中午十一点半左右。');
+  try{
+    const {rows}=await admin.query<{body:string;span:{start:number;end:number};expected:number|null;actual:number|null}>(
+      "SELECT x.*,app.goal_v3_actual_value(x.body,x.span,'{\"kind\":\"TIME_OF_DAY\"}'::jsonb) AS actual FROM jsonb_to_recordset($1::jsonb) x(body text,span jsonb,expected integer)",
+      [JSON.stringify(fixtures)]);
+    expect(rows).toHaveLength(fixtures.length);
+    for(const row of rows)expect(row.actual,JSON.stringify(row)).toBe(row.expected);
+  }finally{await admin.end();}
 },60000);
