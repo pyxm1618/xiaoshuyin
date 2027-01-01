@@ -12,7 +12,12 @@ import { createHash } from 'node:crypto';
 import type { HistoricalProblemPrimaryType } from '@xiaoshuyin/contracts';
 import { withAuthorizedCaseRead, type AuthorizedCaseReadInput } from '../auth/case-read-release.js';
 import { readCaregiverWithdrawalHistory } from '../../../../../packages/domain/src/caregiver-withdrawal-history.js';
+import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
+import type { TokenPayload } from '../auth/session-token.js';
 import { isLiveDeterministicPrimary } from './digital-use-problem-formulation.js';
+import { assertAssessmentCompliance } from './digital-use-assessment.js';
+import { loadIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
+import { DIGITAL_USE_PACKAGE_VERSION, evaluateIntegratedTriage } from '@xiaoshuyin/scenes/digital-use';
 import {
   assertCaseGuards,
   assertProblemFormulationReviewCurrent,
@@ -27,6 +32,15 @@ import {
   caseVersionEtag,
   contentOf,
   getCaseById,
+  getAccountById,
+  getPersonByAccountId,
+  lockPersonForRead,
+  resolveCurrentFamily,
+  readDigitalUseRecheckOrigin,
+  sampleDatabaseReleaseClock,
+  getSceneNodeState,
+  getScenePackageBinding,
+  listCurrentSceneEvidenceStatements,
   getLockedCaseCreationMode,
   getAssessmentInitialStatement,
   readAssessmentReturnHistory,
@@ -101,7 +115,7 @@ import {
   lockIdempotencyKey,
   type IdempotencySlot,
 } from '@xiaoshuyin/domain';
-import { withRlsTransaction } from '../db/tx.js';
+import { assertIdentityContextMatches, setFamilyContext, withIdentityTransaction, withRlsTransaction } from '../db/tx.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
 import { toHttpError } from '../plugins/error-handler.js';
 
@@ -149,6 +163,7 @@ async function authorize(
       | 'CASE_CONFIRM_PROBLEM_FORMULATION'
       | 'CASE_DISPUTE_PROBLEM_FORMULATION'
       | 'CASE_CORRECT_PROBLEM_FORMULATION'
+      | 'CASE_RESPOND_ASSESSMENT_SCENE'
       | 'CASE_REASSESS_FROM_FORMULATION'
       | 'CASE_READ';
   }
@@ -2126,6 +2141,7 @@ async function resolveProblemFormulationReviewState(
     decision: 'NO_MATERIAL_IMPACT' | 'MATERIAL_CHANGE';
     successorContent: ProblemFormulationContent | null;
     successorUserResponse: UserResponse | null;
+    automaticRecheck?: true;
     expectedCaseVersion: number;
   }
 ) {
@@ -2155,7 +2171,7 @@ async function resolveProblemFormulationReviewState(
     return { resolved, successor: null, caseRow: null };
   }
 
-  if (input.successorContent === null || input.successorUserResponse === null) {
+  if (input.successorContent === null || (input.successorUserResponse === null && input.automaticRecheck !== true)) {
     throw pfError(
       'PROBLEM_FORMULATION_STATE_CONFLICT',
       'material change requires successor content'
@@ -2203,6 +2219,281 @@ async function resolveProblemFormulationReviewState(
   });
 
   return { resolved: reviewed, successor, caseRow };
+}
+
+
+const DIGITAL_USE_RECHECK_INTENT = 'DIGITAL_USE_01003_MATERIAL_RECHECK/v1';
+
+export interface DigitalUseProblemFormulationRecheckInput extends MutationInput {
+  // Parsed/verified server-side token from the authenticated 012 entry, never
+  // from the request body. Same intent can replay after a valid new login.
+  session: TokenPayload;
+  targetPersonId: string;
+  scenePackageVersion: string;
+  expectedNodeRevision: number;
+  formulationId: string;
+  formulationVersion: number;
+}
+
+/**
+ * 008 owns the transaction & material supersession. The sole downstream
+ * producer (012) must supply a complete, current deterministic candidate from
+ * this very client, after owner locks, or null on an unresolved basis. It
+ * must not start another transaction or use client-provided formulation text.
+ * This is NOT a public review decision / PRESENT endpoint.
+ */
+export async function recheckDigitalUseProblemFormulation(
+  pool: pg.Pool,
+  input: DigitalUseProblemFormulationRecheckInput,
+  supplyCandidate: (tx: pg.PoolClient) => Promise<ProblemFormulationContent | null>
+): Promise<CommandResult> {
+  try {
+    return await withIdentityTransaction(pool, {accountId:input.actor.accountId,purpose:'SELF_IDENTITY'}, async (tx) => {
+      await assertIdentityContextMatches(tx, {...input.actor,purpose:'SELF_IDENTITY'});
+      const session = input.session;
+      const account = await getAccountById(tx, input.actor.accountId, 'FOR SHARE');
+      if (!session || !account || session.accountId !== input.actor.accountId ||
+          !Number.isSafeInteger(session.epoch) || !Number.isFinite(session.exp) ||
+          !hasAuthenticatedSessionAuthority({status:account.status,sessionEpoch:account.session_epoch},session.epoch)) {
+        throw httpError('UNAUTHENTICATED');
+      }
+      const person = await getPersonByAccountId(tx, input.actor.accountId);
+      if (person?.id !== input.actor.personId ||
+          (await lockPersonForRead(tx, input.actor.personId))?.account_id !== input.actor.accountId) {
+        throw httpError('UNAUTHENTICATED');
+      }
+      const assertReleaseDeadline = async (policyUntil: Date | null = null): Promise<Date> => {
+        const {releaseAt} = await sampleDatabaseReleaseClock(tx);
+        if (releaseAt.getTime() >= session.exp * 1000) throw httpError('UNAUTHENTICATED');
+        if (policyUntil !== null && releaseAt.getTime() >= policyUntil.getTime()) {
+          throw httpError('COMPLIANCE_BLOCKED');
+        }
+        return releaseAt;
+      };
+      await assertReleaseDeadline();
+      // Existing identity-to-current-Family entry seam: the Account and
+      // Person remain pinned in this very transaction; all case business
+      // reads/locks/slots use FAMILY_MANAGEMENT after the explicit switch.
+      const family = await resolveCurrentFamily(tx, input.actor.personId);
+      if (family.status !== 'RESOLVED' || family.family.id !== input.familyId) throw httpError('CASE_NOT_FOUND');
+      await setFamilyContext(tx, input.familyId, input.actor.personId, 'FAMILY_MANAGEMENT');
+      await assertIdentityContextMatches(tx, familyManagementRlsContext(input));
+      const authorizeRecheck = async () => {
+        await authorize(tx, { ...input, action: 'CASE_CORRECT_PROBLEM_FORMULATION' });
+        await authorize(tx, { ...input, action: 'CASE_RESPOND_ASSESSMENT_SCENE' });
+      };
+      await authorizeRecheck();
+      const commandType = 'PROBLEM_FORMULATION_REVIEW_RESOLVE';
+      const keyBytes = caseIdempotencyKeyBytes(input.idempotencyKey);
+      // Intention and exact observed basis only: never hash downstream candidate.
+      // The existing review slot is reused without changing its original hash protocol.
+      const hash = requestHash({
+        intent: DIGITAL_USE_RECHECK_INTENT,
+        accountId: input.actor.accountId,
+        personId: input.actor.personId,
+        familyId: input.familyId,
+        caseId: input.caseId,
+        expectedCaseVersion: input.expectedCaseVersion,
+        sceneCode: 'DIGITAL_USE',
+        scenePackageVersion: input.scenePackageVersion,
+        targetPersonId: input.targetPersonId,
+        nodeCode: '01003',
+        expectedNodeRevision: input.expectedNodeRevision,
+        formulationId: input.formulationId,
+        formulationVersion: input.formulationVersion,
+      });
+      const slot = await acquireSlot(tx, input.actor, commandType, keyBytes, hash);
+      const ownerLocks = async () => {
+        await lockFamily(tx, input.familyId);
+        const caseRow = await lockCase(tx, input.caseId);
+        const current = await lockCurrentProblemFormulation(tx, input.caseId);
+        await authorizeRecheck();
+        if (caseRow.family_id !== input.familyId ||
+            input.scenePackageVersion !== DIGITAL_USE_PACKAGE_VERSION ||
+            await getScenePackageBinding(tx, input.caseId) !== input.scenePackageVersion ||
+            await readDigitalUseAssessmentTarget(tx, input.caseId) !== input.targetPersonId) {
+          throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
+        }
+        return { caseRow, current };
+      };
+      const ensureCurrentProcessing = async (caseRow: CaseRow) => {
+        const participants = await lockAssessmentCaseParticipantPersonIds(tx, caseRow.id);
+        await runComplianceGate(tx, [
+          input.actor.personId, caseRow.created_by_person_id, input.targetPersonId, ...participants,
+        ], 'PUBLIC');
+        try {
+          return await assertAssessmentCompliance(tx, input.actor.personId, input.targetPersonId);
+        } catch (e) {
+          if (typeof e === 'object' && e !== null && 'code' in e && e.code === 'COMPLIANCE_BLOCKED') {
+            throw httpError('COMPLIANCE_BLOCKED');
+          }
+          throw e;
+        }
+      };
+      const idempotency = { actor: input.actor, commandType, caseId: input.caseId, keyBytes, slot };
+      if (slot.kind === 'REPLAY') {
+        // The successful recheck itself moved phase/version. Permission and
+        // purpose are still checked, but don't reapply the old version guard,
+        // rerun the supplier or return old free-text from a cached envelope.
+        const { caseRow } = await ownerLocks();
+        assertCaseGuards(caseRow, caseRow.version, caseRow.phase);
+        const policyUntil = await ensureCurrentProcessing(caseRow);
+        await assertReleaseDeadline(policyUntil);
+        return executeIdempotentBusiness(tx, idempotency, async () => {
+          throw new Error('RECHECK_REPLAY_MUST_NOT_EXECUTE');
+        });
+      }
+      return executeIdempotentBusiness(tx, idempotency, async () => {
+        const { caseRow, current } = await ownerLocks();
+        assertCaseGuards(caseRow, input.expectedCaseVersion, 'GOALS');
+        if (!current || current.id !== input.formulationId ||
+            current.version !== input.formulationVersion || current.status !== 'CONFIRMED' ||
+            current.review_state !== 'NEEDS_REVIEW' || current.scene_fit !== 'DIGITAL_USE') {
+          throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
+        }
+        const node = await getSceneNodeState(tx, input.caseId, '01003', true);
+        if (!node || node.family_id !== input.familyId ||
+            node.scene_package_version !== input.scenePackageVersion ||
+            node.revision !== input.expectedNodeRevision) {
+          throw httpError('STALE_NODE_REVISION');
+        }
+        if (node.status !== 'COMPLETED') throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
+        const policyUntil = await ensureCurrentProcessing(caseRow);
+        await assertReleaseDeadline(policyUntil);
+        // The finite M1 path is the existing positive-impact continuation.
+        // Never create a successor for severe, blocked, advice-only or missing
+        // evidence by turning the current route into a new professional rule.
+        if (evaluateIntegratedTriage(await loadIntegratedTriageEvidence(tx, input.caseId)).outcome !== 'A2003') {
+          throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
+        }
+
+        const old = contentOf(current);
+        await assertFormulationSourcesAccessible(tx, input.caseId, old);
+        // Keep unrelated non-Evidence dependencies, including extant Consent,
+        // and require their current validity; a new 01003 cannot cure their loss.
+        const nonEvidence = old.dependencyRefs.filter((dep) => dep.type !== 'EVIDENCE');
+        await revalidateStoredDependencies(tx, input.caseId, nonEvidence);
+        // Existing domain owner reads the exact immutable origin and returns
+        // only a finite classification, not audit metadata or historical text.
+        const origin = await readDigitalUseRecheckOrigin(tx, {
+          familyId: input.familyId, caseId: input.caseId,
+          formulationId: current.id, formulationVersion: current.version,
+          supersedesVersion: current.supersedes_version,
+        });
+        if (origin === 'MANUAL_OR_UNCERTAIN') {
+          throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT', 'previous formulation amendments need separate review');
+        }
+        const candidate = await supplyCandidate(tx);
+        if (!candidate) throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT', 'current review basis unavailable');
+        if (candidate.sceneFit !== 'DIGITAL_USE') throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID');
+        const authoritative = await validateAccessibleFormulationContent(tx, input.caseId, candidate);
+        const persons = await processingPersonIds(tx, { actor: input.actor, caseRow, authoritative });
+        const compliance = await runComplianceGate(tx, persons, 'PUBLIC');
+        const mandatory = mandatoryDependencies(authoritative, compliance);
+        const candidateKeys = new Set(authoritative.refs.map(canonicalEvidenceKey));
+        const oldEvidence = old.dependencyRefs.filter(
+          (dep): dep is Extract<DependencyRef, { type: 'EVIDENCE' }> => dep.type === 'EVIDENCE'
+        );
+        const resolution = await resolveEvidenceRefs(tx, input.caseId, oldEvidence.map((dep) => dep.evidence));
+        const unchanged = oldEvidence.filter((dep) =>
+          resolution.members.get(canonicalEvidenceKey(dep.evidence))?.usable === true
+        );
+        if (unchanged.some((dep) => !candidateKeys.has(canonicalEvidenceKey(dep.evidence))) ||
+            !isDependencySubset([...mandatory, ...nonEvidence, ...unchanged], candidate.dependencyRefs)) {
+          throw pfError('PROBLEM_FORMULATION_DEPENDENCY_INVALID');
+        }
+        await revalidateStoredDependencies(tx, input.caseId, candidate.dependencyRefs);
+        await assertReviewEvidenceCoversAffectedDependencies(
+          tx, input.caseId, old.dependencyRefs, authoritative.refs
+        );
+
+        // Prove at least one affected old dependency is actually superseded
+        // by the persisted current 01003 output, not just unrelated same-case
+        // Evidence or a repeated selection.
+        const nodeOutputs = new Set(node.output_refs
+          .filter((ref): ref is EvidenceRef => ref.type === 'ASSERTION')
+          .map(canonicalEvidenceKey));
+        const revised = (await listCurrentSceneEvidenceStatements(tx, input.caseId, 'DUA:v1:01003.family_relationship:'))
+          .filter((row) => row.subject_person_id === input.targetPersonId)
+          .map((row): EvidenceRef => ({type:'ASSERTION',id:row.id}))
+          .filter((ref) => nodeOutputs.has(canonicalEvidenceKey(ref)) && candidateKeys.has(canonicalEvidenceKey(ref)));
+        let real01003Change = false;
+        for (const dep of oldEvidence) {
+          if (resolution.members.get(canonicalEvidenceKey(dep.evidence))?.usable !== false) continue;
+          try {
+            await assertReviewEvidenceCoversAffectedDependencies(tx, input.caseId, [dep], revised);
+            real01003Change = true;
+            break;
+          } catch (e) {
+            if (!(e instanceof ProblemFormulationError) || e.code !== 'PROBLEM_FORMULATION_EVIDENCE_INVALID') throw e;
+          }
+        }
+        if (!real01003Change) throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'current 01003 lineage not established');
+
+        const assertCurrentSettlement = async () => {
+          const releaseAt = await assertReleaseDeadline(policyUntil);
+          if (!await accessibleFormulationSources(tx, input.caseId, old, [], undefined, releaseAt) ||
+              !await accessibleFormulationSources(tx, input.caseId, candidate, [], undefined, releaseAt)) {
+            throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'formulation source unavailable at settlement');
+          }
+          await revalidateStoredEvidenceDependencies(tx, input.caseId, candidate.dependencyRefs, releaseAt);
+          if (!await hasCurrentFormulationConsent(tx, candidate.dependencyRefs)) {
+            throw pfError('PROBLEM_FORMULATION_DEPENDENCY_INVALID');
+          }
+        };
+        await assertCurrentSettlement();
+        const resolutionResult = await resolveProblemFormulationReviewState(tx, {
+          id: current.id,
+          caseId: input.caseId,
+          version: current.version,
+          decision: 'MATERIAL_CHANGE',
+          successorContent: candidate,
+          // The actor requests review; the candidate is not their correction
+          // text, confirmation or professional opinion.
+          successorUserResponse: null,
+          automaticRecheck: true,
+          expectedCaseVersion: input.expectedCaseVersion,
+        });
+        const successor = resolutionResult.successor;
+        const updated = resolutionResult.caseRow;
+        if (!successor || !updated) throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
+        await insertProblemFormulationCaseEvent(tx, {
+          familyId: input.familyId, caseId: input.caseId, actorAccountId: input.actor.accountId,
+          eventType: 'CASE_PROBLEM_FORMULATION_CORRECTED',
+          metadata: {
+            fromFormulationVersion: current.version, toFormulationVersion: successor.version,
+            fromStatus: 'CONFIRMED', toStatus: 'PRESENTED', version: updated.version,
+          },
+        });
+        await insertProblemFormulationAudit(tx, {
+          familyId: input.familyId, caseId: input.caseId, actorAccountId: input.actor.accountId,
+          eventType: 'CASE_PROBLEM_FORMULATION_MATERIAL_CHANGE_RESOLVED',
+          resourceType: 'PROBLEM_FORMULATION', resourceId: successor.id,
+          metadata: {
+            trigger: DIGITAL_USE_RECHECK_INTENT, reviewDecision: 'MATERIAL_CHANGE',
+            requestedByPersonId: input.actor.personId,
+            formulationId: current.id, formulationVersion: current.version,
+            targetPersonId: input.targetPersonId, nodeCode: '01003', nodeRevision: node.revision,
+            reviewEvidenceRefs: revised,
+            successorId: successor.id, successorVersion: successor.version,
+            fromReviewState: 'NEEDS_REVIEW', toReviewState: 'CURRENT',
+            fromPhase: 'GOALS', toPhase: 'PROBLEM_FORMULATION', version: updated.version,
+          },
+        });
+        // The write may also have crossed an existing policy/Evidence expiry.
+        // A typed denial here causes the existing business savepoint to roll
+        // back successor, event and audit, not just suppress the response.
+        await assertCurrentSettlement();
+        return {
+          status: 201,
+          body: { action: 'MATERIAL_RECHECK', caseId: input.caseId, caseVersion: updated.version, formulationVersion: successor.version },
+          etag: caseVersionEtag(updated.version),
+        };
+      });
+    });
+  } catch (error) {
+    return mapServiceError(error);
+  }
 }
 
 export interface ReviewResolutionInput extends MutationInput {

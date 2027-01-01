@@ -1777,6 +1777,61 @@ export async function readUniquePrimaryOrigin(tx:Tx, familyId:string, resourceId
   return rows.length===1 ? rows[0]! : null;
 }
 
+
+export type DigitalUseRecheckOrigin = 'INITIAL' | 'AUTOMATIC_RECHECK' | 'MANUAL_OR_UNCERTAIN';
+
+/**
+ * C01-R4: scope the immutable creation/dispute origin to the exact
+ * formulation in the already-locked, ordinary Family/Case transaction.
+ * This projection never publishes audit metadata or historical text. In
+ * particular, it does not reuse or broaden primaryDisclosure authority.
+ */
+export async function readDigitalUseRecheckOrigin(tx: Tx, input: {
+  familyId: string;
+  caseId: string;
+  formulationId: string;
+  formulationVersion: number;
+  supersedesVersion: number | null;
+}): Promise<DigitalUseRecheckOrigin> {
+  const uncertain = 'MANUAL_OR_UNCERTAIN' as const;
+  const current = await getProblemFormulationByVersion(tx, input.caseId, input.formulationVersion);
+  if (!current || current.id !== input.formulationId || current.family_id !== input.familyId ||
+      current.case_id !== input.caseId || current.supersedes_version !== input.supersedesVersion) return uncertain;
+  const {rows} = await tx.query<{
+    event_type: string;
+    trigger: string | null;
+    decision: string | null;
+    from_id: string | null;
+    from_version: unknown;
+    successor_id: string | null;
+    successor_version: unknown;
+  }>(`
+    SELECT event_type, metadata->>'trigger' AS trigger,
+           metadata->>'reviewDecision' AS decision,
+           metadata->>'formulationId' AS from_id, metadata->'formulationVersion' AS from_version,
+           metadata->>'successorId' AS successor_id, metadata->'successorVersion' AS successor_version
+      FROM business_audit_events
+     WHERE family_id=$1 AND resource_type='PROBLEM_FORMULATION' AND resource_id=$2
+       AND event_type IN ('CASE_PROBLEM_FORMULATION_PRESENTED','CASE_PROBLEM_FORMULATION_CORRECTED',
+                          'CASE_PROBLEM_FORMULATION_MATERIAL_CHANGE_RESOLVED','CASE_PROBLEM_FORMULATION_DISPUTED')
+     LIMIT 2
+  `, [input.familyId, current.id]);
+  if (rows.length !== 1) return uncertain;
+  const origin = rows[0]!;
+  if (current.supersedes_version === null) {
+    return current.version === 1 && origin.event_type === 'CASE_PROBLEM_FORMULATION_PRESENTED' &&
+      origin.from_version === current.version ? 'INITIAL' : uncertain;
+  }
+  const predecessor = await getProblemFormulationByVersion(tx, input.caseId, current.supersedes_version);
+  if (!predecessor || predecessor.family_id !== input.familyId || predecessor.case_id !== input.caseId ||
+      predecessor.status !== 'SUPERSEDED' || current.version !== predecessor.version + 1) return uncertain;
+  return origin.event_type === 'CASE_PROBLEM_FORMULATION_MATERIAL_CHANGE_RESOLVED' &&
+    origin.trigger === 'DIGITAL_USE_01003_MATERIAL_RECHECK/v1' && origin.decision === 'MATERIAL_CHANGE' &&
+    origin.from_id === predecessor.id && origin.from_version === predecessor.version &&
+    origin.successor_id === current.id && origin.successor_version === current.version
+    ? 'AUTOMATIC_RECHECK' : uncertain;
+}
+
 export async function insertProblemFormulationAudit(
   tx: Tx,
   input: {

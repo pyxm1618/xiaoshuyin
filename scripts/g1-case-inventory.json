@@ -6639,6 +6639,18 @@
     ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","limits real series growth: SDK overflow prevents precise windows without changing request success"],
     ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","uses the existing full application and real HTTP, without adding a metrics endpoint or changing access"]
   ] },
+  "tests/integration/problem-formulation-material-recheck.test.ts": { "sourceSha256": "5fd64c7a875250e1033ff3a6c92f4f34ea6e82a9331a7af3e6e8b33529c5bb90", "cases": [
+    ["M1PF C01 an assessment policy that expires while the same transaction awaits its candidate cannot settle that candidate"],
+    ["M1PF C01 another actual correction can recheck a previous automatic successor without claiming a previous manual amendment"],
+    ["M1PF C01 earlier manually amended and explicitly confirmed understanding is preserved; current public correction cannot reconcile GOALS NEEDS_REVIEW"],
+    ["M1PF C01 invalid or missing current candidate leaves old confirmed understanding NEEDS_REVIEW and no partial writes"],
+    ["M1PF C01 logout invalidates old session replay; same person cold relogin may obtain the original minimal receipt"],
+    ["M1PF C01 material recheck creates one same-case successor and replay is candidate-independent; prior understanding remains historical"],
+    ["M1PF C01 physical audit failure rolls back the successor, phase, event and receipt; same key can retry"],
+    ["M1PF C01 replay rechecks current purpose policy and does not reuse a cached body after policy becomes unknown"],
+    ["M1PF C01 stale node, wrong target and another family cannot acquire a candidate; persisted 01003 lineage is required"],
+    ["M1PF C01 two physically concurrent same-key transactions serialize before rebuilding the candidate"]
+  ] },
   "tests/integration/problem-formulation-review-state-authority.test.ts": { "sourceSha256": "b2cacbc9f42ae9cd83586e97fb3f07192ba3a674d9cfef7e525d10ca39a4af50", "cases": [
     ["AUTH-006 — Problem Formulation lifecycle / review-state separation","Case A — normal confirmed formulation is lifecycle CONFIRMED + review CURRENT"],
     ["AUTH-006 — Problem Formulation lifecycle / review-state separation","Case B — Evidence correction marks review without changing lifecycle"],
