@@ -6,6 +6,7 @@
  * event/audit and (from T1216) the authoritative Problem Formulation handoff.
  */
 import type pg from 'pg';
+import { recheckDigitalUseProblemFormulation } from './problem-formulations.js';
 import type { TokenPayload } from '../auth/session-token.js';
 import { rethrowFeedbackFailure, settleOwnFeedback } from './digital-use-phone-contract.js';
 import {
@@ -50,6 +51,7 @@ import {
 } from '@xiaoshuyin/scenes/digital-use';
 import {
   CompleteDigitalUseNodeAfterAdviceRequest,
+  CompleteDigitalUseNodeRecheckRequest,
   type CompleteDigitalUseNodeAfterAdviceRequestType,
   type CompleteDigitalUseNodeRequestType,
   isProblemFormulationRecheckIntent,
@@ -65,6 +67,9 @@ import {
 import { toHttpError } from '../plugins/error-handler.js';
 import {
   assertBoundAssessmentCompliance,
+  readDigitalUseRecheckSession,
+  readDigitalUseRecheckSceneResponse,
+  type DigitalUseRecheckAccess,
   evaluateA2001AfterAdviceEligibility,
   requireDigitalUseAssessmentTarget,
   currentSceneEnvelope,
@@ -86,7 +91,7 @@ import {
   shouldPrepareProblemFormulationHandoff,
 } from './digital-use-node-semantics.js';
 import { loadIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
-import {
+import { buildOwnedDigitalUseRecheckCandidate,
   prepareDigitalUseProblemFormulationHandoff,
   prepareDigitalUseAfterAdviceReceipt,
   presentDigitalUseProblemFormulationInTransaction,
@@ -120,6 +125,28 @@ function nodeError(code: string, message?: string): Error & { statusCode: number
     statusCode: mapped.statusCode,
     code: mapped.code,
   });
+}
+
+/** Translate only the existing explicitly known Core business denials to
+ * the already supported Scene HTTP error contract. A genuine database,
+ * lock/commit-unknown or infrastructure error remains an actual error. */
+function rethrowRecheckKnownError(error:unknown):never {
+  const code=typeof error==='object'&&error!==null&&'code' in error?error.code:undefined;
+  switch(code){
+    case 'PROBLEM_FORMULATION_STATE_CONFLICT':
+    case 'PROBLEM_FORMULATION_DEPENDENCY_INVALID':
+    case 'PROBLEM_FORMULATION_EVIDENCE_INVALID': throw nodeError('PROBLEM_FORMULATION_REQUIRED');
+    case 'PROBLEM_FORMULATION_VERSION_CONFLICT': throw nodeError('STALE_CASE_VERSION');
+    case 'CASE_CLOSED': throw nodeError('CASE_NOT_OPEN');
+    default:
+      if(typeof code==='string'&&[
+        'UNAUTHENTICATED','CASE_NOT_FOUND','CASE_NOT_PRIMARY','CASE_NOT_OPEN','CASE_PHASE_CONFLICT',
+        'STALE_CASE_VERSION','STALE_NODE_REVISION','STALE_SCENE_PACKAGE','SAFETY_HOLD_BLOCKED',
+        'COMPLIANCE_BLOCKED','CONSENT_BLOCKED','IDEMPOTENCY_PAYLOAD_MISMATCH','SCENE_RESPONSE_INVALID',
+        'PROBLEM_FORMULATION_REQUIRED',
+      ].includes(code))throw nodeError(code);
+      throw error;
+  }
 }
 
 function rethrowKnownBusinessError(error: unknown): never {
@@ -1327,6 +1354,7 @@ export async function completeDigitalUseNodeResponse(
   input: CompleteDigitalUseNodeInput,
   options: {
     readonly feedbackSession?: TokenPayload;
+    readonly recheckAccess?: DigitalUseRecheckAccess;
     readonly professionalReviewContent?: ProfessionalReviewContentProvider;
     readonly intakePublication?: IntakeQuestionConsumer;
     readonly intakeReferenceAuthority?: A2001FirstAnswerAuthority;
@@ -1339,9 +1367,44 @@ export async function completeDigitalUseNodeResponse(
 ): Promise<DigitalUseSceneResponseType> {
   if (isProblemFormulationRecheckIntent(input.response)) {
     if (input.nodeCode !== '01003') throw nodeError('SCENE_RESPONSE_INVALID');
-    // The single Core owner supplies this branch in the complete combined
-    // candidate. Until then, never enter the ordinary answer transaction.
-    throw nodeError('DEPENDENCY_UNAVAILABLE');
+    const parsed=CompleteDigitalUseNodeRecheckRequest.safeParse({
+      targetPersonId:input.targetPersonId,expectedCaseVersion:input.expectedCaseVersion,
+      expectedNodeRevision:input.expectedNodeRevision,expectedScenePackageVersion:input.expectedScenePackageVersion,
+      ...(input.expectedIntakePublicationRef===undefined?{}:{expectedIntakePublicationRef:input.expectedIntakePublicationRef}),
+      ...(input.expectedSelectionRevision===undefined?{}:{expectedSelectionRevision:input.expectedSelectionRevision}),
+      ...(input.expectedTargetRevision===undefined?{}:{expectedTargetRevision:input.expectedTargetRevision}),
+      response:input.response,
+    });
+    if(!parsed.success)throw nodeError('SCENE_RESPONSE_INVALID');
+    if(!options.recheckAccess)throw nodeError('UNAUTHENTICATED');
+    const request=parsed.data,access=options.recheckAccess;
+    const session=readDigitalUseRecheckSession(access,input.actor.accountId);
+    // 008 alone owns the new material supersession transaction. No ordinary
+    // Scene answer transaction, CASE_PRESENT, answer CAS, or publication
+    // consumption occurs for this intent. The legacy internal supplier is
+    // deliberately absent; the explicit manual intent requires the true
+    // narrowly scoped current basis supplier.
+    let result:Awaited<ReturnType<typeof recheckDigitalUseProblemFormulation>>;
+    try{
+      result=await recheckDigitalUseProblemFormulation(pool,{
+        actor:input.actor,familyId:input.familyId,caseId:input.caseId,session,
+        idempotencyKey:input.idempotencyKey,expectedCaseVersion:request.expectedCaseVersion,
+        expectedNodeRevision:request.expectedNodeRevision,scenePackageVersion:request.expectedScenePackageVersion,
+        targetPersonId:request.targetPersonId,formulationId:request.response.expectedFormulationId,
+        formulationVersion:request.response.expectedFormulationVersion,manualReviewAction:request.response.manualReviewAction,
+      },async()=>null,(tx,ownerScope)=>buildOwnedDigitalUseRecheckCandidate(tx,{
+        familyId:input.familyId,caseId:input.caseId,targetPersonId:request.targetPersonId,
+        actorPersonId:input.actor.personId,actorAccountId:input.actor.accountId,mode:'locked-write',
+        originalAssessmentRefs:ownerScope.originalAssessmentRefs,
+        authorizeAdditionalProcessingPersons:ownerScope.authorizeAdditionalProcessingPersons,
+      }));
+    }catch(error){
+      rethrowRecheckKnownError(error);
+    }
+    if(result.status!==201){
+      rethrowRecheckKnownError(result.body);
+    }
+    return readDigitalUseRecheckSceneResponse(pool,input,access);
   }
   if (input.nodeCode === '01003' && Object.hasOwn(input.response, 'action')) {
     throw nodeError('SCENE_RESPONSE_INVALID');

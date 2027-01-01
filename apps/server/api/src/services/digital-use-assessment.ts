@@ -57,6 +57,7 @@ import {
   listCurrentSceneEvidenceStatements,
   listSceneNodeStates,
   lockFamilyForPrimaryDecision,
+  lockAssessmentCaseParticipantPersonIds,
   lockSceneCase,
   hashProfessionalKnowledgeContent,
   hashProfessionalKnowledgeSourceSet,
@@ -115,6 +116,9 @@ import {
   type CaseReturnActionsSummaryType,
   type CaseReturnAssessmentTargetChoicesType,
   type DigitalUseAssessmentAfterAdviceViewResponseType,
+  DigitalUseProblemFormulationRecheckManualItem,
+  DigitalUseProblemFormulationRecheckViewResponse,
+  type DigitalUseProblemFormulationRecheckViewResponseType,
   type DigitalUseNodeContentResponseType,
   type DigitalUseNodeResponseType,
   type DigitalUseRecoveryType,
@@ -136,6 +140,10 @@ import {
 } from './professional-knowledge-consumption.js';
 import { toHttpError } from '../plugins/error-handler.js';
 import {
+  readDigitalUseRecheckFormulationMetadata,
+  readDigitalUseManualReview,
+  authorizeDigitalUseRecheckAdditionalPersons,
+  isDigitalUseRecheckCurrentBasisDisclosable,
   assertAssessmentCaseTargetCompliance,
   assertAfterAdviceCandidateSubjects,
   isAssessmentCaseComplianceDenial,
@@ -150,7 +158,7 @@ import {
   legacyEr1ProgressAvailableSince,
   resolveMandatoryFamilyAllianceTargets,
 } from './family-alliance-semantics.js';
-import { readDigitalUseProblemFormulationSources } from './digital-use-problem-formulation.js';
+import { buildOwnedDigitalUseRecheckCandidate, readDigitalUseProblemFormulationSources } from './digital-use-problem-formulation.js';
 import { loadIntegratedTriageEvidence, projectIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
 import {
   digitalUseSolutionStageBasis, historicalSolutionCorrectionNode,
@@ -1528,6 +1536,47 @@ export function readA2001FirstAnswerSession(
   return session;
 }
 
+/** Reuse the same trusted runtime signing authority, not the A2001 slot,
+ * first-PRESENT permission or a client-provided epoch/expiry. */
+export interface DigitalUseRecheckAccess {
+  readonly authorizationHeader: string | undefined;
+  readonly authority: A2001FirstAnswerAuthority | undefined;
+}
+
+function recheckSigningSecret(access: DigitalUseRecheckAccess): string {
+  const dependency=access.authority && firstAnswerAuthorities.get(access.authority);
+  if(!dependency)throw sceneError('DEPENDENCY_UNAVAILABLE');
+  return dependency.sessionSecret;
+}
+
+export function readDigitalUseRecheckSession(
+  access: DigitalUseRecheckAccess, accountId: string,
+):TokenPayload {
+  const authorization=access.authorizationHeader;
+  const token=authorization?.startsWith('Bearer ')?authorization.slice(7):null;
+  const session=token?verifyToken(token,recheckSigningSecret(access),-1):null;
+  if(!session||session.accountId!==accountId)throw sceneError('UNAUTHENTICATED');
+  return session;
+}
+
+/** All potentially revealing recheck reads go through the existing case-read
+ * release fence with actual session/Family/Case locks and a final clock. A
+ * preflight read is never a permission to release source content. */
+export async function withDigitalUseRecheckAuthorizedRead<T>(
+  pool:pg.Pool, input:ReadDigitalUseSceneInput, access:DigitalUseRecheckAccess,
+  callback:(ctx:AuthorizedCaseReadContext)=>Promise<T>,
+):Promise<T>{
+  return withAuthorizedCaseRead({
+    pool,actor:input.actor,caseId:input.caseId,
+    authorizationHeader:access.authorizationHeader,sessionSecret:recheckSigningSecret(access),
+    async callback(ctx){
+      if(ctx.familyId!==input.familyId)throw sceneError('CASE_NOT_FOUND','Case not found');
+      await authorizeSceneRead(ctx.tx,input);
+      return callback(ctx);
+    },
+  });
+}
+
 function currentFirstAnswerSession(session: A2001FirstAnswerSession | undefined, accountId: string) {
   const verified = session && firstAnswerSessions.get(session);
   if (!verified || verified.accountId !== accountId || Date.now() / 1000 > verified.exp) {
@@ -2713,24 +2762,157 @@ export async function readDigitalUseRecheckSceneBasis(
   }
 }
 
-/** Recheck opt-in's independent authorized, physically read-only seam.
- * An absent exact Core review candidate is unavailable rather than a
- * substitute ordinary Scene response. No new write, answer or publication use. */
+function safeRecheckManualItems(items:readonly unknown[]) {
+  return items.map(item=>{
+    const parsed=DigitalUseProblemFormulationRecheckManualItem.safeParse(item);
+    return parsed.success?parsed.data:{kind:'UNAVAILABLE' as const};
+  });
+}
+
+async function canOfferRecheckWrite(tx:pg.PoolClient,input:ReadDigitalUseSceneInput):Promise<boolean>{
+  try{
+    for(const action of ['CASE_RESPOND_ASSESSMENT_SCENE','CASE_CORRECT_PROBLEM_FORMULATION'] as const){
+      await requireFamilyAction(tx,{
+        accountId:input.actor.accountId,personId:input.actor.personId,familyId:input.familyId,
+        caseId:input.caseId,action,purpose:'FAMILY_MANAGEMENT',
+        resource:{type:'CASE',familyId:input.familyId,caseId:input.caseId},
+      });
+    }
+    return true;
+  }catch(error){
+    if(isKnownAuthorizationDenial(error))return false;
+    throw error;
+  }
+}
+
+/** Read-only eligibility gate first: no statement body, old formulation row,
+ * slot or provisional write. Potentially disclosable cases then use the
+ * canonical authorized release transaction, including actual row locks,
+ * current epoch, source rights and deadline. Never use the preliminary
+ * snapshot to release a field or grant the new mutation. */
 export async function getDigitalUseProblemFormulationRecheckView(
-  pool: pg.Pool, input: ReadDigitalUseSceneInput
-): Promise<{ status: 'UNAVAILABLE' }> {
-  return withRlsTransaction(pool, {
-    familyId: input.familyId,
-    accountId: input.actor.accountId,
-    personId: input.actor.personId,
-    purpose: 'FAMILY_MANAGEMENT',
-    isolationLevel: 'REPEATABLE READ',
-  }, async tx => {
+  pool: pg.Pool,input: ReadDigitalUseSceneInput,access:DigitalUseRecheckAccess,
+): Promise<DigitalUseProblemFormulationRecheckViewResponseType> {
+  const unavailable={status:'UNAVAILABLE'} as const;
+  const possible=await withRlsTransaction(pool,{
+    familyId:input.familyId,accountId:input.actor.accountId,personId:input.actor.personId,
+    purpose:'FAMILY_MANAGEMENT',isolationLevel:'REPEATABLE READ',
+  },async tx=>{
     await tx.query('SET TRANSACTION READ ONLY');
-    await readDigitalUseRecheckSceneBasis(tx, input);
-    // No claim of availability without the actual immutable affected basis
-    // and 008 disclosure; do not use this preparatory branch as a product.
-    return { status: 'UNAVAILABLE' };
+    return await readDigitalUseRecheckSceneBasis(tx,input)!==null;
+  });
+  if(!possible)return unavailable;
+  return withDigitalUseRecheckAuthorizedRead(pool,input,access,async ctx=>{
+    const scope={...input,actor:ctx.actor,familyId:ctx.familyId};
+    const basis=await readDigitalUseRecheckSceneBasis(ctx.tx,scope);
+    if(!basis)return unavailable;
+    const metadata=await readDigitalUseRecheckFormulationMetadata(ctx.tx,scope);
+    if(!metadata||metadata.familyId!==scope.familyId||metadata.caseId!==scope.caseId||
+      metadata.sceneFit!=='DIGITAL_USE')return unavailable;
+    const phase=classifyDigitalUseRecheckPhase(basis.caseRow,{
+      status:metadata.status,review_state:metadata.reviewState,
+    });
+    if(!phase)return unavailable;
+    // Take the existing current Compliance protection within the real
+    // authorized transaction. Preflight's earlier read did not grant it.
+    let policyUntil:Date|null;
+    try{
+      const participants=await lockAssessmentCaseParticipantPersonIds(ctx.tx,scope.caseId);
+      if(!await authorizeDigitalUseRecheckAdditionalPersons(ctx.tx,[
+        scope.actor.personId,ctx.caseRow.created_by_person_id,basis.targetPersonId,...participants,
+      ]))return unavailable;
+      policyUntil=await assertAssessmentCompliance(ctx.tx,scope.actor.personId,basis.targetPersonId);
+    }catch(error){
+      if(hasErrorCode(error,'COMPLIANCE_BLOCKED'))return unavailable;
+      throw error;
+    }
+    ctx.registerNonProtectedExpiry(policyUntil);
+    const rawIdentity={
+      caseId:scope.caseId,targetPersonId:basis.targetPersonId,caseVersion:basis.caseRow.version,
+      scenePackageVersion:DIGITAL_USE_PACKAGE_VERSION,nodeRevision:basis.node.revision,
+      formulationId:metadata.id,formulationVersion:metadata.version,
+    };
+    if(phase==='AFFECTED_CURRENT'){
+      if(!await canOfferRecheckWrite(ctx.tx,scope))return unavailable;
+      const supplied=await buildOwnedDigitalUseRecheckCandidate(ctx.tx,{
+        familyId:scope.familyId,caseId:scope.caseId,targetPersonId:basis.targetPersonId,
+        actorAccountId:scope.actor.accountId,actorPersonId:scope.actor.personId,mode:'locked-read',
+        originalAssessmentRefs:metadata.originalAssessmentRefs,
+        authorizeAdditionalProcessingPersons:async(client,ids)=>
+          client===ctx.tx&&authorizeDigitalUseRecheckAdditionalPersons(client,ids),
+      });
+      if(!supplied||supplied.triageOutcome!=='A2003')return unavailable;
+      ctx.registerNonProtectedExpiry(supplied.nextSourceActivationAt);
+      const {rows:[clock]}=await ctx.tx.query<{now:Date}>('SELECT clock_timestamp() AS now');
+      if(!clock||!(clock.now instanceof Date)||!Number.isFinite(clock.now.getTime()))throw new Error('DIGITAL_USE_RECHECK_CLOCK_UNAVAILABLE');
+      const manual=await readDigitalUseManualReview(ctx.tx,{
+        ...scope,formulationId:metadata.id,formulationVersion:metadata.version,releaseAt:clock.now,
+        candidate:supplied.content,registerExpiry:ctx.registerNonProtectedExpiry,
+      });
+      if(!manual||manual.presentedRecheck||!await supplied.assertCurrentSettlement(ctx.tx))return unavailable;
+      const response=DigitalUseProblemFormulationRecheckViewResponse.parse({
+        ...rawIdentity,status:'AVAILABLE',allowedActions:['RECHECK_PROBLEM_FORMULATION'],
+        manualReview:manual.manualReview,items:safeRecheckManualItems(manual.items),
+        currentBasis:{
+          primaryProblem:supplied.content.primaryProblem.text,
+          alternativeExplanations:supplied.content.alternativeExplanations.map(x=>x.text),
+        },
+      });
+      return response;
+    }
+    // A legitimate current PRESENTED or subsequently CONFIRMED successor
+    // may retain old material as a separate reference; never re-run or
+    // offer a new mutation based on the current version merely being present.
+    const {rows:[clock]}=await ctx.tx.query<{now:Date}>('SELECT clock_timestamp() AS now');
+    if(!clock||!(clock.now instanceof Date)||!Number.isFinite(clock.now.getTime()))throw new Error('DIGITAL_USE_RECHECK_CLOCK_UNAVAILABLE');
+    const manual=await readDigitalUseManualReview(ctx.tx,{
+      ...scope,formulationId:metadata.id,formulationVersion:metadata.version,releaseAt:clock.now,
+      registerExpiry:ctx.registerNonProtectedExpiry,
+    });
+    if(!manual?.presentedRecheck)return unavailable;
+    return DigitalUseProblemFormulationRecheckViewResponse.parse({
+      ...rawIdentity,status:'PRESENTED_RECHECK',manualReview:manual.manualReview,items:safeRecheckManualItems(manual.items),
+    });
+  });
+}
+
+/** Fresh, authorized response following the already settled minimal 008
+ * receipt (including replay). Do not return cached body content or call the
+ * ordinary held-intake wide source reader. The last operation of the current
+ * response-read fence still checks the actual current session/expiry. */
+export async function readDigitalUseRecheckSceneResponse(
+  pool:pg.Pool,input:ReadDigitalUseSceneInput,access:DigitalUseRecheckAccess,
+):Promise<DigitalUseSceneResponseType>{
+  return withDigitalUseRecheckAuthorizedRead(pool,input,access,async ctx=>{
+    const scope={...input,actor:ctx.actor,familyId:ctx.familyId};
+    const targetPersonId=await requireDigitalUseAssessmentTarget(ctx.tx,input.caseId);
+    await assertOrdinaryProgressionAllowedRaw(ctx.tx,{caseId:input.caseId});
+    const participants=await lockAssessmentCaseParticipantPersonIds(ctx.tx,scope.caseId);
+    if(!await authorizeDigitalUseRecheckAdditionalPersons(ctx.tx,[
+      scope.actor.personId,ctx.caseRow.created_by_person_id,targetPersonId,...participants,
+    ]))throw sceneError('COMPLIANCE_BLOCKED');
+    const policyUntil=await assertAssessmentCompliance(ctx.tx,scope.actor.personId,targetPersonId);
+    ctx.registerNonProtectedExpiry(policyUntil);
+    const metadata=await readDigitalUseRecheckFormulationMetadata(ctx.tx,scope);
+    const {rows:[clock]}=await ctx.tx.query<{now:Date}>('SELECT clock_timestamp() AS now');
+    if(!clock||!(clock.now instanceof Date)||!Number.isFinite(clock.now.getTime()))throw new Error('DIGITAL_USE_RECHECK_CLOCK_UNAVAILABLE');
+    if(!metadata||!await isDigitalUseRecheckCurrentBasisDisclosable(ctx.tx,{
+      ...scope,formulationId:metadata.id,formulationVersion:metadata.version,
+      releaseAt:clock.now,registerExpiry:ctx.registerNonProtectedExpiry,
+    }))throw sceneError('PROBLEM_FORMULATION_REQUIRED');
+    const [nodes,artifacts,targets]=await Promise.all([
+      listSceneNodeStates(ctx.tx,input.caseId),listSceneArtifacts(ctx.tx,input.caseId),
+      listCurrentDigitalUseTargetItems(ctx.tx,input.caseId),
+    ]);
+    // A later correction may have made the old idempotent success unavailable.
+    // Never pretend a missing/held source is an ordinary ready recovery, and
+    // never resume a question using the new recheck receipt. The original
+    // Scene read remains the correct current recovery entry for that case.
+    if(hasHeldIntakeQuestion(nodes))throw sceneError('PROBLEM_FORMULATION_REQUIRED');
+    return buildSceneEnvelope({
+      actorPersonId:hasLegacySolutionSummary(artifacts)?scope.actor.personId:null,
+      caseRow:ctx.caseRow,nodes,artifacts,targets,targetPersonId,recovery:null,
+    });
   });
 }
 

@@ -157,3 +157,37 @@ it('M1 prefilter distinguishes affected, possible presentation and ineligible wi
   expect(classifyDigitalUseRecheckPhase(goals,{status:'DISPUTED',review_state:'CURRENT'})).toBeNull();
   expect(classifyDigitalUseRecheckPhase(goals,null)).toBeNull();
 });
+
+it('M1 private review view has strict disjoint available/presented shapes and never returns unverifiable historical text',async()=>{
+  const {DigitalUseProblemFormulationRecheckViewResponse} = await import('@xiaoshuyin/contracts');
+  const base={caseId,caseVersion:8,targetPersonId:personId,scenePackageVersion:'v1',nodeRevision:3,
+    formulationId:familyId,formulationVersion:2,manualReview:'AUTOMATIC_ONLY',items:[]};
+  const available={...base,status:'AVAILABLE',allowedActions:['RECHECK_PROBLEM_FORMULATION'],
+    currentBasis:{primaryProblem:'当前自动理解',alternativeExplanations:['当前待核解释']}};
+  const presented={...base,status:'PRESENTED_RECHECK'};
+  expect(DigitalUseProblemFormulationRecheckViewResponse.safeParse(available).success).toBe(true);
+  expect(DigitalUseProblemFormulationRecheckViewResponse.safeParse(presented).success).toBe(true);
+  expect(DigitalUseProblemFormulationRecheckViewResponse.safeParse({status:'UNAVAILABLE'}).success).toBe(true);
+  const earlier='2026-12-17T10:15:30.000Z';
+  expect(DigitalUseProblemFormulationRecheckViewResponse.safeParse({
+    ...presented,manualReview:'PRESERVABLE_APPEND',items:[{kind:'RETAINED_APPEND',text:'本人过去的实际补充',originalRecordedAt:earlier,attribution:'SELF'}],
+  }).success).toBe(true);
+  expect(DigitalUseProblemFormulationRecheckViewResponse.safeParse({
+    ...available,manualReview:'SEPARATE_REVIEW_REQUIRED',items:[{kind:'SEPARATE_REVIEW',text:'本人曾改过的文字',originalRecordedAt:earlier,attribution:'SELF'},{kind:'UNAVAILABLE'}]
+  }).success).toBe(true);
+  for(const bad of [
+    {...presented,allowedActions:['RECHECK_PROBLEM_FORMULATION']},
+    {...available,allowedActions:[]},
+    {...available,currentBasis:{...available.currentBasis,sourceMessage:'raw'}},
+    {...available,allowedActions:['REVIEW_SEPARATELY']},
+    {...presented,manualReview:'ANY'},
+    {...available,formulationVersion:0},
+    {...available,items:[{kind:'UNAVAILABLE',text:'private leak'}]},
+    {...available,items:[{kind:'RETAINED_APPEND',text:'unverified'}]},
+    {...available,items:[{kind:'SEPARATE_REVIEW',text:'public text',originalRecordedAt:earlier,attribution:'OTHER'}]},
+    {...available,items:[{kind:'RETAINED_APPEND',text:'old text',originalRecordedAt:earlier,attribution:'SELF',accountId}]},
+    {status:'UNAVAILABLE',caseId},
+    {...presented,rawAudit:{metadata:'private'}},
+    {...available,manualReview:'AUTOMATIC_ONLY',items:[{kind:'RETAINED_APPEND',text:'old text',originalRecordedAt:earlier,attribution:'SELF'}]},
+  ]) expect(DigitalUseProblemFormulationRecheckViewResponse.safeParse(bad).success).toBe(false);
+});
