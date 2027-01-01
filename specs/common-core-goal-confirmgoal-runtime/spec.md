@@ -133,3 +133,6 @@ GCR-014–018 use the finite internal/HTTP contract in [participant-goal-respons
 
 ## M1-1.4 本人明确的可观察现实生活变化（有限 Spec）
 [Scope / Specify / Clarify / Acceptance](m1-observable-life-change/spec.md)：Owner 2027-01-01 的正式产品裁决，补既有 Goal 唯一 owner 的本人采用与可复盘定义，不扩专业规则、资料读取或后续阶段；原 Authority 和历史版本保留。待 Plan AI1 精确冻结、Plan AI2 审核及 Mode B 有限独立准入。
+
+## M1-1.4 当前本人目标草稿新观察来源（有限联合 Spec）
+[Scope / Clarify / Acceptance：补充实际观察与后续本人采用](m1-current-goal-observation-source/spec.md)。沿既有 M1-1.4 本人可核现实改变规格，只补当前精确版本的真实 Goal-purpose 来源关联、独立物理提交与本人采用；原首次目标、普通消息、历史及权利规则不变。候选 #528 的126须先实际受保护准入，随后的003/Goal有限冻结与审核才可实施。

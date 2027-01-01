@@ -268,3 +268,6 @@
 ## 08 limited self-responsibility source (proposed, not yet admitted)
 
 V1-C02/C05/C20/C21/C22/C24/C28: one explicitly shared Goal undertaking by an eligible authenticated ACTIVE 14–17 participant may create a narrowly marked self-sourced SOURCE_CONFIRMED STATEMENT via the existing Evidence owner, as defined in [the joint Goal contract](../common-core-goal-confirmgoal-runtime/contracts/participant-goal-responsibility.md). This is the sole bounded exception proposed to manager-only evidence production; not a general writer, source visibility grant, FACT, automatic extraction, private-message conversion or general Consent mechanism. Exact basis/action/actor binding, source-specific access, retraction/supersedes, audit and dependency invalidation must be proven. Preserve all ordinary Evidence contracts and RLS. Not authorized until independent review and actual merged admission.
+
+## M1-1.4 已有未确认目标的本人补充来源（有限）
+[Scope / Clarify / Acceptance：本人的新实际观察](m1-current-goal-observation-source/spec.md)。仅补 003 与 Goal-owned 当前未确认草稿的 prospective 原始记录及真实同事务绑定，不改变第一目标120、一般消息用途或历史；原权限与归属保持，依实际 #528 准入及新联合计划/审核执行。
