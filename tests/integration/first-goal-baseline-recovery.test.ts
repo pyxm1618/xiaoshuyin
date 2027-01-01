@@ -673,3 +673,53 @@ it('M1 003 commits the original, unique MESSAGE_RECORDED, pending link and minim
     expect(await c.snap()).toEqual({...previous,messages:previous.messages+1,audits:previous.audits+1,commands:previous.commands+1});
   } finally { await c.cleanup(); }
 },90000);
+
+it('M1 003 keeps live session authority through the receipt write; racing real logout serializes and rejects the old replay', async () => {
+  const c = await origin(), holder = await c.adminPool.connect();
+  let write:ReturnType<typeof c.req>|undefined, logout:ReturnType<typeof c.req>|undefined;
+  try {
+    const raw=await c.post();
+    expect(raw.status).toBe(201);
+    const draft=await c.save(raw.body.id);
+    expect(draft.status).toBe(201);
+    const {caseVersion,goalId,goalVersion}=draft.body;
+    const key=randomUUID(), body={mode:'CURRENT_GOAL_OBSERVATION',expectedCaseVersion:caseVersion,formulationId:c.pfId,
+      formulationVersion:c.pfVersion,goalId,goalVersion,content:'昨晚谈安排前我先问了一句。',selection:{action:'RECORD_IF_NONE'}};
+    const post=(token=c.token)=>c.req('POST',c.casePath+'/messages',token,body,{'Idempotency-Key':key,'If-Match':'"case-v'+caseVersion+'"'});
+    const before=await c.snap();
+    // The fixture takes a lock only. It creates no session, raw source,
+    // permission or receipt, and does not edit a single application row.
+    const blocker=(await holder.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    const blocked = async (owner:number, queryLike:string) => {
+      for(let i=0;i<200;i++){
+        const {rows}=await c.adminPool.query(`SELECT pid FROM pg_stat_activity
+          WHERE datname=current_database() AND usename='xiaoshuyin_app' AND wait_event_type='Lock'
+          AND $1=ANY(pg_blocking_pids(pid)) AND query ILIKE $2`,[owner,queryLike]);
+        if(rows.length===1)return rows[0].pid as number;
+        await new Promise(resolve=>setTimeout(resolve,20));
+      }
+      throw Error('Expected isolated transaction did not reach its database lock');
+    };
+    await holder.query('BEGIN');
+    await holder.query('LOCK TABLE idempotency_keys IN SHARE MODE');
+    write=post();
+    const recorder=await blocked(blocker,'%INSERT INTO idempotency_keys%');
+    expect(await c.snap()).toEqual(before); // Raw, audit and selection have not been released.
+    logout=c.req('POST','/api/v1/auth/logout',c.token);
+    await blocked(recorder,'%UPDATE accounts%');
+    await holder.query('ROLLBACK');
+    const created=await write;
+    expect(created.status,JSON.stringify(created.body)).toBe(201);
+    expect((await logout).status).toBe(204);
+    expect((await post()).status).toBe(401);
+    const after={...before,messages:before.messages+1,audits:before.audits+1,commands:before.commands+1};
+    expect(await c.snap()).toEqual(after);
+    const cold = await c.req('POST','/api/v1/auth/wechat',undefined,{code:issueCode(c.subject)});
+    expect(cold.status).toBe(200);
+    expect(await post(cold.body.sessionToken)).toMatchObject({status:201,body:created.body});
+    expect(await c.snap()).toEqual(after);
+  } finally {
+    await holder.query('ROLLBACK'); holder.release();
+    await Promise.allSettled([write,logout]); await c.cleanup();
+  }
+},90000);
