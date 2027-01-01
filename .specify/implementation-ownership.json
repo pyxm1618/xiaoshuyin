@@ -2017,6 +2017,19 @@
       }
     },
     {
+      "id": "common-core-goal-observable-life-change-migration-126",
+      "match": {
+        "kind": "EXACT",
+        "path": "db/migrations/126_common_core_goal_observable_life_change.sql"
+      },
+      "ownership": {
+        "kind": "FEATURE",
+        "features": [
+          "common-core-goal-confirmgoal-runtime"
+        ]
+      }
+    },
+    {
       "id": "common-core-goal-explicit-clarification-migration-125",
       "match": {
         "kind": "EXACT",
