@@ -11,6 +11,9 @@
 - [ ] D02-02：准确 head/tree 的适用 CI/新独立 Audit2、讨论和 Owner 合并、合后验证；不得把正式 CI 计成家庭体验证明；整 M1 等独立产品复审。
 
 - [ ] COM-01：原#527等待#526合入的冻结例外仅本次新同仓准确冻结/A1和授权；#528实际合入后真实保护base、祖先与scope；不跨仓消费未合合同。
-- [ ] COM-02：012窄GET opt-in现权只读、严格POST早期分派，按新模式真实可发起/回退；不调用首次PRESENT任一prepare、普通answer/IntakePublication交易或旧primaryDisclosure；持原权与真实题源校验到结算。
+- [ ] COM-02：012窄GET opt-in现权只读、严格POST早期分派，按新模式真实可发起/回退；不调用首次PRESENT任一prepare、普通answer/IntakePublication交易或旧primaryDisclosure；持纯重核的真实现权、家庭来源、实际适用既有依赖及时间/锁到物理结算；原题面READ/新ANSWER/新专业使用另循完整IPQ protected-use，不把已合法结算家庭报告重新当题面取租约。
 - [ ] COM-03：真实手工独立追加原字/归属时间/new automatic区别；有权真实重叠/替换独立展示并经主动分开核对至新呈现，真实原更正/异议/暂缓和新确认回路；失权/类型遮蔽，不仅409。
 - [ ] COM-04：新完整同仓同树关三A2010和1.4目标两类缺陷、正式唯一manifest、一次OpenAPI/G1单写；任一未过不申请完整M1可用上游；后端实际合入后FE真实同步。
+
+- [ ] IPQ-01：真实合法旧01003答与更正已结算；题面换版/撤下但无直接依赖且当前家庭 Evidence/主体/用途仍合格时纯重核可真续行，无新题面/答/发布租约/新写或伪造历史 published.identity；另在真正可答/补答原路径提交陈旧 ref 须明确拒绝或重读，合法旧同键回执仅按原授权/hash重放；新合法答/专业使用依当前严格guard。
+- [ ] IPQ-02：实际家庭来源/权限/Consent 或确实适用的已存 PACKAGE/POLICY/CONTENT_VERSION/EVIDENCE 等依赖受影响时，按原 owner 停步、保原历史、无非法后继/泄露/推进，绝不删依赖或用不存在的 resolver 伪证。缺真实专业依赖证据时记阻断并交真实 owner；旧/新题答仍严格拒绝陈旧发布。
