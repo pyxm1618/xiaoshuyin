@@ -1,3 +1,4 @@
+import { recordGoalFixtureObservation, withGoalFixtureObservation } from '../support/goal-v3-observation-fixture.js';
 import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/intake-publication.js';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -263,12 +264,15 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
     await respond('A2005', { decision: 'WILLING' });
     await respond('A2007', { timeline: { reviewDate: '2026-12-01', cadence: 'weekly' } });
     await respond('A2010', { action: 'GENERATE_SUMMARY' });
+    const observation = await recordGoalFixtureObservation(api, {
+      token: manager.token, caseId, caseVersion: scene.caseVersion, formulationId: formulation.id, formulationVersion: formulation.version,
+    });
     const saved = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/goals`,
-      headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${scene.caseVersion}"` }, payload: {
+      headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${scene.caseVersion}"` }, payload: withGoalFixtureObservation({
         operation: 'SAVE', clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"改变本人的晚间回应并保护必要联系。","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const, problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
         baselineRefs: [{ type: 'DIALOGUE_MESSAGE', id: message.json().id }], targetDescription: '改变本人的晚间回应并保护必要联系。',
         observationMethod: '记录睡眠、冲突和本人回应。', observationWindow: '14天', protectiveConditions: ['保护必要学习和家庭联系。', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
-        parentActions: ['本人使用一次平静提示。'], reviewPoint: '约定日期复盘。', dependencyRefs: formulation.dependencyRefs, participantResponsibilities: [] } });
+        parentActions: ['本人使用一次平静提示。'], reviewPoint: '约定日期复盘。', dependencyRefs: formulation.dependencyRefs, participantResponsibilities: [] }, observation) });
     expect(saved.statusCode, saved.body).toBe(201);
     const goal = { id: saved.json().goalId, version: saved.json().goalVersion };
     const goalConfirmed = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/goals`,
@@ -741,6 +745,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
   const familyAllianceEvidenceMigration = '094_family_alliance_assertion_bodies.sql';
   const firstGoalBaselineIntentMigration = '120_goal_baseline_message_intent.sql';
   const goalClarificationMigration = '125_common_core_goal_explicit_clarification.sql';
+  const goalObservationMigration = '126_common_core_goal_observable_life_change.sql';
   const migrationLedger = async () => (await admin.query<{ row: { filename: string } }>(
     'SELECT to_jsonb(m) AS row FROM schema_migrations m ORDER BY filename',
   )).rows;
@@ -806,6 +811,7 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       expect(allMigrations).toContain(familyAllianceEvidenceMigration);
       expect(allMigrations).toContain(firstGoalBaselineIntentMigration);
       expect(allMigrations).toContain(goalClarificationMigration);
+      expect(allMigrations).toContain(goalObservationMigration);
       if (installedSuccessor) expect(allMigrations).toContain(installedSuccessor);
       // The current HTTP runtime needs Evidence 094 on both sides of the 081
       // edge and the 120 binding reader even for ordinary Goal SAVE. Install
@@ -814,8 +820,10 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       // The current Goal SAVE also requires the actual 125 version-bound
       // clarification column/guard. Keep that real runtime prerequisite on
       // both sides; never bypass the formal current Goal confirmation gate.
+      // Both sides also run today's live Digital Use Goal SAVE/CONFIRM.
+      // Install its actual V3 gate; 126 is not part of the historical edge.
       for (const file of allMigrations.filter(file =>
-        file === firstGoalBaselineIntentMigration || file === goalClarificationMigration ||
+        file === firstGoalBaselineIntentMigration || file === goalClarificationMigration || file === goalObservationMigration ||
         (installedSuccessor === dispatchMigration ? file <= dispatchMigration :
           file <= primarySwitchMigration || file === installedSuccessor || file === familyAllianceEvidenceMigration)
       )) {
@@ -849,9 +857,16 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       expect((await admin.query(`SELECT data_type FROM information_schema.columns
         WHERE table_schema='public' AND table_name='goals' AND column_name='clarification'`)).rows)
         .toEqual([{ data_type: 'jsonb' }]);
+      const observationPrerequisite = (await migrationLedger()).filter(({ row }) => row.filename === goalObservationMigration);
+      expect(observationPrerequisite).toEqual([{ row: expect.objectContaining({
+        filename: goalObservationMigration,
+        content_checksum: createHash('sha256').update(readFileSync(join('db/migrations', goalObservationMigration))).digest('hex'),
+        checksum_origin: 'APPLIED',
+      }) }]);
       const emptyIntents = async () => (await admin.query('SELECT count(*)::integer AS count FROM app.goal_baseline_message_intents')).rows;
       expect(await emptyIntents()).toEqual([{ count: 0 }]);
       await run(runScript);
+      expect((await migrationLedger()).filter(({ row }) => row.filename === goalObservationMigration)).toEqual(observationPrerequisite);
       expect((await migrationLedger()).filter(({ row }) => row.filename === firstGoalBaselineIntentMigration)).toEqual(intentPrerequisite);
       expect((await migrationLedger()).filter(({ row }) => row.filename === goalClarificationMigration)).toEqual(clarificationPrerequisite);
       expect(await emptyIntents()).toEqual([{ count: 0 }]);
@@ -1015,8 +1030,8 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
   it('upgrades 099 and settles exact due follow-ups under a restricted login without sending', async () => {
     await withPredecessor(async runScript => {
       const previous = await migrationLedger();
-      expect(previous.slice(-3).map(({ row }) => row.filename)).toEqual([
-        '099_data_rights_own_message_scope.sql', firstGoalBaselineIntentMigration, goalClarificationMigration,
+      expect(previous.slice(-4).map(({ row }) => row.filename)).toEqual([
+        '099_data_rights_own_message_scope.sql', firstGoalBaselineIntentMigration, goalClarificationMigration, goalObservationMigration,
       ]);
       await admin.query(`CREATE FUNCTION public.fail_dispatch_ledger() RETURNS trigger LANGUAGE plpgsql AS $f$
         BEGIN RAISE EXCEPTION 'TEST_ONLY_DISPATCH_LEDGER'; END $f$;
@@ -1028,8 +1043,8 @@ describe('Phase 4 primary switch follow-up cancellation over TCP HTTP', () => {
       await admin.query('DROP TRIGGER fail_dispatch_ledger ON schema_migrations; DROP FUNCTION public.fail_dispatch_ledger()');
       await runScript('scripts/db-migrate.mjs');
       const applied = await migrationLedger();
-      expect(applied.slice(-4).map(({ row }) => row.filename)).toEqual([
-        '099_data_rights_own_message_scope.sql', dispatchMigration, firstGoalBaselineIntentMigration, goalClarificationMigration,
+      expect(applied.slice(-5).map(({ row }) => row.filename)).toEqual([
+        '099_data_rights_own_message_scope.sql', dispatchMigration, firstGoalBaselineIntentMigration, goalClarificationMigration, goalObservationMigration,
       ]);
       expect(applied.filter(({ row }) => row.filename !== dispatchMigration)).toEqual(previous);
       expect(applied.filter(({ row }) => row.filename === dispatchMigration)).toEqual([{
