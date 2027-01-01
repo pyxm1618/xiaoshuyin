@@ -4790,6 +4790,22 @@ describe('Slice 12 canonical no-model production orchestration', () => {
   ) {
     const observation = await ownGoalObservation(f, caseVersion, formulation);
     const payload = withGoalFixtureObservation({ ...goalSavePayload(formulation), ...extra }, observation);
+    return postGoalSave(f, caseVersion, key, payload);
+  }
+
+  // These draft-only negative transport/business cases never attempt formal
+  // confirmation. They must still exercise their original V2 payload unchanged.
+  function saveDraftOnlyFor(
+    f: Fixture,
+    caseVersion: number,
+    formulation: any,
+    key: string,
+    extra: Record<string, unknown> = {}
+  ) {
+    return postGoalSave(f, caseVersion, key, { ...goalSavePayload(formulation), ...extra });
+  }
+
+  function postGoalSave(f: Fixture, caseVersion: number, key: string, payload: Record<string, unknown>) {
     return app.inject({
       method: 'POST',
       url: '/api/v1/cases/' + f.caseId + '/goals',
@@ -4837,7 +4853,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       let scene = await triage(f, true, 'A', 'A');
       scene = await confirmCurrentFormulation(f, scene);
       const formulation = await currentGoalFormulation(f);
-      const rejected = await saveGoalFor(
+      const rejected = await saveDraftOnlyFor(
         f,
         scene.caseVersion,
         formulation,
@@ -4859,7 +4875,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       scene = await confirmCurrentFormulation(f, scene);
       const formulation = await currentGoalFormulation(f);
       const dependency = { type: 'PACKAGE' as const, key: 'package', version: 'v1' };
-      const rejected = await saveGoalFor(
+      const rejected = await saveDraftOnlyFor(
         f,
         scene.caseVersion,
         formulation,
@@ -4886,7 +4902,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     // remaining fail-closed case is a Goal contract that does not cover the
     // current Problem Formulation. A submission that silently drops the
     // formulation's PACKAGE dependency must still be rejected.
-    const rejected = await saveGoalFor(
+    const rejected = await saveDraftOnlyFor(
       f,
       scene.caseVersion,
       formulation,
@@ -4945,7 +4961,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     });
     expect(privateResponse.statusCode, privateResponse.body).toBe(201);
     const { id } = privateResponse.json();
-    const rejected = await saveGoalFor(f, scene.caseVersion, formulation, 'goal-private-action-reuse', {
+    const rejected = await saveDraftOnlyFor(f, scene.caseVersion, formulation, 'goal-private-action-reuse', {
       participantResponsibilities: [{
         personId: f.targetPersonId, responsibility,
         evidenceRefs: [{ type: 'DIALOGUE_MESSAGE', id }],
