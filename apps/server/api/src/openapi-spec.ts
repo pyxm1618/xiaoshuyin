@@ -169,12 +169,36 @@ function toJsonSchema(
   return json;
 }
 
-// The explicit private recheck view must not label old personal notes as
-// absent while returning them in an automatic-only response. Zod refine is
-// enforced at runtime; publish that same specific cross-field condition.
-function withAutomaticOnlyNoManualItems(schema: JsonSchema): JsonSchema {
-  return { ...schema, if: { required: ['manualReview'], properties: { manualReview: { const: 'AUTOMATIC_ONLY' } } },
-    then: { properties: { items: { maxItems: 0 } } } };
+// Equivalent strict encoding of the existing runtime private recheck
+// shape. Keep all object requirements and the Zod refine's implication:
+// AUTOMATIC_ONLY => items exactly empty. Split into two disjoint branches
+// rather than emitting unsupported if/then. A single literal tuple is
+// equivalently an array of exactly one item with that literal. The family
+// response body and runtime validator do not change.
+function recheckWireBranches(schema: JsonSchema): JsonSchema[] {
+  const properties = schema.properties as Record<string, JsonSchema>;
+  const tuple = properties.allowedActions;
+  let wireProperties = properties;
+  if (tuple) {
+    const prefix = tuple.prefixItems;
+    if (!Array.isArray(prefix) || prefix.length !== 1 || tuple.items !== false ||
+        tuple.minItems !== 1 || (tuple.maxItems !== undefined && tuple.maxItems !== 1)) {
+      throw new Error('Unexpected recheck action tuple shape');
+    }
+    wireProperties = { ...properties, allowedActions: { type: 'array', minItems: 1, maxItems: 1, items: prefix[0] } };
+  }
+  const modes = wireProperties.manualReview?.enum;
+  if (!Array.isArray(modes) || modes.length !== 3 || modes[0] !== 'AUTOMATIC_ONLY' ||
+      modes[1] !== 'PRESERVABLE_APPEND' || modes[2] !== 'SEPARATE_REVIEW_REQUIRED') {
+    throw new Error('Unexpected recheck review mode enumeration');
+  }
+  return [
+    { ...schema, properties: { ...wireProperties,
+      manualReview: { type: 'string', const: 'AUTOMATIC_ONLY' },
+      items: { ...wireProperties.items, maxItems: 0 } } },
+    { ...schema, properties: { ...wireProperties,
+      manualReview: { type: 'string', enum: modes.slice(1) } } },
+  ];
 }
 
 function ref(name: string) {
@@ -1829,8 +1853,8 @@ export function buildOpenApiDocument() {
                 toJsonSchema(DigitalUseSceneResponse),
                 toJsonSchema(DigitalUseAssessmentAfterAdviceAvailableResponse),
                 toJsonSchema(DigitalUseAssessmentAfterAdviceUnavailableResponse),
-                withAutomaticOnlyNoManualItems(toJsonSchema(DigitalUseProblemFormulationRecheckAvailable)),
-                withAutomaticOnlyNoManualItems(toJsonSchema(DigitalUseProblemFormulationRecheckPresented)),
+                ...recheckWireBranches(toJsonSchema(DigitalUseProblemFormulationRecheckAvailable)),
+                ...recheckWireBranches(toJsonSchema(DigitalUseProblemFormulationRecheckPresented)),
               ],
             }),
             headers: {

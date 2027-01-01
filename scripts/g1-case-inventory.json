@@ -6194,7 +6194,7 @@
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","Participation operations stay mechanically aligned"],
     ["Runtime route status == generated OpenAPI status (MEDIUM-01)","aligns the child confirmation query and optional Case version with the live route schema"]
   ] },
-  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "2bee34f7283f8f51c7f69b4011e3472300f71a97303ada87f412e77d5915c197", "cases": [
+  "tests/integration/openapi-semantic-equivalence.test.ts": { "sourceSha256": "0e5315e0a2bfd5a0c07d5cf441e8de8fba3f004d415c9dc4bf79f26266c6e3aa", "cases": [
     ["007 timestamp pattern integrity (S7-II-M02)","accepts a real success timestamp in both schemas"],
     ["007 timestamp pattern integrity (S7-II-M02)","detects a drifted pattern as non-equivalent"],
     ["007 timestamp pattern integrity (S7-II-M02)","drops pattern by default and keeps it with keepPatterns"],
@@ -6244,6 +6244,7 @@
     ["M1 private same-case recheck additive comparator","rejects old-advice-write-drift without modifying historical contracts"],
     ["M1 private same-case recheck additive comparator","rejects private-extra without modifying historical contracts"],
     ["M1 private same-case recheck additive comparator","rejects recheck-unversioned without modifying historical contracts"],
+    ["M1 private same-case recheck additive comparator","rejects tuple-weakened without modifying historical contracts"],
     ["M1 private same-case recheck additive comparator","rejects wrong-selector without modifying historical contracts"],
     ["OpenAPI semantic normalizer (T097)","a bad fixture that folds the true union is rejected by the comparator"],
     ["OpenAPI semantic normalizer (T097)","generated candidate AFFIRM response carries the fixed 192-char challenge"],

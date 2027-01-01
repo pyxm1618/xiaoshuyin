@@ -598,7 +598,7 @@ export function compareSubset(frozen, generated, label, collidingSchemaNames, op
         const success = g.responses['200'];
         const responseSchema = success.content['application/json'].schema;
         const choices = responseSchema.anyOf;
-        if (!equal(Object.keys(responseSchema), ['anyOf']) || !Array.isArray(choices) || choices.length !== 5 || !equal(choices.slice(3),m1.recheckViewBranches)) {
+        if (!equal(Object.keys(responseSchema), ['anyOf']) || !Array.isArray(choices) || choices.length !== 7 || !equal(choices.slice(3),m1.recheckViewBranches)) {
           fail('A2001 original + M1 exact recheck scene response union differs');
         }
         const sceneKeys = ['targetPersonId', 'caseId', 'caseVersion', 'sceneCode', 'scenePackageVersion',

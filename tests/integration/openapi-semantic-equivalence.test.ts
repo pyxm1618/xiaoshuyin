@@ -820,7 +820,8 @@ describe('M1 private same-case recheck additive comparator',()=>{
       case 'missing-state':read.pop();break;
       case 'old-advice-drift':read[1].properties.allowedChoices.items.const='OTHER';break;
       case 'private-extra':read[3].properties.raw={type:'string'};break;
-      case 'automatic-manual-leak':delete read[3].then;break;
+      case 'automatic-manual-leak':delete read[3].properties.items.maxItems;break;
+      case 'tuple-weakened':delete read[3].properties.allowedActions.maxItems;break;
       case 'legacy-fallthrough':write[0].not.properties.response.anyOf.pop();break;
       case 'recheck-unversioned':write[3].properties.response.required.pop();break;
       case 'feedback-drift':write[1].properties.response.additionalProperties=true;break;
@@ -838,7 +839,7 @@ describe('M1 private same-case recheck additive comparator',()=>{
     expect(r.stdout).toContain('M1 exact additive comparison complete');
   });
   it.each(['wrong-selector','missing-state','old-advice-drift','private-extra','automatic-manual-leak',
-    'legacy-fallthrough','recheck-unversioned','feedback-drift','old-advice-write-drift'])('rejects %s without modifying historical contracts',probe=>{
+    'tuple-weakened','legacy-fallthrough','recheck-unversioned','feedback-drift','old-advice-write-drift'])('rejects %s without modifying historical contracts',probe=>{
     const r=run(probe);
     expect(r.error).toBeUndefined();
     expect(r.status,r.stderr).toBe(1);

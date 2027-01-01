@@ -18463,8 +18463,8 @@ export interface operations {
                         /** Format: uuid */
                         formulationId: string;
                         formulationVersion: number;
-                        /** @enum {string} */
-                        manualReview: "AUTOMATIC_ONLY" | "PRESERVABLE_APPEND" | "SEPARATE_REVIEW_REQUIRED";
+                        /** @constant */
+                        manualReview: "AUTOMATIC_ONLY";
                         items: ({
                             /** @constant */
                             kind: "RETAINED_APPEND";
@@ -18490,9 +18490,7 @@ export interface operations {
                         })[];
                         /** @constant */
                         status: "AVAILABLE";
-                        allowedActions: [
-                            "RECHECK_PROBLEM_FORMULATION"
-                        ];
+                        allowedActions: "RECHECK_PROBLEM_FORMULATION"[];
                         currentBasis: {
                             primaryProblem: string;
                             alternativeExplanations: string[];
@@ -18510,7 +18508,90 @@ export interface operations {
                         formulationId: string;
                         formulationVersion: number;
                         /** @enum {string} */
-                        manualReview: "AUTOMATIC_ONLY" | "PRESERVABLE_APPEND" | "SEPARATE_REVIEW_REQUIRED";
+                        manualReview: "PRESERVABLE_APPEND" | "SEPARATE_REVIEW_REQUIRED";
+                        items: ({
+                            /** @constant */
+                            kind: "RETAINED_APPEND";
+                            text: string;
+                            /** Format: date-time */
+                            originalRecordedAt: string;
+                            /** @constant */
+                            attribution: "SELF";
+                        } | {
+                            /** @constant */
+                            kind: "SEPARATE_REVIEW";
+                            text: string;
+                            /** Format: date-time */
+                            originalRecordedAt: string;
+                            /** @constant */
+                            attribution: "SELF";
+                        } | {
+                            /** @constant */
+                            kind: "REMOVED";
+                        } | {
+                            /** @constant */
+                            kind: "UNAVAILABLE";
+                        })[];
+                        /** @constant */
+                        status: "AVAILABLE";
+                        allowedActions: "RECHECK_PROBLEM_FORMULATION"[];
+                        currentBasis: {
+                            primaryProblem: string;
+                            alternativeExplanations: string[];
+                        };
+                    } | {
+                        /** Format: uuid */
+                        caseId: string;
+                        /** Format: uuid */
+                        targetPersonId: string;
+                        caseVersion: number;
+                        /** @constant */
+                        scenePackageVersion: "v1";
+                        nodeRevision: number;
+                        /** Format: uuid */
+                        formulationId: string;
+                        formulationVersion: number;
+                        /** @constant */
+                        manualReview: "AUTOMATIC_ONLY";
+                        items: ({
+                            /** @constant */
+                            kind: "RETAINED_APPEND";
+                            text: string;
+                            /** Format: date-time */
+                            originalRecordedAt: string;
+                            /** @constant */
+                            attribution: "SELF";
+                        } | {
+                            /** @constant */
+                            kind: "SEPARATE_REVIEW";
+                            text: string;
+                            /** Format: date-time */
+                            originalRecordedAt: string;
+                            /** @constant */
+                            attribution: "SELF";
+                        } | {
+                            /** @constant */
+                            kind: "REMOVED";
+                        } | {
+                            /** @constant */
+                            kind: "UNAVAILABLE";
+                        })[];
+                        /** @constant */
+                        status: "PRESENTED_RECHECK";
+                    } | {
+                        /** Format: uuid */
+                        caseId: string;
+                        /** Format: uuid */
+                        targetPersonId: string;
+                        caseVersion: number;
+                        /** @constant */
+                        scenePackageVersion: "v1";
+                        nodeRevision: number;
+                        /** Format: uuid */
+                        formulationId: string;
+                        formulationVersion: number;
+                        /** @enum {string} */
+                        manualReview: "PRESERVABLE_APPEND" | "SEPARATE_REVIEW_REQUIRED";
                         items: ({
                             /** @constant */
                             kind: "RETAINED_APPEND";
