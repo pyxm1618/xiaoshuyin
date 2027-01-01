@@ -498,8 +498,8 @@ DECLARE k text:=measurement->>'kind'; u text; raw text:=app.goal_v3_quote(body,s
   ignorable text:=U&'[\0001-\0008\000E-\001F\007F-\009F\00AD\034F\061C\115F-\1160\17B4-\17B5\180B-\180F\200B-\200F\202A-\202E\2060-\206F\3164\FE00-\FE0F\FEFF\FFA0\FFF0-\FFF8\+01BCA0-\+01BCA3\+01D173-\+01D17A\+0E0000-\+0E0FFF]';
   horizontal text:=U&'[\0009\0020\00A0\1680\2000-\200A\202F\205F\3000]';
   units text:='(小时|钟头|分钟|秒钟|时|分|秒)';
-  daypart text:='(上午|早上|中午|下午|晚上|凌晨)';
-  mm text[]; n integer; minutes integer; hours integer; period text;
+  daypart text:='(上午|早上|早晨|中午|下午|晚上|凌晨)';
+  mm text[]; n integer; minutes integer; hours integer; period text; compatible_hours integer[];
   part text; quantity numeric; total_seconds numeric:=0; output_value numeric;
   multiplier integer; last_multiplier integer:=86400; count_unit text;
 BEGIN
@@ -515,9 +515,13 @@ BEGIN
   after_value:=regexp_replace(after_value,'^'||horizontal||'+','');
 
   IF k='OCCURRENCE' THEN
-    IF v IN ('有','是','发生','发生了','出现','出现了','完成','完成了','做了','有发生','有出现','有完成')
-      AND (before_value ~ '(未|没有|没|不|不曾|未曾|并非|不是|是否|有没有|有无)$'
-        OR after_value ~ '^(吗|没有|与否)' OR (v='有' AND after_value ~ '^(发生|出现|完成)')) THEN RETURN NULL; END IF;
+    -- Both polarities need the complete asserted token. A clipped
+    -- negative inside 并不是没有发生 or 有没有发生 is not an assertion
+    -- of absence, just as a clipped positive inside 未发生 is not presence.
+    IF before_value ~ '(未|没有|没|不|不曾|未曾|并非|不是|是否|有没有|有无)$'
+      OR after_value ~ '^(吗|没有|与否)'
+      OR (before_value ~ '有$' AND v ~ '^(没|无)')
+      OR (v='有' AND after_value ~ '^(发生|出现|完成)') THEN RETURN NULL; END IF;
     RETURN CASE WHEN v IN ('有','是','发生','发生了','出现','出现了','完成','完成了','做了','有发生','有出现','有完成') THEN 'true'::jsonb
       WHEN v IN ('无','否','未发生','没有发生','没发生','未出现','没有出现','没出现','未完成','没有完成','没完成','没做') THEN 'false'::jsonb ELSE NULL END;
   END IF;
@@ -534,22 +538,42 @@ BEGIN
     -- discarded. Otherwise 22:30 -> 2:30 or 晚上十点三十分 -> 晚上十点.
     IF before_value ~ (daypart||'$') OR before_value ~ (numeral||'[点时][[:space:]]*$')
       OR after_value ~ ('^(半|:'||numeral||'|'||quantity_token||'[[:space:]]*分)') THEN RETURN NULL; END IF;
-    mm:=regexp_match(v,'^(上午|早上|中午|下午|晚上|凌晨)?[[:space:]]*([0-9]{1,2}):([0-9]{2})$');
+    mm:=regexp_match(v,'^'||daypart||'?[[:space:]]*([0-9]{1,2}):([0-9]{2})$');
     IF mm IS NOT NULL THEN period:=mm[1];hours:=mm[2]::integer;minutes:=mm[3]::integer;
     ELSE
-      mm:=regexp_match(v,'^(上午|早上|中午|下午|晚上|凌晨)[[:space:]]*([零一二三四五六七八九两十0-9]+)点([零一二三四五六七八九两十0-9]+分?|半)?$');
+      mm:=regexp_match(v,'^'||daypart||'?[[:space:]]*([零一二三四五六七八九两十0-9]+)点([零一二三四五六七八九两十0-9]+分?|半)?$');
       IF mm IS NULL THEN RETURN NULL; END IF;
       period:=mm[1];hours:=app.goal_v3_integer_word(mm[2]);
       minutes:=CASE WHEN mm[3] IS NULL THEN 0 WHEN mm[3]='半' THEN 30 ELSE app.goal_v3_integer_word(regexp_replace(mm[3],'分$','')) END;
+      -- Unlike a bare HH:MM clock reading, a bare 1–12 点 utterance
+      -- does not identify its half of the day. 0 or 13–23 is explicit.
+      IF period IS NULL AND hours BETWEEN 1 AND 12 THEN RETURN NULL; END IF;
     END IF;
     IF hours IS NULL OR minutes IS NULL OR hours NOT BETWEEN 0 AND 23 OR minutes NOT BETWEEN 0 AND 59 THEN RETURN NULL; END IF;
-    -- An expressly reported midnight (晚上零点/十二点) remains midnight,
-    -- not midday. The actual selected 24-hour value is never shifted twice.
-    IF period='晚上' AND hours IN (0,12) THEN hours:=0;
-    ELSIF period IN ('下午','晚上','中午') AND hours<12 THEN hours:=hours+12;
-    ELSIF period IN ('上午','早上','凌晨') AND hours=12 THEN hours:=0;
-    ELSIF period IN ('上午','早上','凌晨') AND hours>12 THEN RETURN NULL; END IF;
-    RETURN to_jsonb(hours*60+minutes);
+    IF period IS NULL THEN RETURN to_jsonb(hours*60+minutes); END IF;
+
+    -- A labelled 1–12 clock can have two readings. Resolve only the
+    -- uniquely compatible one, rather than adding/subtracting twelve
+    -- based on a blanket AM/PM list. Explicit 0 or 13–23 cannot shift.
+    -- The broad morning/afternoon labels use the conventional half-day.
+    -- Noon, dawn and night have narrower lexical meanings and may cross
+    -- a half-day or midnight; these are supported clock interpretations,
+    -- not universal schedules or any eligibility rule about life events.
+    -- Colloquial 上午/早上/早晨十二点 is ambiguous: keep it as a draft.
+    IF hours=12 AND period IN ('上午','早上','早晨') THEN RETURN NULL; END IF;
+    SELECT array_agg(candidate ORDER BY candidate) INTO compatible_hours
+      FROM unnest(CASE WHEN hours BETWEEN 1 AND 12 THEN ARRAY[hours,(hours+12)%24] ELSE ARRAY[hours] END) AS h(candidate)
+      WHERE CASE period
+        WHEN '上午' THEN candidate BETWEEN 0 AND 11
+        WHEN '早上' THEN candidate BETWEEN 0 AND 11
+        WHEN '早晨' THEN candidate BETWEEN 0 AND 11
+        WHEN '下午' THEN candidate BETWEEN 12 AND 23
+        WHEN '中午' THEN candidate BETWEEN 11 AND 13
+        WHEN '凌晨' THEN candidate BETWEEN 0 AND 6
+        WHEN '晚上' THEN candidate BETWEEN 17 AND 23 OR candidate BETWEEN 0 AND 4
+        ELSE false END;
+    IF coalesce(cardinality(compatible_hours),0)<>1 THEN RETURN NULL; END IF;
+    RETURN to_jsonb(compatible_hours[1]*60+minutes);
   END IF;
 
   IF k='EVENT_COUNT' THEN
