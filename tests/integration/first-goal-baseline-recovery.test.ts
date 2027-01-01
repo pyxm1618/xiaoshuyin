@@ -570,3 +570,106 @@ it('RR5 explicit withdrawn last protection becomes the actual current draft acro
     {version:4,lifecycle_status:'ACTIVE',confirmation_state:'CONFIRMED',protective_conditions:[condition]}]);
  }finally{await c.cleanup();}
 },90000);
+
+it('M1 003 records an explicit observation once without saving a Goal; current receipt, rights and replacement remain exact', async () => {
+  const c = await origin();
+  try {
+    const initial = await c.post();
+    expect(initial.status).toBe(201);
+    const draft = await c.save(initial.body.id);
+    expect(draft.status, JSON.stringify(draft.body)).toBe(201);
+    const { caseVersion, goalId, goalVersion } = draft.body;
+    const content = '  这个星期，我和孩子有三晚在睡前为手机起了争执。\n我想先改变自己的回应。 ';
+    const body = { mode: 'CURRENT_GOAL_OBSERVATION', expectedCaseVersion: caseVersion,
+      formulationId: c.pfId, formulationVersion: c.pfVersion, goalId, goalVersion, content,
+      selection: { action: 'RECORD_IF_NONE' } };
+    const url = c.casePath + '/messages';
+    const tag = '"case-v' + caseVersion + '"';
+    const post = (p: unknown, key: string, token = c.token, ifMatch: string | null = tag) =>
+      c.req('POST', url, token, p, { 'Idempotency-Key': key, ...(ifMatch === null ? {} : { 'If-Match': ifMatch }) });
+    const view = (kind: 'PENDING'|'ADOPTED', token: string) => c.req('GET',
+      c.casePath + '/goals/current?observationForGoalId=' + goalId + '&observationForGoalVersion=' + goalVersion + '&observationKind=' + kind, token);
+    const before = await c.snap();
+    for (const h of [null, '7', 'W/' + tag, tag + ', ' + tag, '"case-v' + (caseVersion + 1) + '"']) {
+      expect((await post(body, randomUUID(), c.token, h)).status).toBe(422);
+    }
+    expect((await post({...body,goalVersion:goalVersion+1},randomUUID())).status).toBe(409);
+    const outsider=await login(c.app, randomUUID());
+    expect((await createFamily(c.app, outsider.token, randomUUID())).statusCode).toBe(201);
+    expect((await post(body, randomUUID(), outsider.token)).status).toBe(404);
+    expect(await c.snap()).toEqual(before);
+
+    const key = randomUUID();
+    const write = await post(body, key);
+    expect(write.status, JSON.stringify(write.body)).toBe(201);
+    expect(Object.keys(write.body).sort()).toEqual(['caseId','id','recordedAt']);
+    expect(write.body.caseId).toBe(c.caseId);
+    const row = (await c.adminPool.query(
+      'SELECT m.content,m.case_id,m.family_id,m.actor_account_id,m.source_person_id,m.recorded_at, a.event_type,a.resource_type,a.metadata FROM dialogue_messages m JOIN business_audit_events a ON a.resource_id=m.id AND a.family_id=m.family_id AND a.actor_account_id=m.actor_account_id WHERE m.id=$1', [write.body.id]
+    )).rows;
+    expect(row).toEqual([{content,case_id:c.caseId,family_id:c.familyId,actor_account_id:c.manager.accountId,source_person_id:c.manager.personId,
+      recorded_at:new Date(write.body.recordedAt),event_type:'MESSAGE_RECORDED',resource_type:'DIALOGUE_MESSAGE',metadata:{}}]);
+    const after = {...before,messages:before.messages+1,audits:before.audits+1,commands:before.commands+1};
+    expect(await c.snap()).toEqual(after);
+    expect((await c.read()).body).toEqual({state:'UNAVAILABLE'});
+    expect((await post(body,key)).body).toEqual(write.body);
+    expect((await post({...body,content:content+'改'},key)).status).toBe(409);
+    expect((await post(body,randomUUID())).status).toBe(409);
+    expect((await view('ADOPTED',c.token)).body.ownCurrentObservation).toEqual({state:'UNAVAILABLE'});
+    expect(await c.snap()).toEqual(after);
+
+    expect((await c.req('POST','/api/v1/auth/logout',c.token)).status).toBe(204);
+    expect((await post(body,key)).status).toBe(401);
+    const token=(await c.req('POST','/api/v1/auth/wechat',undefined,{code:issueCode(c.subject)})).body.sessionToken;
+    const pending=(await view('PENDING',token)).body.ownCurrentObservation;
+    expect(pending).toMatchObject({state:'AVAILABLE',kind:'PENDING',messageId:write.body.id,recordedAt:write.body.recordedAt,content,caseVersion,goalVersion});
+    expect((await post(body,key,token)).body).toEqual(write.body);
+    const second={...body,content:'上一次我把周二记在周三，这次按自己的记录重新说明。',selection:{action:'REPLACE_PENDING',expectedSelectionToken:pending.proof.selectionToken}};
+    const changed=await post(second,randomUUID(),token);
+    expect(changed.status,JSON.stringify(changed.body)).toBe(201);
+    expect(changed.body.id).not.toBe(write.body.id);
+    expect((await post(body,key,token)).status).toBe(409);
+    expect((await post(second,randomUUID(),token)).status).toBe(409);
+    expect((await view('PENDING',token)).body.ownCurrentObservation).toMatchObject({content:second.content,messageId:changed.body.id});
+    expect(await c.snap()).toEqual({...after,messages:after.messages+1,audits:after.audits+1,commands:after.commands+1});
+  } finally { await c.cleanup(); }
+},90000);
+
+it('M1 003 commits the original, unique MESSAGE_RECORDED, pending link and minimal receipt together, leaving the seen draft unchanged', async () => {
+  const c = await origin();
+  try {
+    const initial = await c.post();
+    expect(initial.status).toBe(201);
+    const draft = await c.save(initial.body.id);
+    expect(draft.status).toBe(201);
+    const { caseVersion, goalId, goalVersion } = draft.body;
+    const key = randomUUID(), body = { mode:'CURRENT_GOAL_OBSERVATION', expectedCaseVersion:caseVersion,
+      formulationId:c.pfId, formulationVersion:c.pfVersion, goalId, goalVersion,
+      selection:{action:'RECORD_IF_NONE'}, content:' 周末有两天是在晚饭后商量的。 ' };
+    const headers = {'Idempotency-Key':key,'If-Match':'"case-v'+caseVersion+'"'};
+    const post = (b:unknown=body) => c.req('POST', c.casePath+'/messages', c.token, b, headers);
+    const actualGoal = async () => (await c.adminPool.query(
+      'SELECT to_jsonb(g) AS saved, c.version, c.phase FROM goals g JOIN cases c ON c.id=g.case_id WHERE g.goal_id=$1 AND g.version=$2',[goalId,goalVersion])).rows;
+    const oldGoal=await actualGoal(), previous=await c.snap();
+    const created=await post();
+    expect(created.status,JSON.stringify(created.body)).toBe(201);
+    expect(Object.keys(created.body).sort()).toEqual(['caseId','id','recordedAt']);
+    expect(created.headers.get('cache-control')).toBe('no-store');
+    expect((await post()).body).toEqual(created.body);
+    expect((await post({...body,content:'另一次陈述'})).status).toBe(409);
+    expect(await actualGoal()).toEqual(oldGoal);
+    const evidence=await c.adminPool.query(`SELECT (m.xmin=a.xmin AND a.xmin=s.xmin AND s.xmin=l.xmin AND l.xmin=k.xmin) AS one_write,
+      m.content, (m.recorded_at=s.recorded_at) AS precise_time, s.account_id, s.person_id, s.formulation_id, s.formulation_version,
+      a.event_type,a.metadata,l.kind,l.current_selection, k.response_status, k.response_body
+      FROM dialogue_messages m JOIN app.goal_observation_sources s ON s.source_id=m.id AND s.family_id=m.family_id AND s.case_id=m.case_id
+      JOIN business_audit_events a ON a.id=s.audit_id AND a.resource_id=m.id AND a.family_id=m.family_id AND a.actor_account_id=m.actor_account_id
+      JOIN app.goal_observation_selections l ON l.source_id=m.id AND l.goal_row_id=s.goal_row_id
+      JOIN goals g ON g.id=l.goal_row_id AND g.goal_id=$2 AND g.version=$3
+      JOIN idempotency_keys k ON k.actor_account_id=s.account_id AND k.command_type='CASE_MESSAGE_CREATE' AND k.response_body->>'id'=m.id::text
+      WHERE m.id=$1`,[created.body.id,goalId,goalVersion]);
+    expect(evidence.rows).toEqual([{one_write:true,content:body.content,precise_time:true,account_id:c.manager.accountId,
+      person_id:c.manager.personId,formulation_id:c.pfId,formulation_version:c.pfVersion,event_type:'MESSAGE_RECORDED',metadata:{},
+      kind:'PENDING',current_selection:true,response_status:201,response_body:created.body}]);
+    expect(await c.snap()).toEqual({...previous,messages:previous.messages+1,audits:previous.audits+1,commands:previous.commands+1});
+  } finally { await c.cleanup(); }
+},90000);
