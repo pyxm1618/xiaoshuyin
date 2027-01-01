@@ -312,7 +312,7 @@ type RecheckSources = {
  * request or this reader. A visible conflict group is NOT a complete group.
  * No provider (or an unprovable group) means stop before reading its bodies. */
 export interface DigitalUseRecheckSourceInput extends DigitalUseRecheckStatementScope {
-  readonly mode: 'read-only' | 'locked-write';
+  readonly mode: 'read-only' | 'locked-read' | 'locked-write';
   /** Exact old automatic assessment sources actually identified by 008;
    * not arbitrary user-provided evidence or the manual amendment contents. */
   readonly originalAssessmentRefs: readonly EvidenceRef[];
@@ -502,7 +502,7 @@ async function prepareRecheckSourceSnapshot(
   // The parent write already serializes Family/Case/Evidence changes. A
   // referenced own original message additionally needs the existing use lock
   // which orders a true rights-stop against physical settlement.
-  if(input.mode==='locked-write'){
+  if(input.mode!=='read-only'){
     for(const id of messageIds){
       const {rows:[r]}=await tx.query<{allowed:boolean}>(
         'SELECT app.lock_own_message_for_use($1,$2,$3) AS allowed',[input.familyId,input.caseId,id]);
@@ -651,6 +651,43 @@ export function buildDigitalUseProblemFormulationRecheckDraft(
   return {
     ...constructDigitalUseProblemFormulationContent(sources),
     dependencyRefs: [{ type: 'PACKAGE', key: 'DIGITAL_USE', version: DIGITAL_USE_PACKAGE_VERSION }],
+  };
+}
+
+const RECHECK_TRIAGE_FIELDS = new Set([
+  '01002.emotion','01003.family_relationship','triage.other_needs',
+  ...impactLabels.keys(), ...durationLabels.keys(),
+]);
+
+/** Actual fixed-source 012 supplier for the original central 008 lock owner.
+ * It exposes only current authoritative target triage refs and the exact
+ * 01003 subset. The same held snapshot feeds the deterministic draft, and
+ * the final callback is deliberately bound to this connection. The caller
+ * cannot derive a 01003 change from an unrelated target report. */
+export async function buildOwnedDigitalUseRecheckCandidate(
+  tx:pg.PoolClient,input:DigitalUseRecheckSourceInput,
+):Promise<{
+  content:ProblemFormulationContent;
+  triageOutcome:ReturnType<typeof evaluateIntegratedTriage>['outcome'];
+  authorizedTriageRefs:EvidenceRef[];
+  current01003Refs:EvidenceRef[];
+  nextSourceActivationAt:Date|null;
+  assertCurrentSettlement:(currentTx:pg.PoolClient)=>Promise<boolean>;
+}|null>{
+  const current=await readDigitalUseRecheckFamilyEvidence(tx,input);
+  if(!current.ok)return null;
+  const triageMetadata=current.snapshot.selected.filter(row=>
+    row.subject_kind==='TARGET'&&RECHECK_TRIAGE_FIELDS.has(row.field_code));
+  return {
+    content:buildDigitalUseProblemFormulationRecheckDraft(current.sources),
+    triageOutcome:current.triage.outcome,
+    authorizedTriageRefs:canonicalEvidenceRefs(triageMetadata.map(metadataRef)),
+    current01003Refs:canonicalEvidenceRefs(triageMetadata.filter(r=>r.field_code==='01003.family_relationship').map(metadataRef)),
+    // Includes natural expiries as well as the earliest pending activation:
+    // the conservative earliest boundary is the real provider deadline.
+    nextSourceActivationAt:current.snapshot.earliestChangeAt,
+    assertCurrentSettlement:async currentTx=>currentTx===tx&&
+      revalidateDigitalUseRecheckFamilyEvidence(tx,input,current.snapshot),
   };
 }
 

@@ -22,6 +22,7 @@ import {
   CompleteDigitalUseNodeRecheckRequest,
   DigitalUseSceneNodeSubmissionRequest,
   DigitalUseProblemFormulationRecheckViewQuery,
+  DigitalUseProblemFormulationRecheckViewResponse,
   isProblemFormulationRecheckIntent,
   type CompleteDigitalUseNodeRecheckRequestType,
   type CompleteDigitalUseNodeRequestType,
@@ -274,7 +275,7 @@ export function registerDigitalUseAssessmentRoutes(
         security: BEARER_SECURITY,
         params: CaseIdParams,
         response: {
-          200: z.union([DigitalUseSceneResponse, DigitalUseAssessmentAfterAdviceViewResponse]),
+          200: z.union([DigitalUseSceneResponse, DigitalUseAssessmentAfterAdviceViewResponse,DigitalUseProblemFormulationRecheckViewResponse]),
           ...ReadErrors,
         },
       },
@@ -287,7 +288,7 @@ export function registerDigitalUseAssessmentRoutes(
         reply.header('Cache-Control', 'private, no-store');
         const familyId = await resolveFamily(pool, actor.accountId, actor.personId);
         const result = view === 'PROBLEM_FORMULATION_RECHECK'
-          ? await getDigitalUseProblemFormulationRecheckView(pool, { actor, familyId, caseId })
+          ? await getDigitalUseProblemFormulationRecheckView(pool, { actor, familyId, caseId }, {authorizationHeader:req.headers.authorization,authority:options.firstAnswerAuthority})
           : await getDigitalUseAssessmentAfterAdviceView(pool, { actor, familyId, caseId });
         return reply.status(200).send(result);
       }
@@ -398,6 +399,7 @@ export function registerDigitalUseAssessmentRoutes(
       const caseId = caseIdOf(params.id);
       const submission = parseDigitalUseNodeSubmission(params.nodeCode, req.body);
       const requestBody = submission.body;
+      if(submission.kind==='RECHECK')reply.header('Cache-Control','private, no-store');
       const idempotencyKey = readIdempotencyKey(req);
       const familyId = await resolveFamily(pool, actor.accountId, actor.personId);
       const userAgentRaw = req.headers['user-agent'];
@@ -422,6 +424,7 @@ export function registerDigitalUseAssessmentRoutes(
         },
       }, {
         ...(feedbackSessions.has(req) ? { feedbackSession: feedbackSessions.get(req)! } : {}),
+        ...(submission.kind==='RECHECK'?{recheckAccess:{authorizationHeader:req.headers.authorization,authority:options.firstAnswerAuthority}}:{}),
         ...(options.firstAnswerAuthority ? { intakeReferenceAuthority: options.firstAnswerAuthority } : {}),
         ...(options.intakePublication ? { intakePublication: options.intakePublication } : {}),
         ...(options.professionalReviewContent === undefined
