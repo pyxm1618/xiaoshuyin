@@ -422,47 +422,181 @@ LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
   SELECT CASE WHEN app.goal_v3_span(span) AND (span->>'end')::integer<=char_length(body)
     THEN substr(body,(span->>'start')::integer+1,(span->>'end')::integer-(span->>'start')::integer) ELSE NULL END
 $$;
+-- Numeric writing is normalized only for interpretation, never in the
+-- authored source, offsets, stored observation definition, or displayed copy.
 CREATE FUNCTION app.goal_v3_integer_word(word text) RETURNS integer
 LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
-DECLARE w text:=btrim(word); digits text:='零一二三四五六七八九'; a integer; b integer;
+DECLARE w text:=translate(btrim(word),'０１２３４５６７８９〇兩萬億，','0123456789零两万亿,');
+  digits text:='零一二三四五六七八九'; ch text; n numeric:=0; pending integer;
+  section_value numeric:=0; scale_value integer;
+  last_small integer:=10000; last_large numeric:=10000000000;
+  gap_zero boolean:=false; seen_small boolean:=false; i integer;
 BEGIN
-  IF w ~ '^[0-9]{1,10}$' AND w::numeric<=2147483647 THEN RETURN w::integer; END IF;
-  IF w='两' THEN RETURN 2; END IF;
-  IF char_length(w)=1 AND strpos(digits,w)>0 THEN RETURN strpos(digits,w)-1; END IF;
-  IF w='十' THEN RETURN 10; END IF;
-  IF w ~ '^[一二三四五六七八九]?十[一二三四五六七八九]?$' THEN
-    a:=CASE WHEN left(w,1)='十' THEN 1 ELSE strpos(digits,left(w,1))-1 END;
-    b:=CASE WHEN right(w,1)='十' THEN 0 ELSE strpos(digits,right(w,1))-1 END;
-    RETURN a*10+b;
-  END IF;
-  RETURN NULL;
-END $$;
-CREATE FUNCTION app.goal_v3_actual_value(observed text, measurement jsonb) RETURNS jsonb
-LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
-DECLARE k text:=measurement->>'kind'; u text; v text:=btrim(observed); n integer; mm text[];
-BEGIN
-  IF k='OCCURRENCE' THEN RETURN CASE WHEN v IN ('有','是','发生','发生了','出现','出现了','完成','完成了','做了') THEN 'true'::jsonb
-    WHEN v IN ('无','否','未发生','没有发生','未出现','没有出现','未完成','没做') THEN 'false'::jsonb ELSE NULL END; END IF;
-  IF k='TIME_OF_DAY' THEN
-    mm:=regexp_match(v,'^([0-9]{1,2}):([0-9]{2})$');
-    IF mm IS NOT NULL AND mm[1]::integer<24 AND mm[2]::integer<60 THEN RETURN to_jsonb(mm[1]::integer*60+mm[2]::integer); END IF;
-    mm:=regexp_match(v,'^(上午|早上|中午|下午|晚上|凌晨)([零一二三四五六七八九两十0-9]+)点(半)?$');
-    IF mm IS NOT NULL THEN
-      n:=app.goal_v3_integer_word(mm[2]); IF n IS NULL OR n>12 THEN RETURN NULL; END IF;
-      IF mm[1] IN ('下午','晚上','中午') AND n<12 THEN n:=n+12; END IF;
-      IF mm[1] IN ('上午','早上','凌晨') AND n=12 THEN n:=0; END IF;
-      RETURN to_jsonb(n*60+CASE WHEN mm[3]='半' THEN 30 ELSE 0 END);
-    END IF;
+  IF w IS NULL OR w='' THEN RETURN NULL; END IF;
+  IF w ~ '^[0-9]{1,3}(,[0-9]{3})+$' THEN w:=replace(w,',',''); END IF;
+  IF w ~ '^[0-9]{1,10}$' THEN
+    IF w::numeric<=2147483647 THEN RETURN w::integer; END IF;
     RETURN NULL;
   END IF;
-  IF k='EVENT_COUNT' THEN
-    u:=CASE measurement->>'countUnit' WHEN 'TIMES' THEN '次' WHEN 'DAYS' THEN '天' WHEN 'ITEMS' THEN '件' ELSE NULL END;
-  ELSIF k='DURATION' THEN u:=CASE measurement->>'unit' WHEN 'MINUTE' THEN '分钟' WHEN 'SECOND' THEN '秒' ELSE NULL END;
+  -- Digit-by-digit spellings (including leading zero) are exact integers.
+  IF w ~ '^[零一二三四五六七八九两]{1,10}$' THEN
+    w:=translate(w,'零一二三四五六七八九两','01234567892');
+    IF w::numeric<=2147483647 THEN RETURN w::integer; END IF;
+    RETURN NULL;
   END IF;
-  IF u IS NULL OR right(v,char_length(u)) IS DISTINCT FROM u THEN RETURN NULL; END IF;
-  n:=app.goal_v3_integer_word(left(v,char_length(v)-char_length(u))); RETURN to_jsonb(n);
+  IF w !~ '^[零一二三四五六七八九两十百千万亿]{1,24}$' THEN RETURN NULL; END IF;
+  FOR i IN 1..char_length(w) LOOP
+    ch:=substr(w,i,1);
+    IF ch='零' THEN
+      IF pending IS NOT NULL OR gap_zero THEN RETURN NULL; END IF;
+      gap_zero:=true;
+      CONTINUE;
+    ELSIF ch='两' OR strpos(digits,ch)>1 THEN
+      IF pending IS NOT NULL THEN RETURN NULL; END IF;
+      pending:=CASE WHEN ch='两' THEN 2 ELSE strpos(digits,ch)-1 END;
+      CONTINUE;
+    END IF;
+    scale_value:=CASE ch WHEN '十' THEN 10 WHEN '百' THEN 100 WHEN '千' THEN 1000 WHEN '万' THEN 10000 WHEN '亿' THEN 100000000 END;
+    IF scale_value<10000 THEN
+      IF scale_value>=last_small THEN RETURN NULL; END IF;
+      IF pending IS NULL THEN
+        IF ch='十' AND NOT seen_small AND (i=1 OR section_value=0 AND last_large<10000000000) THEN pending:=1;
+        ELSE RETURN NULL; END IF;
+      END IF;
+      section_value:=section_value+pending*scale_value;
+      pending:=NULL; last_small:=scale_value; seen_small:=true; gap_zero:=false;
+    ELSE
+      IF scale_value>=last_large OR section_value+coalesce(pending,0)=0
+        OR (pending IS NOT NULL AND seen_small AND last_small>10 AND NOT gap_zero) THEN RETURN NULL; END IF;
+      n:=n+(section_value+coalesce(pending,0))*scale_value;
+      section_value:=0;pending:=NULL;last_small:=10000;last_large:=scale_value;gap_zero:=false;seen_small:=false;
+    END IF;
+    IF n+section_value>2147483647 THEN RETURN NULL; END IF;
+  END LOOP;
+  -- Ambiguous colloquial shorthand such as 一百二 or 一万二 is not
+  -- silently converted to a guessed place value. Retain the authored draft.
+  IF gap_zero AND pending IS NULL OR
+    (pending IS NOT NULL AND NOT gap_zero AND ((seen_small AND last_small>10) OR (NOT seen_small AND last_large<10000000000))) THEN RETURN NULL; END IF;
+  n:=n+section_value+coalesce(pending,0);
+  IF n>2147483647 THEN RETURN NULL; END IF;
+  RETURN n::integer;
 END $$;
-REVOKE ALL ON FUNCTION app.goal_v3_quote(text,jsonb),app.goal_v3_integer_word(text),app.goal_v3_actual_value(text,jsonb) FROM PUBLIC,xiaoshuyin_app;
+
+-- Use the actual complete scalar span in the source report. The value
+-- interpreter receives the original whole source, not a client-supplied
+-- substring alone: a valid-looking suffix must not change a measurement.
+CREATE FUNCTION app.goal_v3_actual_value(body text,span jsonb,measurement jsonb) RETURNS jsonb
+LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
+DECLARE k text:=measurement->>'kind'; u text; raw text:=app.goal_v3_quote(body,span); v text;
+  before_value text; after_value text;
+  -- These are lexical numeral/unit delimiters, not a vocabulary of goals
+  -- or conditions. No result is inferred for an ambiguous expression.
+  numeral text:='[0-9零一二三四五六七八九两十百千万亿半]';
+  quantity_token text:='[0-9零一二三四五六七八九两十百千万亿半,.]+';
+  -- The same fixed ignorable ranges as the earlier eligibility projection,
+  -- but preserve lexical punctuation and real line boundaries.
+  ignorable text:=U&'[\0001-\0008\000E-\001F\007F-\009F\00AD\034F\061C\115F-\1160\17B4-\17B5\180B-\180F\200B-\200F\202A-\202E\2060-\206F\3164\FE00-\FE0F\FEFF\FFA0\FFF0-\FFF8\+01BCA0-\+01BCA3\+01D173-\+01D17A\+0E0000-\+0E0FFF]';
+  horizontal text:=U&'[\0009\0020\00A0\1680\2000-\200A\202F\205F\3000]';
+  units text:='(小时|钟头|分钟|秒钟|时|分|秒)';
+  daypart text:='(上午|早上|中午|下午|晚上|凌晨)';
+  mm text[]; n integer; minutes integer; hours integer; period text;
+  part text; quantity numeric; total_seconds numeric:=0; output_value numeric;
+  multiplier integer; last_multiplier integer:=86400; count_unit text;
+BEGIN
+  IF raw IS NULL THEN RETURN NULL; END IF;
+  v:=translate(btrim(raw),'０１２３４５６７８９〇兩萬億：．，－＋點時鐘','0123456789零两万亿:.,-+点时钟');
+  before_value:=translate(substr(body,1,(span->>'start')::integer),'０１２３４５６７８９〇兩萬億：．，－＋點時鐘','0123456789零两万亿:.,-+点时钟');
+  after_value:=translate(substr(body,(span->>'end')::integer+1),'０１２３４５６７８９〇兩萬億：．，－＋點時鐘','0123456789零两万亿:.,-+点时钟');
+  v:=regexp_replace(v COLLATE "C",ignorable,'','g');
+  before_value:=regexp_replace(before_value COLLATE "C",ignorable,'','g');
+  after_value:=regexp_replace(after_value COLLATE "C",ignorable,'','g');
+  v:=regexp_replace(regexp_replace(v,horizontal||'+$',''),'^'||horizontal||'+','');
+  before_value:=regexp_replace(before_value,horizontal||'+$','');
+  after_value:=regexp_replace(after_value,'^'||horizontal||'+','');
+
+  IF k='OCCURRENCE' THEN
+    IF v IN ('有','是','发生','发生了','出现','出现了','完成','完成了','做了','有发生','有出现','有完成')
+      AND (before_value ~ '(未|没有|没|不|不曾|未曾|并非|不是|是否|有没有|有无)$'
+        OR after_value ~ '^(吗|没有|与否)' OR (v='有' AND after_value ~ '^(发生|出现|完成)')) THEN RETURN NULL; END IF;
+    RETURN CASE WHEN v IN ('有','是','发生','发生了','出现','出现了','完成','完成了','做了','有发生','有出现','有完成') THEN 'true'::jsonb
+      WHEN v IN ('无','否','未发生','没有发生','没发生','未出现','没有出现','没出现','未完成','没有完成','没完成','没做') THEN 'false'::jsonb ELSE NULL END;
+  END IF;
+
+  IF before_value ~ (numeral||'$') OR before_value ~ (numeral||'[.,:~～至到、/／点][[:space:]]*$')
+    OR before_value ~ '[-+−]$' OR after_value ~ ('^[~～至到-][[:space:]]*'||numeral)
+    -- The existing typed observation has no estimate/range field; a
+    -- quantity qualifier outside the chosen span must not become exact.
+    OR before_value ~ '(约|大概|左右|近|不到|超过|至少|不足|接近|不是|并非|是不是|是否)$'
+    OR after_value ~ '^(多|余|左右|上下|以上|以下|以内|之间|出头|吗)' THEN RETURN NULL; END IF;
+
+  IF k='TIME_OF_DAY' THEN
+    -- A daypart or minute component outside the chosen span cannot be
+    -- discarded. Otherwise 22:30 -> 2:30 or 晚上十点三十分 -> 晚上十点.
+    IF before_value ~ (daypart||'$') OR before_value ~ (numeral||'[点时][[:space:]]*$')
+      OR after_value ~ ('^(半|:'||numeral||'|'||quantity_token||'[[:space:]]*分)') THEN RETURN NULL; END IF;
+    mm:=regexp_match(v,'^(上午|早上|中午|下午|晚上|凌晨)?[[:space:]]*([0-9]{1,2}):([0-9]{2})$');
+    IF mm IS NOT NULL THEN period:=mm[1];hours:=mm[2]::integer;minutes:=mm[3]::integer;
+    ELSE
+      mm:=regexp_match(v,'^(上午|早上|中午|下午|晚上|凌晨)[[:space:]]*([零一二三四五六七八九两十0-9]+)点([零一二三四五六七八九两十0-9]+分?|半)?$');
+      IF mm IS NULL THEN RETURN NULL; END IF;
+      period:=mm[1];hours:=app.goal_v3_integer_word(mm[2]);
+      minutes:=CASE WHEN mm[3] IS NULL THEN 0 WHEN mm[3]='半' THEN 30 ELSE app.goal_v3_integer_word(regexp_replace(mm[3],'分$','')) END;
+    END IF;
+    IF hours IS NULL OR minutes IS NULL OR hours NOT BETWEEN 0 AND 23 OR minutes NOT BETWEEN 0 AND 59 THEN RETURN NULL; END IF;
+    IF period IN ('下午','晚上','中午') AND hours<12 THEN hours:=hours+12;
+    ELSIF period IN ('上午','早上','凌晨') AND hours=12 THEN hours:=0;
+    ELSIF period IN ('上午','早上','凌晨') AND hours>12 THEN RETURN NULL; END IF;
+    RETURN to_jsonb(hours*60+minutes);
+  END IF;
+
+  IF k='EVENT_COUNT' THEN
+    count_unit:=measurement->>'countUnit';
+    IF before_value ~ '第$' OR after_value ~ ('^(半|'||quantity_token||'[[:space:]]*(次|回|天|日|件|个))') THEN RETURN NULL; END IF;
+    u:=CASE
+      WHEN count_unit='TIMES' AND right(v,1) IN ('次','回') THEN right(v,1)
+      WHEN count_unit='DAYS' AND right(v,1) IN ('天','日') THEN right(v,1)
+      WHEN count_unit='ITEMS' AND right(v,1) IN ('件','个') THEN right(v,1)
+      ELSE NULL END;
+    IF u IS NULL THEN RETURN NULL; END IF;
+    n:=app.goal_v3_integer_word(left(v,char_length(v)-char_length(u)));
+    RETURN to_jsonb(n);
+  END IF;
+
+  IF k IS DISTINCT FROM 'DURATION' OR coalesce(measurement->>'unit','') NOT IN ('MINUTE','SECOND')
+    OR (right(v,1) IN ('分','秒','时') AND after_value ~ '^钟') THEN RETURN NULL; END IF;
+  -- Detect an omitted adjoining component in the *actual* source.
+  IF before_value ~ (numeral||'(个半|个)?[[:space:]]*'||units||'[[:space:]]*(又|和|零)?$')
+    OR before_value ~ (numeral||'点[[:space:]]*$')
+    OR after_value ~ ('^(半|(?:又|和)?[[:space:]]*'||quantity_token||'(个半|个)?[[:space:]]*'||units||')') THEN RETURN NULL; END IF;
+
+  -- Parse complete, ordered duration components: 小时/分钟/秒. Convert
+  -- with exact numeric arithmetic; never round into the stored integer unit.
+  WHILE v<>'' LOOP
+    mm:=regexp_match(v,'^(([0-9零一二三四五六七八九两十百千万亿,]+(?:\.[0-9]+)?|半)[[:space:]]*(个半|个)?[[:space:]]*(小时|钟头|分钟|秒钟|时|分|秒))');
+    IF mm IS NULL THEN RETURN NULL; END IF;
+    part:=mm[2];
+    IF part='半' THEN quantity:=0.5;
+    ELSIF part ~ '^[0-9]{1,10}\.[0-9]{1,9}$' THEN quantity:=part::numeric;
+    ELSE n:=app.goal_v3_integer_word(part); IF n IS NULL THEN RETURN NULL; END IF; quantity:=n; END IF;
+    multiplier:=CASE mm[4] WHEN '小时' THEN 3600 WHEN '钟头' THEN 3600 WHEN '时' THEN 3600 WHEN '分钟' THEN 60 WHEN '分' THEN 60 ELSE 1 END;
+    IF multiplier>=last_multiplier OR (mm[3] IS NOT NULL AND multiplier<>3600) OR (mm[3]='个半' AND trunc(quantity)<>quantity) THEN RETURN NULL; END IF;
+    IF mm[3]='个半' THEN quantity:=quantity+0.5; END IF;
+    total_seconds:=total_seconds+quantity*multiplier;
+    IF total_seconds>2147483647::numeric*60 THEN RETURN NULL; END IF;
+    last_multiplier:=multiplier;
+    v:=btrim(substr(v,char_length(mm[1])+1));
+    IF v='半' THEN
+      IF trunc(quantity)<>quantity THEN RETURN NULL; END IF;
+      total_seconds:=total_seconds+last_multiplier*0.5;v:='';
+    ELSIF left(v,1) IN ('又','和') THEN
+      v:=btrim(substr(v,2));IF v='' THEN RETURN NULL; END IF;
+    END IF;
+  END LOOP;
+  output_value:=CASE WHEN measurement->>'unit'='MINUTE' THEN total_seconds/60 ELSE total_seconds END;
+  IF output_value<>trunc(output_value) OR output_value>2147483647 THEN RETURN NULL; END IF;
+  RETURN to_jsonb(output_value::integer);
+END $$;
+REVOKE ALL ON FUNCTION app.goal_v3_quote(text,jsonb),app.goal_v3_integer_word(text),app.goal_v3_actual_value(text,jsonb,jsonb) FROM PUBLIC,xiaoshuyin_app;
 
 CREATE FUNCTION app.goal_v3_witness_valid(g public.goals,p_source uuid) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
@@ -483,7 +617,7 @@ BEGIN
     OR app.goal_v3_quote(source_body,b->'windowSpan') IS DISTINCT FROM b->>'reportWindow'
     OR app.goal_v3_quote(source_body,b->'contextSpan') IS DISTINCT FROM d->>'context'
     OR app.goal_v3_quote(source_body,b->'eventSpan') IS DISTINCT FROM d->>'event'
-    OR app.goal_v3_actual_value(app.goal_v3_quote(source_body,b->'valueSpan'),m) IS DISTINCT FROM b->'value' THEN RETURN false; END IF;
+    OR app.goal_v3_actual_value(source_body,b->'valueSpan',m) IS DISTINCT FROM b->'value' THEN RETURN false; END IF;
   FOR item IN SELECT key,value FROM jsonb_each(coalesce(r->'provenance','{}')) LOOP
     IF item.value->>'kind'<>'PRIOR_OWN_SOURCE' THEN CONTINUE; END IF;
     quote:=app.goal_v3_quote(source_body,item.value->'span');

@@ -504,3 +504,97 @@ it('M1.4 explicitly carries, discards and adopts a selected current source witho
   expect(final.statusCode,final.body).toBe(200);expect(final.json().phase).toBe('PLANNING');
  }finally{await ctx.cleanup();}
 },60000);
+
+type ExactQuantityCase={name:string;source:string;event:string;unitQuote:string;typedValue:number|boolean;measurement:Record<string,unknown>;direction:string;expected:boolean};
+const exactCount={kind:'EVENT_COUNT',countUnit:'TIMES',episodeStart:'开始发生争执',episodeEnd:'恢复正常交流'};
+const durationMinutes={kind:'DURATION',unit:'MINUTE',episodeStart:'开始交谈',episodeEnd:'结束交谈'};
+const durationSeconds={...durationMinutes,unit:'SECOND'};
+const quantityCases:ExactQuantityCase[]=[
+ {name:'A2 cut 13次 to 3次',source:'昨天晚饭后争执13次',event:'争执',unitQuote:'3次',typedValue:3,measurement:exactCount,direction:'DECREASE',expected:false},
+ {name:'A2 complete 13次',source:'昨天晚饭后争执13次',event:'争执',unitQuote:'13次',typedValue:13,measurement:exactCount,direction:'DECREASE',expected:true},
+ {name:'A2 两小时 expressed as 120 minutes',source:'昨天晚饭后交谈两小时',event:'交谈',unitQuote:'两小时',typedValue:120,measurement:durationMinutes,direction:'DECREASE',expected:true},
+ {name:'A2 explicit 120分钟',source:'昨天晚饭后交谈120分钟',event:'交谈',unitQuote:'120分钟',typedValue:120,measurement:durationMinutes,direction:'DECREASE',expected:true},
+ {name:'cut 十三次 to 三次',source:'昨天晚饭后争执十三次',event:'争执',unitQuote:'三次',typedValue:3,measurement:exactCount,direction:'DECREASE',expected:false},
+ {name:'complete 十三次',source:'昨天晚饭后争执十三次',event:'争执',unitQuote:'十三次',typedValue:13,measurement:exactCount,direction:'DECREASE',expected:true},
+ {name:'complete 一百零三次',source:'昨天晚饭后争执一百零三次',event:'争执',unitQuote:'一百零三次',typedValue:103,measurement:exactCount,direction:'DECREASE',expected:true},
+ {name:'fullwidth １３次',source:'昨天晚饭后争执１３次',event:'争执',unitQuote:'１３次',typedValue:13,measurement:exactCount,direction:'DECREASE',expected:true},
+ {name:'decimal partial 1.3次',source:'昨天晚饭后争执1.3次',event:'争执',unitQuote:'3次',typedValue:3,measurement:exactCount,direction:'DECREASE',expected:false},
+ {name:'negative partial -3次',source:'昨天晚饭后争执-3次',event:'争执',unitQuote:'3次',typedValue:3,measurement:exactCount,direction:'DECREASE',expected:false},
+ {name:'cut grouped 1,003次',source:'昨天晚饭后争执1,003次',event:'争执',unitQuote:'003次',typedValue:3,measurement:exactCount,direction:'DECREASE',expected:false},
+ {name:'complete grouped 1,003次',source:'昨天晚饭后争执1,003次',event:'争执',unitQuote:'1,003次',typedValue:1003,measurement:exactCount,direction:'DECREASE',expected:true},
+ {name:'cut invisible-separated 1 and 3',source:'昨天晚饭后争执1\u200b3次',event:'争执',unitQuote:'3次',typedValue:3,measurement:exactCount,direction:'DECREASE',expected:false},
+ {name:'whole invisible-separated 13',source:'昨天晚饭后争执1\u200b3次',event:'争执',unitQuote:'1\u200b3次',typedValue:13,measurement:exactCount,direction:'DECREASE',expected:true},
+ {name:'ordinal is not an observed quantity',source:'昨天晚饭后争执第十三次',event:'争执',unitQuote:'十三次',typedValue:13,measurement:exactCount,direction:'DECREASE',expected:false},
+ {name:'range is not an exact quantity',source:'昨天晚饭后争执13至15次',event:'争执',unitQuote:'15次',typedValue:15,measurement:exactCount,direction:'DECREASE',expected:false},
+ {name:'decimal duration prefix of compound incomplete',source:'昨天晚饭后交谈两小时30.5分钟',event:'交谈',unitQuote:'两小时',typedValue:120,measurement:durationMinutes,direction:'DECREASE',expected:false},
+ {name:'exact decimal half hour',source:'昨天晚饭后交谈0.5小时',event:'交谈',unitQuote:'0.5小时',typedValue:30,measurement:durationMinutes,direction:'DECREASE',expected:true},
+ {name:'approximate duration is not exact',source:'昨天晚饭后交谈大约两小时',event:'交谈',unitQuote:'两小时',typedValue:120,measurement:durationMinutes,direction:'DECREASE',expected:false},
+ {name:'duration suffix 左右 not exact',source:'昨天晚饭后交谈两小时左右',event:'交谈',unitQuote:'两小时',typedValue:120,measurement:durationMinutes,direction:'DECREASE',expected:false},
+ {name:'different dimension 次 not duration',source:'昨天晚饭后交谈三次',event:'交谈',unitQuote:'三次',typedValue:3,measurement:durationMinutes,direction:'DECREASE',expected:false},
+ {name:'usual equivalent count unit 三回',source:'昨天晚饭后争执三回',event:'争执',unitQuote:'三回',typedValue:3,measurement:exactCount,direction:'DECREASE',expected:true},
+ {name:'count unit cannot become a day count',source:'昨天晚饭后争执三次',event:'争执',unitQuote:'三次',typedValue:3,measurement:{...exactCount,countUnit:'DAYS'},direction:'DECREASE',expected:false},
+ {name:'seconds to exact minute duration',source:'昨天晚饭后交谈7200秒',event:'交谈',unitQuote:'7200秒',typedValue:120,measurement:durationMinutes,direction:'DECREASE',expected:true},
+ {name:'complete duration unit 分钟 not truncated 分',source:'昨天晚饭后交谈120分钟',event:'交谈',unitQuote:'120分',typedValue:120,measurement:durationMinutes,direction:'DECREASE',expected:false},
+ {name:'compound 两小时三十分钟',source:'昨天晚饭后交谈两小时三十分钟',event:'交谈',unitQuote:'两小时三十分钟',typedValue:150,measurement:durationMinutes,direction:'DECREASE',expected:true},
+ {name:'cut compound to suffix 三十分钟',source:'昨天晚饭后交谈两小时三十分钟',event:'交谈',unitQuote:'三十分钟',typedValue:30,measurement:durationMinutes,direction:'DECREASE',expected:false},
+ {name:'cut compound to prefix 两小时',source:'昨天晚饭后交谈两小时三十分钟',event:'交谈',unitQuote:'两小时',typedValue:120,measurement:durationMinutes,direction:'DECREASE',expected:false},
+ {name:'half hour exactly thirty minutes',source:'昨天晚饭后交谈半小时',event:'交谈',unitQuote:'半小时',typedValue:30,measurement:durationMinutes,direction:'DECREASE',expected:true},
+ {name:'one and a half hours',source:'昨天晚饭后交谈一个半小时',event:'交谈',unitQuote:'一个半小时',typedValue:90,measurement:durationMinutes,direction:'DECREASE',expected:true},
+ {name:'one minute thirty seconds exact seconds',source:'昨天晚饭后交谈一分钟三十秒',event:'交谈',unitQuote:'一分钟三十秒',typedValue:90,measurement:durationSeconds,direction:'DECREASE',expected:true},
+ {name:'fractional minute cannot be rounded to integer',source:'昨天晚饭后交谈一分钟三十秒',event:'交谈',unitQuote:'一分钟三十秒',typedValue:1,measurement:durationMinutes,direction:'DECREASE',expected:false},
+ {name:'clock 22:30 clipped to 2:30',source:'昨天晚饭后关灯22:30',event:'关灯',unitQuote:'2:30',typedValue:150,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:false},
+ {name:'clock 晚上十点三十分',source:'昨天晚饭后关灯晚上十点三十分',event:'关灯',unitQuote:'晚上十点三十分',typedValue:1350,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:true},
+ {name:'clock 晚上十点三十分 prefix clipped',source:'昨天晚饭后关灯晚上十点三十分',event:'关灯',unitQuote:'晚上十点',typedValue:1320,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:false},
+ {name:'occurrence 未发生 clipped to 发生',source:'昨天晚饭后交谈未发生',event:'交谈',unitQuote:'发生',typedValue:true,measurement:{kind:'OCCURRENCE'},direction:'BECOME_ABSENT',expected:false},
+ {name:'occurrence 没有发生 clipped to 有发生',source:'昨天晚饭后交谈没有发生',event:'交谈',unitQuote:'有发生',typedValue:true,measurement:{kind:'OCCURRENCE'},direction:'BECOME_ABSENT',expected:false},
+ {name:'occurrence 未发生 actual false',source:'昨天晚饭后交谈未发生',event:'交谈',unitQuote:'未发生',typedValue:false,measurement:{kind:'OCCURRENCE'},direction:'BECOME_PRESENT',expected:true},
+];
+it.each(quantityCases)('Goal M1.4 exact actual source quantity: $name',async t=>{
+ const ctx=await setupDigitalUseConfirmedFormulationScenario();
+ const pool=new pg.Pool({connectionString:process.env.DATABASE_URL});
+ try{
+   const {app,casePath,manager,caseId,pfId,pfVersion,formulation}=ctx;
+   const url=await app.listen({host:'127.0.0.1',port:0});
+   const req=async(path:string,body?:unknown,version?:number)=>{
+     const headers:Record<string,string>={authorization:'Bearer '+manager.token};
+     if(body){headers['Idempotency-Key']=randomBytes(16).toString('hex');headers['Content-Type']='application/json';}
+     if(version!==undefined)headers['If-Match']='"case-v'+version+'"';
+     const response=await fetch(url+casePath+path,{method:body?'POST':'GET',headers,...(body?{body:JSON.stringify(body)}:{})});
+     return {status:response.status,body:await response.json() as any};
+   };
+   const first=await req('/messages',{mode:'FIRST_GOAL_BASELINE',expectedCaseVersion:ctx.caseVersion,formulationId:pfId,formulationVersion:pfVersion,content:t.source});
+   expect(first.status,JSON.stringify(first.body)).toBe(201);
+   const ref={type:'DIALOGUE_MESSAGE',id:first.body.id};
+   const declaration={statementVersion:'PERSONAL_GOAL_V3',adoption:'ADOPTED',reduction:'NO',originalExpectation:'我原先希望孩子听话，少玩两小时',protections:clarificationProtections,
+     realityChange:{definition:{who:'SELF',context:'晚饭后',event:t.event,recognizer:'本人核对实际发生的生活事件和结束情况'},measurement:t.measurement,
+       baseline:{ref,recordedAt:first.body.recordedAt,reportWindow:'昨天',reportClause:slice(t.source,t.source),windowSpan:slice(t.source,'昨天'),
+          contextSpan:slice(t.source,'晚饭后'),eventSpan:slice(t.source,t.event),valueSpan:slice(t.source,t.unitQuote),value:t.typedValue},
+       comparison:{direction:t.direction}}};
+   const saved=await req('/goals',{operation:'SAVE',problemFormulationId:pfId,problemFormulationVersion:pfVersion,
+     baselineRefs:[ref],dependencyRefs:[...formulation.dependencyRefs,{type:'EVIDENCE',evidence:ref}],participantResponsibilities:[],
+     targetDescription:'不再只要求听话，按本人实际生活记录观察变化，两小时只是原期待',
+     observationMethod:'本人按实际定义和口径记录'+t.event,observationWindow:'下一周',reviewPoint:'周日',parentActions:['我先和家人商量安排'],protectiveConditions:protections,clarification:declaration},ctx.caseVersion);
+   const read=await req('/goals/current');
+   if(!t.expected){
+     expect(saved.status,JSON.stringify({source:t.source,saved:saved.body})).toBe(409);
+     expect(read.body.goal.state).toBe('ABSENT');
+     expect(read.body.confirm.decision).toBe('BLOCKED');
+     expect((await req('/messages/first-goal-baseline-receipt')).body).toMatchObject({state:'AVAILABLE',content:t.source,messageId:first.body.id});
+     expect((await ctx.adminPool.query('SELECT phase,version FROM cases WHERE id=$1',[caseId])).rows[0]).toEqual({phase:'GOALS',version:ctx.caseVersion});
+   }else{
+     expect(saved.status,JSON.stringify({source:t.source,saved:saved.body})).toBe(201);
+     expect(read.body.confirm.decision).toBe('ALLOWED');
+     expect(read.body.goal.content.value.clarification).toEqual(declaration);
+     if(t.name==='A2 complete 13次'){
+       await withRlsTransaction(pool,{familyId:ctx.familyId,accountId:manager.accountId,personId:manager.personId,purpose:'FAMILY_MANAGEMENT'},tx=>
+          tx.query('SELECT app.confirm_goal_transition($1,$2,$3,$4,$5)',[caseId,saved.body.caseVersion,saved.body.goalId,saved.body.goalVersion,manager.personId]));
+     }else{
+       const final=await req('/goals',{operation:'CONFIRM',goalId:saved.body.goalId,goalVersion:saved.body.goalVersion},saved.body.caseVersion);
+       expect(final.status,JSON.stringify(final.body)).toBe(200);
+     }
+     const recorded=(await ctx.adminPool.query("SELECT g.confirmation_state,c.phase,g.clarification->'realityChange'->'baseline'->'value' AS observed FROM goals g JOIN cases c ON c.id=g.case_id WHERE g.goal_id=$1 AND g.version=$2",
+       [saved.body.goalId,saved.body.goalVersion])).rows[0];
+     expect(recorded).toEqual({confirmation_state:'CONFIRMED',phase:'PLANNING',observed:t.typedValue});
+   }
+ }finally{await pool.end();await ctx.cleanup();}
+},60000);

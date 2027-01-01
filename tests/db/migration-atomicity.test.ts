@@ -835,6 +835,11 @@ async function assertFinding15SecurityDefinerPosture(
       WHERE n.nspname='app' AND proname IN ('goal_clarification_valid_v2','goal_clarification_valid','goal_v3_keys','goal_v3_uint','goal_v3_span','goal_v3_value','goal_v3_reality_valid','goal_v3_quote','goal_v3_integer_word','goal_v3_actual_value') ORDER BY proname`,[unauthorizedRole]);
     expect(helpers).toEqual(['goal_clarification_valid','goal_clarification_valid_v2','goal_v3_actual_value','goal_v3_integer_word','goal_v3_keys','goal_v3_quote','goal_v3_reality_valid','goal_v3_span','goal_v3_uint','goal_v3_value'].map(proname=>({
       proname,prosecdef:false,app_execute:false,unauthorized_execute:false,public_execute:false})));
+    // The value gate always receives original source + scalar span + measure;
+    // no text-only alternate signature can bypass actual token boundaries.
+    const valueInterpreter=await client.query(`SELECT oidvectortypes(p.proargtypes) AS signature,p.prorettype::regtype::text AS result_type,p.provolatile AS volatility
+        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='app' AND p.proname='goal_v3_actual_value'`);
+    expect(valueInterpreter.rows).toEqual([{signature:'text, jsonb, jsonb',result_type:'jsonb',volatility:'i'}]);
   }
   // Assert presence iff the exact forward migration was applied, including
   // the real row guard and its independently frozen trigger boundary.
