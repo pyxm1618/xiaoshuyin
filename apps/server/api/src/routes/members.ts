@@ -45,7 +45,7 @@ import {
   bindConsentToPerson,
   insertComplianceProfile,
 } from '@xiaoshuyin/compliance';
-import {lockOwnNameFamilyForRead, scanOwnNameCandidateIds, ownCurrentNameRow, ownNameOriginExists, replaceOneOwnObservedName} from '../../../../../packages/domain/src/repository.js';
+import {ownCreatedTeenRecords, hasOwnObservedNameHistory, insertOwnFirstObservedName, ownFirstNameCreationRef, lockOwnNameFamilyForRead, scanOwnNameCandidateIds, ownCurrentNameRow, ownNameOriginExists, replaceOneOwnObservedName} from '../../../../../packages/domain/src/repository.js';
 import type pg from 'pg';
 import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
 import { verifyToken } from '../auth/session-token.js';
@@ -201,23 +201,25 @@ async function buildMemberResponse(
 }
 
 
+const CREATED_MODE='OWN_CREATED_UNNAMED_MEMBER_NAME_V1' as const;
 const OWN_MODE = 'OWN_OBSERVED_MEMBER_NAME_CAS_V1' as const;
 const ownValue = (value:string) => [{attribute:'DISPLAY_NAME',value,source:'GUARDIAN_OBSERVATION'}] as const;
 const unavailable = () => ({state:'UNAVAILABLE'} as const);
 function ownedError(statusCode:number,code:string):never {
   throw Object.assign(new Error(code),{statusCode,code});
 }
-type OwnWrite = {target:string;expected:string;name:string;key:string};
+type OwnWrite = {first?:boolean;target:string;expected:string;name:string;key:string};
 type NameItem = {personId:string;valueId:string;displayName:string;source:'GUARDIAN_OBSERVATION';recordedAt:string};
 
-async function scopedObservedName(pool:pg.Pool, req:FastifyRequest, family:string, secret:string|undefined, after:string|null, edit?:OwnWrite) {
+async function scopedObservedName(pool:pg.Pool, req:FastifyRequest, family:string, secret:string|undefined, after:string|null, edit?:OwnWrite,createdOnly=false) {
   const rawAccount=req.actor?.accountId, rawPerson=req.actor?.personId;
   const auth=req.headers.authorization;
   const token=secret && typeof auth==='string' && auth.startsWith('Bearer ') && verifyToken(auth.slice(7),secret,-1);
   if(!token||!rawAccount||!rawPerson||token.accountId!==rawAccount) return ownedError(401,'UNAUTHENTICATED');
   const account=rawAccount,person=rawPerson;
   const command=edit ? {accountId:account,commandType:'MEMBER_UPDATE' as const,idempotencyKey:edit.key,
-    requestHash:hashPayload({mode:OWN_MODE,familyId:family,targetPersonId:edit.target,expectedValueId:edit.expected,values:ownValue(edit.name)})} : null;
+    requestHash:hashPayload(edit.first?{mode:CREATED_MODE,familyId:family,targetPersonId:edit.target,creationRef:edit.expected,values:ownValue(edit.name)}:
+      {mode:OWN_MODE,familyId:family,targetPersonId:edit.target,expectedValueId:edit.expected,values:ownValue(edit.name)})} : null;
   const res=await withIdentityTransaction(pool,{accountId:account,purpose:'SELF_IDENTITY'},async tx=>{
     if(command) await lockIdempotentCommandInTransaction(tx,command);
     const a=await getAccountById(tx,account,'FOR SHARE');
@@ -256,8 +258,11 @@ async function scopedObservedName(pool:pg.Pool, req:FastifyRequest, family:strin
     }
     async function origin(id:string,row:NonNullable<Awaited<ReturnType<typeof ownCurrentNameRow>>>) {
       const values=ownValue(row.name);
+      const firstRef=!row.predecessor && await ownFirstNameCreationRef(tx,family,id,account,row.id);
+      const first=firstRef && UUID_PATTERN.test(firstRef) && (await ownCreatedTeenRecords(tx,family,account,person,null,firstRef)).some(r=>r.person_id===id)
+        ? {ref:firstRef,hash:hashPayload({mode:CREATED_MODE,familyId:family,targetPersonId:id,creationRef:firstRef,values})} : undefined;
       return ownNameOriginExists(tx,{family,target:id,account,person,id:row.id,name:row.name,predecessor:row.predecessor,
-        warmHash:hashPayload({familyId:family,targetPersonId:id,values}),
+        ...(first?{first}:{}),warmHash:hashPayload({familyId:family,targetPersonId:id,values}),
         coldHash:row.predecessor?hashPayload({mode:OWN_MODE,familyId:family,targetPersonId:id,expectedValueId:row.predecessor,values}):null});
     }
     if(edit && command){
@@ -265,6 +270,25 @@ async function scopedObservedName(pool:pg.Pool, req:FastifyRequest, family:strin
       if(!await targetOK(id)) return ownedError(403,'FORBIDDEN');
       await requireFamilyAction(tx,{accountId:account,personId:person,familyId:family,action:'MEMBER_UPDATE',purpose:'FAMILY_MANAGEMENT',
         targetPersonId:id,resource:{type:'MEMBER',familyId:family,personId:id}});
+      if(edit.first) {
+        const [creation]=await ownCreatedTeenRecords(tx,family,account,person,null,edit.expected);
+        if(!creation || creation.person_id!==id) return ownedError(409,'MEMBER_NAME_CONFLICT');
+        const previous=await peekIdempotentCommandInTransaction(tx,command);
+        if(previous){
+          if(previous.action==='MISMATCH')return ownedError(409,'IDEMPOTENCY_PAYLOAD_MISMATCH');
+          const row=await ownCurrentNameRow(tx,id,account,person),b=previous.body as Record<string,unknown>|null;
+          if(previous.status!==204||!row||!b||b.mode!==CREATED_MODE||b.familyId!==family||b.personId!==id||b.creationRef!==edit.expected||b.newValueId!==row.id||row.name!==edit.name||!await origin(id,row))
+            return ownedError(409,'MEMBER_NAME_CONFLICT');
+        }else {
+          if(await hasOwnObservedNameHistory(tx,id,account,person))return ownedError(409,'MEMBER_NAME_CONFLICT');
+          const valueId=await insertOwnFirstObservedName(tx,id,account,person,edit.name);
+          if(!valueId)return ownedError(409,'MEMBER_NAME_CONFLICT');
+          await insertAuditEvent(tx,family,account,'MEMBER_PROFILE_VALUE_RECORDED','PERSON',id);
+          await insertIdempotencyKey(tx,account,'MEMBER_UPDATE',edit.key,command.requestHash,204,JSON.stringify({
+            mode:CREATED_MODE,familyId:family,personId:id,creationRef:edit.expected,newValueId:valueId}));
+        }
+        await release();return null;
+      }
       const row=await ownCurrentNameRow(tx,id,account,person);
       if(!row||!await origin(id,row)) return ownedError(409,'MEMBER_NAME_CONFLICT');
       const previous=await peekIdempotentCommandInTransaction(tx,command);
@@ -283,6 +307,23 @@ async function scopedObservedName(pool:pg.Pool, req:FastifyRequest, family:strin
           JSON.stringify({mode:OWN_MODE,familyId:family,personId:id,expectedValueId:row.id,newValueId:successor}));
       }
       await release(); return null;
+    }
+    if(createdOnly){
+      const list:{personId:string;creationRef:string;createdAt:string;ageBand:'MINOR_14_17'}[]=[];
+      let cursor=after;
+      while(list.length<21){
+        const records=await ownCreatedTeenRecords(tx,family,account,person,cursor);
+        if(!records.length)break;
+        for(const r of records){
+          cursor=r.receipt_ref;
+          if(!await targetOK(r.person_id)||await hasOwnObservedNameHistory(tx,r.person_id,account,person))continue;
+          list.push({personId:r.person_id,creationRef:r.receipt_ref,createdAt:r.created_at.toISOString(),ageBand:'MINOR_14_17'});
+          if(list.length===21)break;
+        }
+        await release();if(records.length<32)break;
+      }
+      await release();
+      return list.length?{state:'OWN_CREATED_UNNAMED' as const,items:list.slice(0,20),nextAfter:list.length>20?list[19]!.creationRef:null}:unavailable();
     }
     const items:NameItem[]=[];
     let cursor=after;
@@ -318,12 +359,12 @@ export function registerMemberRoutes(app: FastifyInstance, pool: pg.Pool, sessio
   app.get('/api/v1/families/:id/own-observed-member-names',{exposeHeadRoute:false,onRequest:async(_req,reply)=>{reply.header('Cache-Control','private, no-store');}},async(req,reply)=>{
     reply.header('Cache-Control','private, no-store');
     const {id} = req.params as {id:string};
-    const q = req.query as {after?:string};
-    if(!UUID_PATTERN.test(id)||Object.keys(q).some(k=>k!=='after')||
+    const q = req.query as {after?:string;view?:string};
+    if(!UUID_PATTERN.test(id)||Object.keys(q).some(k=>k!=='after'&&k!=='view')||(q.view!==undefined&&q.view!=='OWN_CREATED_UNNAMED')||
       (q.after!==undefined&&(typeof q.after!=='string'||!UUID_PATTERN.test(q.after)))) {
       const err=toHttpError('VALIDATION_ERROR');return reply.status(err.statusCode).send(err);
     }
-    try {return reply.send(await scopedObservedName(pool,req,id.toLowerCase(),sessionSecret,q.after??null));}
+    try {return reply.send(await scopedObservedName(pool,req,id.toLowerCase(),sessionSecret,q.after??null,undefined,q.view==='OWN_CREATED_UNNAMED'));}
     catch(e){return sendOwnError(reply,e);}
   });
 
@@ -565,14 +606,14 @@ export function registerMemberRoutes(app: FastifyInstance, pool: pg.Pool, sessio
       reply.header('Cache-Control','private, no-store');
       try {
         const header=req.headers['if-match'];
-        const tag=typeof header==='string'&&/^"ppv-([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})"$/.exec(header);
+        const tag=typeof header==='string'&&/^"(ppv|created)-([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})"$/.exec(header);
         const v=values[0];
         if(!tag||!v||values.length!==1||v.attribute!=='DISPLAY_NAME'||v.source!=='GUARDIAN_OBSERVATION'||
           Object.keys(v).some(k=>!['attribute','value','source'].includes(k))) {
           const err=toHttpError('VALIDATION_ERROR');return reply.status(err.statusCode).send(err);
         }
         await scopedObservedName(pool,req,familyId.toLowerCase(),sessionSecret,null,
-          {target:targetPersonId.toLowerCase(),expected:tag[1]!,name:v.value,key:readIdempotencyKey(req)});
+          {target:targetPersonId.toLowerCase(),expected:tag[2]!,first:tag[1]==='created',name:v.value,key:readIdempotencyKey(req)});
         return reply.status(204).send();
       }catch(e){return sendOwnError(reply,e);}
     }

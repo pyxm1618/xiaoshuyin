@@ -782,6 +782,79 @@ async function assertFinding15SecurityDefinerPosture(
       app_access: false, app_columns: false, unauthorized_access: false, unauthorized_columns: false,
     })));
   }
+  const goalClarificationApplied = (await client.query(
+    'SELECT 1 FROM schema_migrations WHERE filename=$1',
+    ['125_common_core_goal_explicit_clarification.sql'])).rowCount === 1;
+  if (goalClarificationApplied) {
+    expectedDefiners['app.guard_goal_explicit_clarification'] = {
+      searchPath: 'pg_catalog, pg_temp', appExecute: false,
+    };
+  }
+  const goalObservationApplied=(await client.query(
+    'SELECT 1 FROM schema_migrations WHERE filename=$1',
+    ['126_common_core_goal_observable_life_change.sql'])).rowCount===1;
+  const observationDefiners:Record<string,{signature:string;result_type:string;appExecute:boolean}>={
+    'app.goal_observation_dependency_scope':{signature:'uuid, uuid, integer, uuid',result_type:'boolean',appExecute:false},
+    'app.goal_observation_scope':{signature:'uuid, uuid, integer, boolean',result_type:'goals',appExecute:false},
+    'app.goal_capture_must_settle':{signature:'',result_type:'trigger',appExecute:false},
+    'app.prepare_current_goal_observation':{signature:'uuid, integer, uuid, integer, uuid, integer, text, uuid, text',result_type:'uuid',appExecute:true},
+    'app.bind_current_goal_observation':{signature:'uuid, uuid, timestamp with time zone',result_type:'void',appExecute:true},
+    'app.current_goal_observation':{signature:'uuid, uuid, integer, text',result_type:'TABLE(source_id uuid, recorded_at timestamp with time zone, selection_token uuid, adopted_goal_version integer)',appExecute:true},
+    'app.goal_v3_witness_valid':{signature:'goals, uuid',result_type:'boolean',appExecute:false},
+    'app.goal_save_observation_must_settle':{signature:'',result_type:'trigger',appExecute:false},
+    'app.goal_observation_selected_source':{signature:'goals, app.goal_observation_selections',result_type:'boolean',appExecute:false},
+    'app.prepare_goal_observation_save':{signature:'uuid, integer, uuid, integer, uuid, integer, text, uuid, jsonb, uuid',result_type:'uuid',appExecute:true},
+    'app.finish_goal_observation_save':{signature:'uuid, uuid, integer',result_type:'void',appExecute:true},
+    'app.goal_observation_adopted':{signature:'goals',result_type:'TABLE(source_id uuid, selection_token uuid, adopted_goal_version integer)',appExecute:false},
+  };
+  if(goalObservationApplied){
+    for(const [name,contract] of Object.entries(observationDefiners))
+      expectedDefiners[name]={searchPath:'pg_catalog, pg_temp',appExecute:contract.appExecute};
+    // The owner-only prospect tables intentionally keep internal access across
+    // a context change until their deferred transaction-end guard settles.
+    // Nobody outside the migrator-owned functions may read or modify them.
+    const {rows:tables}=await client.query(`
+      SELECT c.relname,c.relowner::regrole::text AS owner_name,c.relrowsecurity AS rls,c.relforcerowsecurity AS forced,
+        EXISTS (SELECT FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE a.grantee=0) AS public_access,
+        has_table_privilege('xiaoshuyin_app',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') AS app_access,
+        has_any_column_privilege('xiaoshuyin_app',c.oid,'SELECT,INSERT,UPDATE,REFERENCES') AS app_columns,
+        has_table_privilege($1::name,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') AS unauthorized_access,
+        has_any_column_privilege($1::name,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') AS unauthorized_columns
+      FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='app' AND c.relkind='r'
+        AND c.relname IN ('goal_observation_capture_intents','goal_observation_save_intents','goal_observation_selections','goal_observation_sources') ORDER BY c.relname`,[unauthorizedRole]);
+    expect(tables).toEqual(['goal_observation_capture_intents','goal_observation_save_intents','goal_observation_selections','goal_observation_sources'].map(relname=>({
+      relname,owner_name:migratorRole,rls:true,forced:false,public_access:false,app_access:false,app_columns:false,unauthorized_access:false,unauthorized_columns:false})));
+    const {rows:settleTriggers}=await client.query(`SELECT tgname,tgdeferrable,tginitdeferred,tgenabled FROM pg_trigger WHERE tgname IN ('goal_capture_must_settle','goal_save_observation_must_settle') ORDER BY tgname`);
+    expect(settleTriggers).toEqual(['goal_capture_must_settle','goal_save_observation_must_settle'].map(tgname=>({tgname,tgdeferrable:true,tginitdeferred:true,tgenabled:'O'})));
+    const {rows:helpers}=await client.query(`SELECT proname,prosecdef,
+      has_function_privilege('xiaoshuyin_app',p.oid,'EXECUTE') AS app_execute,
+      has_function_privilege($1::name,p.oid,'EXECUTE') AS unauthorized_execute,
+      EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE') AS public_execute
+      FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname='app' AND proname IN ('goal_clarification_valid_v2','goal_clarification_valid','goal_v3_keys','goal_v3_uint','goal_v3_span','goal_v3_value','goal_v3_reality_valid','goal_v3_quote','goal_v3_integer_word','goal_v3_actual_value') ORDER BY proname`,[unauthorizedRole]);
+    expect(helpers).toEqual(['goal_clarification_valid','goal_clarification_valid_v2','goal_v3_actual_value','goal_v3_integer_word','goal_v3_keys','goal_v3_quote','goal_v3_reality_valid','goal_v3_span','goal_v3_uint','goal_v3_value'].map(proname=>({
+      proname,prosecdef:false,app_execute:false,unauthorized_execute:false,public_execute:false})));
+    // The value gate always receives original source + scalar span + measure;
+    // no text-only alternate signature can bypass actual token boundaries.
+    const valueInterpreter=await client.query(`SELECT oidvectortypes(p.proargtypes) AS signature,p.prorettype::regtype::text AS result_type,p.provolatile AS volatility
+        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='app' AND p.proname='goal_v3_actual_value'`);
+    expect(valueInterpreter.rows).toEqual([{signature:'text, jsonb, jsonb',result_type:'jsonb',volatility:'i'}]);
+  }
+  // Assert presence iff the exact forward migration was applied, including
+  // the real row guard and its independently frozen trigger boundary.
+  const { rows: clarificationTriggers } = await client.query(`
+    SELECT n.nspname AS function_schema, p.proname AS function_name,
+      t.tgenabled AS enabled, t.tgtype::integer AS trigger_type,
+      ARRAY(SELECT a.attname::text FROM unnest(t.tgattr::smallint[]) AS col(attnum)
+        JOIN pg_attribute a ON a.attrelid=t.tgrelid AND a.attnum=col.attnum) AS update_columns
+    FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE t.tgrelid=to_regclass('public.goals') AND NOT t.tgisinternal
+      AND t.tgname='goals_guard_explicit_clarification'`);
+  expect(clarificationTriggers).toEqual(goalClarificationApplied ? [{
+    function_schema: 'app', function_name: 'guard_goal_explicit_clarification',
+    enabled: 'O', trigger_type: 23, update_columns: ['clarification'],
+  }] : []);
   const actualKeys = rows
     .map((row) => `${row.schema_name}.${row.proname}`)
     .sort();
@@ -790,8 +863,12 @@ async function assertFinding15SecurityDefinerPosture(
   for (const row of rows) {
     const key = `${row.schema_name}.${row.proname}`;
     const expected = expectedDefiners[key]!;
+    if(goalObservationApplied&&observationDefiners[key]){const {signature,result_type}=observationDefiners[key]!;expect(row).toMatchObject({signature,result_type,volatility:'v'});}
     if (key === 'app.read_definition_creation') {
       expect(row).toMatchObject({ signature: 'uuid', result_type: 'jsonb', volatility: 'v' });
+    }
+    if (key === 'app.guard_goal_explicit_clarification') {
+      expect(row).toMatchObject({ signature: '', result_type: 'trigger', volatility: 'v' });
     }
     if (key === 'app.check_definition_creation' || key === 'app.check_definition_publication') {
       expect(row).toMatchObject({ signature: '', result_type: 'trigger', volatility: 'v' });
@@ -1076,7 +1153,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== returnHistoryMigration && filename !== sourceReadMigration && filename !== verifyReceiptMigration && filename !== processingMigration && filename !== baselineIntentMigration &&
       !modelPurposeMigrations.includes(filename) &&
       filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
-      filename !== '121_data_rights_verified_replay_binding.sql' && filename !== a2001AdmissionMigration);
+      filename !== '121_data_rights_verified_replay_binding.sql' && filename !== '126_common_core_goal_observable_life_change.sql' && filename !== a2001AdmissionMigration);
     for (const filename of openOnlyFiles) {
       copyFileSync(join(MIGRATIONS_DIR, filename), join(openOnly, filename));
     }
@@ -1131,7 +1208,7 @@ describe('Migration Execution Atomicity (E1 Finding #16)', () => {
       filename !== returnHistoryMigration && filename !== sourceReadMigration && filename !== verifyReceiptMigration && filename !== processingMigration && filename !== baselineIntentMigration &&
       !modelPurposeMigrations.includes(filename) &&
       filename !== ownMessageScopeMigration && filename !== followupDispatchMigration && filename !== maintenanceEntryMigration && filename !== observationMigration &&
-      filename !== '121_data_rights_verified_replay_binding.sql' && filename !== a2001AdmissionMigration);
+      filename !== '121_data_rights_verified_replay_binding.sql' && filename !== '126_common_core_goal_observable_life_change.sql' && filename !== a2001AdmissionMigration);
     const beforeFiles = completeOnlyFiles.filter(filename => filename !== phase4ReviewCompletionMigrationFile);
     for (const filename of completeOnlyFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(completeOnly, filename));
     for (const filename of beforeFiles) copyFileSync(join(MIGRATIONS_DIR, filename), join(predecessor, filename));

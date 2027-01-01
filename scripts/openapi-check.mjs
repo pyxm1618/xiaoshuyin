@@ -587,17 +587,19 @@ export function compareSubset(frozen, generated, label, collidingSchemaNames, op
         g = { ...g, parameters: g.parameters.slice(0, 2), responses: { ...g.responses,
           '200': { ...success, content: { 'application/json': { schema: choices[0] } } } } };
       } else if (key === 'GET /api/v1/cases/{id}/scene') {
+        const m1=JSON.parse(readFileSync(join(ROOT,'specs/012-digital-use-assessment-runtime/m1-same-case-recheck/contract.openapi.json'),'utf8'));
         const queries = g.parameters.slice(1).map(({ description, ...param }) => param);
         if (g.parameters.length !== 2
             || !equal(g.parameters[0], { $ref: '#/components/parameters/CaseId' })
-            || !equal(queries, [{ name: 'view', in: 'query', required: false, schema: { type: 'string', const: 'A2001_AFTER_ADVICE' } }])) {
+            || !equal(queries, [{ name: 'view', in: 'query', required: false,
+              schema: { type: 'string', enum: ['A2001_AFTER_ADVICE','PROBLEM_FORMULATION_RECHECK'] } }])) {
           fail('A2001 after-advice scene query differs');
         }
         const success = g.responses['200'];
         const responseSchema = success.content['application/json'].schema;
         const choices = responseSchema.anyOf;
-        if (!equal(Object.keys(responseSchema), ['anyOf']) || !Array.isArray(choices) || choices.length !== 3) {
-          fail('A2001 after-advice scene response union differs');
+        if (!equal(Object.keys(responseSchema), ['anyOf']) || !Array.isArray(choices) || choices.length !== 7 || !equal(choices.slice(3),m1.recheckViewBranches)) {
+          fail('A2001 original + M1 exact recheck scene response union differs');
         }
         const sceneKeys = ['targetPersonId', 'caseId', 'caseVersion', 'sceneCode', 'scenePackageVersion',
           'currentNode', 'activeNodes', 'reachableNodes', 'nodes', 'artifacts', 'targetSelectionRevision',
@@ -637,12 +639,13 @@ export function compareSubset(frozen, generated, label, collidingSchemaNames, op
           '200': { ...defaultSuccess, content: { ...success.content,
             'application/json': { ...success.content['application/json'], schema: choices[0] } } } } };
       } else if (key === `POST ${nodePath}/responses`) {
+        const m1=JSON.parse(readFileSync(join(ROOT,'specs/012-digital-use-assessment-runtime/m1-same-case-recheck/contract.openapi.json'),'utf8'));
         const requestContent = g.requestBody.content;
         const media = requestContent?.['application/json'];
         const writeSchema = media?.schema;
         const choices = writeSchema?.anyOf;
-        if (!equal(Object.keys(writeSchema ?? {}), ['anyOf']) || !Array.isArray(choices) || choices.length !== 3) {
-          fail('Missing strict A4011/A2001 write branches');
+        if (!equal(Object.keys(writeSchema ?? {}), ['anyOf']) || !Array.isArray(choices) || choices.length !== 4 || !equal(choices[3],m1.recheckCommand)) {
+          fail('Missing strict original A4011/A2001 plus exact M1 recheck command');
         }
         const { not, ...base } = choices[0];
         const expected = { ...base, properties: { ...base.properties, response: generated.components.schemas.A4011FeedbackRequest } };
@@ -657,8 +660,12 @@ export function compareSubset(frozen, generated, label, collidingSchemaNames, op
             expectedAdviceRevision: { type: 'integer', minimum: 0, maximum: 2147483647 },
           }),
         });
-        if (!equal(not, { properties: { response: { required: ['action'],
-              properties: { action: { enum: ['EXECUTION_FEEDBACK', 'CONTINUE_AFTER_ADVICE'] } } } } })
+        if (!equal(not, { properties: { response: { anyOf: [
+              { required: ['action'], properties: { action: { enum: ['EXECUTION_FEEDBACK','CONTINUE_AFTER_ADVICE','RECHECK_PROBLEM_FORMULATION'] } } },
+              { required: ['expectedFormulationId'] },
+              { required: ['expectedFormulationVersion'] },
+              { required: ['manualReviewAction'] },
+            ] } } })
             || !equal(choices[1], expected)
             || !equal(choices[2], afterAdvice)) {
           fail('A4011/A2001 write differs from strict branches or original outer envelope');
@@ -874,6 +881,21 @@ export function compareSubset(frozen, generated, label, collidingSchemaNames, op
   };
 }
 
+// The sole approved forward extension of the two frozen reported-execution
+// schemas. Export the same exact overlay for direct comparator callers;
+// do not alter any old frozen YAML or drop other fields/statuses.
+export function withExecutionDecline(doc, name) {
+  const executionExtension = JSON.parse(readFileSync(join(ROOT,
+    'specs/phase4-caregiver-action-plan/contracts/caregiver-execution-declined.json'), 'utf8'));
+  const schema = doc.components?.schemas?.[name];
+  if (!['CaregiverReportedExecution','ReportedExecution'].includes(name) ||
+    executionExtension.addition !== 'DECLINED' || !equal(executionExtension.sourceEnum,
+    ['UNKNOWN','IN_PROGRESS','PARTIAL','COMPLETED','NOT_EXECUTED']) ||
+    !equal(schema?.enum, executionExtension.sourceEnum)) fail('Unexpected starting reported execution contract: ' + name);
+  schema.enum = [...executionExtension.sourceEnum, executionExtension.addition];
+  return doc;
+}
+
 function main() {
   if (!existsSync(GENERATED)) fail('generated artifact missing. Run `bun run openapi:generate` first.');
   for (const doc of FROZEN_DOCS) {
@@ -893,6 +915,52 @@ function main() {
     spec: Bun.YAML.parse(readFileSync(doc.path, 'utf-8')),
   }));
 
+  for (const doc of frozenDocs) {
+    if(doc.label==='001-own-observed-member-names'){
+      const ext=JSON.parse(readFileSync(join(ROOT,'specs/001-family-identity-core/contracts/own-created-unnamed-teen.openapi.json'),'utf8'));
+      const path=doc.spec.paths['/api/v1/families/{id}/own-observed-member-names'].get;
+      path.parameters.unshift(ext.query);path.responses['200'].content['application/json'].schema.oneOf.unshift(ext.response);
+      const tag=doc.spec.paths['/api/v1/families/{id}/members/{personId}'].patch.parameters.find(p=>p.name==='If-Match');
+      if(!tag.schema.pattern.startsWith('^"ppv-'))fail('Unexpected starting profile write precondition');tag.schema.pattern=ext.tag;
+    }
+    if (doc.label === 'common-core-goal-confirmgoal-runtime') {
+      const c=JSON.parse(readFileSync(join(ROOT,'specs/common-core-goal-confirmgoal-runtime/contracts/explicit-goal-clarification.openapi.json'),'utf8'));
+      const b=JSON.parse(readFileSync(join(ROOT,'specs/common-core-goal-confirmgoal-runtime/contracts/current-own-goal-baseline.openapi.json'),'utf8'));
+      const query=doc.spec.paths['/api/v1/cases/{id}/goals/current'].get.parameters;
+      if (query.length!==1 || doc.spec.components.schemas.CurrentGoalResponse.properties.ownOriginalBaseline) fail('Unexpected starting current Goal source lookup');
+      query.push(...b.query);doc.spec.components.schemas.CurrentGoalResponse.properties.ownOriginalBaseline=b.view;
+      const save=doc.spec.paths['/api/v1/cases/{id}/goals'].post.requestBody.content['application/json'].schema.oneOf[0].properties;
+      const read=doc.spec.components.schemas.CurrentGoalResponse.properties.goal.oneOf[2].properties.content.oneOf[0].properties.value.properties;
+      if (save.operation.const!=='SAVE' || !save.targetDescription || !read.targetDescription || save.clarification || read.clarification) fail('Unexpected frozen Goal shape');
+      if(save.protectiveConditions?.minItems!==1||read.protectiveConditions?.minItems!==1) fail('Unexpected frozen Goal minimum protection array');
+      // Only the wire's draft SAVE/current view admits an empty array. The legacy/draft
+      // distinction and formal confirmation continue to be enforced in the domain and DB.
+      save.protectiveConditions.minItems=0;read.protectiveConditions.minItems=0;
+      // M1 preserves the old V2 wire object as an exact union member. Only
+      // the explicitly frozen Goal V3 draft/selection and own-source view are
+      // additive. Preserve the original formal eligibility in the runtime.
+      const m1=JSON.parse(readFileSync(join(ROOT,'specs/common-core-goal-confirmgoal-runtime/m1-current-goal-observation-source/contract.openapi.json'),'utf8'));
+      save.clarification={anyOf:[c,m1.clarificationV3]};
+      read.clarification={anyOf:[c,m1.clarificationV3]};
+      save.currentObservationSelection=m1.selection;
+      query.push(...m1.observationReadQuery);
+      doc.spec.components.schemas.CurrentGoalResponse.properties.ownCurrentObservation=m1.ownCurrentObservation;
+      for (const [name, draftSchema] of Object.entries(m1.draftRelaxation)) {
+        const oldSave=save[name],oldRead=read[name];
+        const {minLength: saveText, minItems: saveCount, ...saveRest}=oldSave;
+        const {minLength: readText, minItems: readCount, ...readRest}=oldRead;
+        if (!equal(saveRest,draftSchema) || !equal(readRest,draftSchema) ||
+            !equal([saveText ?? saveCount,readText ?? readCount],[1,1]))
+          fail('M1 Goal draft relaxation is not the bounded frozen wire extension: '+name);
+        save[name]=draftSchema; read[name]=draftSchema;
+      }
+      const currentGoalPath='/api/v1/cases/{id}/goals/current';
+      if (!equal(generated.paths[currentGoalPath].get.responses['200'].headers,m1.currentCacheControl))
+        fail('M1 exact current Goal no-store contract differs');
+    }
+    if (doc.label === 'phase4-caregiver-execution-feedback') withExecutionDecline(doc.spec, 'CaregiverReportedExecution');
+    if (doc.label === 'phase4-caregiver-review-open-read') withExecutionDecline(doc.spec, 'ReportedExecution');
+  }
   const collidingSchemaNames = collectCollidingSchemaNames(frozenDocs);
   const modelExtension = join(ROOT, 'specs/001-family-identity-core/contracts/a2001-model-purpose.openapi.yaml');
   checkModelConsent(generated, Bun.YAML.parse(readFileSync(modelExtension,'utf-8')),
@@ -921,6 +989,11 @@ function main() {
   const original003 = structuredClone(generated);
   const variants = original003.components.schemas.CreateCaseMessageRequest.anyOf;
   const conflicts = original003.paths[messagePath].post.responses['409'].content['application/json'].schema.oneOf;
+  const observation=JSON.parse(readFileSync(join(ROOT,'specs/003-evidence-core/m1-current-goal-observation-source/contract.openapi.json'),'utf8'));
+  const parameters=original003.paths[messagePath].post.parameters;
+  if (variants.length !== 5 || !equal(variants.pop(),observation.explicitRecord)
+      || parameters.length!==3 || !equal(parameters.pop(),observation.conditionalCaseVersionHeader))
+    fail('M1 exact new current Goal observation command/conditional header differs');
   if (!equal(generated.paths[baselinePath],baseline.receiptOperation)
       || !equal(feedback.FirstGoalBaselineReceipt,baseline.receipt)
       || variants.length !== 4 || !equal(variants.pop(),baseline.explicitRecord)
@@ -1007,7 +1080,7 @@ function main() {
       let result;
       try {
         const total = Bun.YAML.parse(readFileSync(join(ROOT,'specs','phase4-caregiver-action-plan','contracts','caregiver-action-plan.openapi.yaml'),'utf-8'));
-        result = compareReviewCompleteOpenApi(doc.spec, total, generated);
+        result = compareReviewCompleteOpenApi(doc.spec, withExecutionDecline(total, 'ReportedExecution'), generated);
       } catch (error) { fail(error.message); }
       for (const op of result.operations) unionOps.add(op);
       for (const name of result.schemas) unionSchemas.add(name);

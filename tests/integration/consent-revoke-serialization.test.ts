@@ -167,10 +167,10 @@ describe('T074 lawful Consent revocation serialization', () => {
     });
     expect(confirmed.statusCode, confirmed.body).toBe(200);
     const payload = {
-      operation: 'SAVE', problemFormulationId: formulation.id,
+      operation: 'SAVE', clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"T074 adult-owned Goal","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const, problemFormulationId: formulation.id,
       problemFormulationVersion: formulation.version, baselineRefs: [evidence],
       targetDescription: 'T074 adult-owned Goal', observationMethod: 'Record the adult action.',
-      observationWindow: '14 days', protectiveConditions: ['Keep private sources private.'],
+      observationWindow: '14 days', protectiveConditions: ['Keep private sources private.', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
       parentActions: ['Record the adult action.'], reviewPoint: 'After 14 days.',
       dependencyRefs: [...formulation.dependencyRefs, ...(dependencyOwner === 'GOAL' ? [consent] : [])],
       participantResponsibilities: [],

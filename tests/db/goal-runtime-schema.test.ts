@@ -106,12 +106,12 @@ describe('Common Core Goal DB guards', () => {
       "(family_id,case_id,version,problem_formulation_id,problem_formulation_version," +
       "baseline_refs,target_description,observation_method,observation_window," +
       "protective_conditions,parent_actions,review_point,dependency_refs," +
-      "participant_responsibilities,saved_by_person_id) " +
+      "participant_responsibilities,saved_by_person_id,clarification) " +
       "VALUES ($1,$2,1,$3,1," +
       "'[{\"type\":\"ASSERTION\",\"id\":\"11111111-1111-4111-8111-111111111111\"}]'::jsonb," +
-      "'target','observe','14 days','[\"protect\"]'::jsonb,'[\"parent action\"]'::jsonb," +
+      "'target','observe','14 days','[\"protect\",\"Usual bedtime stays unchanged.\",\"Necessary learning and family contact stay available.\",\"Pause discussion when disagreement escalates.\"]'::jsonb,'[\"parent action\"]'::jsonb," +
       "'review','[{\"type\":\"EVIDENCE\",\"evidence\":{\"type\":\"ASSERTION\",\"id\":\"11111111-1111-4111-8111-111111111111\"}}]'::jsonb," +
-      "'[]'::jsonb,$4) RETURNING id";
+      "'[]'::jsonb,$4,'{\"statementVersion\":\"PERSONAL_GOAL_V2\",\"intent\":\"OBSERVABLE_CHANGE\",\"observableChange\":\"target\",\"reduction\":\"NO\",\"protections\":{\"sleep\":{\"kind\":\"PROVIDED\",\"index\":1,\"condition\":\"Usual bedtime stays unchanged.\",\"caregiverAction\":\"I stop my own prompt before bedtime.\",\"observation\":\"Record usual bedtime.\"},\"necessaryLearningOrContact\":{\"kind\":\"PROVIDED\",\"index\":2,\"condition\":\"Necessary learning and family contact stay available.\",\"caregiverAction\":\"I keep essential access available.\",\"observation\":\"Check whether an essential contact or task was missed.\"},\"familyConflict\":{\"kind\":\"PROVIDED\",\"index\":3,\"condition\":\"Pause discussion when disagreement escalates.\",\"caregiverAction\":\"I pause my own discussion when conflict increases.\",\"observation\":\"Record whether we stopped the discussion as agreed.\"}}}'::jsonb) RETURNING id";
   }
 
   async function seedPrivilegedTransitionPrerequisites(
@@ -165,6 +165,51 @@ describe('Common Core Goal DB guards', () => {
       'DELETE FROM person_compliance_profiles WHERE person_id=$1',
       [personId]
     );
+  }
+
+  // Only the old prerequisite fixtures use administrative seeding. This helper
+  // records the genuinely new authored baseline and complete Goal SAVE with the
+  // real ordinary role and the same prospective SQL gate as HTTP. Reuse the
+  // same actual 120 source when the original shared-case suite removes its Goal.
+  let authored:{id:string;recorded_at:Date}|undefined;
+  async function seedRealV3Goal() {
+    await admin.query("UPDATE cases SET version=6 WHERE id=$1 AND phase='GOALS'",[caseId]);
+    async function context(){
+      await app.query('BEGIN');
+      await app.query("SELECT app.set_identity_context($1,'FAMILY_MANAGEMENT')",[accountId]);
+      await app.query("SELECT app.set_family_context($1,$2,'FAMILY_MANAGEMENT')",[familyId,personId]);
+    }
+    if(!authored){
+      await context();
+      try{
+        const record=await app.query('SELECT * FROM app.record_first_goal_baseline($1,6,$2,1,$3)',[caseId,formulationId,'本周睡前争执三次']);
+        expect(record.rowCount).toBe(1);authored=record.rows[0];await app.query('COMMIT');
+      }catch(e){await app.query('ROLLBACK');throw e;}
+    }
+    const ref={type:'DIALOGUE_MESSAGE',id:authored!.id};
+    const refs=[{type:'ASSERTION',id:'11111111-1111-4111-8111-111111111111'},ref];
+    const deps=refs.map(evidence=>({type:'EVIDENCE',evidence}));
+    const conditions=['protect','Usual bedtime stays unchanged.','Necessary learning and family contact stay available.','Pause discussion when disagreement escalates.'];
+    const clarification={statementVersion:'PERSONAL_GOAL_V3',adoption:'ADOPTED',reduction:'NO',
+      protections:Object.fromEntries(['sleep','necessaryLearningOrContact','familyConflict'].map((k,i)=>[k,{kind:'PROVIDED',index:i+1,condition:conditions[i+1],caregiverAction:'本人采用具体保护措施',observation:'本人记录实际保护情况'}])),
+      realityChange:{definition:{who:'SELF',context:'睡前',event:'争执',recognizer:'本人提高音量打断对话'},
+        measurement:{kind:'EVENT_COUNT',countUnit:'TIMES',episodeStart:'本人提高音量打断对话',episodeEnd:'恢复正常交流'},
+        baseline:{ref,recordedAt:authored!.recorded_at.toISOString(),reportWindow:'本周',reportClause:{start:0,end:8},windowSpan:{start:0,end:2},contextSpan:{start:2,end:4},eventSpan:{start:4,end:6},valueSpan:{start:6,end:8},value:3},comparison:{direction:'DECREASE'}}};
+    await context();
+    try{
+      const ticket=(await app.query("SELECT app.prepare_goal_observation_save($1,6,$2,1,NULL,NULL,'FIRST_ADOPT',NULL,$3::jsonb,$4) AS ticket",[caseId,formulationId,JSON.stringify(clarification),ref.id])).rows[0].ticket;
+      const inserted=await app.query(`INSERT INTO goals(family_id,case_id,version,problem_formulation_id,problem_formulation_version,baseline_refs,target_description,
+        observation_method,observation_window,protective_conditions,parent_actions,review_point,dependency_refs,participant_responsibilities,saved_by_person_id,clarification)
+        VALUES($1,$2,1,$3,1,$4::jsonb,'target','记录实际争执次数','14 days',$5::jsonb,'["parent action"]','review',$6::jsonb,'[]',$7,$8::jsonb) RETURNING id,goal_id`,
+        [familyId,caseId,formulationId,JSON.stringify(refs),JSON.stringify(conditions),JSON.stringify(deps),personId,JSON.stringify(clarification)]);
+      const g=inserted.rows[0];
+      expect((await app.query('UPDATE cases SET version=version+1,updated_at=now() WHERE id=$1 AND version=6 RETURNING version',[caseId])).rows).toEqual([{version:7}]);
+      await app.query(`INSERT INTO business_audit_events(family_id,actor_account_id,event_type,resource_type,resource_id,metadata) VALUES($1,$2,'GOAL_SAVED','GOAL',$3,$4::jsonb)`,
+        [familyId,accountId,g.goal_id,JSON.stringify({goalVersion:1,caseId,caseVersion:7,problemFormulationId:formulationId,problemFormulationVersion:1})]);
+      await app.query('SELECT app.finish_goal_observation_save($1,$2,1)',[ticket,g.goal_id]);
+      await app.query('COMMIT');
+      return inserted;
+    }catch(e){await app.query('ROLLBACK');throw e;}
   }
 
   it('forces RLS and denies content mutation / delete to runtime', async () => {
@@ -442,12 +487,7 @@ describe('Common Core Goal DB guards', () => {
 
   it('cannot use the privileged transition to bypass authoritative Evidence revalidation', async () => {
     await seedPrivilegedTransitionPrerequisites('ADULT');
-    const inserted = await admin.query(savedInsertSql(), [
-      familyId,
-      caseId,
-      formulationId,
-      personId,
-    ]);
+    const inserted = await seedRealV3Goal();
     const goalRow = await admin.query(
       'SELECT goal_id,version FROM goals WHERE id=$1',
       [inserted.rows[0].id]
@@ -512,13 +552,9 @@ describe('Common Core Goal DB guards', () => {
   });
 
   it('cannot use the privileged transition to bypass the formal Compliance gate', async () => {
-    await seedPrivilegedTransitionPrerequisites('UNKNOWN');
-    const inserted = await admin.query(savedInsertSql(), [
-      familyId,
-      caseId,
-      formulationId,
-      personId,
-    ]);
+    await seedPrivilegedTransitionPrerequisites('ADULT');
+    const inserted=await seedRealV3Goal();
+    await admin.query("UPDATE person_compliance_profiles SET age_band='UNKNOWN',minor_mode=false WHERE person_id=$1",[personId]);
     const goalRow = await admin.query(
       'SELECT goal_id,version FROM goals WHERE id=$1',
       [inserted.rows[0].id]
@@ -571,6 +607,7 @@ describe('Common Core Goal DB guards', () => {
 
   it('blocks a bound UNDER_14 Digital Use target even with valid guardian consent and no ACTIVE participation', async () => {
     await seedPrivilegedTransitionPrerequisites('ADULT');
+    const inserted=await seedRealV3Goal();
     const targetPersonId=(await admin.query(
       'INSERT INTO persons (account_id,created_by_account_id) VALUES (NULL,$1) RETURNING id',
       [accountId]
@@ -602,7 +639,6 @@ describe('Common Core Goal DB guards', () => {
       'INSERT INTO digital_use_assessment_context (case_id,family_id,target_person_id,created_by_person_id) VALUES ($1,$2,$3,$4)',
       [caseId,familyId,targetPersonId,personId]
     );
-    const inserted=await admin.query(savedInsertSql(),[familyId,caseId,formulationId,personId]);
     const goalRowId=inserted.rows[0].id as string;
     const goalRow=await admin.query('SELECT goal_id,version FROM goals WHERE id=$1',[goalRowId]);
     try {
@@ -644,7 +680,7 @@ describe('Common Core Goal DB guards', () => {
 
   it('writes the Case, Goal, Case Event and Business Audit in the persistence primitive', async () => {
     await seedPrivilegedTransitionPrerequisites();
-    const inserted = await admin.query(savedInsertSql(), [familyId, caseId, formulationId, personId]);
+    const inserted = await seedRealV3Goal();
     const goalRowId = inserted.rows[0].id;
     const { rows: [goal] } = await admin.query(
       'SELECT goal_id,version FROM goals WHERE id=$1',

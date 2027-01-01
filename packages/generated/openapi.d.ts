@@ -1027,7 +1027,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description A4011 EXECUTION_FEEDBACK uses the strict A4011FeedbackRequest as response; the receipt contains no private feedback. A2001 CONTINUE_AFTER_ADVICE is accepted only for an A2001 node and uses the strict CompleteDigitalUseNodeAfterAdviceRequest outer envelope with explicit choice CONTINUE_DIGITAL_USE and expectedAdviceRevision. Every new caller choice requires a new Idempotency-Key and must not reuse any key from an earlier A2001 or A1000 request; replay is allowed only for the same subject, same key and same request when the prior result is unknown. Unauthorized or forbidden callers and any invalid new intent (wrong action, choice, revision or package version, missing or extra outer/response fields) are blocked and never fall back to the legacy submission; legacy actions such as EXIT and RETURN_MAIN remain on the first branch. Actual HTTP node routing and wrong-case action rejection are verified by service tests, not by cross-path OpenAPI parameter validation; success and error responses are unchanged. */
+        /** @description A4011 EXECUTION_FEEDBACK uses the strict A4011FeedbackRequest as response; the receipt contains no private feedback. A2001 CONTINUE_AFTER_ADVICE is accepted only for an A2001 node and uses the strict CompleteDigitalUseNodeAfterAdviceRequest outer envelope with explicit choice CONTINUE_DIGITAL_USE and expectedAdviceRevision. Every new caller choice requires a new Idempotency-Key and must not reuse any key from an earlier A2001 or A1000 request; replay is allowed only for the same subject, same key and same request when the prior result is unknown. Unauthorized or forbidden callers and any invalid new intent (wrong action, choice, revision or package version, missing or extra outer/response fields) are blocked and never fall back to the legacy submission; PROBLEM_FORMULATION_RECHECK uses only the strict RECHECK_PROBLEM_FORMULATION action on 01003 with exact old formulation ID/version and explicit manualReviewAction; reserved recheck fields cannot fall back to legacy. Legacy actions such as EXIT and RETURN_MAIN remain on the first branch. Actual HTTP node routing and wrong-case action rejection are verified by service tests, not by cross-path OpenAPI parameter validation; success and error responses are unchanged. */
         post: operations["completeDigitalUseSceneNode"];
         delete?: never;
         options?: never;
@@ -1266,6 +1266,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Default read, exact own first baseline (both baseline parameters), or exact own current observation (all three observation parameters). These alternatives are mutually exclusive; partial or mixed query forms are rejected. */
         get: operations["getCurrentGoal"];
         put?: never;
         post?: never;
@@ -1722,6 +1723,60 @@ export interface components {
             /** Format: uuid */
             caseId: string;
             caseVersion: number;
+            ownOriginalBaseline?: {
+                /** @constant */
+                state: "UNAVAILABLE";
+            } | {
+                /** @constant */
+                state: "AVAILABLE";
+                /** Format: uuid */
+                caseId: string;
+                caseVersion: number;
+                /** Format: uuid */
+                goalId: string;
+                goalVersion: number;
+                /** Format: uuid */
+                formulationId: string;
+                formulationVersion: number;
+                /** Format: uuid */
+                messageId: string;
+                /** Format: date-time */
+                recordedAt: string;
+                content: string;
+            };
+            ownCurrentObservation?: {
+                /** @constant */
+                state: "UNAVAILABLE";
+            } | {
+                /** @constant */
+                state: "AVAILABLE";
+                /** @enum {string} */
+                kind: "PENDING" | "ADOPTED";
+                /** Format: uuid */
+                caseId: string;
+                caseVersion: number;
+                /** Format: uuid */
+                goalId: string;
+                goalVersion: number;
+                /** Format: uuid */
+                formulationId: string;
+                formulationVersion: number;
+                /** Format: uuid */
+                messageId: string;
+                /** Format: date-time */
+                recordedAt: string;
+                content: string;
+                proof: {
+                    /** @constant */
+                    kind: "DIRECT";
+                    /** Format: uuid */
+                    selectionToken: string;
+                } | {
+                    /** @constant */
+                    kind: "RESPONSIBILITY_SUCCESSOR";
+                    adoptedGoalVersion: number;
+                };
+            };
             currentFormulation: {
                 /** @constant */
                 state: "AVAILABLE";
@@ -1768,6 +1823,331 @@ export interface components {
                     /** @constant */
                     state: "AVAILABLE";
                     value: {
+                        clarification?: {
+                            /** @constant */
+                            statementVersion?: "PERSONAL_GOAL_V2";
+                            /** @enum {string} */
+                            intent?: "OBSERVABLE_CHANGE" | "OBEDIENCE_ONLY" | "DURATION_ONLY" | "UNSURE";
+                            observableChange?: string;
+                            originalExpectation?: string;
+                            /** @enum {string} */
+                            reduction?: "YES" | "NO" | "UNSURE";
+                            protections?: {
+                                sleep?: {
+                                    /** @constant */
+                                    kind: "CONDITION";
+                                    index: number;
+                                } | {
+                                    /** @constant */
+                                    kind: "PROVIDED";
+                                    index?: number;
+                                    condition?: string;
+                                    caregiverAction?: string;
+                                    observation?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NOT_APPLICABLE";
+                                    reason?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NONE";
+                                } | {
+                                    /** @constant */
+                                    kind: "UNKNOWN";
+                                };
+                                necessaryLearningOrContact?: {
+                                    /** @constant */
+                                    kind: "CONDITION";
+                                    index: number;
+                                } | {
+                                    /** @constant */
+                                    kind: "PROVIDED";
+                                    index?: number;
+                                    condition?: string;
+                                    caregiverAction?: string;
+                                    observation?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NOT_APPLICABLE";
+                                    reason?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NONE";
+                                } | {
+                                    /** @constant */
+                                    kind: "UNKNOWN";
+                                };
+                                familyConflict?: {
+                                    /** @constant */
+                                    kind: "CONDITION";
+                                    index: number;
+                                } | {
+                                    /** @constant */
+                                    kind: "PROVIDED";
+                                    index?: number;
+                                    condition?: string;
+                                    caregiverAction?: string;
+                                    observation?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NOT_APPLICABLE";
+                                    reason?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NONE";
+                                } | {
+                                    /** @constant */
+                                    kind: "UNKNOWN";
+                                };
+                            };
+                        } | {
+                            /** @constant */
+                            statementVersion: "PERSONAL_GOAL_V3";
+                            /** @enum {string} */
+                            adoption: "DRAFT" | "ADOPTED";
+                            /** @enum {string} */
+                            intent?: "OBSERVABLE_CHANGE" | "OBEDIENCE_ONLY" | "DURATION_ONLY" | "UNSURE";
+                            originalExpectation?: string;
+                            observableChange?: string;
+                            /** @enum {string} */
+                            reduction?: "YES" | "NO" | "UNSURE";
+                            protections?: {
+                                sleep?: {
+                                    /** @constant */
+                                    kind: "CONDITION";
+                                    index: number;
+                                } | {
+                                    /** @constant */
+                                    kind: "PROVIDED";
+                                    index?: number;
+                                    condition?: string;
+                                    caregiverAction?: string;
+                                    observation?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NOT_APPLICABLE";
+                                    reason?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NONE";
+                                } | {
+                                    /** @constant */
+                                    kind: "UNKNOWN";
+                                };
+                                necessaryLearningOrContact?: {
+                                    /** @constant */
+                                    kind: "CONDITION";
+                                    index: number;
+                                } | {
+                                    /** @constant */
+                                    kind: "PROVIDED";
+                                    index?: number;
+                                    condition?: string;
+                                    caregiverAction?: string;
+                                    observation?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NOT_APPLICABLE";
+                                    reason?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NONE";
+                                } | {
+                                    /** @constant */
+                                    kind: "UNKNOWN";
+                                };
+                                familyConflict?: {
+                                    /** @constant */
+                                    kind: "CONDITION";
+                                    index: number;
+                                } | {
+                                    /** @constant */
+                                    kind: "PROVIDED";
+                                    index?: number;
+                                    condition?: string;
+                                    caregiverAction?: string;
+                                    observation?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NOT_APPLICABLE";
+                                    reason?: string;
+                                } | {
+                                    /** @constant */
+                                    kind: "NONE";
+                                } | {
+                                    /** @constant */
+                                    kind: "UNKNOWN";
+                                };
+                            };
+                            realityChange?: {
+                                definition?: {
+                                    /** @enum {string} */
+                                    who?: "SELF" | "ASSESSMENT_TARGET" | "SELF_AND_TARGET";
+                                    context?: string;
+                                    event?: string;
+                                    recognizer?: string;
+                                };
+                                measurement?: {
+                                    /** @enum {string} */
+                                    kind?: "EVENT_COUNT" | "OCCURRENCE" | "TIME_OF_DAY" | "DURATION";
+                                    episodeStart?: string;
+                                    episodeEnd?: string;
+                                    /** @enum {string} */
+                                    countUnit?: "TIMES" | "DAYS" | "ITEMS";
+                                    clockOriginMinute?: number;
+                                    /** @enum {string} */
+                                    unit?: "SECOND" | "MINUTE";
+                                };
+                                baseline?: {
+                                    ref?: {
+                                        /** @constant */
+                                        type: "DIALOGUE_MESSAGE";
+                                        /** Format: uuid */
+                                        id: string;
+                                    } | {
+                                        /** @constant */
+                                        type: "ASSERTION";
+                                        /** Format: uuid */
+                                        id: string;
+                                    } | {
+                                        /** @constant */
+                                        type: "OBSERVATION";
+                                        /** Format: uuid */
+                                        id: string;
+                                    };
+                                    /** Format: date-time */
+                                    recordedAt?: string;
+                                    reportWindow?: string;
+                                    reportClause?: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                    windowSpan?: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                    contextSpan?: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                    eventSpan?: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                    valueSpan?: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                    value?: number | boolean;
+                                };
+                                comparison?: {
+                                    /** @enum {string} */
+                                    direction?: "DECREASE" | "INCREASE" | "EARLIER" | "LATER" | "BECOME_PRESENT" | "BECOME_ABSENT" | "TARGET";
+                                    threshold?: number | boolean;
+                                };
+                                provenance?: {
+                                    context?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
+                                    event?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
+                                    recognizer?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
+                                    observationMethod?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
+                                    observationWindow?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
+                                    reviewPoint?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
+                                    originalExpectation?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
+                                    reportWindow?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
+                                    parentAction?: {
+                                        /** @constant */
+                                        kind: "PRIOR_OWN_SOURCE";
+                                        span: {
+                                            start: number;
+                                            end: number;
+                                        };
+                                    } | {
+                                        /** @constant */
+                                        kind: "THIS_SAVE";
+                                    };
+                                };
+                            };
+                        };
                         targetDescription: string;
                         observationMethod: string;
                         observationWindow: string;
@@ -3050,6 +3430,26 @@ export interface components {
             formulationId: string;
             formulationVersion: number;
             content: string;
+        } | {
+            /** @constant */
+            mode: "CURRENT_GOAL_OBSERVATION";
+            content: string;
+            expectedCaseVersion: number;
+            /** Format: uuid */
+            formulationId: string;
+            formulationVersion: number;
+            /** Format: uuid */
+            goalId: string;
+            goalVersion: number;
+            selection: {
+                /** @constant */
+                action: "RECORD_IF_NONE";
+            } | {
+                /** @constant */
+                action: "REPLACE_PENDING";
+                /** Format: uuid */
+                expectedSelectionToken: string;
+            };
         };
         CreateCaseMessageResponse: {
             /** Format: uuid */
@@ -3190,7 +3590,7 @@ export interface components {
             id: string;
         }[];
         /** @enum {string} */
-        CaregiverReportedExecution: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+        CaregiverReportedExecution: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
         CaregiverCheckinRequest: {
             /** Format: uuid */
             clientSubmissionId: string;
@@ -3199,7 +3599,7 @@ export interface components {
             /** Format: uuid */
             taskId?: string;
             /** @enum {string} */
-            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
             barriers: string[];
             observedChanges: string[];
             newConcerns: string[];
@@ -3230,7 +3630,7 @@ export interface components {
             planVersionId: string;
             taskId: string | null;
             /** @enum {string} */
-            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
             barriers: string[];
             observedChanges: string[];
             newConcerns: string[];
@@ -3291,7 +3691,7 @@ export interface components {
                 planVersionId: string;
                 taskId: string | null;
                 /** @enum {string} */
-                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                 barriers: string[];
                 observedChanges: string[];
                 newConcerns: string[];
@@ -3870,7 +4270,7 @@ export interface components {
                     planVersionId: string;
                     taskId: string | null;
                     /** @enum {string} */
-                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                     barriers: string[];
                     observedChanges: string[];
                     newConcerns: string[];
@@ -3918,7 +4318,7 @@ export interface components {
                 id: string;
             }[];
             /** @enum {string} */
-            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
             benefits: {
                 /** @enum {string} */
                 type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -4225,7 +4625,7 @@ export interface components {
                         planVersionId: string;
                         taskId: string | null;
                         /** @enum {string} */
-                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                         barriers: string[];
                         observedChanges: string[];
                         newConcerns: string[];
@@ -4273,7 +4673,7 @@ export interface components {
                     id: string;
                 }[];
                 /** @enum {string} */
-                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                 benefits: {
                     /** @enum {string} */
                     type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -4913,7 +5313,7 @@ export interface components {
                     planVersionId: string;
                     taskId: string | null;
                     /** @enum {string} */
-                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                     barriers: string[];
                     observedChanges: string[];
                     newConcerns: string[];
@@ -4961,7 +5361,7 @@ export interface components {
                 id: string;
             }[];
             /** @enum {string} */
-            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
             benefits: {
                 /** @enum {string} */
                 type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -5274,7 +5674,7 @@ export interface components {
                     planVersionId: string;
                     taskId: string | null;
                     /** @enum {string} */
-                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                     barriers: string[];
                     observedChanges: string[];
                     newConcerns: string[];
@@ -5322,7 +5722,7 @@ export interface components {
                 id: string;
             }[];
             /** @enum {string} */
-            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
             benefits: {
                 /** @enum {string} */
                 type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -5625,7 +6025,7 @@ export interface components {
                     planVersionId: string;
                     taskId: string | null;
                     /** @enum {string} */
-                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                     barriers: string[];
                     observedChanges: string[];
                     newConcerns: string[];
@@ -5673,7 +6073,7 @@ export interface components {
                 id: string;
             }[];
             /** @enum {string} */
-            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
             benefits: {
                 /** @enum {string} */
                 type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -5989,7 +6389,7 @@ export interface components {
                         planVersionId: string;
                         taskId: string | null;
                         /** @enum {string} */
-                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                         barriers: string[];
                         observedChanges: string[];
                         newConcerns: string[];
@@ -6037,7 +6437,7 @@ export interface components {
                     id: string;
                 }[];
                 /** @enum {string} */
-                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                 benefits: {
                     /** @enum {string} */
                     type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -6340,7 +6740,7 @@ export interface components {
                         planVersionId: string;
                         taskId: string | null;
                         /** @enum {string} */
-                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                         barriers: string[];
                         observedChanges: string[];
                         newConcerns: string[];
@@ -6388,7 +6788,7 @@ export interface components {
                     id: string;
                 }[];
                 /** @enum {string} */
-                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                 benefits: {
                     /** @enum {string} */
                     type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -6700,7 +7100,7 @@ export interface components {
                         planVersionId: string;
                         taskId: string | null;
                         /** @enum {string} */
-                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                         barriers: string[];
                         observedChanges: string[];
                         newConcerns: string[];
@@ -6748,7 +7148,7 @@ export interface components {
                     id: string;
                 }[];
                 /** @enum {string} */
-                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                 benefits: {
                     /** @enum {string} */
                     type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -7266,7 +7666,7 @@ export interface components {
                     planVersionId: string;
                     taskId: string | null;
                     /** @enum {string} */
-                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                     barriers: string[];
                     observedChanges: string[];
                     newConcerns: string[];
@@ -7314,7 +7714,7 @@ export interface components {
                 id: string;
             }[];
             /** @enum {string} */
-            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
             benefits: {
                 /** @enum {string} */
                 type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -7617,7 +8017,7 @@ export interface components {
                     planVersionId: string;
                     taskId: string | null;
                     /** @enum {string} */
-                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                    executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                     barriers: string[];
                     observedChanges: string[];
                     newConcerns: string[];
@@ -7665,7 +8065,7 @@ export interface components {
                 id: string;
             }[];
             /** @enum {string} */
-            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
             benefits: {
                 /** @enum {string} */
                 type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -8177,7 +8577,7 @@ export interface components {
                         planVersionId: string;
                         taskId: string | null;
                         /** @enum {string} */
-                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                         barriers: string[];
                         observedChanges: string[];
                         newConcerns: string[];
@@ -8225,7 +8625,7 @@ export interface components {
                     id: string;
                 }[];
                 /** @enum {string} */
-                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                 benefits: {
                     /** @enum {string} */
                     type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -8528,7 +8928,7 @@ export interface components {
                         planVersionId: string;
                         taskId: string | null;
                         /** @enum {string} */
-                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                         barriers: string[];
                         observedChanges: string[];
                         newConcerns: string[];
@@ -8576,7 +8976,7 @@ export interface components {
                     id: string;
                 }[];
                 /** @enum {string} */
-                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                 benefits: {
                     /** @enum {string} */
                     type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -8888,7 +9288,7 @@ export interface components {
                         planVersionId: string;
                         taskId: string | null;
                         /** @enum {string} */
-                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                        executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                         barriers: string[];
                         observedChanges: string[];
                         newConcerns: string[];
@@ -8936,7 +9336,7 @@ export interface components {
                     id: string;
                 }[];
                 /** @enum {string} */
-                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                 benefits: {
                     /** @enum {string} */
                     type: "ASSERTION" | "OBSERVATION" | "DIALOGUE_MESSAGE" | "CHECKIN";
@@ -13542,6 +13942,7 @@ export interface operations {
     getOwnObservedMemberNames: {
         parameters: {
             query?: {
+                view?: "OWN_CREATED_UNNAMED";
                 after?: string;
             };
             header?: never;
@@ -13560,6 +13961,20 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        state: "OWN_CREATED_UNNAMED";
+                        items: {
+                            /** Format: uuid */
+                            personId: string;
+                            /** Format: uuid */
+                            creationRef: string;
+                            /** Format: date-time */
+                            createdAt: string;
+                            /** @constant */
+                            ageBand: "MINOR_14_17";
+                        }[];
+                        nextAfter: string | null;
+                    } | {
                         /** @constant */
                         state: "AVAILABLE";
                         items: {
@@ -14874,6 +15289,8 @@ export interface operations {
             header: {
                 /** @description 关键命令幂等键（§8.5）。同 key 不同 payload → 409。 */
                 "Idempotency-Key": components["parameters"]["IdempotencyKeyHeader"];
+                /** @description Required only for CURRENT_GOAL_OBSERVATION; must equal the exact canonical case version in that request. All existing message recording modes are unchanged. */
+                "If-Match"?: string;
             };
             path: {
                 id: string;
@@ -17159,8 +17576,8 @@ export interface operations {
     getDigitalUseScene: {
         parameters: {
             query?: {
-                /** @description Explicit, authorized A2001_AFTER_ADVICE view only. Empty view, wrong-case or unknown view values, duplicate view, or any other query field alongside view are rejected; omitting view returns the original response unchanged. */
-                view?: "A2001_AFTER_ADVICE";
+                /** @description Explicit authorized private view only: one exact A2001_AFTER_ADVICE or PROBLEM_FORMULATION_RECHECK. Empty/unknown/wrong-case/duplicate view or any other query field alongside view is rejected; omitting view returns the original response unchanged. */
+                view?: "A2001_AFTER_ADVICE" | "PROBLEM_FORMULATION_RECHECK";
             };
             header?: never;
             path: {
@@ -17170,10 +17587,10 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Authorized current Digital Use Scene projection; only an explicit, authorized A2001_AFTER_ADVICE view returns the AVAILABLE or UNAVAILABLE two-state result, while without view the default body is returned unchanged. */
+            /** @description Authorized current Digital Use Scene projection. A2001_AFTER_ADVICE retains its existing two states; PROBLEM_FORMULATION_RECHECK returns only its current authorized AVAILABLE/PRESENTED_RECHECK/UNAVAILABLE result; without view the default body is unchanged. */
             200: {
                 headers: {
-                    /** @description Present as private, no-store on the explicit, authorized A2001_AFTER_ADVICE view, including its error responses. */
+                    /** @description Present as private, no-store on either explicit private view, including its error responses. */
                     "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
@@ -18034,6 +18451,176 @@ export interface operations {
                     } | {
                         /** @constant */
                         status: "UNAVAILABLE";
+                    } | {
+                        /** Format: uuid */
+                        caseId: string;
+                        /** Format: uuid */
+                        targetPersonId: string;
+                        caseVersion: number;
+                        /** @constant */
+                        scenePackageVersion: "v1";
+                        nodeRevision: number;
+                        /** Format: uuid */
+                        formulationId: string;
+                        formulationVersion: number;
+                        /** @constant */
+                        manualReview: "AUTOMATIC_ONLY";
+                        items: ({
+                            /** @constant */
+                            kind: "RETAINED_APPEND";
+                            text: string;
+                            /** Format: date-time */
+                            originalRecordedAt: string;
+                            /** @constant */
+                            attribution: "SELF";
+                        } | {
+                            /** @constant */
+                            kind: "SEPARATE_REVIEW";
+                            text: string;
+                            /** Format: date-time */
+                            originalRecordedAt: string;
+                            /** @constant */
+                            attribution: "SELF";
+                        } | {
+                            /** @constant */
+                            kind: "REMOVED";
+                        } | {
+                            /** @constant */
+                            kind: "UNAVAILABLE";
+                        })[];
+                        /** @constant */
+                        status: "AVAILABLE";
+                        allowedActions: [
+                            "RECHECK_PROBLEM_FORMULATION"
+                        ];
+                        currentBasis: {
+                            primaryProblem: string;
+                            alternativeExplanations: string[];
+                        };
+                    } | {
+                        /** Format: uuid */
+                        caseId: string;
+                        /** Format: uuid */
+                        targetPersonId: string;
+                        caseVersion: number;
+                        /** @constant */
+                        scenePackageVersion: "v1";
+                        nodeRevision: number;
+                        /** Format: uuid */
+                        formulationId: string;
+                        formulationVersion: number;
+                        /** @enum {string} */
+                        manualReview: "PRESERVABLE_APPEND" | "SEPARATE_REVIEW_REQUIRED";
+                        items: ({
+                            /** @constant */
+                            kind: "RETAINED_APPEND";
+                            text: string;
+                            /** Format: date-time */
+                            originalRecordedAt: string;
+                            /** @constant */
+                            attribution: "SELF";
+                        } | {
+                            /** @constant */
+                            kind: "SEPARATE_REVIEW";
+                            text: string;
+                            /** Format: date-time */
+                            originalRecordedAt: string;
+                            /** @constant */
+                            attribution: "SELF";
+                        } | {
+                            /** @constant */
+                            kind: "REMOVED";
+                        } | {
+                            /** @constant */
+                            kind: "UNAVAILABLE";
+                        })[];
+                        /** @constant */
+                        status: "AVAILABLE";
+                        allowedActions: [
+                            "RECHECK_PROBLEM_FORMULATION"
+                        ];
+                        currentBasis: {
+                            primaryProblem: string;
+                            alternativeExplanations: string[];
+                        };
+                    } | {
+                        /** Format: uuid */
+                        caseId: string;
+                        /** Format: uuid */
+                        targetPersonId: string;
+                        caseVersion: number;
+                        /** @constant */
+                        scenePackageVersion: "v1";
+                        nodeRevision: number;
+                        /** Format: uuid */
+                        formulationId: string;
+                        formulationVersion: number;
+                        /** @constant */
+                        manualReview: "AUTOMATIC_ONLY";
+                        items: ({
+                            /** @constant */
+                            kind: "RETAINED_APPEND";
+                            text: string;
+                            /** Format: date-time */
+                            originalRecordedAt: string;
+                            /** @constant */
+                            attribution: "SELF";
+                        } | {
+                            /** @constant */
+                            kind: "SEPARATE_REVIEW";
+                            text: string;
+                            /** Format: date-time */
+                            originalRecordedAt: string;
+                            /** @constant */
+                            attribution: "SELF";
+                        } | {
+                            /** @constant */
+                            kind: "REMOVED";
+                        } | {
+                            /** @constant */
+                            kind: "UNAVAILABLE";
+                        })[];
+                        /** @constant */
+                        status: "PRESENTED_RECHECK";
+                    } | {
+                        /** Format: uuid */
+                        caseId: string;
+                        /** Format: uuid */
+                        targetPersonId: string;
+                        caseVersion: number;
+                        /** @constant */
+                        scenePackageVersion: "v1";
+                        nodeRevision: number;
+                        /** Format: uuid */
+                        formulationId: string;
+                        formulationVersion: number;
+                        /** @enum {string} */
+                        manualReview: "PRESERVABLE_APPEND" | "SEPARATE_REVIEW_REQUIRED";
+                        items: ({
+                            /** @constant */
+                            kind: "RETAINED_APPEND";
+                            text: string;
+                            /** Format: date-time */
+                            originalRecordedAt: string;
+                            /** @constant */
+                            attribution: "SELF";
+                        } | {
+                            /** @constant */
+                            kind: "SEPARATE_REVIEW";
+                            text: string;
+                            /** Format: date-time */
+                            originalRecordedAt: string;
+                            /** @constant */
+                            attribution: "SELF";
+                        } | {
+                            /** @constant */
+                            kind: "REMOVED";
+                        } | {
+                            /** @constant */
+                            kind: "UNAVAILABLE";
+                        })[];
+                        /** @constant */
+                        status: "PRESENTED_RECHECK";
                     };
                 };
             };
@@ -19360,6 +19947,22 @@ export interface operations {
                         /** @constant */
                         choice: "CONTINUE_DIGITAL_USE";
                         expectedAdviceRevision: number;
+                    };
+                } | {
+                    /** Format: uuid */
+                    targetPersonId: string;
+                    expectedCaseVersion: number;
+                    expectedNodeRevision: number;
+                    /** @constant */
+                    expectedScenePackageVersion: "v1";
+                    response: {
+                        /** @constant */
+                        action: "RECHECK_PROBLEM_FORMULATION";
+                        /** Format: uuid */
+                        expectedFormulationId: string;
+                        expectedFormulationVersion: number;
+                        /** @enum {string} */
+                        manualReviewAction: "RECHECK_CURRENT_BASIS" | "REVIEW_SEPARATELY";
                     };
                 };
             };
@@ -21588,7 +22191,13 @@ export interface operations {
     };
     getCurrentGoal: {
         parameters: {
-            query?: never;
+            query?: {
+                baselineForGoalId?: string;
+                baselineForGoalVersion?: number;
+                observationForGoalId?: string;
+                observationForGoalVersion?: number;
+                observationKind?: "PENDING" | "ADOPTED";
+            };
             header?: never;
             path: {
                 id: components["parameters"]["CaseId"];
@@ -21600,6 +22209,7 @@ export interface operations {
             /** @description Current Common Core Goal projection and SAVE/CONFIRM readiness */
             200: {
                 headers: {
+                    "Cache-Control": "no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -21672,6 +22282,340 @@ export interface operations {
                 "application/json": {
                     /** @constant */
                     operation: "SAVE";
+                    clarification?: {
+                        /** @constant */
+                        statementVersion?: "PERSONAL_GOAL_V2";
+                        /** @enum {string} */
+                        intent?: "OBSERVABLE_CHANGE" | "OBEDIENCE_ONLY" | "DURATION_ONLY" | "UNSURE";
+                        observableChange?: string;
+                        originalExpectation?: string;
+                        /** @enum {string} */
+                        reduction?: "YES" | "NO" | "UNSURE";
+                        protections?: {
+                            sleep?: {
+                                /** @constant */
+                                kind: "CONDITION";
+                                index: number;
+                            } | {
+                                /** @constant */
+                                kind: "PROVIDED";
+                                index?: number;
+                                condition?: string;
+                                caregiverAction?: string;
+                                observation?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NOT_APPLICABLE";
+                                reason?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NONE";
+                            } | {
+                                /** @constant */
+                                kind: "UNKNOWN";
+                            };
+                            necessaryLearningOrContact?: {
+                                /** @constant */
+                                kind: "CONDITION";
+                                index: number;
+                            } | {
+                                /** @constant */
+                                kind: "PROVIDED";
+                                index?: number;
+                                condition?: string;
+                                caregiverAction?: string;
+                                observation?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NOT_APPLICABLE";
+                                reason?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NONE";
+                            } | {
+                                /** @constant */
+                                kind: "UNKNOWN";
+                            };
+                            familyConflict?: {
+                                /** @constant */
+                                kind: "CONDITION";
+                                index: number;
+                            } | {
+                                /** @constant */
+                                kind: "PROVIDED";
+                                index?: number;
+                                condition?: string;
+                                caregiverAction?: string;
+                                observation?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NOT_APPLICABLE";
+                                reason?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NONE";
+                            } | {
+                                /** @constant */
+                                kind: "UNKNOWN";
+                            };
+                        };
+                    } | {
+                        /** @constant */
+                        statementVersion: "PERSONAL_GOAL_V3";
+                        /** @enum {string} */
+                        adoption: "DRAFT" | "ADOPTED";
+                        /** @enum {string} */
+                        intent?: "OBSERVABLE_CHANGE" | "OBEDIENCE_ONLY" | "DURATION_ONLY" | "UNSURE";
+                        originalExpectation?: string;
+                        observableChange?: string;
+                        /** @enum {string} */
+                        reduction?: "YES" | "NO" | "UNSURE";
+                        protections?: {
+                            sleep?: {
+                                /** @constant */
+                                kind: "CONDITION";
+                                index: number;
+                            } | {
+                                /** @constant */
+                                kind: "PROVIDED";
+                                index?: number;
+                                condition?: string;
+                                caregiverAction?: string;
+                                observation?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NOT_APPLICABLE";
+                                reason?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NONE";
+                            } | {
+                                /** @constant */
+                                kind: "UNKNOWN";
+                            };
+                            necessaryLearningOrContact?: {
+                                /** @constant */
+                                kind: "CONDITION";
+                                index: number;
+                            } | {
+                                /** @constant */
+                                kind: "PROVIDED";
+                                index?: number;
+                                condition?: string;
+                                caregiverAction?: string;
+                                observation?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NOT_APPLICABLE";
+                                reason?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NONE";
+                            } | {
+                                /** @constant */
+                                kind: "UNKNOWN";
+                            };
+                            familyConflict?: {
+                                /** @constant */
+                                kind: "CONDITION";
+                                index: number;
+                            } | {
+                                /** @constant */
+                                kind: "PROVIDED";
+                                index?: number;
+                                condition?: string;
+                                caregiverAction?: string;
+                                observation?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NOT_APPLICABLE";
+                                reason?: string;
+                            } | {
+                                /** @constant */
+                                kind: "NONE";
+                            } | {
+                                /** @constant */
+                                kind: "UNKNOWN";
+                            };
+                        };
+                        realityChange?: {
+                            definition?: {
+                                /** @enum {string} */
+                                who?: "SELF" | "ASSESSMENT_TARGET" | "SELF_AND_TARGET";
+                                context?: string;
+                                event?: string;
+                                recognizer?: string;
+                            };
+                            measurement?: {
+                                /** @enum {string} */
+                                kind?: "EVENT_COUNT" | "OCCURRENCE" | "TIME_OF_DAY" | "DURATION";
+                                episodeStart?: string;
+                                episodeEnd?: string;
+                                /** @enum {string} */
+                                countUnit?: "TIMES" | "DAYS" | "ITEMS";
+                                clockOriginMinute?: number;
+                                /** @enum {string} */
+                                unit?: "SECOND" | "MINUTE";
+                            };
+                            baseline?: {
+                                ref?: {
+                                    /** @constant */
+                                    type: "DIALOGUE_MESSAGE";
+                                    /** Format: uuid */
+                                    id: string;
+                                } | {
+                                    /** @constant */
+                                    type: "ASSERTION";
+                                    /** Format: uuid */
+                                    id: string;
+                                } | {
+                                    /** @constant */
+                                    type: "OBSERVATION";
+                                    /** Format: uuid */
+                                    id: string;
+                                };
+                                /** Format: date-time */
+                                recordedAt?: string;
+                                reportWindow?: string;
+                                reportClause?: {
+                                    start: number;
+                                    end: number;
+                                };
+                                windowSpan?: {
+                                    start: number;
+                                    end: number;
+                                };
+                                contextSpan?: {
+                                    start: number;
+                                    end: number;
+                                };
+                                eventSpan?: {
+                                    start: number;
+                                    end: number;
+                                };
+                                valueSpan?: {
+                                    start: number;
+                                    end: number;
+                                };
+                                value?: number | boolean;
+                            };
+                            comparison?: {
+                                /** @enum {string} */
+                                direction?: "DECREASE" | "INCREASE" | "EARLIER" | "LATER" | "BECOME_PRESENT" | "BECOME_ABSENT" | "TARGET";
+                                threshold?: number | boolean;
+                            };
+                            provenance?: {
+                                context?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                                event?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                                recognizer?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                                observationMethod?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                                observationWindow?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                                reviewPoint?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                                originalExpectation?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                                reportWindow?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                                parentAction?: {
+                                    /** @constant */
+                                    kind: "PRIOR_OWN_SOURCE";
+                                    span: {
+                                        start: number;
+                                        end: number;
+                                    };
+                                } | {
+                                    /** @constant */
+                                    kind: "THIS_SAVE";
+                                };
+                            };
+                        };
+                    };
+                    currentObservationSelection?: {
+                        /** @enum {string} */
+                        action: "ADOPT_PENDING" | "CARRY_PENDING" | "CARRY_ADOPTED" | "DISCARD_PENDING";
+                        /** Format: uuid */
+                        goalId: string;
+                        goalVersion: number;
+                        /** Format: uuid */
+                        expectedSelectionToken: string;
+                    };
                     /** Format: uuid */
                     problemFormulationId: string;
                     problemFormulationVersion: number;
@@ -22615,7 +23559,7 @@ export interface operations {
                             planVersionId: string;
                             taskId: string | null;
                             /** @enum {string} */
-                            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED";
+                            executionState: "UNKNOWN" | "IN_PROGRESS" | "PARTIAL" | "COMPLETED" | "NOT_EXECUTED" | "DECLINED";
                             barriers: string[];
                             observedChanges: string[];
                             newConcerns: string[];

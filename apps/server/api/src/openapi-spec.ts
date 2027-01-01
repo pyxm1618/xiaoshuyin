@@ -27,7 +27,7 @@ import {
   CreateReferralRequest, ReferralCommandRequest, ReferralListResponse, ReferralReceiptResponse,
   StaffReferralReadResponse, StaffReferralViewQuery, StaffReferralConnectedRequest, StaffReferralContactedRequest, StaffReferralUnreachableRequest,
 } from '../../../../packages/contracts/src/referral-schemas.js';
-import { A4011FeedbackRequest, A4011FeedbackView, A1001Response, Assessment01002Answer, Assessment01003Answer, CompleteDigitalUseNodeRequest, CompleteDigitalUseNodeAfterAdviceRequest, DigitalUseAssessmentAfterAdviceAvailableResponse, DigitalUseAssessmentAfterAdviceUnavailableResponse } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
+import { A4011FeedbackRequest, A4011FeedbackView, A1001Response, Assessment01002Answer, Assessment01003Answer, CompleteDigitalUseNodeRequest, CompleteDigitalUseNodeAfterAdviceRequest, CompleteDigitalUseNodeRecheckRequest, DigitalUseAssessmentAfterAdviceAvailableResponse, DigitalUseAssessmentAfterAdviceUnavailableResponse, DigitalUseProblemFormulationRecheckAvailable, DigitalUseProblemFormulationRecheckPresented } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
 import {
   CaregiverCurrentOwnDraft, CaregiverCurrentOwnPendingConfirmation, CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
@@ -38,7 +38,7 @@ import {
   professionalCandidateQuery, professionalCandidateList, professionalReleasedVersionList, staffGrantRequest, staffMeResponse, staffMutationResponse, staffTargetSelectionResponse,
   staffCurrentHoldParams, staffCurrentHoldResponse,
 } from './staff-authority/schemas.js';
-import { CurrentGoalResponse } from './routes/goals.js';
+import { CurrentGoalResponse, GoalExplicitClarification, SaveGoalRequest } from './routes/goals.js';
 import {
   HistoricalProblemPrimary,
   ModelConsentChoice, ModelConsentReceipt, ModelConsentView, ModelConsentWithdrawal, OwnModelDecisions,
@@ -167,6 +167,38 @@ function toJsonSchema(
   delete json['$schema'];
   if (componentRefs) delete json['$id'];
   return json;
+}
+
+// Equivalent strict encoding of the existing runtime private recheck
+// shape. Keep all object requirements and the Zod refine's implication:
+// AUTOMATIC_ONLY => items exactly empty. Split into two disjoint branches
+// rather than emitting unsupported if/then. A single literal tuple is
+// equivalently an array of exactly one item with that literal. The family
+// response body and runtime validator do not change.
+function recheckWireBranches(schema: JsonSchema): JsonSchema[] {
+  const properties = schema.properties as Record<string, JsonSchema>;
+  const tuple = properties.allowedActions;
+  let wireProperties = properties;
+  if (tuple) {
+    const prefix = tuple.prefixItems;
+    if (!Array.isArray(prefix) || prefix.length !== 1 || tuple.items !== false ||
+        tuple.minItems !== 1 || (tuple.maxItems !== undefined && tuple.maxItems !== 1)) {
+      throw new Error('Unexpected recheck action tuple shape');
+    }
+    wireProperties = { ...properties, allowedActions: { type: 'array', minItems: 1, maxItems: 1, items: prefix[0] } };
+  }
+  const modes = wireProperties.manualReview?.enum;
+  if (!Array.isArray(modes) || modes.length !== 3 || modes[0] !== 'AUTOMATIC_ONLY' ||
+      modes[1] !== 'PRESERVABLE_APPEND' || modes[2] !== 'SEPARATE_REVIEW_REQUIRED') {
+    throw new Error('Unexpected recheck review mode enumeration');
+  }
+  return [
+    { ...schema, properties: { ...wireProperties,
+      manualReview: { type: 'string', const: 'AUTOMATIC_ONLY' },
+      items: { ...wireProperties.items, maxItems: 0 } } },
+    { ...schema, properties: { ...wireProperties,
+      manualReview: { type: 'string', enum: modes.slice(1) } } },
+  ];
 }
 
 function ref(name: string) {
@@ -862,6 +894,7 @@ export function buildOpenApiDocument() {
       }
     ],
     "parameters": [
+      {"name": "view", "in": "query", "required": false, "schema": {"type": "string", "enum": ["OWN_CREATED_UNNAMED"]}},
       {
         "$ref": "#/components/parameters/FamilyIdPath"
       },
@@ -891,6 +924,7 @@ export function buildOpenApiDocument() {
           "application/json": {
             "schema": {
               "oneOf": [
+                  {"type": "object", "additionalProperties": false, "properties": {"state": {"type": "string", "const": "OWN_CREATED_UNNAMED"}, "items": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "additionalProperties": false, "properties": {"personId": {"type": "string", "format": "uuid"}, "creationRef": {"type": "string", "format": "uuid"}, "createdAt": {"type": "string", "format": "date-time"}, "ageBand": {"type": "string", "const": "MINOR_14_17"}}, "required": ["personId", "creationRef", "createdAt", "ageBand"]}}, "nextAfter": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]}}, "required": ["state", "items", "nextAfter"]},
                 {
                   "type": "object",
                   "additionalProperties": false,
@@ -1058,7 +1092,7 @@ export function buildOpenApiDocument() {
         tags: ['family'],
         operationId: 'updateMemberProfile',
         security: [{ bearerAuth: [] }],
-        parameters: [familyIdPath, personIdPath, idempotencyKeyParam, {"name": "If-Match", "in": "header", "required": false, "description": "Cold recovery: exactly one strong tag and only one DISPLAY_NAME/GUARDIAN_OBSERVATION value. No other value fields. Without the header the original warm command is unchanged.", "schema": {"type": "string", "pattern": "^\"ppv-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\"$"}}],
+        parameters: [familyIdPath, personIdPath, idempotencyKeyParam, {"name": "If-Match", "in": "header", "required": false, "description": "Cold recovery: exactly one strong tag and only one DISPLAY_NAME/GUARDIAN_OBSERVATION value. No other value fields. Without the header the original warm command is unchanged.", "schema": {"type": "string", "pattern": "^\"(ppv|created)-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\"$"}}],
         requestBody: refBody('UpdateMemberRequest'),
         responses: {
           '200': refResponse('已更新', 'MemberResponse'),
@@ -1352,6 +1386,9 @@ export function buildOpenApiDocument() {
             schema: { type: 'string', format: 'uuid' },
           },
           paramRef('IdempotencyKeyHeader'),
+          { name: 'If-Match', in: 'header', required: false,
+            description: 'Required only for CURRENT_GOAL_OBSERVATION; must equal the exact canonical case version in that request. All existing message recording modes are unchanged.',
+            schema: { type: 'string', pattern: '^"case-v[1-9][0-9]{0,9}"$' } },
         ],
         requestBody: refBody('CreateCaseMessageRequest'),
         responses: {
@@ -1806,21 +1843,23 @@ export function buildOpenApiDocument() {
         security: [{ bearerAuth: [] }],
         parameters: [
           paramRef('CaseId'),
-          { name: 'view', in: 'query', required: false, schema: { type: 'string', const: 'A2001_AFTER_ADVICE' },
-            description: 'Explicit, authorized A2001_AFTER_ADVICE view only. Empty view, wrong-case or unknown view values, duplicate view, or any other query field alongside view are rejected; omitting view returns the original response unchanged.' },
+          { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['A2001_AFTER_ADVICE', 'PROBLEM_FORMULATION_RECHECK'] },
+            description: 'Explicit authorized private view only: one exact A2001_AFTER_ADVICE or PROBLEM_FORMULATION_RECHECK. Empty/unknown/wrong-case/duplicate view or any other query field alongside view is rejected; omitting view returns the original response unchanged.' },
         ],
         responses: {
           '200': {
-            ...jsonResponse('Authorized current Digital Use Scene projection; only an explicit, authorized A2001_AFTER_ADVICE view returns the AVAILABLE or UNAVAILABLE two-state result, while without view the default body is returned unchanged.', {
+            ...jsonResponse('Authorized current Digital Use Scene projection. A2001_AFTER_ADVICE retains its existing two states; PROBLEM_FORMULATION_RECHECK returns only its current authorized AVAILABLE/PRESENTED_RECHECK/UNAVAILABLE result; without view the default body is unchanged.', {
               anyOf: [
                 toJsonSchema(DigitalUseSceneResponse),
                 toJsonSchema(DigitalUseAssessmentAfterAdviceAvailableResponse),
                 toJsonSchema(DigitalUseAssessmentAfterAdviceUnavailableResponse),
+                ...recheckWireBranches(toJsonSchema(DigitalUseProblemFormulationRecheckAvailable)),
+                ...recheckWireBranches(toJsonSchema(DigitalUseProblemFormulationRecheckPresented)),
               ],
             }),
             headers: {
               'Cache-Control': {
-                description: 'Present as private, no-store on the explicit, authorized A2001_AFTER_ADVICE view, including its error responses.',
+                description: 'Present as private, no-store on either explicit private view, including its error responses.',
                 schema: toJsonSchema(z.literal('private, no-store')),
               },
             },
@@ -1877,13 +1916,19 @@ export function buildOpenApiDocument() {
           paramRef('NodeCode'),
           paramRef('IdempotencyKeyHeader'),
         ],
-        description: 'A4011 EXECUTION_FEEDBACK uses the strict A4011FeedbackRequest as response; the receipt contains no private feedback. A2001 CONTINUE_AFTER_ADVICE is accepted only for an A2001 node and uses the strict CompleteDigitalUseNodeAfterAdviceRequest outer envelope with explicit choice CONTINUE_DIGITAL_USE and expectedAdviceRevision. Every new caller choice requires a new Idempotency-Key and must not reuse any key from an earlier A2001 or A1000 request; replay is allowed only for the same subject, same key and same request when the prior result is unknown. Unauthorized or forbidden callers and any invalid new intent (wrong action, choice, revision or package version, missing or extra outer/response fields) are blocked and never fall back to the legacy submission; legacy actions such as EXIT and RETURN_MAIN remain on the first branch. Actual HTTP node routing and wrong-case action rejection are verified by service tests, not by cross-path OpenAPI parameter validation; success and error responses are unchanged.',
+        description: 'A4011 EXECUTION_FEEDBACK uses the strict A4011FeedbackRequest as response; the receipt contains no private feedback. A2001 CONTINUE_AFTER_ADVICE is accepted only for an A2001 node and uses the strict CompleteDigitalUseNodeAfterAdviceRequest outer envelope with explicit choice CONTINUE_DIGITAL_USE and expectedAdviceRevision. Every new caller choice requires a new Idempotency-Key and must not reuse any key from an earlier A2001 or A1000 request; replay is allowed only for the same subject, same key and same request when the prior result is unknown. Unauthorized or forbidden callers and any invalid new intent (wrong action, choice, revision or package version, missing or extra outer/response fields) are blocked and never fall back to the legacy submission; PROBLEM_FORMULATION_RECHECK uses only the strict RECHECK_PROBLEM_FORMULATION action on 01003 with exact old formulation ID/version and explicit manualReviewAction; reserved recheck fields cannot fall back to legacy. Legacy actions such as EXIT and RETURN_MAIN remain on the first branch. Actual HTTP node routing and wrong-case action rejection are verified by service tests, not by cross-path OpenAPI parameter validation; success and error responses are unchanged.',
         requestBody: jsonBody({ anyOf: [
           { ...toJsonSchema(CompleteDigitalUseNodeRequest), not: {
-            properties: { response: { required: ['action'], properties: { action: { enum: ['EXECUTION_FEEDBACK', 'CONTINUE_AFTER_ADVICE'] } } } },
+            properties: { response: { anyOf: [
+              { required: ['action'], properties: { action: { enum: ['EXECUTION_FEEDBACK', 'CONTINUE_AFTER_ADVICE', 'RECHECK_PROBLEM_FORMULATION'] } } },
+              { required: ['expectedFormulationId'] },
+              { required: ['expectedFormulationVersion'] },
+              { required: ['manualReviewAction'] },
+            ] } },
           } },
           toJsonSchema(CompleteDigitalUseNodeRequest.extend({ response: A4011FeedbackRequest }), undefined, 'input'),
           toJsonSchema(CompleteDigitalUseNodeAfterAdviceRequest, undefined, 'input'),
+          toJsonSchema(CompleteDigitalUseNodeRecheckRequest, undefined, 'input'),
         ] }),
         responses: {
           '200': jsonResponse('Node response committed or idempotently replayed', toJsonSchema(DigitalUseSceneResponse)),
@@ -2162,12 +2207,20 @@ export function buildOpenApiDocument() {
         tags: ['case'],
         operationId: 'getCurrentGoal',
         security: [{ bearerAuth: [] }],
-        parameters: [paramRef('CaseId')],
+        parameters: [
+          paramRef('CaseId'),
+          {name:'baselineForGoalId',in:'query',required:false,schema:{type:'string',format:'uuid'}},
+          {name:'baselineForGoalVersion',in:'query',required:false,schema:{type:'integer',minimum:1,maximum:2147483647}},
+          {name:'observationForGoalId',in:'query',required:false,schema:{type:'string',format:'uuid'}},
+          {name:'observationForGoalVersion',in:'query',required:false,schema:{type:'integer',minimum:1,maximum:2147483647}},
+          {name:'observationKind',in:'query',required:false,schema:{type:'string',enum:['PENDING','ADOPTED']}},
+        ],
+        description: 'Default read, exact own first baseline (both baseline parameters), or exact own current observation (all three observation parameters). These alternatives are mutually exclusive; partial or mixed query forms are rejected.',
         responses: {
-          '200': jsonResponse(
-            'Current Common Core Goal projection and SAVE/CONFIRM readiness',
-            ref('CurrentGoalResponse')
-          ),
+          '200': {
+            ...jsonResponse('Current Common Core Goal projection and SAVE/CONFIRM readiness', ref('CurrentGoalResponse')),
+            headers: { 'Cache-Control': { required: true, schema: { type: 'string', const: 'no-store' } } },
+          },
           '401': refResponse('`UNAUTHENTICATED`', 'UnauthenticatedError'),
           '404': refResponse('Current Family or Case unavailable', 'Error'),
           '409': refResponse('Current Family is ambiguous', 'Error'),
@@ -2193,6 +2246,8 @@ export function buildOpenApiDocument() {
               additionalProperties: false,
               properties: {
                 operation: { type: 'string', const: 'SAVE' },
+                clarification: toJsonSchema(GoalExplicitClarification),
+                currentObservationSelection: toJsonSchema(SaveGoalRequest.shape.currentObservationSelection.unwrap()),
                 problemFormulationId: { type: 'string', format: 'uuid' },
                 problemFormulationVersion: {
                   type: 'integer',
@@ -2211,27 +2266,23 @@ export function buildOpenApiDocument() {
                 },
                 observationMethod: {
                   type: 'string',
-                  minLength: 1,
                   maxLength: 4000,
                 },
                 observationWindow: {
                   type: 'string',
-                  minLength: 1,
                   maxLength: 2000,
                 },
                 protectiveConditions: {
                   type: 'array',
-                  minItems: 1,
+                  minItems: 0,
                   items: { type: 'string', minLength: 1, maxLength: 2000 },
                 },
                 parentActions: {
                   type: 'array',
-                  minItems: 1,
                   items: { type: 'string', minLength: 1, maxLength: 2000 },
                 },
                 reviewPoint: {
                   type: 'string',
-                  minLength: 1,
                   maxLength: 2000,
                 },
                 dependencyRefs: {

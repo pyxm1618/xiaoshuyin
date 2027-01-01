@@ -43,6 +43,11 @@ function authorityText(): string {
 }
 
 describe('R07 Digital Use node content registry', () => {
+  it.each(['A3093','A3103'])('does not publish placeholder help for %s', code => {
+    expect(resolveDigitalUseNodeContent(code)).toMatchObject({availability:'UNAVAILABLE',body:null,question:null,provenance:null});
+    expect(resolveDigitalUseNodeContent('A3013')).toMatchObject({availability:'AVAILABLE'});
+  });
+
   it('R07-REG-01 catalog options are exactly the ten canonical target codes', () => {
     expect(DIGITAL_USE_TARGET_OPTIONS.map((option) => option.code)).toEqual([
       ...CANONICAL_TARGETS,

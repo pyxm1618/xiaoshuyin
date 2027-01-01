@@ -1,3 +1,4 @@
+import {recordGoalFixtureObservation,withGoalFixtureObservation} from '../support/goal-v3-observation-fixture.js';
 import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/intake-publication.js';
 import { createInterventionDefinitionCandidate } from '../../apps/server/api/src/services/intervention-definitions.js';
 import { TEST_ONLY_QUALIFICATION_PROVIDER, interventionSemantic } from '../support/intervention.js';
@@ -152,26 +153,40 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
 
     const currentCase = await app.inject({ method: 'GET', url: casePath, headers: auth(manager.token) });
     expect(currentCase.statusCode, currentCase.body).toBe(200);
-    const savedPayload = {
-      operation: 'SAVE', problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
+    const v2Payload = {
+      operation: 'SAVE', clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"Reduce evening disruption while preserving needed contact.","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const, problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
       baselineRefs: [formulation.evidenceRefs[0]],
       targetDescription: 'Reduce evening disruption while preserving needed contact.',
       observationMethod: 'Observe bedtime and required-contact access.', observationWindow: '14 days',
-      protectiveConditions: ['Preserve necessary family contact.'],
+      protectiveConditions: ['Preserve necessary family contact.', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
       parentActions: ['Use one agreed transition prompt.'], reviewPoint: 'After 14 days.',
       dependencyRefs: formulation.dependencyRefs, participantResponsibilities: [],
     };
+    const receipt=await recordGoalFixtureObservation(app,{token:manager.token,caseId,caseVersion:currentCase.json().version,
+      formulationId:formulation.id,formulationVersion:formulation.version});
+    const savedPayload=withGoalFixtureObservation(v2Payload,receipt);
+    const draft=await app.inject({method:'POST',url:casePath+'/goals',headers:{...commandHeaders(manager.token,'goal-draft'),
+      'if-match':`"case-v${currentCase.json().version}"`},payload:{...savedPayload,clarification:{...savedPayload.clarification,adoption:'DRAFT'}}});
+    expect(draft.statusCode,draft.body).toBe(201);expect(draft.json().goalVersion).toBe(1);
+    const readOriginal=await app.inject({method:'GET',url:casePath+'/goals/current?baselineForGoalId='+draft.json().goalId+'&baselineForGoalVersion=1',headers:auth(manager.token)});
+    expect(readOriginal.json().ownOriginalBaseline).toMatchObject({state:'AVAILABLE',messageId:receipt.id});
     const saved = await app.inject({
       method: 'POST', url: `${casePath}/goals`,
       headers: {
         ...commandHeaders(manager.token, 'goal-save'),
-        'if-match': `"case-v${currentCase.json().version}"`,
+        'if-match': `"case-v${draft.json().caseVersion}"`,
       },
       payload: savedPayload,
     });
     expect(saved.statusCode, saved.body).toBe(201);
     const goal = saved.json();
-    expect(goal).toMatchObject({ operation: 'SAVE', confirmationState: 'UNCONFIRMED', phase: 'GOALS' });
+    expect(goal).toMatchObject({ operation: 'SAVE', goalVersion:2, confirmationState: 'UNCONFIRMED', phase: 'GOALS' });
+    const countObservations=async()=> (await harness.admin.query(`SELECT
+      (SELECT count(*)::int FROM app.goal_observation_sources WHERE case_id=$1) AS sources,
+      (SELECT count(*)::int FROM app.goal_observation_selections l JOIN goals g ON g.id=l.goal_row_id WHERE g.case_id=$1) AS selections,
+      (SELECT count(*)::int FROM dialogue_messages WHERE case_id=$1) AS messages`,[caseId])).rows[0];
+    const beforeResponsibility=await countObservations();
+    expect(beforeResponsibility.selections).toBe(1);
 
     const responsesUrl = `/api/v1/participations/${participationId}/responses`;
     const content = 'I would like to discuss the bedtime routine.';
@@ -183,6 +198,8 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
     expect(ordinary.json()).toMatchObject({ caseId, participationId, authorPersonId: targetPersonId, content });
     expect(ordinary.json()).not.toHaveProperty('operation');
     expect(ordinary.json()).not.toHaveProperty('assertionId');
+    const afterOrdinary=await countObservations();
+    expect(afterOrdinary).toEqual({...beforeResponsibility,messages:beforeResponsibility.messages+1});
 
     const basisCase = await app.inject({ method: 'GET', url: casePath, headers: auth(manager.token) });
     expect(basisCase.statusCode, basisCase.body).toBe(200);
@@ -224,7 +241,7 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
     expect(replay.statusCode, replay.body).toBe(201);
     expect(replay.json()).toEqual(retraction.json());
 
-    const saveSharedGoal = (assertionId: string, requestKey: string) => {
+    const saveSharedGoal = (assertionId: string, requestKey: string, changedClarification = false) => {
       const evidence = { type: 'ASSERTION', id: assertionId };
       return app.inject({
         method: 'POST', url: `${casePath}/goals`,
@@ -234,6 +251,7 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
         },
         payload: {
           ...savedPayload,
+          ...(changedClarification ? {clarification:{intent:'OBEDIENCE_ONLY',reduction:'NO'}} : {}),
           dependencyRefs: [...savedPayload.dependencyRefs, { type: 'EVIDENCE', evidence }],
           participantResponsibilities: [{
             personId: targetPersonId,
@@ -252,12 +270,22 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
     });
     expect(renewed.statusCode, renewed.body).toBe(201);
     const renewedAssertionId = renewed.json().assertionId;
+    const changed=await saveSharedGoal(renewedAssertionId,'goal-other-basis',true);
+    expect(changed.statusCode,changed.body).toBe(409);
     const sharedGoal = await saveSharedGoal(renewedAssertionId, 'goal-save-with-current-commitment');
     expect(sharedGoal.statusCode, sharedGoal.body).toBe(201);
     expect(sharedGoal.json()).toMatchObject({
       goalId: goal.goalId, goalVersion: goal.goalVersion + 1, confirmationState: 'UNCONFIRMED',
     });
 
+    const childRead=await app.inject({method:'GET',url:casePath+'/goals/current?observationForGoalId='+goal.goalId+'&observationForGoalVersion=3&observationKind=ADOPTED',headers:auth(childToken)});
+    expect(childRead.body).not.toContain(receipt.id);
+    const successor=await app.inject({method:'GET',url:casePath+'/goals/current?observationForGoalId='+goal.goalId+'&observationForGoalVersion=3&observationKind=ADOPTED',headers:auth(manager.token)});
+    expect(successor.statusCode,successor.body).toBe(200);
+    expect(successor.json().confirm.decision).toBe('ALLOWED');
+    expect(successor.json().ownCurrentObservation).toMatchObject({state:'AVAILABLE',kind:'ADOPTED',messageId:receipt.id,proof:{kind:'RESPONSIBILITY_SUCCESSOR',adoptedGoalVersion:2}});
+    expect(successor.json().ownCurrentObservation.proof).not.toHaveProperty('selectionToken');
+    expect(await countObservations()).toEqual(afterOrdinary);
     const confirmedGoal = await app.inject({
       method: 'POST', url: `${casePath}/goals`,
       headers: {
@@ -267,7 +295,8 @@ it('records and retracts an active minor’s explicit Goal responsibility while 
       payload: { operation: 'CONFIRM', goalId: goal.goalId, goalVersion: sharedGoal.json().goalVersion },
     });
     expect(confirmedGoal.statusCode, confirmedGoal.body).toBe(200);
-    expect(confirmedGoal.json()).toMatchObject({ confirmationState: 'CONFIRMED', phase: 'PLANNING' });
+    expect(confirmedGoal.json()).toMatchObject({ confirmationState: 'CONFIRMED', phase: 'PLANNING',goalVersion:3 });
+    expect(await countObservations()).toEqual(afterOrdinary);
 
     const reviewer = await loginWithLabel(app, `goal-plan-reviewer-${label}`);
     await harness.admin.query(

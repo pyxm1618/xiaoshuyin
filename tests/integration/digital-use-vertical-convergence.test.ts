@@ -1,3 +1,4 @@
+import { recordGoalFixtureObservation, withGoalFixtureObservation } from '../support/goal-v3-observation-fixture.js';
 import { runIdempotentCommandInTransaction } from '../../apps/server/api/src/idempotency.js';
 import { intakeTestConsumer, prepareIntakeFixture, readIntakePublicationRef } from '../support/intake-publication.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -604,6 +605,7 @@ describe('Digital Use vertical convergence', () => {
     expect(formulation.dependencyRefs?.length).toBeGreaterThan(0);
     return {
       operation: 'SAVE',
+      clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"Reduce disruptive evening device use while preserving required study contact.","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
       problemFormulationId: formulation.id,
       problemFormulationVersion: formulation.version,
       baselineRefs: [baseline],
@@ -613,8 +615,7 @@ describe('Digital Use vertical convergence', () => {
         'Track bedtime, conflict intensity, and required-study access.',
       observationWindow: '14 days',
       protectiveConditions: [
-        'Preserve schoolwork and necessary family contact.',
-      ],
+        'Preserve schoolwork and necessary family contact.', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
       parentActions: [
         'Use one agreed transition prompt and avoid escalating conflict.',
       ],
@@ -637,7 +638,9 @@ describe('Digital Use vertical convergence', () => {
         'idempotency-key': `phase2-t1-goal-save-${crypto.randomUUID()}`,
         'if-match': `"case-v${caseVersion}"`,
       },
-      payload: phase2T1GoalSavePayload(formulation),
+      payload: withGoalFixtureObservation(phase2T1GoalSavePayload(formulation), await recordGoalFixtureObservation(app, {
+        token: f.manager.token, caseId: f.caseId, caseVersion, formulationId: formulation.id, formulationVersion: formulation.version,
+      })),
     });
   }
 
@@ -1560,6 +1563,110 @@ describe('Digital Use vertical convergence', () => {
     );
     expect(caseReadback.rows[0]).toEqual({ phase: 'GOALS', status: 'OPEN' });
   });
+
+  it.each([[false,'B','C','A2002'],[true,'B','C','A2003']] as const)('family review correction retained edge impact=%s binds only the corrected inputs and replays once',async(impact,from,to,branch)=>{
+    const f=await fixture('same-route-'+branch);
+    await respondNode(f,'A1001',a1001(impact));
+    await respondNode(f,'01002',{state:'KNOWN',selections:[from]});
+    const before=await respondNode(f,'01003',{state:'KNOWN',selection:'A'});
+    const load=async()=> (await admin.query('SELECT node_code,status,revision,input_refs,output_refs FROM scene_node_states WHERE case_id=$1 AND node_code=ANY($2::text[]) ORDER BY node_code',[f.caseId,['01002','01003',branch]])).rows;
+    const saved=await load();expect(saved[2]).toMatchObject({node_code:branch,status:'AVAILABLE'});
+    const read=await app.inject({method:'GET',url:`/api/v1/cases/${f.caseId}/scene/nodes/01002`,headers:auth(f.manager.token)});
+    expect(read.statusCode,read.body).toBe(200);
+    const cmd={method:'POST' as const,url:`/api/v1/cases/${f.caseId}/scene/nodes/01002/responses`,
+      headers:commandHeaders(f.manager.token,'same-route-'+crypto.randomUUID()),payload:{
+        targetPersonId:f.targetPersonId,expectedCaseVersion:before.caseVersion,expectedNodeRevision:before.nodes.find((x:any)=>x.nodeCode==='01002').revision,
+        expectedScenePackageVersion:before.scenePackageVersion,expectedIntakePublicationRef:read.json().content.intakePublicationRef,response:{state:'KNOWN',selections:[to]}}};
+    const after=await app.inject(cmd);expect(after.statusCode,after.body).toBe(200);
+    const now=await load();expect(now[2].status).toBe('AVAILABLE');expect(now[2].revision).toBeGreaterThan(saved[2].revision);
+    const changed=now[0].output_refs.filter((r:any)=>!saved[0].output_refs.some((s:any)=>s.id===r.id));
+    const old=saved[0].output_refs.filter((r:any)=>!now[0].output_refs.some((s:any)=>s.id===r.id));
+    expect(changed.length).toBeGreaterThan(0);expect(old.length).toBeGreaterThan(0);
+    for(const x of changed) expect(now[2].input_refs).toContainEqual(x);
+    for(const x of old) {expect(saved[2].input_refs).toContainEqual(x);expect(now[2].input_refs).not.toContainEqual(x);}
+    const relationship=await admin.query("SELECT id FROM assertions WHERE case_id=$1 AND content LIKE 'DUA:v1:01003.family_relationship:%'",[f.caseId]);
+    expect(relationship.rows).toHaveLength(1);expect(now[2].input_refs).toContainEqual({type:'ASSERTION',id:relationship.rows[0].id});
+    const repeated=await app.inject(cmd);expect(repeated.statusCode,repeated.body).toBe(200);expect(repeated.json()).toEqual(after.json());expect(await load()).toEqual(now);
+  });
+
+  it.each(['B','C','D','E'].flatMap(option => [
+    ['A',option,'A2001','A2002'],[option,'A','A2002','A2001'],
+  ]))(
+    'family review correction %s to %s recalculates the already answered relationship without a new statement',
+    async (initial,corrected,oldNode,newNode) => {
+      const f=await fixture('family-review-'+initial+'-'+corrected);
+      await respondNode(f,'A1001',a1001(false));
+      await respondNode(f,'01002',{state:'KNOWN',selections:[initial]});
+      const before=await respondNode(f,'01003',{state:'KNOWN',selection:'A'});
+      const old=before.nodes.find((item:any)=>item.nodeCode===oldNode);
+      expect(old?.status).toBe('AVAILABLE');
+      const statements=()=>admin.query("select id from assertions where case_id=$1 and content like 'DUA:v1:01003.family_relationship:%' order by id",[f.caseId]);
+      const original=(await statements()).rows;
+      expect(original).toHaveLength(1);
+      const after=await respondNode(f,'01002',{state:'KNOWN',selections:[corrected]});
+      for(const view of [after,await getScene(f)]) {
+        expect(view.nodes.find((n:any)=>n.nodeCode===newNode)?.status).toBe('AVAILABLE');
+        expect(view.nodes.find((n:any)=>n.nodeCode===oldNode)?.status).toBe('SKIPPED');
+      }
+      expect((await statements()).rows).toEqual(original);
+      // The same current inputs given directly must reach the same ordinary branch.
+      const direct = await fixture('direct-'+initial+'-'+corrected);
+      await respondNode(direct, 'A1001', a1001(false));
+      await respondNode(direct, '01002', {state:'KNOWN',selections:[corrected]});
+      const directResult = await respondNode(direct, '01003', {state:'KNOWN',selection:'A'});
+      const active = (view:any) => view.activeNodes.map((n:any)=>n.nodeCode).sort();
+      expect(active(after)).toEqual(active(directResult));
+      const stale=await app.inject({method:'POST',url:`/api/v1/cases/${f.caseId}/scene/nodes/${oldNode}/responses`,
+        headers:commandHeaders(f.manager.token,'stale-'+crypto.randomUUID()),payload:{
+          targetPersonId:f.targetPersonId,expectedCaseVersion:before.caseVersion,expectedNodeRevision:old.revision,
+          expectedScenePackageVersion:before.scenePackageVersion,response:{choice:'OTHER_CONTENT'},
+        }});
+      expect(stale.statusCode,stale.body).toBe(409);
+      expect(['STALE_NODE_REVISION','SCENE_NODE_UNREACHABLE']).toContain(stale.json().code);
+    }
+  );
+
+
+  const responseForTriage = (node:string, value:string):Record<string,unknown> =>
+    value==='UNKNOWN'||value==='DECLINED'?{state:value}:node==='01002'?{state:'KNOWN',selections:[value]}:{state:'KNOWN',selection:value};
+  it.each([false,true].flatMap(impact=>['01002','01003'].flatMap(node=>['UNKNOWN','DECLINED','F'].flatMap(intermediate=>
+    (impact?['B']:['A','B']).map(final=>[impact,node,intermediate,final] as const)))))('family multistep recovery actual final evidence and usable route %s/%s/%s/%s',async(impact,node,intermediate,final)=>{
+    const f=await fixture(`multistep-${impact}-${node}-${intermediate}-${final}`), direct=await fixture(`multistep-direct-${impact}-${node}-${intermediate}-${final}`);
+    const other=node==='01002'?'01003':'01002';const prefix=(x:string)=>x==='01002'?'DUA:v1:01002.emotion:%':'DUA:v1:01003.family_relationship:%';
+    const history=async(fx:Fixture,x:string)=>(await admin.query('SELECT id,supersedes_id,content FROM assertions WHERE case_id=$1 AND content LIKE $2 ORDER BY recorded_at,id',[fx.caseId,prefix(x)])).rows;
+    await respondNode(f,'A1001',a1001(impact));await respondNode(f,'01002',responseForTriage('01002','A'));const before=await respondNode(f,'01003',responseForTriage('01003','A'));
+    const originalBranch=impact?'A2003':'A2001';expect(before.nodes.find((n:any)=>n.nodeCode===originalBranch)?.status).toBe('AVAILABLE');
+    const retained=await history(f,other);expect(retained).toHaveLength(1);const original=await history(f,node);expect(original).toHaveLength(1);
+    const pfHistory=async()=>(await admin.query('SELECT id,version,status::text,review_state::text FROM problem_formulations WHERE case_id=$1 ORDER BY version',[f.caseId])).rows;
+    const oldPf=await pfHistory();if(impact)expect(oldPf).toHaveLength(1);
+    const intermediateView=await respondNode(f,node,responseForTriage(node,intermediate));expect(intermediateView.nodes.find((n:any)=>n.nodeCode===originalBranch)?.status).toBe('SKIPPED');
+    if(intermediate==='F')expect(intermediateView.nodes.find((n:any)=>n.nodeCode===(node==='01002'?'01005':'01006'))?.status).toBe('AVAILABLE');
+    else expect(intermediateView.nodes.find((n:any)=>n.nodeCode===node)?.status).toBe('IN_PROGRESS');
+    const after=await respondNode(f,node,responseForTriage(node,final));
+    await respondNode(direct,'A1001',a1001(impact));await respondNode(direct,'01002',responseForTriage('01002',node==='01002'?final:'A'));const directView=await respondNode(direct,'01003',responseForTriage('01003',node==='01003'?final:'A'));
+    const branch=impact?'A2003':final==='A'?'A2001':'A2002';const active=(view:any)=>view.activeNodes.map((n:any)=>n.nodeCode).sort();
+    expect(after.nodes.find((n:any)=>n.nodeCode===branch)?.status).toBe('AVAILABLE');expect(active(after)).toEqual(active(directView));expect(active(await getScene(f))).toEqual(active(directView));
+    const current=await history(f,node);expect(current).toHaveLength(3);expect(current[0].id).toBe(original[0].id);expect(current[1].supersedes_id).toBe(current[0].id);expect(current[2].supersedes_id).toBe(current[1].id);expect(JSON.parse(current[2].content.slice(prefix(node).length-1))).toEqual(responseForTriage(node,final));
+    expect(await history(f,other)).toEqual(retained);
+    if(impact){const pfs=await pfHistory();const prior=pfs.find((x:any)=>x.id===oldPf[0].id);expect(prior).toBeDefined();expect(prior.review_state).toBe('NEEDS_REVIEW');}
+    const next=await app.inject({method:'GET',url:`/api/v1/cases/${f.caseId}/scene/nodes/${branch}`,headers:auth(f.manager.token)});expect(next.statusCode,next.body).toBe(200);expect(next.json().node.status).toBe('AVAILABLE');
+    const continued=await respondNode(f,branch,branch==='A2003'?a2003Response():{choice:'OTHER_CONTENT'});expect(continued.nodes.find((n:any)=>n.nodeCode===branch)?.status).toBe('COMPLETED');
+    if(impact){const pfs=await pfHistory();expect(pfs.find((x:any)=>x.id===oldPf[0].id).review_state).toBe('NEEDS_REVIEW');}
+  },60000);
+
+  it.each(['UNKNOWN','DECLINED','F'])('family multistep recovery actual confirmed old formulation retains prior history in GOALS through %s',async(intermediate)=>{
+    const f=await fixture(`multistep-confirmed-${intermediate}`);
+    await respondNode(f,'A1001',a1001(true));await respondNode(f,'01002',responseForTriage('01002','A'));
+    await respondNode(f,'01003',responseForTriage('01003','A'));await confirmCurrentFormulation(f);
+    const getCurrent=async()=>(await admin.query('SELECT id,status::text,review_state::text FROM problem_formulations WHERE case_id=$1 ORDER BY version',[f.caseId])).rows;
+    const old=await getCurrent();expect(old).toHaveLength(1);expect(old[0].status).toBe('CONFIRMED');
+    await respondNode(f,'01003',responseForTriage('01003',intermediate));
+    const after=await respondNode(f,'01003',responseForTriage('01003','B'));
+    expect(after.nodes.find((n:any)=>n.nodeCode==='A2003')?.status).toBe('AVAILABLE');
+    const continued=await respondNode(f,'A2003',a2003Response());expect(continued.nodes.find((n:any)=>n.nodeCode==='A2003')?.status).toBe('COMPLETED');
+    expect(await getCurrent()).toEqual([{...old[0],review_state:'NEEDS_REVIEW'}]);
+    expect((await admin.query('SELECT phase::text AS phase FROM cases WHERE id=$1',[f.caseId])).rows[0].phase).toBe('GOALS');
+  },60000);
 
   it('recovers INSUFFICIENT Evidence in place without false completion', async () => {
     const f = await fixture('insufficient');

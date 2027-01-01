@@ -17,7 +17,9 @@
 import { beforeAll, describe, it, expect } from 'vitest';
 import { OwnReturnHistoryResponse, OwnReturnHistoryDetail } from '../../packages/contracts/src/data-request-schemas.js';
 import { CaregiverCurrentResumedReturn } from '../../packages/contracts/src/caregiver-action-plan-schemas.js';
-import { readFileSync } from 'node:fs';
+import { GoalExplicitClarification } from '../../apps/server/api/src/routes/goals.js';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
@@ -343,9 +345,10 @@ it('U17 resumed return keeps the exact disjoint selector, six-digit UTC and hone
 
 describe('U17 resumed return exact additive frozen comparator', () => {
   const harness = `
-    import { readFileSync } from 'node:fs';
-    import { compareSubset } from './scripts/openapi-check.mjs';
-    const frozen = Bun.YAML.parse(readFileSync('specs/phase4-caregiver-action-plan/contracts/caregiver-execution-feedback.openapi.yaml','utf8'));
+    import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+    import { compareSubset, withExecutionDecline } from './scripts/openapi-check.mjs';
+    const frozen = withExecutionDecline(Bun.YAML.parse(readFileSync('specs/phase4-caregiver-action-plan/contracts/caregiver-execution-feedback.openapi.yaml','utf8')), 'CaregiverReportedExecution');
     const generated = JSON.parse(readFileSync('packages/generated/openapi.json','utf8'));
     const endpoint = generated.paths['/api/v1/cases/{id}/followups'];
     const response = endpoint.get.responses['200'];
@@ -354,6 +357,9 @@ describe('U17 resumed return exact additive frozen comparator', () => {
     const unavailable = union[3].anyOf[0];
     switch (process.argv[1]) {
       case 'valid': break;
+      case 'execution-missing-decline': generated.components.schemas.CaregiverReportedExecution.enum.pop(); break;
+      case 'execution-extra-state': generated.components.schemas.CaregiverReportedExecution.enum.push('UNAPPROVED'); break;
+      case 'execution-replaced-unknown': generated.components.schemas.CaregiverReportedExecution.enum[0] = 'UNAPPROVED'; break;
       case 'selector': endpoint.parameters[2].schema.enum.push('UNKNOWN'); break;
       case 'accept-two': endpoint.get.parameters = [{name:'extra',in:'query'}]; break;
       case 'required-plan': endpoint.parameters[1].required = true; break;
@@ -380,6 +386,14 @@ describe('U17 resumed return exact additive frozen comparator', () => {
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain('U17 direct comparator completed');
   });
+  it.each(['execution-missing-decline','execution-extra-state','execution-replaced-unknown'])(
+    'rejects %s outside the sole approved reported-execution addition', (probe) => {
+      const result = run(probe);
+      expect(result.error).toBeUndefined();
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stderr).toContain('[phase4-caregiver-execution-feedback] components.schemas.CaregiverReportedExecution differs');
+      expect(result.stdout).not.toContain('U17 direct comparator completed');
+    });
   it.each(['selector', 'accept-two', 'required-plan', 'cancelled', 'time', 'identity',
     'missing-time', 'unavailable-expanded', 'old-default', 'old-continue', 'old-review-entry', 'changed-header'
   ])('rejects %s without relaxing any legacy projection', (probe) => {
@@ -620,6 +634,41 @@ it('U18 checks four exact original export history timestamps and disjoint READY 
   expect(new Set(checkedOwnReturnHistoryTimes()).size).toBe(4);
 });
 
+// M1's own source proof records the exact timestamp of the original row, not
+// a generic offset-aware clock or a user-edited date. Check the two exact
+// mirrored Goal V3 fields before excluding only those object identities from 007.
+function checkedGoalV3ObservationTimes() {
+  const contract=JSON.parse(readFileSync(join(ROOT,
+    'specs/common-core-goal-confirmgoal-runtime/m1-current-goal-observation-source/contract.openapi.json'),'utf8'));
+  const save=timestampSpec.paths['/api/v1/cases/{id}/goals'].post.requestBody.content['application/json'].schema.oneOf[0].properties;
+  const read=timestampSpec.components.schemas.CurrentGoalResponse.properties.goal.oneOf[2].properties.content.oneOf[0].properties.value.properties;
+  const find=(obj:any)=>obj.properties.realityChange.properties.baseline.properties.recordedAt;
+  const frozenV3=contract.clarificationV3;
+  const oldV2=JSON.parse(readFileSync(join(ROOT,
+    'specs/common-core-goal-confirmgoal-runtime/contracts/explicit-goal-clarification.openapi.json'),'utf8'));
+  expect(save.clarification).toEqual({anyOf:[oldV2,frozenV3]});
+  expect(read.clarification).toEqual({anyOf:[oldV2,frozenV3]});
+  expect(save.currentObservationSelection).toEqual(contract.selection);
+  expect(timestampSpec.components.schemas.CurrentGoalResponse.properties.ownCurrentObservation).toEqual(contract.ownCurrentObservation);
+  const times=[find(save.clarification.anyOf[1]),find(read.clarification.anyOf[1])];
+  for(const field of times){
+    expect(field).toEqual(find(frozenV3));
+    const valid=['2026-11-07T08:45:02.000Z','2028-02-29T23:59:59.123Z'];
+    const invalid=['2026-11-07T08:45:02Z','2026-11-07T08:45:02.123456Z',
+      '2026-11-07T08:45:02.123+08:00','2026-02-29T08:45:02.123Z'];
+    for(const value of [...valid,...invalid]){
+      const expected=valid.includes(value);
+      expect(new RegExp(field.pattern).test(value),value).toBe(expected);
+      expect(GoalExplicitClarification.safeParse({statementVersion:'PERSONAL_GOAL_V3',
+        adoption:'DRAFT',realityChange:{baseline:{recordedAt:value}}}).success,value).toBe(expected);
+    }
+  }
+  return times;
+}
+it('M1 Goal V3 preserves V2, adopts the exact scoped wire extension and independently checks both original timestamps',()=>{
+  expect(new Set(checkedGoalV3ObservationTimes()).size).toBe(2);
+});
+
 describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   const yaml = readFileSync(
     join(
@@ -656,6 +705,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   );
   let resumedReturnTime: ReturnType<typeof checkedCurrentResumedReturnTime>;
   let ownReturnHistoryTimes: ReturnType<typeof checkedOwnReturnHistoryTimes> = [];
+  let goalV3ObservationTimes: ReturnType<typeof checkedGoalV3ObservationTimes> = [];
   let generatedPatterns: string[] = [];
   beforeAll(() => {
     resumedReturnTime = checkedCurrentResumedReturnTime();
@@ -663,6 +713,8 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
     ownReturnHistoryTimes = checkedOwnReturnHistoryTimes();
     expect(new Set(ownReturnHistoryTimes).size).toBe(4);
     for (const field of ownReturnHistoryTimes) individuallyCheckedTimes.add(field);
+    goalV3ObservationTimes=checkedGoalV3ObservationTimes();
+    for(const field of goalV3ObservationTimes) individuallyCheckedTimes.add(field);
     generatedPatterns = [...collectPatterns({ ...generated, paths: historicalPaths })]
       .filter((pattern) => pattern.includes('T(?:'));
   });
@@ -678,7 +730,7 @@ describe('007 timestamp pattern integrity (S7-II-M02)', () => {
   it('never exempts an unregistered offset-aware lookalike from the old timestamp check', () => {
     for (const field of [...completeNextReviewTimes, ...resumeNextReviewTimes, confirmedReturnDueAt, confirmedReturnEntryDueAt, withdrawalClosedAt,
       ...exportDueTimes, ...scopeVerificationTimes, ...Object.values(generatedSourceChoiceTimes), ...modelOffsetTimes, modelHistoryTime,
-      resumedReturnTime, ...ownReturnHistoryTimes]) {
+      resumedReturnTime, ...ownReturnHistoryTimes, ...goalV3ObservationTimes]) {
       expect(collectPatterns(field)).toEqual(new Set());
       const lookalike = { properties: { updatedAt: { ...field } } };
       const patterns = collectPatterns(lookalike);
@@ -754,13 +806,87 @@ it('keeps the private A4011 GET and POST additive with no new generic response f
 });
 
 
+it('M1 private recheck generated TypeScript keeps the exact single action and safe first item',()=>{
+  const folder=mkdtempSync(join(tmpdir(),'xsy-m1-action-type-test-'));
+  try {
+    const file=join(folder,'check.ts');
+    const types=join(ROOT,'packages/generated/openapi');
+    writeFileSync(file,`
+      import type {paths} from ${JSON.stringify(types)};
+      type Scene=paths['/api/v1/cases/{id}/scene']['get']['responses'][200]['content']['application/json'];
+      type Recheck=Extract<Scene,{status:'AVAILABLE',manualReview:string}>;
+      type Actions=Recheck['allowedActions'];
+      const one: Actions=['RECHECK_PROBLEM_FORMULATION'];
+      // @ts-expect-error empty collection cannot stand in for the singleton action
+      const empty: Actions=[];
+      // @ts-expect-error multiple actions cannot stand in for the singleton action
+      const two: Actions=['RECHECK_PROBLEM_FORMULATION','RECHECK_PROBLEM_FORMULATION'];
+      declare const received: Actions;
+      const first:'RECHECK_PROBLEM_FORMULATION'=received[0];
+      const exact:(value:['RECHECK_PROBLEM_FORMULATION'])=>void=()=>{};
+      exact(received);
+    `);
+    const result=spawnSync(process.execPath,[join(ROOT,'node_modules/typescript/bin/tsc'),
+      '--noEmit','--strict','--noUncheckedIndexedAccess','--skipLibCheck','--target','ES2020',
+      '--module','esnext','--moduleResolution','bundler',file],{cwd:ROOT,encoding:'utf8',timeout:15000});
+    expect(result.error).toBeUndefined();
+    expect(result.status,result.stdout+' '+result.stderr).toBe(0);
+  } finally {
+    rmSync(folder,{recursive:true,force:true});
+  }
+});
+
+describe('M1 private same-case recheck additive comparator',()=>{
+  const harness=`
+    import {readFileSync} from 'node:fs';
+    import {compareSubset} from './scripts/openapi-check.mjs';
+    const frozen=Bun.YAML.parse(readFileSync('specs/012-digital-use-assessment-runtime/contracts/digital-use-assessment-api.openapi.yaml','utf8'));
+    const generated=JSON.parse(readFileSync('packages/generated/openapi.json','utf8'));
+    const scene=generated.paths['/api/v1/cases/{id}/scene'].get;
+    const read=scene.responses['200'].content['application/json'].schema.anyOf;
+    const post=generated.paths['/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses'].post;
+    const write=post.requestBody.content['application/json'].schema.anyOf;
+    switch(process.argv[1]){
+      case 'valid':break;
+      case 'wrong-selector':scene.parameters[1].schema.enum.pop();break;
+      case 'missing-state':read.pop();break;
+      case 'old-advice-drift':read[1].properties.allowedChoices.items.const='OTHER';break;
+      case 'private-extra':read[3].properties.raw={type:'string'};break;
+      case 'automatic-manual-leak':delete read[3].properties.items.maxItems;break;
+      case 'tuple-weakened':delete read[3].properties.allowedActions.maxItems;break;
+      case 'legacy-fallthrough':write[0].not.properties.response.anyOf.pop();break;
+      case 'recheck-unversioned':write[3].properties.response.required.pop();break;
+      case 'feedback-drift':write[1].properties.response.additionalProperties=true;break;
+      case 'old-advice-write-drift':write[2].properties.response.properties.choice.const='OTHER';break;
+      default:throw Error('unknown probe');
+    }
+    compareSubset(frozen,generated,'012-digital-use-assessment-runtime',new Set());
+    console.log('M1 exact additive comparison complete');
+  `;
+  const run=(probe:string)=>spawnSync('bun',['-e',harness,probe],{cwd:ROOT,encoding:'utf8',timeout:15000});
+  it('keeps original A2001/A4011/default branches and exact new private response/strict write',()=>{
+    const r=run('valid');
+    expect(r.error).toBeUndefined();
+    expect(r.status,r.stderr).toBe(0);
+    expect(r.stdout).toContain('M1 exact additive comparison complete');
+  });
+  it.each(['wrong-selector','missing-state','old-advice-drift','private-extra','automatic-manual-leak',
+    'tuple-weakened','legacy-fallthrough','recheck-unversioned','feedback-drift','old-advice-write-drift'])('rejects %s without modifying historical contracts',probe=>{
+    const r=run(probe);
+    expect(r.error).toBeUndefined();
+    expect(r.status,r.stderr).toBe(1);
+    expect(r.stderr).toContain('openapi-check: FAIL');
+  });
+});
+
 describe('035 CONTACT_SELECTION exact additive frozen comparator', () => {
   const path = '/api/v1/staff/cases/{id}/referrals';
   // Compare the actual frozen YAML with the actual generated artifact, in a
   // separate Bun process because the production compareSubset fail() exits.
   // Mutations are in memory; no production schema or fixture is rewritten.
   const harness = `
-    import { readFileSync } from 'node:fs';
+    import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
     import { compareSubset } from './scripts/openapi-check.mjs';
     const frozen = Bun.YAML.parse(readFileSync('specs/035-referral-foundation/contracts/referrals-api.openapi.yaml','utf8'));
     const generated = JSON.parse(readFileSync('packages/generated/openapi.json','utf8'));

@@ -76,3 +76,14 @@ describe('T1209 canonical node orchestration guards', () => {
     ).toThrow('NO_APPROVED_ROUTE');
   });
 });
+
+it('M1 maps a real missing current understanding to the existing 409 and never disguises an unexpected DB error', async () => {
+  const {assertCurrentDigitalUseProblemFormulation} = await import('../../apps/server/api/src/services/digital-use-case-lifecycle.js');
+  const caseId='00000000-0000-7000-8000-000000000004';
+  const tx={query:async()=>({rows:[]})};
+  await expect(assertCurrentDigitalUseProblemFormulation(tx as never,caseId)).rejects.toMatchObject({
+    code:'PROBLEM_FORMULATION_REQUIRED',statusCode:409
+  });
+  const fault=Object.assign(new Error('synthetic real DB failure boundary'),{code:'XX000'});
+  await expect(assertCurrentDigitalUseProblemFormulation({query:async()=>{throw fault}} as never,caseId)).rejects.toBe(fault);
+});

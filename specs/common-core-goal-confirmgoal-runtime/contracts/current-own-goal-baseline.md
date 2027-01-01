@@ -1,0 +1,7 @@
+# U07 · 查看这版目标已绑定的本人原话（有限规划）
+不改变首次无参数 first-goal-baseline-receipt / 默认 allowExisting=false / 原普通GET的行为。本次不是所有证据全文开放。依据产品§2.6当前基线、实现120原意与掌门确认的精确本人使用边界；核现行 GET goals/current、routes/messages.ts 原基线、120 与原 Case 读事务。
+- 只在原GET /cases/:id/goals/current 加成对严格查询字段 baselineForGoalId、baselineForGoalVersion，均无则完全维持原响应；缺一/非法拒绝，绝不收任意message id、接收者或来源查询。由已核定会话在界面主动点击本版“查看我的基线原话”。仅在opt-in的同一授权读事务允许产生 ownOriginalBaseline={state:'UNAVAILABLE'} 或 AVAILABLE + 当前Case/V、Goal/V、F/V、该确切本人的messageId/原文/记录时间。中性不可用绝不包含来自其他人的标识、正文、数量及原因。资源本身无访问权维持原统一404/401。
+- 仅OPEN/PRIMARY/GOALS、原CASE_READ + CASE_SAVE_GOAL、锁定当前同一case/goalId/version，保存者为当前本人；仅ACTIVE/UNCONFIRMED/CURRENT且属于当前CONFIRMED/CURRENT F，目标正文与baselineRefs均是原AVAILABLE。后端只从Goal持久化baselineRefs中查DIALOGUE_MESSAGE，调用120 firstGoalBinding(精确case/F/V,非空ref)；唯一真BOUND、原intent中account/person与当前相符并命中原锁。普通ref、别人、缺失/多个标记、已更正、旧版/更换、masked或已确认一律不返回相应正文。对无标记的一般观察/材料完全不查其正文。
+- 原 firstGoalBaselineBasis(..., true)仅执行原owner授权、来源可用、age/compliance/consent/expiry，不把此函数当正文授权；上述绑定及original receipt真正验证后才调用现有 firstGoalOriginal 核原Account/Person/Case并取本人内容。原physical release处理session/最早expiry，锁的等待须置于最终releaseClock之前，权限到期回中性/原拒绝，不能先读脱敏后的并发变化。全部纯读，Scope不加角色/权限/SQL新grant/产品新写。
+- 前端同一会话、本人、Case版本、F与Goal版本验证后短暂展示；离开、隐藏、重登、换人/换版本、返回较晚的回包全清，不本地持久化。无授权不展示来源全文或暗示有它。后继改动目标/观察等时，只有实际可核本人基线/合法输入才让用户明确确认适用；不可核仅可改草稿，不假装提交能证明新目标基线。
+- 真普通PG隔离走原授权HTTP，先在首次路径匿名禁用/现权保存一条实际本人标记原话→承接首版SAVE→仅新exact query回原稿/录时/版本，旧first-only保持无读取。覆盖两个家庭/其他账户分别对照、不同Goal/F/V、已确认/撤授权、过时session/已删除原话/非120或多个候选、中性与零业务写；微信组件点击/换目标/迟到不展示。两份生成及新版不触发真实通知或生产。

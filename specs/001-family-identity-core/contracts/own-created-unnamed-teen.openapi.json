@@ -1,0 +1,73 @@
+{
+  "query": {
+    "name": "view",
+    "in": "query",
+    "required": false,
+    "schema": {
+      "type": "string",
+      "enum": [
+        "OWN_CREATED_UNNAMED"
+      ]
+    }
+  },
+  "response": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "state": {
+        "type": "string",
+        "const": "OWN_CREATED_UNNAMED"
+      },
+      "items": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 20,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "personId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "creationRef": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "ageBand": {
+              "type": "string",
+              "const": "MINOR_14_17"
+            }
+          },
+          "required": [
+            "personId",
+            "creationRef",
+            "createdAt",
+            "ageBand"
+          ]
+        }
+      },
+      "nextAfter": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "state",
+      "items",
+      "nextAfter"
+    ]
+  },
+  "tag": "^\"(ppv|created)-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\"$"
+}

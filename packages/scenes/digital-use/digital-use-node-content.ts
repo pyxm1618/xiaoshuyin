@@ -499,6 +499,10 @@ export function resolveDigitalUseNodeContent(
     });
   }
   if (
+    // The frozen source for these two entries is an editorial placeholder,
+    // not an answer. Preserve the source asset for historical receipts but
+    // never publish it to a family as completed guidance.
+    nodeCode !== 'A3093' && nodeCode !== 'A3103' &&
     FAMILY_ALLIANCE_CONTENT_NODE_CODES.includes(nodeCode as FamilyAllianceContentNodeCode)
   ) {
     return helpContent(nodeCode as FamilyAllianceContentNodeCode);

@@ -34,6 +34,7 @@ import {
 import {
   DIGITAL_USE_PACKAGE_VERSION,
   resolveFamilyAllianceContent,
+  resolveDigitalUseNodeContent,
   type DigitalUseNodeManifestEntry,
 } from '@xiaoshuyin/scenes/digital-use';
 import { loadIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
@@ -457,6 +458,11 @@ async function applyTargetFamily(
     };
   }
 
+  // The write path must use the same deliverability decision as the read
+  // path, before recording a note or a read receipt.
+  if (resolveDigitalUseNodeContent(context.node.nodeCode)?.availability !== 'AVAILABLE') {
+    familyError('DEPENDENCY_UNAVAILABLE');
+  }
   const parsed = FamilyAllianceHelpResponse.safeParse(context.response);
   if (!parsed.success) familyError('SCENE_RESPONSE_INVALID');
   assertValidEvidenceCharacters(parsed.data);

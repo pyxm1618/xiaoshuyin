@@ -12,7 +12,12 @@ import { createHash } from 'node:crypto';
 import type { HistoricalProblemPrimaryType } from '@xiaoshuyin/contracts';
 import { withAuthorizedCaseRead, type AuthorizedCaseReadInput } from '../auth/case-read-release.js';
 import { readCaregiverWithdrawalHistory } from '../../../../../packages/domain/src/caregiver-withdrawal-history.js';
+import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
+import type { TokenPayload } from '../auth/session-token.js';
 import { isLiveDeterministicPrimary } from './digital-use-problem-formulation.js';
+import { assertAssessmentCompliance } from './digital-use-assessment.js';
+import { projectIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
+import { DIGITAL_USE_PACKAGE_VERSION, evaluateIntegratedTriage } from '@xiaoshuyin/scenes/digital-use';
 import {
   assertCaseGuards,
   assertProblemFormulationReviewCurrent,
@@ -27,6 +32,20 @@ import {
   caseVersionEtag,
   contentOf,
   getCaseById,
+  getAccountById,
+  getPersonByAccountId,
+  lockPersonForRead,
+  resolveCurrentFamily,
+  readDigitalUseRecheckOrigin,
+  readManualReviewHeaders, readManualReviewCreation, hasManualReviewInitialSceneOrigin, verifyManualReviewSelf, lockManualReviewSourceMessages,
+  type ManualReviewHeader, type ManualReviewRecord, type ManualReviewRef, type ManualReviewCreation,
+
+  sampleDatabaseReleaseClock,
+  setProblemFormulationFamilyManagementIdentity,
+  getSceneNodeState,
+  getScenePackageBinding,
+  listAccessibleDigitalUseRecheckTriageRefs,
+  readAccessibleDigitalUseRecheckTriage,
   getLockedCaseCreationMode,
   getAssessmentInitialStatement,
   readAssessmentReturnHistory,
@@ -64,6 +83,7 @@ import {
   transitionProblemFormulationStatus,
   validateFormulationConflicts,
   validateFormulationContent,
+  validateDigitalUseRecheckFormulationContent,
   revalidateStoredEvidenceDependencies,
   reassessmentBasisFingerprint,
   validateReassessmentBasis,
@@ -101,7 +121,7 @@ import {
   lockIdempotencyKey,
   type IdempotencySlot,
 } from '@xiaoshuyin/domain';
-import { withRlsTransaction } from '../db/tx.js';
+import { assertIdentityContextMatches, setFamilyContext, withIdentityTransaction, withRlsTransaction } from '../db/tx.js';
 import { isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
 import { toHttpError } from '../plugins/error-handler.js';
 
@@ -149,6 +169,7 @@ async function authorize(
       | 'CASE_CONFIRM_PROBLEM_FORMULATION'
       | 'CASE_DISPUTE_PROBLEM_FORMULATION'
       | 'CASE_CORRECT_PROBLEM_FORMULATION'
+      | 'CASE_RESPOND_ASSESSMENT_SCENE'
       | 'CASE_REASSESS_FROM_FORMULATION'
       | 'CASE_READ';
   }
@@ -608,6 +629,234 @@ export async function readExactFormulationDisclosure(
   };
 }
 
+export type ManualReviewAction = 'RECHECK_CURRENT_BASIS'|'REVIEW_SEPARATELY';
+type ManualReviewItem = {kind:'RETAINED_APPEND'|'SEPARATE_REVIEW'|'REMOVED'|'UNAVAILABLE';text?:string;originalRecordedAt?:string;attribution?:'SELF'};
+type ManualReviewScope = {actor:ServiceActor;familyId:string;caseId:string};
+type ManualReviewLine = {header:ManualReviewHeader;creation:ManualReviewCreation};
+async function exactManualHeader(tx:Tx,scope:{familyId:string;caseId:string}, version?:number){
+  const rows=await readManualReviewHeaders(tx,{...scope,...(version===undefined?{}:{version})});
+  return rows.length===1?rows[0]!:null;
+}
+async function readManualReviewLine(tx:Tx,h:ManualReviewHeader):Promise<ManualReviewLine|null>{
+  const creation=await readManualReviewCreation(tx,h);
+  return creation?{header:h,creation}:null;
+}
+async function automaticRoot(tx:Tx,h:ManualReviewHeader):Promise<ManualReviewHeader|null>{
+  let head=h,lastCaseVersion=Infinity;
+  for(let count=0;count<256;count++){
+    const line=await readManualReviewLine(tx,head);
+    if(!line||line.creation.caseVersion>=lastCaseVersion)return null;
+    lastCaseVersion=line.creation.caseVersion;
+    if(line.creation.kind==='RECHECK')return head;
+    if(line.creation.kind==='INITIAL')return await hasManualReviewInitialSceneOrigin(tx,head,line.creation)?head:null;
+    if(head.supersedesVersion===null)return null;
+    const previous=await exactManualHeader(tx,head,head.supersedesVersion);
+    if(!previous||previous.status!=='SUPERSEDED'||previous.version+1!==head.version)return null;
+    head=previous;
+  }
+  return null;
+}
+export async function readDigitalUseRecheckFormulationMetadata(tx:Tx, scope:{familyId:string;caseId:string}){
+  const current=await exactManualHeader(tx,scope);
+  if(!current)return null;
+  const root=await automaticRoot(tx,current);
+  return {id:current.id,familyId:current.familyId,caseId:current.caseId,version:current.version,status:current.status,
+    reviewState:current.reviewState,sceneFit:current.sceneFit,evidenceRefs:current.evidenceRefs,dependencyRefs:current.dependencyRefs,
+    supersedesVersion:current.supersedesVersion,originalAssessmentRefs:root?canonicalEvidenceRefs(root.dependencyRefs.flatMap(d=>d.type==='EVIDENCE'?[d.evidence]:[])):[]};
+}
+export async function authorizeDigitalUseRecheckAdditionalPersons(tx:Tx,personIds:readonly string[],readOnly=false):Promise<boolean>{
+  try{await runComplianceGate(tx,personIds,'PUBLIC',readOnly);return true}
+  catch(e){if(isAssessmentCaseComplianceDenial(e)||e instanceof ProblemFormulationError)return false;throw e}
+}
+async function manualHeaderAccessible(tx:Tx,h:ManualReviewHeader,asOf:Date,registerExpiry?:(d:Date)=>void):Promise<boolean>{
+  const refs=canonicalEvidenceRefs(h.sourceRefs);
+  // No history body is read before exact original source authority. A
+  // superseded report may remain visible, but an expired/stopped report cannot.
+  if((await listFormulationAccessibleEvidenceRefs(tx,h.caseId,refs)).length!==refs.length||
+      !await hasCurrentFormulationConsent(tx,h.dependencyRefs))return false;
+  const resolved=await resolveEvidenceRefs(tx,h.caseId,refs,asOf);
+  if(resolved.missing.length||[...resolved.members.values()].some(m=>
+    m.caseId!==h.caseId||m.familyId!==h.familyId||(m.validUntil!==null&&m.validUntil<=asOf)))return false;
+  for(const dep of h.dependencyRefs.filter(d=>d.type==='CONSENT').sort((a,b)=>a.id.localeCompare(b.id))){
+    const chain=await lockGuardianConsentChainHead(tx,dep.id);
+    if(!chain||chain.target.id!==chain.head.id)return false;
+    const consent=await getConsentRecordForGate(tx,dep.id);
+    if(consent?.evidence_valid!==true)return false;
+  }
+  if(!await lockManualReviewSourceMessages(tx,h))return false;
+  for(const member of resolved.members.values())if(member.validUntil)registerExpiry?.(member.validUntil);
+  for(const groupId of h.conflictGroupIds){
+    const group=await resolveConflictGroup(tx,h.caseId,groupId,asOf);
+    if(group.refs.length<2||!group.refs.every(ref=>refs.some(x=>canonicalEvidenceKey(x)===canonicalEvidenceKey(ref)))||
+      (await listFormulationAccessibleEvidenceRefs(tx,h.caseId,group.refs)).length!==group.refs.length)return false;
+  }
+  return true;
+}
+const sameText=(a:{text:string},b:{text:string})=>a.text===b.text;
+const itemDigest=(item:{text:string})=>hashPayload(item);
+async function authorizedHistoryContent(tx:Tx,h:ManualReviewHeader,asOf:Date,registerExpiry?:(d:Date)=>void){
+  if(!await manualHeaderAccessible(tx,h,asOf,registerExpiry))return null;
+  const row=await getProblemFormulationByVersion(tx,h.caseId,h.version);
+  return row&&row.id===h.id&&row.family_id===h.familyId?contentOf(row):null;
+}
+async function resolveManualRef(tx:Tx,scope:ManualReviewScope,ref:ManualReviewRef,asOf:Date,registerExpiry?:(d:Date)=>void):Promise<ManualReviewItem>{
+  const unavailable={kind:'UNAVAILABLE'} as const;
+  const h=await exactManualHeader(tx,scope,ref.version);
+  if(!h||h.id!==ref.id)return unavailable;
+  const origin=await readManualReviewCreation(tx,h);
+  if(!origin||origin.eventId!==ref.eventId||origin.kind!=='CORRECTION'||
+     !await verifyManualReviewSelf(tx,h,origin,scope.actor))return unavailable;
+  if(ref.kind==='REMOVED')return {kind:'REMOVED'}; // never attribute a deleted AUTO phrase to the parent
+  const body=await authorizedHistoryContent(tx,h,asOf,registerExpiry);
+  const item=body?.alternativeExplanations[ref.index];
+  if(!item||itemDigest(item)!==ref.digest)return unavailable;
+  return {kind:ref.kind,text:item.text,originalRecordedAt:origin.occurredAt.toISOString(),attribution:'SELF'};
+}
+async function storedManualRecord(tx:Tx,h:ManualReviewHeader){return (await readManualReviewCreation(tx,h))?.record??null}
+async function projectManualRecord(tx:Tx,scope:ManualReviewScope,record:ManualReviewRecord,asOf:Date,registerExpiry?:(d:Date)=>void){
+  const items:ManualReviewItem[]=[];for(const ref of record.refs)items.push(await resolveManualRef(tx,scope,ref,asOf,registerExpiry));return items;
+}
+async function classifyManualHistory(tx:Tx,scope:ManualReviewScope,h:ManualReviewHeader,candidate:ProblemFormulationContent,asOf:Date,registerExpiry?:(d:Date)=>void):Promise<ManualReviewRecord|null>{
+  const root=await automaticRoot(tx,h);
+  if(!root)return null;
+  const chain:ManualReviewLine[]=[];
+  let cur=h;
+  while(cur.version>root.version){
+    const line=await readManualReviewLine(tx,cur);
+    if(!line||line.creation.kind!=='CORRECTION'||cur.supersedesVersion!==cur.version-1||chain.length>=256)return null;
+    chain.unshift(line);
+    const older=await exactManualHeader(tx,cur,cur.version-1);
+    if(!older||older.status!=='SUPERSEDED')return null;
+    cur=older;
+  }
+  const start=await authorizedHistoryContent(tx,root,asOf,registerExpiry);
+  if(!start)return null;
+  let previous=start;
+  const inherited=await storedManualRecord(tx,root);
+  // Reference-only items persisted on a prior recheck/correction are not
+  // part of that row's raw automatic list. Track them separately from the
+  // origins of actual raw personal additions in this history. A subsequent
+  // correction's persisted record must not reset the latter.
+  let persistedRefs:ManualReviewRef[]=[...(inherited?.refs??[])];
+  let rawRefs:ManualReviewRef[]=[];
+  let separate=inherited?.mode==='SEPARATE_REVIEW_REQUIRED';
+  let neutral=inherited?.neutral===true;
+  for(const line of chain){
+    const current=await authorizedHistoryContent(tx,line.header,asOf,registerExpiry);
+    if(!current)return null;
+    if(line.creation.record){
+      persistedRefs=[...line.creation.record.refs];
+      separate ||= line.creation.record.mode==='SEPARATE_REVIEW_REQUIRED';
+      neutral ||= line.creation.record.neutral===true;
+    }
+    const a=previous.alternativeExplanations,b=current.alternativeExplanations;
+    const otherEqual=isDeepStrictEqual({...previous,alternativeExplanations:[]},{...current,alternativeExplanations:[]});
+    const duplicate=new Set(b.map(x=>x.text)).size!==b.length;
+    const prefix=b.length>=a.length&&a.every((x,i)=>sameText(x,b[i]!));
+    const own=await verifyManualReviewSelf(tx,line.header,line.creation,scope.actor);
+    const independent=prefix&&!duplicate&&otherEqual&&!line.creation.disputed&&line.creation.fromStatus!=='DISPUTED'&&own;
+    if(!independent)separate=true;
+    // Never choose an origin by its age, latest row or new array index.
+    // Match the exact canonical value across adjacent immutable versions.
+    // A unique survivor retains the ORIGINAL version/event/index. Reordering
+    // changes the review mode, not authorship; a repeated value is ambiguous
+    // and must not be treated as an independent freshly authored append.
+    const counts=(items:readonly {text:string}[])=>{
+      const result=new Map<string,number>();
+      for(const item of items){const key=itemDigest(item);result.set(key,(result.get(key)??0)+1)}
+      return result;
+    };
+    const priorCounts=counts(a),nextCounts=counts(b);
+    const commonUnique=(items:readonly {text:string}[])=>items.map(itemDigest).filter(key=>priorCounts.get(key)===1&&nextCounts.get(key)===1);
+    const reordered=!isDeepStrictEqual(commonUnique(a),commonUnique(b));
+    rawRefs=rawRefs.flatMap(ref=>{
+      if(ref.kind==='REMOVED')return [ref];
+      const prior=priorCounts.get(ref.digest)??0,next=nextCounts.get(ref.digest)??0;
+      if(next===0)return []; // actual deletion: no resurrection
+      if(prior===0||prior>1&&next<prior){
+        // With multiple indistinguishable occurrences, a reduction cannot
+        // establish which origin survives. Keep a neutral review item but
+        // do not reattribute a remaining string or recreate the old quote.
+        separate=true;neutral=true;return [];
+      }
+      if(prior>1||next>1||reordered){
+        separate=true;if(prior>1||next>1)neutral=true;
+        return [{...ref,kind:'SEPARATE_REVIEW' as const}];
+      }
+      return [ref];
+    });
+    const created=new Set<string>();
+    for(let i=0;i<b.length;i++){
+      const item=b[i]!,digest=itemDigest(item);
+      const prior=priorCounts.get(digest)??0,next=nextCounts.get(digest)??0;
+      if(prior!==0){
+        // A duplicate added alongside an existing identical entry cannot
+        // be distinguished by array position. The previous reference (if
+        // unambiguously continued) stays historical and separately visible.
+        if(next>prior){separate=true;neutral=true}
+        continue;
+      }
+      if(created.has(digest)){separate=true;neutral=true;continue}
+      created.add(digest);
+      if(next>1){separate=true;neutral=true}
+      // A new exact value absent from the preceding row has one proven
+      // creation event. Multiple identical additions in that same event
+      // may be shown once for separate review, not as independent data.
+      rawRefs.push({version:line.header.version,id:line.header.id,eventId:line.creation.eventId,index:i,digest,
+        kind:independent&&next===1?'RETAINED_APPEND':'SEPARATE_REVIEW'});
+    }
+    const removed=[...priorCounts].filter(([digest,count])=>(nextCounts.get(digest)??0)<count);
+    if(removed.length){
+      separate=true;
+      // Only the actual removing event is described. Do not expose a
+      // deleted item or assign it as a new personal quote.
+      rawRefs.push({version:line.header.version,id:line.header.id,eventId:line.creation.eventId,index:0,
+        digest:hashPayload(removed.map(([digest,count])=>({digest,count:count-(nextCounts.get(digest)??0)}))),kind:'REMOVED'});
+    }
+    if(!own||!otherEqual||line.creation.disputed){separate=true;neutral=true}
+    previous=current;
+  }
+  // Keep the two provenance ledgers independent. Only deduplicate the
+  // very same immutable origin reference, never two authors/recordings
+  // with matching text.
+  let refs=[...new Map([...persistedRefs,...rawRefs].map(ref=>
+    [`${ref.id}:${ref.eventId}:${ref.index}:${ref.digest}`,ref])).values()];
+  const displayed:ManualReviewItem[]=[];for(const ref of refs)displayed.push(await resolveManualRef(tx,scope,ref,asOf,registerExpiry));
+  const displayedCounts=new Map<string,number>();
+  for(const item of displayed)if(item.text!==undefined)displayedCounts.set(item.text,(displayedCounts.get(item.text)??0)+1);
+  refs=refs.map((ref,i)=>{
+    const item=displayed[i];
+    if(ref.kind==='RETAINED_APPEND'&&(!item?.text||candidate.alternativeExplanations.some(x=>x.text===item.text)||(displayedCounts.get(item.text)??0)>1)){
+      separate=true;return {...ref,kind:'SEPARATE_REVIEW'};
+    }
+    return ref;
+  });
+  const mode=separate?'SEPARATE_REVIEW_REQUIRED':refs.length?'PRESERVABLE_APPEND':'AUTOMATIC_ONLY';
+  return {mode,refs,rootId:root.id,rootVersion:root.version,...(neutral?{neutral:true}:{})};
+}
+export async function isDigitalUseRecheckCurrentBasisDisclosable(tx:Tx,input:ManualReviewScope&{formulationId:string;formulationVersion:number;releaseAt:Date;registerExpiry?:(d:Date)=>void}):Promise<boolean>{
+  await authorize(tx,{...input,action:'CASE_READ'});
+  const h=await exactManualHeader(tx,input);
+  return h!==null&&h.id===input.formulationId&&h.version===input.formulationVersion&&h.sceneFit==='DIGITAL_USE'&&manualHeaderAccessible(tx,h,input.releaseAt,input.registerExpiry);
+}
+export async function readDigitalUseManualReview(tx:Tx,input:ManualReviewScope&{formulationId:string;formulationVersion:number;releaseAt:Date;candidate?:ProblemFormulationContent;registerExpiry?:(d:Date)=>void}){
+  await authorize(tx,{...input,action:'CASE_READ'});
+  const h=await exactManualHeader(tx,input);
+  if(!h||h.id!==input.formulationId||h.version!==input.formulationVersion||h.sceneFit!=='DIGITAL_USE'||
+    !await manualHeaderAccessible(tx,h,input.releaseAt,input.registerExpiry))return null;
+  const record=input.candidate?await classifyManualHistory(tx,input,h,input.candidate,input.releaseAt,input.registerExpiry):await storedManualRecord(tx,h);
+  if(!record)return null;
+  const items=await projectManualRecord(tx,input,record,input.releaseAt,input.registerExpiry);
+  if(record.neutral)items.push({kind:'UNAVAILABLE'});
+  return {manualReview:record.mode,items,presentedRecheck:input.candidate===undefined};
+}
+
+// Release-only metadata never enters an envelope, idempotency storage, or
+// schema. The route uses it only when this response has C02 provenance.
+const manualResponseExpiry=new WeakMap<object,number|null>();
+export function manualFormulationResponseExpiry(body:unknown):number|null|undefined {
+  return typeof body==='object'&&body!==null?manualResponseExpiry.get(body):undefined;
+}
 async function projectFormulationEnvelope(
   tx: pg.PoolClient,
   caseId: string,
@@ -619,6 +868,28 @@ async function projectFormulationEnvelope(
   )) {
     // Free text can carry private material anywhere in the snapshot.
     return { caseVersion: result.caseVersion, current: null };
+  }
+  if(result.current){
+    const familyId=await getCaseById(tx,caseId).then(row=>row?.family_id);
+    if(familyId){
+      const scope={familyId,caseId};
+      const header=await exactManualHeader(tx,scope);
+      // The original non-C02 response contract remains unchanged. For a
+      // reference-bearing case, no old serialized receipt may revive a
+      // withheld exact version. Recheck only the receipt's own source gate.
+      if(header&&await storedManualRecord(tx,header)){
+        await lockFamily(tx,familyId);
+        await lockCase(tx,caseId);
+        const exact=await exactManualHeader(tx,scope,result.current.version);
+        const at=(await sampleDatabaseReleaseClock(tx)).releaseAt;
+        let sourceUntil:number|null=null;
+        if(!exact||exact.id!==result.current.id||!await manualHeaderAccessible(tx,exact,at,date=>{sourceUntil=Math.min(sourceUntil??Infinity,date.getTime())}))
+          return {caseVersion:result.caseVersion,current:null};
+        const final=(await sampleDatabaseReleaseClock(tx)).releaseAt.getTime();
+        if(sourceUntil!==null&&sourceUntil<=final)return {caseVersion:result.caseVersion,current:null};
+        manualResponseExpiry.set(result,sourceUntil);
+      }
+    }
   }
   return result;
 }
@@ -773,6 +1044,7 @@ export interface MutationInput {
   caseId: string;
   expectedCaseVersion: number;
   idempotencyKey: string;
+  session?:TokenPayload;
 }
 
 export interface PresentProblemFormulationInput extends MutationInput {
@@ -945,6 +1217,63 @@ export async function getCurrentProblemFormulationView(
       return projectFormulationEnvelope(tx, input.caseId, envelope(caseRow.version, current));
     }
   );
+}
+
+/** Ordinary HTTP current projection with session and original-source release.
+ * The first lookup only asks whether a C02 record exists; its result cannot
+ * authorize or produce history text. */
+export async function readPublicManualCurrent(input:Omit<AuthorizedCaseReadInput<unknown>,'callback'> & ManualReviewScope){
+  const found=await withRlsTransaction(input.pool,familyManagementRlsContext(input),async(tx)=>{
+    await authorize(tx,{...input,action:'CASE_READ'});
+    const h=await exactManualHeader(tx,input);
+    return h!==null&&(await storedManualRecord(tx,h))!==null;
+  });
+  if(!found)return null;
+  return withAuthorizedCaseRead({...input,callback:async ctx=>{
+    const scope={actor:ctx.actor,familyId:ctx.familyId,caseId:ctx.caseRow.id};
+    const h=await exactManualHeader(ctx.tx,scope);
+    const empty={caseVersion:ctx.caseRow.version,current:null};
+    if(!h)return {body:empty,sessionUntil:ctx.tokenPayload.exp*1000,sourceUntil:null};
+    const {releaseAt}=await sampleDatabaseReleaseClock(ctx.tx);
+    let sourceUntil:number|null=null;
+    const register=(date:Date)=>{ctx.registerNonProtectedExpiry(date);sourceUntil=Math.min(sourceUntil??Infinity,date.getTime())};
+    if(!await manualHeaderAccessible(ctx.tx,h,releaseAt,register))return {body:empty,sessionUntil:ctx.tokenPayload.exp*1000,sourceUntil};
+    const row=await getProblemFormulationByVersion(ctx.tx,scope.caseId,h.version);
+    if(!row||row.id!==h.id)return {body:empty,sessionUntil:ctx.tokenPayload.exp*1000,sourceUntil};
+    const body=envelope(ctx.caseRow.version,row);
+    const record=await storedManualRecord(ctx.tx,h);
+    if(record&&body.current){
+      const items=await projectManualRecord(ctx.tx,scope,record,releaseAt,register);
+      body.current.alternativeExplanations=[...body.current.alternativeExplanations,...items.flatMap(x=>x.kind==='RETAINED_APPEND'&&x.text!==undefined?[{text:x.text}]:[])];
+    }
+    await ctx.sampleReleaseClock();
+    return {body,sessionUntil:ctx.tokenPayload.exp*1000,sourceUntil};
+  }});
+}
+async function withVerifiedManualMutation<T>(pool:pg.Pool,input:MutationInput,work:(tx:Tx)=>Promise<T>):Promise<T>{
+  if(!input.session)return withRlsTransaction(pool,familyManagementRlsContext(input),work);
+  return withIdentityTransaction(pool,{accountId:input.actor.accountId,purpose:'SELF_IDENTITY'},async tx=>{
+    await assertIdentityContextMatches(tx,{...input.actor,purpose:'SELF_IDENTITY'});
+    const account=await getAccountById(tx,input.actor.accountId,'FOR SHARE');
+    const person=await getPersonByAccountId(tx,input.actor.accountId);
+    if(!account||!person||person.id!==input.actor.personId||input.session!.accountId!==input.actor.accountId||
+      !hasAuthenticatedSessionAuthority({status:account.status,sessionEpoch:account.session_epoch},input.session!.epoch)||
+      (await lockPersonForRead(tx,person.id))?.account_id!==input.actor.accountId)throw httpError('UNAUTHENTICATED');
+    await setProblemFormulationFamilyManagementIdentity(tx, input.actor.accountId);
+    await assertIdentityContextMatches(tx,familyManagementRlsContext(input));
+    const family=await resolveCurrentFamily(tx,input.actor.personId);
+    if(family.status!=='RESOLVED'||family.family.id!==input.familyId)throw httpError('CASE_NOT_FOUND');
+    await setFamilyContext(tx,input.familyId,input.actor.personId,'FAMILY_MANAGEMENT');
+    await assertIdentityContextMatches(tx,familyManagementRlsContext(input));
+    if((await sampleDatabaseReleaseClock(tx)).releaseAt.getTime()>=input.session!.exp*1000)throw httpError('UNAUTHENTICATED');
+    const result=await work(tx);
+    const releaseAt=(await sampleDatabaseReleaseClock(tx)).releaseAt.getTime();
+    if(releaseAt>=input.session!.exp*1000)throw httpError('UNAUTHENTICATED');
+    const body=(result as {body?:unknown})?.body;
+    const until=manualFormulationResponseExpiry(body);
+    if(until!==undefined&&until!==null&&releaseAt>=until)throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID');
+    return result;
+  });
 }
 
 async function resolveAssessmentStatement(
@@ -1704,14 +2033,7 @@ export async function confirmProblemFormulation(
   }
 ): Promise<{ status: number; body: unknown; etag: string | null }> {
   try {
-    return await withRlsTransaction(
-      pool,
-      {
-        familyId: input.familyId,
-        accountId: input.actor.accountId,
-        personId: input.actor.personId,
-        purpose: 'FAMILY_MANAGEMENT',
-      },
+    return await withVerifiedManualMutation(pool,input,
       async (tx) => {
         await authorize(tx, {
           actor: input.actor,
@@ -1755,6 +2077,10 @@ export async function confirmProblemFormulation(
           formulationVersion: input.formulationVersion,
         });
         assertStatusAllows('CONFIRM', current.status);
+        const c02Header=await exactManualHeader(tx,input,current.version);
+        if(c02Header&&await storedManualRecord(tx,c02Header)&&
+          !await manualHeaderAccessible(tx,c02Header,(await sampleDatabaseReleaseClock(tx)).releaseAt))
+          throw pfError('PROBLEM_FORMULATION_DEPENDENCY_INVALID');
         assertTransferableStatus(current.status);
         assertProblemFormulationReviewCurrent(current.review_state);
 
@@ -1850,14 +2176,7 @@ export async function disputeProblemFormulation(
   }
 ): Promise<{ status: number; body: unknown; etag: string | null }> {
   try {
-    return await withRlsTransaction(
-      pool,
-      {
-        familyId: input.familyId,
-        accountId: input.actor.accountId,
-        personId: input.actor.personId,
-        purpose: 'FAMILY_MANAGEMENT',
-      },
+    return await withVerifiedManualMutation(pool,input,
       async (tx) => {
         await authorize(tx, {
           actor: input.actor,
@@ -1901,6 +2220,10 @@ export async function disputeProblemFormulation(
           formulationVersion: input.formulationVersion,
         });
         assertStatusAllows('DISPUTE', current.status);
+        const c02Header=await exactManualHeader(tx,input,current.version);
+        if(c02Header&&await storedManualRecord(tx,c02Header)&&
+          !await manualHeaderAccessible(tx,c02Header,(await sampleDatabaseReleaseClock(tx)).releaseAt))
+          throw pfError('PROBLEM_FORMULATION_DEPENDENCY_INVALID');
 
         const authoritative = await revalidateCurrent(tx, input.caseId, current);
         const persons = await processingPersonIds(tx, {
@@ -1979,14 +2302,7 @@ export async function correctProblemFormulation(
   }
 ): Promise<{ status: number; body: unknown; etag: string | null }> {
   try {
-    return await withRlsTransaction(
-      pool,
-      {
-        familyId: input.familyId,
-        accountId: input.actor.accountId,
-        personId: input.actor.personId,
-        purpose: 'FAMILY_MANAGEMENT',
-      },
+    return await withVerifiedManualMutation(pool,input,
       async (tx) => {
         await authorize(tx, {
           actor: input.actor,
@@ -2031,9 +2347,45 @@ export async function correctProblemFormulation(
           formulationVersion: input.formulationVersion,
         });
         assertStatusAllows('CORRECTION', current.status);
+        const c02Header=await exactManualHeader(tx,input,current.version);
+        if(c02Header&&await storedManualRecord(tx,c02Header)&&
+          !await manualHeaderAccessible(tx,c02Header,(await sampleDatabaseReleaseClock(tx)).releaseAt))
+          throw pfError('PROBLEM_FORMULATION_DEPENDENCY_INVALID');
 
         await assertFormulationSourcesAccessible(tx, input.caseId, contentOf(current));
-        const merged = mergeCorrection(contentOf(current), input.changes);
+        const header=await exactManualHeader(tx,input,current.version);
+        const record=header?await storedManualRecord(tx,header):null;
+        let nextRecord=record, changes=input.changes, referenceChanged=false;
+        if(record&&changes.alternativeExplanations!==undefined){
+          if(!input.session)throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
+          const asOf=(await sampleDatabaseReleaseClock(tx)).releaseAt;
+          const projected=await projectManualRecord(tx,input,record,asOf);
+          const newRefs:ManualReviewRef[]=[];
+          const incoming=[...changes.alternativeExplanations];
+          for(let i=0;i<record.refs.length;i++){
+            const ref=record.refs[i]!,visible=projected[i];
+            if(ref.kind==='REMOVED'){newRefs.push(ref);continue}
+            // A repeated current automatic item has its original meaning; it
+            // is not adoption of an identical historical personal remark.
+            const digestMatches=incoming.map((item,index)=>({item,index})).filter(x=>itemDigest(x.item)===ref.digest);
+            const existingAutomatic=current.alternative_explanations.filter(item=>itemDigest(item)===ref.digest).length;
+            if(digestMatches.length>existingAutomatic+1)
+              throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID','historical reference cannot be duplicated');
+            const hit=digestMatches[existingAutomatic]?.index??-1;
+            if(hit>=0){
+              if(visible?.kind==='UNAVAILABLE')throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID');
+              incoming.splice(hit,1);
+              newRefs.push({...ref,kind:'RETAINED_APPEND'});
+              referenceChanged ||= ref.kind!=='RETAINED_APPEND';
+            }else if(ref.kind==='SEPARATE_REVIEW'||visible?.kind==='UNAVAILABLE'){newRefs.push(ref)}
+            else referenceChanged=true;
+          }
+          changes={...changes,alternativeExplanations:incoming};
+          nextRecord={...record,refs:newRefs};
+        }
+        let merged:ProblemFormulationContent;
+        try{merged=mergeCorrection(contentOf(current),changes)}
+        catch(e){if(referenceChanged&&e instanceof ProblemFormulationError&&e.code==='CORRECTION_NOOP')merged=contentOf(current);else throw e}
         const authoritative = await validateAccessibleFormulationContent(tx, input.caseId, merged);
         const persons = await processingPersonIds(tx, {
           actor: input.actor,
@@ -2098,6 +2450,7 @@ export async function correctProblemFormulation(
           resourceType: 'PROBLEM_FORMULATION',
           resourceId: inserted.id,
           metadata: {
+            ...(nextRecord?{manualReview:nextRecord}:{}),
             fromFormulationVersion: current.version,
             toFormulationVersion: inserted.version,
             fromStatus: current.status,
@@ -2126,6 +2479,7 @@ async function resolveProblemFormulationReviewState(
     decision: 'NO_MATERIAL_IMPACT' | 'MATERIAL_CHANGE';
     successorContent: ProblemFormulationContent | null;
     successorUserResponse: UserResponse | null;
+    automaticRecheck?: true;
     expectedCaseVersion: number;
   }
 ) {
@@ -2155,7 +2509,7 @@ async function resolveProblemFormulationReviewState(
     return { resolved, successor: null, caseRow: null };
   }
 
-  if (input.successorContent === null || input.successorUserResponse === null) {
+  if (input.successorContent === null || (input.successorUserResponse === null && input.automaticRecheck !== true)) {
     throw pfError(
       'PROBLEM_FORMULATION_STATE_CONFLICT',
       'material change requires successor content'
@@ -2203,6 +2557,378 @@ async function resolveProblemFormulationReviewState(
   });
 
   return { resolved: reviewed, successor, caseRow };
+}
+
+
+const DIGITAL_USE_RECHECK_INTENT = 'DIGITAL_USE_01003_MATERIAL_RECHECK/v1';
+
+export interface DigitalUseProblemFormulationRecheckInput extends MutationInput {
+  // Parsed/verified server-side token from the authenticated 012 entry, never
+  // from the request body. Same intent can replay after a valid new login.
+  session: TokenPayload;
+  targetPersonId: string;
+  scenePackageVersion: string;
+  expectedNodeRevision: number;
+  formulationId: string;
+  formulationVersion: number;
+  manualReviewAction?: ManualReviewAction;
+}
+
+/**
+ * 008 owns the transaction & material supersession. The sole downstream
+ * producer (012) must supply a complete, current deterministic candidate from
+ * this very client, after owner locks, or null on an unresolved basis. It
+ * must not start another transaction or use client-provided formulation text.
+ * This is NOT a public review decision / PRESENT endpoint.
+ */
+export async function recheckDigitalUseProblemFormulation(
+  pool: pg.Pool,
+  input: DigitalUseProblemFormulationRecheckInput,
+  supplyCandidate: (tx: pg.PoolClient) => Promise<ProblemFormulationContent | null>,
+  supplyCurrentBasis?: (tx:Tx,scope:{originalAssessmentRefs:EvidenceRef[];
+    authorizeAdditionalProcessingPersons:(tx:Tx,ids:readonly string[],scope:unknown)=>Promise<boolean>})=>Promise<{
+      content:ProblemFormulationContent;triageOutcome:string;authorizedTriageRefs:EvidenceRef[];
+      current01003Refs:EvidenceRef[];nextSourceActivationAt:Date|null;
+      assertCurrentSettlement:(tx:Tx)=>Promise<boolean>
+    }|null>
+): Promise<CommandResult> {
+  try {
+    return await withIdentityTransaction(pool, {accountId:input.actor.accountId,purpose:'SELF_IDENTITY'}, async (tx) => {
+      await assertIdentityContextMatches(tx, {...input.actor,purpose:'SELF_IDENTITY'});
+      const session = input.session;
+      const account = await getAccountById(tx, input.actor.accountId, 'FOR SHARE');
+      if (!session || !account || session.accountId !== input.actor.accountId ||
+          !Number.isSafeInteger(session.epoch) || !Number.isFinite(session.exp) ||
+          !hasAuthenticatedSessionAuthority({status:account.status,sessionEpoch:account.session_epoch},session.epoch)) {
+        throw httpError('UNAUTHENTICATED');
+      }
+      const person = await getPersonByAccountId(tx, input.actor.accountId);
+      if (person?.id !== input.actor.personId ||
+          (await lockPersonForRead(tx, input.actor.personId))?.account_id !== input.actor.accountId) {
+        throw httpError('UNAUTHENTICATED');
+      }
+      const assertReleaseDeadline = async (policyUntil: Date | null = null, evidenceUntil: Date | null = null): Promise<Date> => {
+        const {releaseAt} = await sampleDatabaseReleaseClock(tx);
+        if (releaseAt.getTime() >= session.exp * 1000) throw httpError('UNAUTHENTICATED');
+        if (policyUntil !== null && releaseAt.getTime() >= policyUntil.getTime()) {
+          throw httpError('COMPLIANCE_BLOCKED');
+        }
+        if (evidenceUntil !== null && releaseAt.getTime() >= evidenceUntil.getTime()) {
+          throw pfError('PROBLEM_FORMULATION_DEPENDENCY_INVALID');
+        }
+        return releaseAt;
+      };
+      await assertReleaseDeadline();
+      // Existing identity-to-current-Family entry seam: the Account and
+      // Person remain pinned in this very transaction; all case business
+      // reads/locks/slots use FAMILY_MANAGEMENT after the explicit switch.
+      await setProblemFormulationFamilyManagementIdentity(tx, input.actor.accountId);
+      await assertIdentityContextMatches(tx, familyManagementRlsContext(input));
+      const family = await resolveCurrentFamily(tx, input.actor.personId);
+      if (family.status !== 'RESOLVED' || family.family.id !== input.familyId) throw httpError('CASE_NOT_FOUND');
+      await setFamilyContext(tx, input.familyId, input.actor.personId, 'FAMILY_MANAGEMENT');
+      await assertIdentityContextMatches(tx, familyManagementRlsContext(input));
+      const authorizeRecheck = async () => {
+        await authorize(tx, { ...input, action: 'CASE_CORRECT_PROBLEM_FORMULATION' });
+        await authorize(tx, { ...input, action: 'CASE_RESPOND_ASSESSMENT_SCENE' });
+      };
+      await authorizeRecheck();
+      const commandType = 'PROBLEM_FORMULATION_REVIEW_RESOLVE';
+      const keyBytes = caseIdempotencyKeyBytes(input.idempotencyKey);
+      // Intention and exact observed basis only: never hash downstream candidate.
+      // The existing review slot is reused without changing its original hash protocol.
+      const hash = requestHash({
+        intent: DIGITAL_USE_RECHECK_INTENT,
+        ...(input.manualReviewAction===undefined?{}:{manualReviewAction:input.manualReviewAction}),
+        accountId: input.actor.accountId,
+        personId: input.actor.personId,
+        familyId: input.familyId,
+        caseId: input.caseId,
+        expectedCaseVersion: input.expectedCaseVersion,
+        sceneCode: 'DIGITAL_USE',
+        scenePackageVersion: input.scenePackageVersion,
+        targetPersonId: input.targetPersonId,
+        nodeCode: '01003',
+        expectedNodeRevision: input.expectedNodeRevision,
+        formulationId: input.formulationId,
+        formulationVersion: input.formulationVersion,
+      });
+      const slot = await acquireSlot(tx, input.actor, commandType, keyBytes, hash);
+      const ownerLocks = async () => {
+        await lockFamily(tx, input.familyId);
+        const caseRow = await lockCase(tx, input.caseId);
+        const current = await lockCurrentProblemFormulation(tx, input.caseId);
+        await authorizeRecheck();
+        if (caseRow.family_id !== input.familyId ||
+            input.scenePackageVersion !== DIGITAL_USE_PACKAGE_VERSION ||
+            await getScenePackageBinding(tx, input.caseId) !== input.scenePackageVersion ||
+            await readDigitalUseAssessmentTarget(tx, input.caseId) !== input.targetPersonId) {
+          throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
+        }
+        return { caseRow, current };
+      };
+      const ensureCurrentProcessing = async (caseRow: CaseRow) => {
+        const participants = await lockAssessmentCaseParticipantPersonIds(tx, caseRow.id);
+        await runComplianceGate(tx, [
+          input.actor.personId, caseRow.created_by_person_id, input.targetPersonId, ...participants,
+        ], 'PUBLIC');
+        try {
+          return await assertAssessmentCompliance(tx, input.actor.personId, input.targetPersonId);
+        } catch (e) {
+          if (typeof e === 'object' && e !== null && 'code' in e && e.code === 'COMPLIANCE_BLOCKED') {
+            throw httpError('COMPLIANCE_BLOCKED');
+          }
+          throw e;
+        }
+      };
+      const currentEvidenceDeadline = async (refs: readonly EvidenceRef[], asOf: Date): Promise<Date | null> => {
+        const resolution = await resolveEvidenceRefs(tx, input.caseId, refs, asOf);
+        const members = [...resolution.members.values()];
+        if (resolution.missing.length > 0 || members.some((member) =>
+          !member.usable || member.familyId !== input.familyId || member.caseId !== input.caseId)) {
+          throw pfError('PROBLEM_FORMULATION_DEPENDENCY_INVALID');
+        }
+        return members.reduce<Date | null>((earliest, member) =>
+          member.validUntil !== null && (earliest === null || member.validUntil < earliest)
+            ? member.validUntil : earliest, null);
+      };
+      const idempotency = { actor: input.actor, commandType, caseId: input.caseId, keyBytes, slot };
+      if (slot.kind === 'REPLAY') {
+        // The successful recheck itself moved phase/version. Permission and
+        // purpose are still checked, but don't reapply the old version guard,
+        // rerun the supplier or return old free-text from a cached envelope.
+        const { caseRow, current } = await ownerLocks();
+        assertCaseGuards(caseRow, caseRow.version, caseRow.phase);
+        const policyUntil = await ensureCurrentProcessing(caseRow);
+        const result = await executeIdempotentBusiness(tx, idempotency, async () => {
+          throw new Error('RECHECK_REPLAY_MUST_NOT_EXECUTE');
+        });
+        const basisAt = await assertReleaseDeadline(policyUntil);
+        let evidenceUntil: Date | null = null;
+        if (result.status === 201 && current !== null) {
+          const content = contentOf(current);
+          const refs = await accessibleFormulationSources(tx, input.caseId, content, [], undefined, basisAt);
+          if (refs === null) throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID');
+          if (!await hasCurrentFormulationConsent(tx, content.dependencyRefs)) {
+            throw pfError('PROBLEM_FORMULATION_DEPENDENCY_INVALID');
+          }
+          // A subsequent lawful change may already have put the Case back
+          // into NEEDS_REVIEW. The minimal receipt is not a current basis
+          // and never revives that older version.
+          if (current.review_state === 'CURRENT') {
+            evidenceUntil = await currentEvidenceDeadline(refs, basisAt);
+          }
+        }
+        await assertReleaseDeadline(policyUntil, evidenceUntil);
+        return result;
+      }
+      let finalizeSuccess: (() => Promise<void>) | undefined;
+      const result = await executeIdempotentBusiness(tx, idempotency, async () => {
+        const { caseRow, current } = await ownerLocks();
+        assertCaseGuards(caseRow, input.expectedCaseVersion, 'GOALS');
+        if (!current || current.id !== input.formulationId ||
+            current.version !== input.formulationVersion || current.status !== 'CONFIRMED' ||
+            current.review_state !== 'NEEDS_REVIEW' || current.scene_fit !== 'DIGITAL_USE') {
+          throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
+        }
+        const node = await getSceneNodeState(tx, input.caseId, '01003', true);
+        if (!node || node.family_id !== input.familyId ||
+            node.scene_package_version !== input.scenePackageVersion ||
+            node.revision !== input.expectedNodeRevision) {
+          throw httpError('STALE_NODE_REVISION');
+        }
+        if (node.status !== 'COMPLETED') throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
+        const policyUntil = await ensureCurrentProcessing(caseRow);
+        const triageAsOf = await assertReleaseDeadline(policyUntil);
+        const triageScope = { familyId: input.familyId, caseId: input.caseId, targetPersonId: input.targetPersonId };
+        // Preserve the already audited C01 internal contract; the explicit
+        // public intent uses only its own strict 012 source snapshot.
+        const strict=input.manualReviewAction!==undefined;
+        if(strict&&!supplyCurrentBasis)throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
+        const old=contentOf(current);
+        await assertFormulationSourcesAccessible(tx,input.caseId,old);
+        const nonEvidence=old.dependencyRefs.filter(dep=>dep.type!=='EVIDENCE');
+        await revalidateStoredDependencies(tx,input.caseId,nonEvidence);
+        const header=await exactManualHeader(tx,input);
+        const root=strict&&header?await automaticRoot(tx,header):null;
+        if(strict&&!root)throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
+        const supplied=strict?await supplyCurrentBasis!(tx,{originalAssessmentRefs:root!.dependencyRefs.flatMap(d=>d.type==='EVIDENCE'?[d.evidence]:[]),
+          authorizeAdditionalProcessingPersons:async(client,ids)=>client===tx&&authorizeDigitalUseRecheckAdditionalPersons(tx,ids)}):null;
+        const legacy=strict?null:await readAccessibleDigitalUseRecheckTriage(tx,{...triageScope,asOf:triageAsOf});
+        if(strict&&!supplied||!strict&&!legacy)throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID','formulation source unavailable');
+        const triage={
+          refs: supplied?.authorizedTriageRefs??legacy!.refs,
+          nextSourceActivationAt:supplied?.nextSourceActivationAt??legacy?.nextSourceActivationAt??null,
+          current01003Refs:supplied?.current01003Refs??legacy?.rows.filter(row=>row.content.startsWith('DUA:v1:01003.family_relationship:')).map((row):EvidenceRef=>({type:'ASSERTION',id:row.id}))??[]
+        };
+        await assertReleaseDeadline(policyUntil,triage.nextSourceActivationAt);
+        if((supplied?.triageOutcome??evaluateIntegratedTriage(projectIntegratedTriageEvidence(legacy!.rows)).outcome)!=='A2003')throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
+        if(!strict){
+          const origin=await readDigitalUseRecheckOrigin(tx,{familyId:input.familyId,caseId:input.caseId,formulationId:current.id,formulationVersion:current.version,supersedesVersion:current.supersedes_version});
+          if(origin==='MANUAL_OR_UNCERTAIN'||header&&await storedManualRecord(tx,header))
+            throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT','previous formulation amendments need separate review');
+        }
+        const candidate=supplied?.content??await supplyCandidate(tx);
+        if(!candidate)throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT','current review basis unavailable');
+        let manualUntil:Date|null=null;
+        const registerManualExpiry=(until:Date)=>{if(manualUntil===null||until<manualUntil)manualUntil=until};
+        const manual=strict&&header?await classifyManualHistory(tx,input,header,candidate,triageAsOf,registerManualExpiry):null;
+        if(strict&&(!manual||(manual.mode==='SEPARATE_REVIEW_REQUIRED'?'REVIEW_SEPARATELY':'RECHECK_CURRENT_BASIS')!==input.manualReviewAction))
+          throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT','manual review intent differs from current basis');
+        if (candidate.sceneFit !== 'DIGITAL_USE') throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID');
+        await assertFormulationSourcesAccessible(tx, input.caseId, candidate);
+        const authoritative = await validateDigitalUseRecheckFormulationContent(tx, {
+          ...triageScope, asOf: triageAsOf, authorizedTriageRefs: triage.refs,
+        }, candidate);
+        const persons = await processingPersonIds(tx, { actor: input.actor, caseRow, authoritative });
+        const compliance = await runComplianceGate(tx, persons, 'PUBLIC');
+        const mandatory = mandatoryDependencies(authoritative, compliance);
+        if(supplied)candidate.dependencyRefs=canonicalDependencies([...candidate.dependencyRefs,...mandatory,...nonEvidence]);
+        const candidateKeys = new Set(authoritative.refs.map(canonicalEvidenceKey));
+        const oldEvidence = old.dependencyRefs.filter(
+          (dep): dep is Extract<DependencyRef, { type: 'EVIDENCE' }> => dep.type === 'EVIDENCE'
+        );
+        const resolution = await resolveEvidenceRefs(tx, input.caseId, oldEvidence.map((dep) => dep.evidence));
+        const unchanged = oldEvidence.filter((dep) =>
+          resolution.members.get(canonicalEvidenceKey(dep.evidence))?.usable === true
+        );
+        if (triage.refs.some((ref) => !candidateKeys.has(canonicalEvidenceKey(ref)))) {
+          throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'current triage evidence not covered');
+        }
+        if (unchanged.some((dep) => !candidateKeys.has(canonicalEvidenceKey(dep.evidence))) ||
+            !isDependencySubset([...mandatory, ...nonEvidence, ...unchanged], candidate.dependencyRefs)) {
+          throw pfError('PROBLEM_FORMULATION_DEPENDENCY_INVALID');
+        }
+        await revalidateStoredDependencies(tx, input.caseId, candidate.dependencyRefs);
+        await assertReviewEvidenceCoversAffectedDependencies(
+          tx, input.caseId, old.dependencyRefs, authoritative.refs
+        );
+
+        // Prove at least one affected old dependency is actually superseded
+        // by the persisted current 01003 output, not just unrelated same-case
+        // Evidence or a repeated selection.
+        const nodeOutputs = new Set(node.output_refs
+          .filter((ref): ref is EvidenceRef => ref.type === 'ASSERTION')
+          .map(canonicalEvidenceKey));
+        const revised = triage.current01003Refs.filter((ref) => nodeOutputs.has(canonicalEvidenceKey(ref)) && candidateKeys.has(canonicalEvidenceKey(ref)));
+        let real01003Change = false;
+        for (const dep of oldEvidence) {
+          if (resolution.members.get(canonicalEvidenceKey(dep.evidence))?.usable !== false) continue;
+          try {
+            await assertReviewEvidenceCoversAffectedDependencies(tx, input.caseId, [dep], revised);
+            real01003Change = true;
+            break;
+          } catch (e) {
+            if (!(e instanceof ProblemFormulationError) || e.code !== 'PROBLEM_FORMULATION_EVIDENCE_INVALID') throw e;
+          }
+        }
+        if (!real01003Change) throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'current 01003 lineage not established');
+
+        const assertCurrentSettlement = async (deadline: Date | null = policyUntil) => {
+          const basisAt = await assertReleaseDeadline(deadline);
+          const refs = await accessibleFormulationSources(tx, input.caseId, candidate, [], undefined, basisAt);
+          if (!await accessibleFormulationSources(tx, input.caseId, old, [], undefined, basisAt) || refs === null) {
+            throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'formulation source unavailable at settlement');
+          }
+          await revalidateStoredEvidenceDependencies(tx, input.caseId, candidate.dependencyRefs, basisAt);
+          if (!await hasCurrentFormulationConsent(tx, candidate.dependencyRefs)) {
+            throw pfError('PROBLEM_FORMULATION_DEPENDENCY_INVALID');
+          }
+          if(supplied){
+            if(!await supplied.assertCurrentSettlement(tx))throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID');
+          }else{
+            const currentTriageRefs=await listAccessibleDigitalUseRecheckTriageRefs(tx,{...triageScope,asOf:basisAt});
+            if(currentTriageRefs===null||!isDeepStrictEqual(currentTriageRefs,triage.refs))throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID');
+          }
+          if(manual){
+            const finalManual=await classifyManualHistory(tx,input,(await exactManualHeader(tx,input,current.version))!,candidate,basisAt,registerManualExpiry);
+            if(!isDeepStrictEqual(finalManual,manual))throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
+          }
+          const evidenceUntil = await currentEvidenceDeadline(refs, basisAt);
+          const activationAt = triage.nextSourceActivationAt;
+          const sourceUntil = activationAt !== null && (evidenceUntil === null || activationAt < evidenceUntil)
+            ? activationAt : evidenceUntil;
+          // Both disappearance of an admitted source and appearance of a new
+          // applicable source invalidate the earlier candidate. The release
+          // clock must still be the final SQL after all of these reads.
+          await assertReleaseDeadline(deadline, manualUntil!==null&&(sourceUntil===null||manualUntil<sourceUntil)?manualUntil:sourceUntil);
+        };
+        await assertCurrentSettlement();
+        const resolutionResult = await resolveProblemFormulationReviewState(tx, {
+          id: current.id,
+          caseId: input.caseId,
+          version: current.version,
+          decision: 'MATERIAL_CHANGE',
+          successorContent: candidate,
+          // The actor requests review; the candidate is not their correction
+          // text, confirmation or professional opinion.
+          successorUserResponse: null,
+          automaticRecheck: true,
+          expectedCaseVersion: input.expectedCaseVersion,
+        });
+        const successor = resolutionResult.successor;
+        const updated = resolutionResult.caseRow;
+        if (!successor || !updated) throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
+        await insertProblemFormulationCaseEvent(tx, {
+          familyId: input.familyId, caseId: input.caseId, actorAccountId: input.actor.accountId,
+          eventType: 'CASE_PROBLEM_FORMULATION_CORRECTED',
+          metadata: {
+            fromFormulationVersion: current.version, toFormulationVersion: successor.version,
+            fromStatus: 'CONFIRMED', toStatus: 'PRESENTED', version: updated.version,
+          },
+        });
+        await insertProblemFormulationAudit(tx, {
+          familyId: input.familyId, caseId: input.caseId, actorAccountId: input.actor.accountId,
+          eventType: 'CASE_PROBLEM_FORMULATION_MATERIAL_CHANGE_RESOLVED',
+          resourceType: 'PROBLEM_FORMULATION', resourceId: successor.id,
+          metadata: {
+            ...(manual?{manualReview:manual}:{}),
+            trigger: DIGITAL_USE_RECHECK_INTENT, reviewDecision: 'MATERIAL_CHANGE',
+            requestedByPersonId: input.actor.personId,
+            formulationId: current.id, formulationVersion: current.version,
+            targetPersonId: input.targetPersonId, nodeCode: '01003', nodeRevision: node.revision,
+            reviewEvidenceRefs: revised,
+            successorId: successor.id, successorVersion: successor.version,
+            fromReviewState: 'NEEDS_REVIEW', toReviewState: 'CURRENT',
+            fromPhase: 'GOALS', toPhase: 'PROBLEM_FORMULATION', version: updated.version,
+          },
+        });
+        // This verification runs only after the shared idempotent helper
+        // has released its savepoint and written the successful receipt.
+        // A denial there must roll back the outer transaction, including that
+        // receipt, rather than be converted into a cached business error.
+        finalizeSuccess = async () => {
+          const settled = await ownerLocks();
+          assertCaseGuards(settled.caseRow, updated.version, 'PROBLEM_FORMULATION');
+          if (settled.current?.id !== successor.id || settled.current.version !== successor.version ||
+              settled.current.status !== 'PRESENTED' || settled.current.review_state !== 'CURRENT') {
+            throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
+          }
+          const currentPolicyUntil = await ensureCurrentProcessing(settled.caseRow);
+          const currentCompliance = await runComplianceGate(tx, persons, 'PUBLIC');
+          if (!isDependencySubset(mandatoryDependencies(authoritative, currentCompliance), candidate.dependencyRefs)) {
+            throw pfError('PROBLEM_FORMULATION_DEPENDENCY_INVALID');
+          }
+          const deadline = policyUntil !== null && (currentPolicyUntil === null || policyUntil < currentPolicyUntil)
+            ? policyUntil : currentPolicyUntil;
+          await assertCurrentSettlement(deadline);
+        };
+        return {
+          status: 201,
+          body: { action: 'MATERIAL_RECHECK', caseId: input.caseId, caseVersion: updated.version, formulationVersion: successor.version },
+          etag: caseVersionEtag(updated.version),
+        };
+      });
+      if (result.status === 201) {
+        if (!finalizeSuccess) throw new Error('RECHECK_SETTLEMENT_MISSING');
+        // The final release clock is the last database action before COMMIT.
+        await finalizeSuccess();
+      }
+      return result;
+    });
+  } catch (error) {
+    return mapServiceError(error);
+  }
 }
 
 export interface ReviewResolutionInput extends MutationInput {

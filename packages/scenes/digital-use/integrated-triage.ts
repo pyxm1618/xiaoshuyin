@@ -363,6 +363,13 @@ export function evaluateIntegratedTriage(
     evidence.directImpact.studyOrNecessaryAffairs,
     evidence.directImpact.realWorldActivityDisplacement,
   ];
+  if (impactStates.some((state) => state.kind === 'CONFLICT')) {
+    return result(
+      'BLOCKED',
+      { ...p, DIRECT_DIGITAL_USE_IMPACT_POSITIVE: false, MATERIAL_UNRESOLVED: true },
+      'DIRECT_IMPACT_CONFLICT_FAMILY'
+    );
+  }
   if (
     requiredImpactStates.some((state) => state.kind === 'MISSING') ||
     (evidence.directImpact.otherApproved ?? []).some((state) => state.kind === 'MISSING')
@@ -381,13 +388,7 @@ export function evaluateIntegratedTriage(
       }
     );
   }
-  if (impactStates.some((state) => state.kind === 'CONFLICT')) {
-    return result(
-      'BLOCKED',
-      { ...p, DIRECT_DIGITAL_USE_IMPACT_POSITIVE: false, MATERIAL_UNRESOLVED: true },
-      'DIRECT_IMPACT_CONFLICT_FAMILY'
-    );
-  }
+
 
   const allRequiredKnownNegative = requiredImpactStates.every(
     (state) => state.kind === 'VALUE' && state.value === false

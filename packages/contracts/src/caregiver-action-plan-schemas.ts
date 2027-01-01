@@ -207,7 +207,7 @@ const feedbackSourceRefs = z.array(feedbackSourceRef).superRefine((refs, context
   if (new Set(keys).size !== refs.length) context.addIssue({ code: 'custom', message: 'Duplicate source reference' });
 }).meta({ uniqueItems: true });
 
-const caregiverReportedExecution = z.enum(['UNKNOWN', 'IN_PROGRESS', 'PARTIAL', 'COMPLETED', 'NOT_EXECUTED']);
+const caregiverReportedExecution = z.enum(['UNKNOWN', 'IN_PROGRESS', 'PARTIAL', 'COMPLETED', 'NOT_EXECUTED', 'DECLINED']);
 const feedbackTime = z.iso.datetime();
 export const CaregiverFeedbackCaseEtag = z.string().regex(/^"case-v[1-9][0-9]{0,9}"$/);
 export const CaregiverFeedbackError = ErrorSchema.strict();

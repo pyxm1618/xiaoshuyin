@@ -1,3 +1,7 @@
+import { auth, commandHeaders, createFamily, createMember, loginWithLabel } from '../setup/api.js';
+import { createCase } from '../setup/participation.js';
+import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/intake-publication.js';
+import { recordGoalFixtureObservation, withGoalFixtureObservation } from '../support/goal-v3-observation-fixture.js';
 import { readExactCaregiverDraft } from '../../packages/domain/src/caregiver-action-plan.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
@@ -63,7 +67,7 @@ async function appScope<T>(
   }
 }
 
-async function createBasis(): Promise<Basis> {
+async function historicalGoalBasis() {
   const owner = await identity();
   const { rows: [family] } = await admin.query(
     'INSERT INTO families (created_by_person_id) VALUES ($1) RETURNING id', [owner.personId],
@@ -100,11 +104,11 @@ async function createBasis(): Promise<Basis> {
     `INSERT INTO goals
        (family_id,case_id,version,problem_formulation_id,problem_formulation_version,
         baseline_refs,target_description,observation_method,observation_window,
-        protective_conditions,parent_actions,review_point,dependency_refs,saved_by_person_id,participant_responsibilities)
+        protective_conditions,parent_actions,review_point,dependency_refs,saved_by_person_id,participant_responsibilities,clarification)
      VALUES ($1,$2,1,$3,1,$5,'Reduce evening disruption','Track bedtime','14 days',
-       '["Preserve study access"]','["Give one agreed warning"]','Review after 14 days',$6,$4,'[]')
+       '["Preserve study access","Usual bedtime stays unchanged.","Necessary learning and family contact stay available.","Pause discussion when disagreement escalates."]','["Give one agreed warning"]','Review after 14 days',$6,$4,'[]',$7::jsonb)
      RETURNING goal_id`,
-    [family.id, caseRow.id, formulation.id, owner.personId, sources, dependencies],
+    [family.id, caseRow.id, formulation.id, owner.personId, sources, dependencies,JSON.stringify({"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"Reduce evening disruption","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}})],
   );
   await admin.query(
     `INSERT INTO person_compliance_profiles (person_id,age_band,minor_mode,verified_source)
@@ -121,6 +125,78 @@ async function createBasis(): Promise<Basis> {
     expect(transition.rows[0].version).toBe(caseRow.version + 1);
   });
 
+  return { owner, family, formulation, goal, dependencies, caseId: caseRow.id, caseVersion: caseRow.version + 1 };
+}
+
+// 048/057 compatibility runs may use their original storage basis. On a
+// current 126 database, first earn PLANNING via the real, authenticated route;
+// do not insert a Goal, an adoption proof or a Case phase for the storage tests.
+let http: Awaited<ReturnType<typeof buildIntakeFixtureApp>> | undefined;
+const fixturePolicyIds: string[] = [];
+async function currentGoalBasis() {
+  const api = http!;
+  const label = crypto.randomUUID();
+  const owner = await loginWithLabel(api, label);
+  const createdFamily = await createFamily(api, owner.token, label);
+  expect(createdFamily.statusCode, createdFamily.body).toBe(201);
+  const family = createdFamily.json();
+  const member = await createMember(api, owner.token, family.id, label, { ageBand: 'MINOR_14_17', ageBandSource: 'OTHER_MEMBER_RELAY' });
+  expect(member.statusCode, member.body).toBe(201);
+  const targetPersonId = member.json().personId;
+  const kase = await createCase(api, owner.token, label);
+  expect(kase.statusCode, kase.body).toBe(201);
+  const { id: caseId, version } = kase.json();
+  const path = '/api/v1/cases/' + caseId;
+  const get = async (suffix: string) => {
+    const res = await api.inject({ url: path + suffix, headers: auth(owner.token) });
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json();
+  };
+  const post = async (suffix: string, payload: object, status: number, caseVersion?: number) => {
+    const res = await api.inject({ method: 'POST', url: path + suffix,
+      headers: { ...commandHeaders(owner.token), ...(caseVersion === undefined ? {} : { 'if-match': `"case-v${caseVersion}"` }) }, payload });
+    expect(res.statusCode, res.body).toBe(status);
+    return res.json();
+  };
+  await post('/messages', { content: 'The caregiver notices disruption around bedtime.' }, 201);
+  let scene = await post('/assessments', { expectedCaseVersion: version, targetPersonId }, 200);
+  const answer = async (node: string, response: object) => {
+    expect(scene.currentNode.nodeCode).toBe(node);
+    scene = await post(`/scene/nodes/${node}/responses`, { targetPersonId, expectedCaseVersion: scene.caseVersion,
+      expectedNodeRevision: scene.currentNode.revision, ...await readIntakePublicationRef(api, owner.token, caseId, node), response }, 200);
+  };
+  await answer('A1001', { devices: ['PHONE'], purposeDurations: {
+    learningResearchHomework: { state: 'KNOWN', minutesPerDay: 30, certainty: 'ESTIMATE' },
+    necessaryContact: { state: 'KNOWN', minutesPerDay: 15, certainty: 'EXACT' },
+    entertainmentGamingVideoSocialNonLearning: { state: 'KNOWN', minutesPerDay: 90, certainty: 'ESTIMATE' },
+  }, functionalImpact: { sleep: { state: 'KNOWN', impacted: true }, studyOrNecessaryAffairs: { state: 'KNOWN', impacted: false },
+    realWorldActivityDisplacement: { state: 'KNOWN', impacted: false } } });
+  await answer('01002', { state: 'KNOWN', selections: ['A'] });
+  await answer('01003', { state: 'KNOWN', selection: 'A' });
+  const presented = (await get('/problem-formulations/current')).current;
+  const formulation = (await post(`/problem-formulations/${presented.version}/confirm`, {}, 200, scene.caseVersion)).current;
+  scene = await get('/scene');
+  await answer('A2003', { expectedDuration: { state: 'KNOWN', minutesPerDay: 90, certainty: 'ESTIMATE' },
+    reason: { state: 'KNOWN', text: '保持睡眠和必要联系。' }, priorMethods: { state: 'UNKNOWN' },
+    observedEffect: { state: 'UNKNOWN' }, difficulties: { state: 'KNOWN', text: '晚间过渡困难。' } });
+  await answer('A2004', { decision: 'YES' }); await answer('A2005', { decision: 'WILLING' });
+  await answer('A2007', { timeline: { reviewDate: '2026-12-01', cadence: 'weekly' } });
+  await answer('A2010', { action: 'GENERATE_SUMMARY' });
+  const receipt = await recordGoalFixtureObservation(api, { token: owner.token, caseId, caseVersion: scene.caseVersion,
+    formulationId: formulation.id, formulationVersion: formulation.version });
+  const contract = withGoalFixtureObservation({ operation: 'SAVE', problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
+    baselineRefs: formulation.evidenceRefs, targetDescription: 'Reduce evening disruption', observationMethod: 'Track bedtime',
+    observationWindow: '14 days', protectiveConditions: ['Preserve study access', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.',
+      'Pause discussion when disagreement escalates.'], parentActions: ['Give one agreed warning'], reviewPoint: 'Review after 14 days',
+    clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"Reduce evening disruption","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const, dependencyRefs: formulation.dependencyRefs, participantResponsibilities: [] }, receipt);
+  const saved = await post('/goals', contract, 201, scene.caseVersion);
+  const confirmed = await post('/goals', { operation: 'CONFIRM', goalId: saved.goalId, goalVersion: saved.goalVersion }, 200, saved.caseVersion);
+  expect(confirmed).toMatchObject({ goalVersion: 1, phase: 'PLANNING' });
+  return { owner, family, formulation, goal: { goal_id: saved.goalId }, caseId, caseVersion: confirmed.caseVersion, dependencies: JSON.stringify(contract.dependencyRefs) };
+}
+
+async function createBasis(): Promise<Basis> {
+  const { owner, family, formulation, goal, caseId, caseVersion, dependencies } = http ? await currentGoalBasis() : await historicalGoalBasis();
   const reviewer = await identity();
   await admin.query(
     `INSERT INTO staff_assignments (account_id,person_id,capability,scope_type,granted_by_account_id)
@@ -147,13 +223,13 @@ async function createBasis(): Promise<Basis> {
        intervention_definition_hash,rationale,eligibility_result,dependency_refs)
      VALUES ($1,$2,$3,$4,1,$5,1,'DIGITAL_USE','FAMILY_ALLIANCE','v1',$6,$7,$8,$9,
        'Test rationale','{"allowed":true}',$10) RETURNING id`,
-    [family.id, caseRow.id, owner.personId, goal.goal_id, formulation.id, code,
+    [family.id, caseId, owner.personId, goal.goal_id, formulation.id, code,
       definition.id, definition.version, definition.contentHash, dependencies],
   ), 'FAMILY_MANAGEMENT', migrator);
-  return { ...owner, familyId: family.id, caseId: caseRow.id, goalId: goal.goal_id,
+  return { ...owner, familyId: family.id, caseId, goalId: goal.goal_id,
     formulationId: formulation.id, instanceId: selection.rows[0].id, dependencies,
     interventionCode: code, definitionId: definition.id, definitionHash: definition.contentHash,
-    definitionVersion: definition.version, caseVersion: caseRow.version + 1 };
+    definitionVersion: definition.version, caseVersion };
 }
 
 function task(ownerPersonId: string) {
@@ -269,11 +345,26 @@ describe('Phase 4 immutable draft persistence in PostgreSQL', () => {
       ['057_phase4_caregiver_draft_trusted_commit.sql'],
     );
     trustedCommitApplied = migration!.applied;
+    const { rows: [current] } = await admin.query(
+      'SELECT EXISTS (SELECT FROM schema_migrations WHERE filename=$1) AS applied', ['126_common_core_goal_observable_life_change.sql']);
+    if (current.applied) {
+      http = await buildIntakeFixtureApp();
+      for (const feature of ['DIGITAL_USE_ASSESSMENT_RUNTIME', 'DIGITAL_USE_FAMILY_ALLIANCE_RUNTIME']) {
+        const found = await admin.query('SELECT id FROM compliance_feature_policies WHERE feature_code=$1 AND feature_contract_revision=$2 AND effective_until IS NULL', [feature, 'v1']);
+        if (found.rowCount) continue;
+        const { rows: [published] } = await migrator.query(`SELECT app.publish_compliance_feature_policy($1,'v1',NULL,1,
+          'NOT_APPLICABLE','BASELINE','BASELINE','BASELINE','BASELINE','TEST_ONLY draft persistence',
+          'test://draft-persistence/assessment',now()-interval '1 minute','fixture:draft-persistence') AS id`, [feature]);
+        fixturePolicyIds.push(published.id);
+      }
+    }
     first = await createBasis();
     second = await createBasis();
   });
 
   afterAll(async () => {
+    await http?.close();
+    if (fixturePolicyIds.length) await admin.query('DELETE FROM compliance_feature_policies WHERE id=ANY($1::uuid[])', [fixturePolicyIds]);
     await Promise.all([admin.end(), app.end(), migrator.end()]);
   });
 

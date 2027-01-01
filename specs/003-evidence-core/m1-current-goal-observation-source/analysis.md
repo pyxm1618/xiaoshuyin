@@ -1,0 +1,3 @@
+# 003 Analyze — 有限联合候选
+旧120写入必须无ACTIVE Goal，且 ordinary ref 不提供旧正文，已存手机时长不能证明新争执次数。故需一次原003明确专用途的新 raw 记录，和 Goal 当前本人版本关联同一物理事务真实成立；新动作只提供实际源不作目标或证据自动采用。直接沿原 registered routes/messages.ts、contracts/schemas.ts、internal/message-writer.ts，不新增 raw table access，Goal126的窄SQL/marker不代原writer。原 ordinary 与新目的明确分离；实际 prospective先行、真实 message/audit新INSERT 及同事务/XID、身份与期望精确版需正反实证，不凭TS传id、旧行或新发旧收据。历史/数据权利策略不放宽。原059/125实际责任专属立即后继仅由Goal owner读取前趋实际已采用证明，003不补标、不重录、不授原语给孩子。真实继承有限 Clarify c3f4971e；无原采用或一般SAVE不继承。现权/account expiry/源权 lock到最后结算，GET不业务写，旧接口/权限/哈希不变。
+新路径已有 registered 003 等，Goal126只在 #528 真实合入的 protected base 后使用；前置PR未合不冒充准入，不另造127。正式适用联合A1/开发授权须实际记录；不提前 consumption 或替 Owner 合并。现有旧业务回归及测试设计并行，后端同一完整候选中 source/Goal两个owner的联调与共享schema/生成统一单写；FE仅实合后同步。

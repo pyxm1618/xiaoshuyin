@@ -19,6 +19,13 @@ import {
   AssessmentStartValidationError,
   CompleteDigitalUseNodeAfterAdviceRequest,
   CompleteDigitalUseNodeRequest,
+  CompleteDigitalUseNodeRecheckRequest,
+  DigitalUseSceneNodeSubmissionRequest,
+  DigitalUseProblemFormulationRecheckViewQuery,
+  DigitalUseProblemFormulationRecheckViewResponse,
+  isProblemFormulationRecheckIntent,
+  type CompleteDigitalUseNodeRecheckRequestType,
+  type CompleteDigitalUseNodeRequestType,
   DigitalUseAssessmentAfterAdviceViewQuery,
   DigitalUseAssessmentAfterAdviceViewResponse,
   DigitalUseNodeResponse,
@@ -35,6 +42,7 @@ import { readIdempotencyKey } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
 import {
   getDigitalUseAssessmentAfterAdviceView,
+  getDigitalUseProblemFormulationRecheckView,
   getDigitalUseNode,
   getDigitalUseScene,
   readA2001FirstAnswerSession,
@@ -120,6 +128,64 @@ function isJsonRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function rawSceneQuery(rawUrl: string): URLSearchParams {
+  const index = rawUrl.indexOf('?');
+  return new URLSearchParams(index >= 0 ? rawUrl.slice(index + 1) : '');
+}
+
+function hasSceneView(rawQuery: unknown, rawUrl: string): boolean {
+  const viewKey = (key: string) => key === 'view' || key.startsWith('view[');
+  return (isJsonRecord(rawQuery) && Object.keys(rawQuery).some(viewKey)) ||
+    [...rawSceneQuery(rawUrl).keys()].some(viewKey);
+}
+
+/** Match the decoded raw query as well as Fastify's parsed query. A parser
+ * must never silently discard a repeated or unexpected key on a private view. */
+export function readDigitalUseSceneViewQuery(
+  rawQuery: unknown, rawUrl: string
+): 'A2001_AFTER_ADVICE' | 'PROBLEM_FORMULATION_RECHECK' | null {
+  if (!hasSceneView(rawQuery, rawUrl)) return null;
+  const query = rawSceneQuery(rawUrl);
+  const values = query.getAll('view');
+  if (values.length !== 1 || [...query.keys()].length !== 1 ||
+      !isJsonRecord(rawQuery) || !Object.hasOwn(rawQuery, 'view') || rawQuery.view !== values[0]) {
+    throw httpError('VALIDATION_ERROR');
+  }
+  const recheck = DigitalUseProblemFormulationRecheckViewQuery.safeParse(rawQuery);
+  if (recheck.success) return recheck.data.view;
+  const advice = DigitalUseAssessmentAfterAdviceViewQuery.safeParse(rawQuery);
+  if (advice.success) return advice.data.view;
+  throw httpError('VALIDATION_ERROR');
+}
+
+type ParsedDigitalUseSubmission =
+  | { kind: 'RECHECK'; body: CompleteDigitalUseNodeRecheckRequestType }
+  | { kind: 'LEGACY'; body: CompleteDigitalUseNodeRequestType };
+
+/** A reserved recheck action or fields must get the strict variant on 01003,
+ * never an ordinary answer or the earlier after-advice action. */
+export function parseDigitalUseNodeSubmission(nodeCode: string, rawBody: unknown): ParsedDigitalUseSubmission {
+  const response = isJsonRecord(rawBody) ? rawBody.response : undefined;
+  if (isProblemFormulationRecheckIntent(response)) {
+    if (nodeCode !== '01003') throw httpError('SCENE_RESPONSE_INVALID');
+    const recheck = CompleteDigitalUseNodeRecheckRequest.safeParse(rawBody);
+    if (!recheck.success) throw httpError('VALIDATION_ERROR');
+    return { kind: 'RECHECK', body: recheck.data };
+  }
+  if (nodeCode === '01003' && isJsonRecord(response) && Object.hasOwn(response, 'action')) {
+    throw httpError('SCENE_RESPONSE_INVALID');
+  }
+  const legacy = CompleteDigitalUseNodeRequest.parse(rawBody);
+  if (legacy.response.action === 'CONTINUE_AFTER_ADVICE') {
+    if (nodeCode !== 'A2001') throw httpError('SCENE_RESPONSE_INVALID');
+    const parsed = CompleteDigitalUseNodeAfterAdviceRequest.safeParse(rawBody);
+    if (!parsed.success) throw httpError('VALIDATION_ERROR');
+    return { kind: 'LEGACY', body: parsed.data };
+  }
+  return { kind: 'LEGACY', body: legacy };
+}
+
+
 const ReadErrors = {
   401: DigitalUseApiError,
   404: DigitalUseApiError,
@@ -196,14 +262,7 @@ export function registerDigitalUseAssessmentRoutes(
     '/api/v1/cases/:id/scene',
     {
       onRequest: async (req, reply) => {
-        const rawQuery: unknown = req.query;
-        const rawUrl = req.raw.url ?? '';
-        const queryStart = rawUrl.indexOf('?');
-        const rawUrlQuery = new URLSearchParams(queryStart >= 0 ? rawUrl.slice(queryStart + 1) : '');
-        if (
-          (isJsonRecord(rawQuery) && Object.hasOwn(rawQuery, 'view')) ||
-          rawUrlQuery.has('view')
-        ) {
+        if (hasSceneView(req.query, req.raw.url ?? '')) {
           reply.header('Cache-Control', 'private, no-store');
         }
         await app.authenticate(req);
@@ -216,7 +275,7 @@ export function registerDigitalUseAssessmentRoutes(
         security: BEARER_SECURITY,
         params: CaseIdParams,
         response: {
-          200: z.union([DigitalUseSceneResponse, DigitalUseAssessmentAfterAdviceViewResponse]),
+          200: z.union([DigitalUseSceneResponse, DigitalUseAssessmentAfterAdviceViewResponse,DigitalUseProblemFormulationRecheckViewResponse]),
           ...ReadErrors,
         },
       },
@@ -224,13 +283,13 @@ export function registerDigitalUseAssessmentRoutes(
     async (req, reply) => {
       const actor = actorOf(req);
       const caseId = caseIdOf((req.params as { id: string }).id);
-      const rawQuery: unknown = req.query;
-      if (isJsonRecord(rawQuery) && Object.hasOwn(rawQuery, 'view')) {
+      const view = readDigitalUseSceneViewQuery(req.query, req.raw.url ?? '');
+      if (view) {
         reply.header('Cache-Control', 'private, no-store');
-        const parsedQuery = DigitalUseAssessmentAfterAdviceViewQuery.safeParse(rawQuery);
-        if (!parsedQuery.success) throw httpError('VALIDATION_ERROR');
         const familyId = await resolveFamily(pool, actor.accountId, actor.personId);
-        const result = await getDigitalUseAssessmentAfterAdviceView(pool, { actor, familyId, caseId });
+        const result = view === 'PROBLEM_FORMULATION_RECHECK'
+          ? await getDigitalUseProblemFormulationRecheckView(pool, { actor, familyId, caseId }, {authorizationHeader:req.headers.authorization,authority:options.firstAnswerAuthority})
+          : await getDigitalUseAssessmentAfterAdviceView(pool, { actor, familyId, caseId });
         return reply.status(200).send(result);
       }
       const familyId = await resolveFamily(pool, actor.accountId, actor.personId);
@@ -327,7 +386,7 @@ export function registerDigitalUseAssessmentRoutes(
         tags: TAGS,
         security: BEARER_SECURITY,
         params: SceneNodeParams,
-        body: CompleteDigitalUseNodeRequest,
+        body: DigitalUseSceneNodeSubmissionRequest,
         response: {
           200: DigitalUseSceneResponse,
           ...MutationErrors,
@@ -338,17 +397,9 @@ export function registerDigitalUseAssessmentRoutes(
       const actor = actorOf(req);
       const params = req.params as { id: string; nodeCode: string };
       const caseId = caseIdOf(params.id);
-      const body = CompleteDigitalUseNodeRequest.parse(req.body);
-      const afterAdviceBody =
-        isJsonRecord(body.response) && body.response['action'] === 'CONTINUE_AFTER_ADVICE'
-          ? (() => {
-              if (params.nodeCode !== 'A2001') throw httpError('SCENE_RESPONSE_INVALID');
-              const parsed = CompleteDigitalUseNodeAfterAdviceRequest.safeParse(req.body);
-              if (!parsed.success) throw httpError('VALIDATION_ERROR');
-              return parsed.data;
-            })()
-          : undefined;
-      const requestBody = afterAdviceBody ?? body;
+      const submission = parseDigitalUseNodeSubmission(params.nodeCode, req.body);
+      const requestBody = submission.body;
+      if(submission.kind==='RECHECK')reply.header('Cache-Control','private, no-store');
       const idempotencyKey = readIdempotencyKey(req);
       const familyId = await resolveFamily(pool, actor.accountId, actor.personId);
       const userAgentRaw = req.headers['user-agent'];
@@ -373,6 +424,7 @@ export function registerDigitalUseAssessmentRoutes(
         },
       }, {
         ...(feedbackSessions.has(req) ? { feedbackSession: feedbackSessions.get(req)! } : {}),
+        ...(submission.kind==='RECHECK'?{recheckAccess:{authorizationHeader:req.headers.authorization,authority:options.firstAnswerAuthority}}:{}),
         ...(options.firstAnswerAuthority ? { intakeReferenceAuthority: options.firstAnswerAuthority } : {}),
         ...(options.intakePublication ? { intakePublication: options.intakePublication } : {}),
         ...(options.professionalReviewContent === undefined

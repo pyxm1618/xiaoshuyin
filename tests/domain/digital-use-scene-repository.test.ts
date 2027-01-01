@@ -127,3 +127,31 @@ describe('T1205 Scene repository primitives', () => {
   });
 
 });
+
+it('M1 recheck metadata uses the exact fixed 25-field table and exact actor/target, including current/future/superseded metadata without a body projection', async () => {
+  const {listDigitalUseRecheckStatementMetadata}=await import('@xiaoshuyin/domain');
+  let sql='',args:unknown[]=[];
+  const tx=txWith((q,params)=>{sql=q;args=params;return []});
+  const scope={familyId:'family-1',caseId:'case-1',actorAccountId:'account-1',actorPersonId:'person-1',targetPersonId:'target-1'};
+  expect(await listDigitalUseRecheckStatementMetadata(tx,scope)).toEqual([]);
+  const select=sql.slice(sql.indexOf('SELECT a.id'),sql.indexOf('FROM assertions a'));
+  expect(select).not.toContain('a.content');
+  expect(select).not.toContain('a.*');
+  expect(select).toContain('valid_from');
+  expect(select).toContain('valid_until');
+  expect(select).toContain('supersedes_id');
+  expect(sql).toContain("a.kind = 'STATEMENT'");
+  expect(sql).toContain('a.family_id = $1');
+  expect(sql).toContain('a.case_id = $2');
+  expect(sql).toContain('a.subject_person_id = CASE');
+  expect(sql).toContain('starts_with(a.content');
+  expect(sql).not.toContain('a.valid_from <= now()');
+  const codes=[...sql.matchAll(/\('([a-z0-9_.]+)', '(TARGET|ACTOR)'\)/g)].map(m=>[m[1],m[2]]);
+  expect(codes).toHaveLength(25);
+  expect(new Set(codes.map(x=>x[0])).size).toBe(25);
+  expect(codes.filter(x=>x[1]==='TARGET')).toHaveLength(14);
+  expect(codes.filter(x=>x[1]==='ACTOR')).toHaveLength(11);
+  expect(codes).toContainEqual(['a2003.observed_effect','TARGET']);
+  expect(codes).toContainEqual(['a2003.reason','ACTOR']);
+  expect(args.slice(0,5)).toEqual(['family-1','case-1','target-1','person-1','account-1']);
+});

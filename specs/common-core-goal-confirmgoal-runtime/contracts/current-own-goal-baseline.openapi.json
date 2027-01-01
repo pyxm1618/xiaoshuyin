@@ -1,0 +1,100 @@
+{
+  "query": [
+    {
+      "in": "query",
+      "name": "baselineForGoalId",
+      "required": false,
+      "schema": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    {
+      "in": "query",
+      "name": "baselineForGoalVersion",
+      "required": false,
+      "schema": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      }
+    }
+  ],
+  "view": {
+    "oneOf": [
+      {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "const": "UNAVAILABLE"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "const": "AVAILABLE"
+          },
+          "caseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "caseVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "goalId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "goalVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "formulationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "formulationVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "caseId",
+          "caseVersion",
+          "goalId",
+          "goalVersion",
+          "formulationId",
+          "formulationVersion",
+          "messageId",
+          "recordedAt",
+          "content"
+        ],
+        "additionalProperties": false
+      }
+    ]
+  }
+}

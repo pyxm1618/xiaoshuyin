@@ -1,3 +1,6 @@
+import {withGoalFixtureObservation,goalFixtureRaw} from '../support/goal-v3-observation-fixture.js';
+import {signToken} from '../../apps/server/api/src/auth/session-token.js';
+import {randomBytes} from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { insertGoalVersion, type GoalContractInput } from '@xiaoshuyin/domain';
@@ -97,13 +100,14 @@ describe('A/#2 Goal compliance includes the bound Digital Use target',()=>{
     )).rows[0].id as string;
 
     const contract:GoalContractInput={
+      clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"Preserve a safe and observable Digital Use goal.","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
       problemFormulationId:formulationId,
       problemFormulationVersion:1,
       baselineRefs:[{type:'ASSERTION',id:evidenceId}],
       targetDescription:'Preserve a safe and observable Digital Use goal.',
       observationMethod:'Record agreed observations.',
       observationWindow:'14 days',
-      protectiveConditions:['Preserve safety and required contact.'],
+      protectiveConditions:['Preserve safety and required contact.', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
       parentActions:['Use the agreed support action.'],
       reviewPoint:'Review after 14 days.',
       dependencyRefs:[{type:'EVIDENCE',evidence:{type:'ASSERTION',id:evidenceId}}],
@@ -248,17 +252,6 @@ describe('A/#2 Goal compliance includes the bound Digital Use target',()=>{
     const f=await prepare('confirm');
     try{
       await assertTargetIsNotParticipant(f);
-      const saved=await saveGoal(pool,{
-        actor:{accountId:f.accountId,personId:f.ownerPersonId},
-        familyId:f.familyId,
-        caseId:f.caseId,
-        expectedCaseVersion:7,
-        idempotencyKey:`a2-save-ok-${Date.now()}-${seq++}`,
-        contract:f.contract,
-      });
-      expect(saved.status).toBe(201);
-      const body=saved.body as {goalId:string;goalVersion:number;caseVersion:number};
-
       await admin.query(
         `INSERT INTO scene_node_states
            (family_id,case_id,scene_package_version,node_code,source_node_code,status,completed_at)
@@ -267,8 +260,31 @@ describe('A/#2 Goal compliance includes the bound Digital Use target',()=>{
            ($1,$2,'a2-v1','A2010','A2007','COMPLETED',now())`,
         [f.familyId,f.caseId]
       );
+      const actor={accountId:f.accountId,personId:f.ownerPersonId};
+      const context={...actor,familyId:f.familyId,purpose:'FAMILY_MANAGEMENT' as const};
+      const orig=await withRlsTransaction(pool,context,tx=>tx.query('SELECT * FROM app.record_first_goal_baseline($1,7,$2,1,$3)',[f.caseId,f.formulationId,goalFixtureRaw]));
+      expect(orig.rowCount).toBe(1);
+      const receipt={id:orig.rows[0].id,recordedAt:(orig.rows[0].recorded_at as Date).toISOString()};
+      const secret=randomBytes(32).toString('hex');
+      const epoch=(await admin.query('SELECT session_epoch FROM accounts WHERE id=$1',[f.accountId])).rows[0].session_epoch;
+      const markedSourceSession={secret,authorization:'Bearer '+signToken({accountId:f.accountId,epoch:Number(epoch),exp:Math.floor(Date.now()/1000)+60},secret)};
+      const realContract=withGoalFixtureObservation(f.contract,receipt);
+      const saved=await saveGoal(pool,{
+        actor:{accountId:f.accountId,personId:f.ownerPersonId},
+        familyId:f.familyId,
+        caseId:f.caseId,
+        expectedCaseVersion:7,
+        idempotencyKey:`a2-save-ok-${Date.now()}-${seq++}`,
+        contract:realContract,markedSourceSession,
+      });
+      expect(saved.status).toBe(201);
+      const body=saved.body as {goalId:string;goalVersion:number;caseVersion:number};
+
       await driftTargetToUnknown(f);
 
+      const hidden=await withRlsTransaction(pool,context,tx=>tx.query("SELECT * FROM app.current_goal_observation($1,$2,$3,'ADOPTED')",[f.caseId,body.goalId,body.goalVersion]));
+      expect(hidden.rows).toEqual([]);
+      await expect(withRlsTransaction(pool,context,tx=>tx.query("SELECT app.prepare_current_goal_observation($1,$2,$3,1,$4,$5,'RECORD_IF_NONE',NULL,$6)",[f.caseId,body.caseVersion,f.formulationId,body.goalId,body.goalVersion,'本周其它实际情况']))).rejects.toMatchObject({code:'23514',message:'GOAL_OBSERVATION_SCOPE_INVALID'});
       await expect(confirmGoal(pool,{
         actor:{accountId:f.accountId,personId:f.ownerPersonId},
         familyId:f.familyId,
@@ -276,7 +292,7 @@ describe('A/#2 Goal compliance includes the bound Digital Use target',()=>{
         expectedCaseVersion:body.caseVersion,
         idempotencyKey:`a2-confirm-${Date.now()}-${seq++}`,
         goalId:body.goalId,
-        goalVersion:body.goalVersion,
+        goalVersion:body.goalVersion,markedSourceSession,
       })).rejects.toMatchObject({code:'COMPLIANCE_BLOCKED'});
 
       const state=await admin.query(

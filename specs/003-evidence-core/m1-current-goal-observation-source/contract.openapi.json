@@ -1,0 +1,98 @@
+{
+  "explicitRecord": {
+    "type": "object",
+    "properties": {
+      "mode": {
+        "type": "string",
+        "const": "CURRENT_GOAL_OBSERVATION"
+      },
+      "content": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8000
+      },
+      "expectedCaseVersion": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "formulationId": {
+        "type": "string",
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+      },
+      "formulationVersion": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "goalId": {
+        "type": "string",
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+      },
+      "goalVersion": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "selection": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "RECORD_IF_NONE"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "REPLACE_PENDING"
+              },
+              "expectedSelectionToken": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              }
+            },
+            "required": [
+              "action",
+              "expectedSelectionToken"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "required": [
+      "mode",
+      "content",
+      "expectedCaseVersion",
+      "formulationId",
+      "formulationVersion",
+      "goalId",
+      "goalVersion",
+      "selection"
+    ],
+    "additionalProperties": false
+  },
+  "conditionalCaseVersionHeader": {
+    "name": "If-Match",
+    "in": "header",
+    "required": false,
+    "description": "Required only for CURRENT_GOAL_OBSERVATION; must equal the exact canonical case version in that request. All existing message recording modes are unchanged.",
+    "schema": {
+      "type": "string",
+      "pattern": "^\"case-v[1-9][0-9]{0,9}\"$"
+    }
+  }
+}

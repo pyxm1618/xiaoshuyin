@@ -485,6 +485,24 @@ const FirstGoalBaselineRequest = z.strictObject({
 });
 export type FirstGoalBaselineRequestType = z.infer<typeof FirstGoalBaselineRequest>;
 
+// A new source, never a reference to an existing message. Only Goal's exact
+// current pending selection may be replaced; the ordinary modes stay unchanged.
+const CurrentGoalObservationVersion = z.number().int().min(1).max(2147483647);
+const CurrentGoalObservationRequest = z.strictObject({
+  mode: z.literal('CURRENT_GOAL_OBSERVATION'),
+  content: CaseMessageContent.refine(value => value.trim().length > 0 && !value.includes('\u0000')),
+  expectedCaseVersion: CurrentGoalObservationVersion,
+  formulationId: z.string().uuid(),
+  formulationVersion: CurrentGoalObservationVersion,
+  goalId: z.string().uuid(),
+  goalVersion: CurrentGoalObservationVersion,
+  selection: z.discriminatedUnion('action', [
+    z.strictObject({ action: z.literal('RECORD_IF_NONE') }),
+    z.strictObject({ action: z.literal('REPLACE_PENDING'), expectedSelectionToken: z.string().uuid() }),
+  ]),
+});
+export type CurrentGoalObservationRequestType = z.infer<typeof CurrentGoalObservationRequest>;
+
 export const FirstGoalBaselineReceipt = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('UNAVAILABLE') }),
   z.strictObject({
@@ -504,6 +522,7 @@ export const CreateCaseMessageRequest = z.union([
     firstAnswerChallenge: z.string().min(1).max(128).optional(),
   }),
   FirstGoalBaselineRequest,
+  CurrentGoalObservationRequest,
 ]);
 export type CreateCaseMessageRequestType = z.infer<typeof CreateCaseMessageRequest>;
 

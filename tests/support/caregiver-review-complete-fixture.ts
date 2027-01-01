@@ -1,3 +1,4 @@
+import { recordGoalFixtureObservation, withGoalFixtureObservation } from './goal-v3-observation-fixture.js';
 import { buildIntakeFixtureApp, readIntakePublicationRef } from './intake-publication.js';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, vi } from 'vitest';
@@ -300,17 +301,34 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
       expect(granted.statusCode, granted.body).toBe(201);
       consentId = granted.json().id;
     }
-    const goalPayload = { operation: 'SAVE', problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
-        baselineRefs: [{ type: 'DIALOGUE_MESSAGE', id: message.json().id }], targetDescription: '改变本人的晚间回应并保护必要联系。',
-        observationMethod: '记录睡眠、冲突和本人回应。', observationWindow: '14天', protectiveConditions: protection?.conditions ?? ['保护必要学习和家庭联系。'],
+    const originalProtection=protection?.conditions ?? ['保护必要学习和家庭联系。'];
+    // These test-only scenarios do not implement digital-use intervention criteria. Preserve the
+    // exact review condition-index matrix, declaring only the fixture caregiver's own actions.
+    const actualTarget=protection?'本人改为先平静听孩子，再记录测试中约定的两项观察，不改变其作息、学习联系或原家庭安排。':'改变本人的晚间回应并保护必要联系。';
+    const clarification={
+      statementVersion:'PERSONAL_GOAL_V2',intent:'OBSERVABLE_CHANGE',observableChange:actualTarget,reduction:'NO',
+      protections:{
+        sleep:{kind:'NOT_APPLICABLE',reason:'本合成场景只观察日常回应，不改变原作息或睡眠安排。'},
+        necessaryLearningOrContact:protection?
+          {kind:'NOT_APPLICABLE',reason:'此场景只验证两项既有合成观察，原学习与联系安排保持不变。'}:
+          {kind:'PROVIDED',index:0,condition:'保护必要学习和家庭联系。',caregiverAction:'本人保留必要的学习及联系渠道。',observation:'记录必要学习和联系是否仍可用。'},
+        familyConflict:{kind:'NOT_APPLICABLE',reason:'本人只记录自己的独立回应，不要求孩子执行新规则或加入新协商。'}
+      }
+    } as const;
+    const observation = await recordGoalFixtureObservation(api, {
+      token: manager.token, caseId, caseVersion: scene.caseVersion, formulationId: formulation.id, formulationVersion: formulation.version,
+    });
+    const goalPayload = withGoalFixtureObservation({ operation: 'SAVE', clarification, problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
+        baselineRefs: [{ type: 'DIALOGUE_MESSAGE' as const, id: message.json().id }], targetDescription: actualTarget,
+        observationMethod: '记录睡眠、冲突和本人回应。', observationWindow: '14天', protectiveConditions: originalProtection,
         parentActions: ['本人使用一次平静提示。'], reviewPoint: '约定日期复盘。', dependencyRefs: [...formulation.dependencyRefs,
           ...(assessment === 'linked' ? [{ type: 'EVIDENCE', evidence: assertion }] : []), ...(consentId ? [{ type: 'CONSENT', id: consentId, version: 1 }] : [])],
-        participantResponsibilities: [] };
-    let saved = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/goals`, headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${scene.caseVersion}"` }, payload: goalPayload });
+        participantResponsibilities: [] }, observation);
+    let saved = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/goals`, headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${scene.caseVersion}"` }, payload: withGoalHistory ? { ...goalPayload, clarification: { ...goalPayload.clarification, adoption: 'DRAFT' } } : goalPayload });
     expect(saved.statusCode, saved.body).toBe(201);
     if (withGoalHistory) {
       saved = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/goals`, headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${saved.json().caseVersion}"` },
-        payload: { ...goalPayload, targetDescription: '本人修订后再确认的目标；保留先前未确认版本。' } });
+        payload: { ...goalPayload, targetDescription: '本人修订后再确认的目标；保留先前未确认版本。',clarification:{...goalPayload.clarification,observableChange:'本人修订后再确认的目标；保留先前未确认版本。'} } });
       expect(saved.statusCode, saved.body).toBe(201); expect(saved.json().goalVersion).toBe(2);
     }
     const goal = { id: saved.json().goalId, version: saved.json().goalVersion };

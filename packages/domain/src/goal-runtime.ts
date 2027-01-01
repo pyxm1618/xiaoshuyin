@@ -32,7 +32,197 @@ export interface GoalParticipantResponsibility {
   evidenceRefs: EvidenceRef[];
 }
 
+export type GoalProtection =
+  | { kind:'CONDITION';index:number } // legacy draft only
+  | { kind:'PROVIDED';index?:number|undefined;condition?:string|undefined;caregiverAction?:string|undefined;observation?:string|undefined }
+  | { kind:'NOT_APPLICABLE';reason?:string|undefined }
+  | { kind:'NONE'|'UNKNOWN' };
+export const goalProtectionDomains = ['sleep','necessaryLearningOrContact','familyConflict'] as const;
+export type ObservationKind='EVENT_COUNT'|'OCCURRENCE'|'TIME_OF_DAY'|'DURATION';
+export type ObservationSpan={start:number;end:number};
+export type GoalObservationDefinition={who?:'SELF'|'ASSESSMENT_TARGET'|'SELF_AND_TARGET'|undefined;context?:string|undefined;event?:string|undefined;recognizer?:string|undefined};
+export type GoalObservationMeasurement={kind?:ObservationKind|undefined;episodeStart?:string|undefined;episodeEnd?:string|undefined;countUnit?:'TIMES'|'DAYS'|'ITEMS'|undefined;clockOriginMinute?:number|undefined;unit?:'SECOND'|'MINUTE'|undefined};
+export type GoalObservationBaseline={
+  ref?:EvidenceRef|undefined;recordedAt?:string|undefined;reportWindow?:string|undefined;
+  reportClause?:ObservationSpan|undefined;windowSpan?:ObservationSpan|undefined;contextSpan?:ObservationSpan|undefined;eventSpan?:ObservationSpan|undefined;valueSpan?:ObservationSpan|undefined;
+  value?:number|boolean|undefined;
+};
+export type GoalObservationComparison={direction?:'DECREASE'|'INCREASE'|'EARLIER'|'LATER'|'BECOME_PRESENT'|'BECOME_ABSENT'|'TARGET'|undefined;threshold?:number|boolean|undefined};
+export type GoalObservationProvenance=Partial<Record<'context'|'event'|'recognizer'|'observationMethod'|'observationWindow'|'reviewPoint'|'originalExpectation'|'reportWindow'|'parentAction',{kind:'PRIOR_OWN_SOURCE';span:ObservationSpan}|{kind:'THIS_SAVE'}|undefined>>;
+export type GoalRealityChange={definition?:GoalObservationDefinition|undefined;measurement?:GoalObservationMeasurement|undefined;baseline?:GoalObservationBaseline|undefined;comparison?:GoalObservationComparison|undefined;provenance?:GoalObservationProvenance|undefined};
+export type CurrentObservationSelection={action:'ADOPT_PENDING'|'CARRY_PENDING'|'CARRY_ADOPTED'|'DISCARD_PENDING';goalId:string;goalVersion:number;expectedSelectionToken:string};
+const spanValid=(s:ObservationSpan|undefined):boolean=>!!s&&Number.isInteger(s.start)&&Number.isInteger(s.end)&&s.start>=0&&s.end>s.start&&s.end<=8000;
+const boundedInteger=(v:unknown,max=2147483647):v is number=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=max;
+const obsKinds=['EVENT_COUNT','OCCURRENCE','TIME_OF_DAY','DURATION'] as const;
+const directions=['DECREASE','INCREASE','EARLIER','LATER','BECOME_PRESENT','BECOME_ABSENT','TARGET'] as const;
+function observationValueValid(kind:ObservationKind|undefined,value:number|boolean|undefined):boolean {
+  return kind==='OCCURRENCE'?typeof value==='boolean':kind!==undefined&&boundedInteger(value,kind==='TIME_OF_DAY'?1439:2147483647);
+}
+function keysOnly(o:unknown,keys:readonly string[]):boolean {
+  return !!o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).every(k=>keys.includes(k));
+}
+function validRealityChange(r:GoalRealityChange):boolean {
+  if(!keysOnly(r,['definition','measurement','baseline','comparison','provenance'])) return false;
+  const {definition:d,measurement:m,baseline:b,comparison:c,provenance:p}=r;
+  if(d!==undefined&&(!keysOnly(d,['who','context','event','recognizer'])||
+    (d.who!==undefined&&!['SELF','ASSESSMENT_TARGET','SELF_AND_TARGET'].includes(d.who))||
+    ![d.context,d.event,d.recognizer].every(v=>optionalGoalText(v)))) return false;
+  if(m!==undefined&&(!keysOnly(m,['kind','episodeStart','episodeEnd','countUnit','clockOriginMinute','unit'])||
+    (m.kind!==undefined&&!obsKinds.includes(m.kind))||
+    ![m.episodeStart,m.episodeEnd].every(v=>optionalGoalText(v))||
+    (m.countUnit!==undefined&&!['TIMES','DAYS','ITEMS'].includes(m.countUnit))||
+    (m.clockOriginMinute!==undefined&&!boundedInteger(m.clockOriginMinute,1439))||
+    (m.unit!==undefined&&!['MINUTE','SECOND'].includes(m.unit)))) return false;
+  if(b!==undefined&&(!keysOnly(b,['ref','recordedAt','reportWindow','reportClause','windowSpan','contextSpan','eventSpan','valueSpan','value'])||
+    (b.ref!==undefined&&(!keysOnly(b.ref,['type','id'])||b.ref.type!=='DIALOGUE_MESSAGE'||!UUID.test(b.ref.id)))||
+    (b.recordedAt!==undefined&&(!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(b.recordedAt)||!Number.isFinite(Date.parse(b.recordedAt))))||
+    !optionalGoalText(b.reportWindow)||
+    ![b.reportClause,b.windowSpan,b.contextSpan,b.eventSpan,b.valueSpan].every(v=>v===undefined||keysOnly(v,['start','end'])&&spanValid(v))||
+    (b.value!==undefined&&!(typeof b.value==='boolean'||boundedInteger(b.value))))) return false;
+  if(c!==undefined&&(!keysOnly(c,['direction','threshold'])||(c.direction!==undefined&&!directions.includes(c.direction))||
+    (c.threshold!==undefined&&!(typeof c.threshold==='boolean'||boundedInteger(c.threshold))))) return false;
+  if(p!==undefined&&(!keysOnly(p,['context','event','recognizer','observationMethod','observationWindow','reviewPoint','originalExpectation','reportWindow','parentAction'])||
+    !Object.values(p).every(v=>!!v&&(v.kind==='THIS_SAVE'?keysOnly(v,['kind']):v.kind==='PRIOR_OWN_SOURCE'&&keysOnly(v,['kind','span'])&&spanValid(v.span))))) return false;
+  return true;
+}
+/** Mechanical comparability only. Caller must use the same observation definition and window. */
+export function goalObservationComparison(kind:ObservationKind,comparison:GoalObservationComparison,baseline:number|boolean,observed:number|boolean,clockOriginMinute=0):boolean {
+  if(!observationValueValid(kind,baseline)||!observationValueValid(kind,observed)) return false;
+  if(kind==='OCCURRENCE') return comparison.direction==='BECOME_PRESENT'?baseline===false&&observed===true:
+    comparison.direction==='BECOME_ABSENT'&&baseline===true&&observed===false;
+  const a=kind==='TIME_OF_DAY'?((baseline as number)-clockOriginMinute+1440)%1440:baseline as number;
+  const b=kind==='TIME_OF_DAY'?((observed as number)-clockOriginMinute+1440)%1440:observed as number;
+  if(comparison.direction==='TARGET') return observationValueValid(kind,comparison.threshold)&&observed===comparison.threshold;
+  if(kind==='TIME_OF_DAY') return comparison.direction==='EARLIER'?b<a:comparison.direction==='LATER'&&b>a;
+  return comparison.direction==='DECREASE'?b<a:comparison.direction==='INCREASE'&&b>a;
+}
+/** A concrete, comparable observation record template, not an implemented
+ * future review workflow. Caller supplies actual observed facts under the
+ * persisted definition; this pure comparison never decides who may record
+ * or whether the user's report is true. */
+export interface GoalComparableObservationRecord {
+  definition:GoalObservationDefinition;
+  measurement:GoalObservationMeasurement;
+  reporterPersonId:string;
+  subjectPersonIds:readonly string[];
+  window:{from:string;through:string};
+  observedOn:string;
+  context:string;
+  event:string;
+  observedCondition:string;
+  value:number|boolean;
+}
+function canonicalObservationRule(r:GoalComparableObservationRecord):string {
+  const d=r.definition,m=r.measurement;
+  return JSON.stringify([d.who,d.context,d.event,d.recognizer,m.kind,m.episodeStart,m.episodeEnd,m.countUnit,m.clockOriginMinute,m.unit]);
+}
+function dayNumber(value:string):number|null {
+  if(!/^\d{4}-\d\d-\d\d$/.test(value))return null;
+  const ms=Date.parse(value+'T00:00:00.000Z');
+  return Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,10)===value?ms/86400000:null;
+}
+/** null means that the records cannot be compared, not that the goal failed. */
+export function compareGoalObservationRecords(prior:GoalComparableObservationRecord,later:GoalComparableObservationRecord,comparison:GoalObservationComparison):boolean|null {
+  const usable=(r:GoalComparableObservationRecord)=>{
+    const from=dayNumber(r.window.from),through=dayNumber(r.window.through),date=dayNumber(r.observedOn);
+    const persons=[...r.subjectPersonIds].map(s=>s.toLowerCase());
+    const who=r.definition.who,reporter=r.reporterPersonId.toLowerCase();
+    if(from===null||through===null||date===null||from>through||date<from||date>through||!UUID.test(reporter)
+      ||persons.some(id=>!UUID.test(id))||new Set(persons).size!==persons.length
+      ||!goalActualRequiredText(r.observedCondition)||!goalActualRequiredText(r.definition.recognizer)
+      ||r.context!==r.definition.context||r.event!==r.definition.event
+      ||!observationValueValid(r.measurement.kind,r.value))return null;
+    if(who==='SELF'?(persons.length!==1||persons[0]!==reporter):
+        who==='ASSESSMENT_TARGET'?(persons.length!==1||persons[0]===reporter):
+        who==='SELF_AND_TARGET'?(persons.length!==2||!persons.includes(reporter)):true)return null;
+    return {from,through,date,persons:persons.sort().join(',')};
+  };
+  const a=usable(prior),b=usable(later);
+  if(!a||!b||!prior.measurement.kind||canonicalObservationRule(prior)!==canonicalObservationRule(later)
+    ||prior.reporterPersonId.toLowerCase()!==later.reporterPersonId.toLowerCase()||a.persons!==b.persons
+    ||a.through>=b.from||a.through-a.from!==b.through-b.from)return null;
+  return goalObservationComparison(prior.measurement.kind,comparison,prior.value,later.value,prior.measurement.clockOriginMinute??0);
+}
+function observationReady(r:GoalRealityChange|undefined):boolean {
+  if(!r||!validRealityChange(r)) return false;
+  const {definition:d,measurement:m,baseline:b,comparison:c}=r;
+  if(!d?.who||![d.context,d.event,d.recognizer].every(goalActualRequiredText)||d.event===d.recognizer||
+    !m?.kind||!b?.ref||!b.recordedAt||!goalActualRequiredText(b.reportWindow)||!c?.direction||
+    ![b.reportClause,b.windowSpan,b.contextSpan,b.eventSpan,b.valueSpan].every(spanValid)||
+    !observationValueValid(m.kind,b.value)) return false;
+  const clause=b.reportClause!;
+  const pieces=[b.windowSpan!,b.contextSpan!,b.eventSpan!,b.valueSpan!].sort((a,b)=>a.start-b.start);
+  if(pieces.some((v,i)=>v.start<clause.start||v.end>clause.end||(i>0&&v.start<pieces[i-1]!.end))) return false;
+  if(m.kind==='EVENT_COUNT'||m.kind==='DURATION'){
+    if(!goalActualRequiredText(m.episodeStart)||!goalActualRequiredText(m.episodeEnd)||m.episodeStart===m.episodeEnd) return false;
+    if(m.kind==='DURATION'&&!m.unit) return false;
+    if(m.kind==='EVENT_COUNT'&&!m.countUnit) return false;
+  }
+  if(m.kind==='TIME_OF_DAY'&&!boundedInteger(m.clockOriginMinute,1439)) return false;
+  if(c.direction==='TARGET') return m.kind!=='OCCURRENCE'&&observationValueValid(m.kind,c.threshold)&&c.threshold!==b.value;
+  if(c.threshold!==undefined) return false;
+  if(m.kind==='OCCURRENCE') return c.direction==='BECOME_PRESENT'?b.value===false:c.direction==='BECOME_ABSENT'&&b.value===true;
+  if(m.kind==='TIME_OF_DAY') return c.direction==='EARLIER'||c.direction==='LATER';
+  return c.direction==='DECREASE'?(b.value as number)>0:c.direction==='INCREASE';
+}
+export type GoalClarification = {
+  statementVersion?:'PERSONAL_GOAL_V2'|'PERSONAL_GOAL_V3'|undefined;
+  adoption?:'DRAFT'|'ADOPTED'|undefined;
+  realityChange?:GoalRealityChange|undefined;
+  intent?:'OBSERVABLE_CHANGE'|'OBEDIENCE_ONLY'|'DURATION_ONLY'|'UNSURE'|undefined;
+  reduction?:'YES'|'NO'|'UNSURE'|undefined;
+  observableChange?:string|undefined;
+  originalExpectation?:string|undefined;
+  protections?: Partial<Record<typeof goalProtectionDomains[number], GoalProtection | undefined>> | undefined;
+};
+const optionalGoalText = (value:string|undefined,maximum=2000):boolean => value===undefined || (typeof value==='string' && value.length<=maximum);
+function matchingCondition(index:number|undefined,condition:string|undefined,conditions:string[]):boolean {
+  return index!==undefined && Number.isInteger(index) && index>=0 && index<conditions.length &&
+    !!condition?.trim() && conditions[index]===condition;
+}
+export function validGoalClarification(c:GoalClarification, conditions:string[]):boolean {
+  return (c.statementVersion==='PERSONAL_GOAL_V3' ?
+      (c.adoption==='DRAFT'||c.adoption==='ADOPTED')&&(c.realityChange===undefined||validRealityChange(c.realityChange)) :
+      (c.statementVersion===undefined||c.statementVersion==='PERSONAL_GOAL_V2')&&c.adoption===undefined&&c.realityChange===undefined)
+    && (c.intent===undefined || ['OBSERVABLE_CHANGE','OBEDIENCE_ONLY','DURATION_ONLY','UNSURE'].includes(c.intent))
+    && (c.reduction===undefined || ['YES','NO','UNSURE'].includes(c.reduction))
+    && optionalGoalText(c.observableChange) && optionalGoalText(c.originalExpectation,4000)
+    && Object.entries(c.protections ?? {}).every(([key,p]) => goalProtectionDomains.some(k=>k===key) && !!p &&
+      (p.kind==='CONDITION' ? Number.isInteger(p.index) && p.index>=0 && !!conditions[p.index]?.trim() :
+        p.kind==='PROVIDED' ? optionalGoalText(p.condition) && optionalGoalText(p.caregiverAction) && optionalGoalText(p.observation) &&
+          (p.index===undefined || matchingCondition(p.index,p.condition,conditions)) :
+        p.kind==='NOT_APPLICABLE' ? optionalGoalText(p.reason) : p.kind==='NONE'||p.kind==='UNKNOWN'));
+}
+// Eligibility projection only: preserve the person's exact stored/returned raw text.
+// Unicode Default_Ignorable_Code_Point / Cc are invisible for this check; trim
+// Unicode White_Space and Punctuation at the outer boundary. Interior content
+// and actual persisted text stay exact; no natural-language classification.
+function goalVisibleEligibilityText(value:string|undefined):string {
+  return (value??'').replace(/[\p{Default_Ignorable_Code_Point}\p{Cc}]/gu,'').replace(/^[\p{White_Space}\p{Punctuation}]+|[\p{White_Space}\p{Punctuation}]+$/gu,'');
+}
+function goalActualRequiredText(value:string|undefined):boolean {
+  const visible=goalVisibleEligibilityText(value);
+  // Product §2.6: a whole required answer stating no content is not an actual measure.
+  return visible!==''&&visible!=='无';
+}
+type GoalFormalTextFields = Pick<GoalContractInput,'observationMethod'|'observationWindow'|'parentActions'|'reviewPoint'>;
+export function goalClarificationReady(c:GoalClarification|null|undefined,conditions:string[],digitalUse:boolean,target:string,fields:GoalFormalTextFields):boolean {
+  const base=conditions.length>0&&conditions.every(goalActualRequiredText)&&goalActualRequiredText(target)&&
+    goalActualRequiredText(fields.observationMethod)&&goalActualRequiredText(fields.observationWindow)&&fields.parentActions.length>0&&fields.parentActions.every(goalActualRequiredText)&&goalActualRequiredText(fields.reviewPoint)&&
+    !!c&&validGoalClarification(c,conditions)&&(c.reduction==='YES'||c.reduction==='NO')&&
+    (!digitalUse||goalProtectionDomains.every(k=>{
+      const p=c.protections?.[k];
+      return p?.kind==='PROVIDED'?matchingCondition(p.index,p.condition,conditions)&&goalActualRequiredText(p.condition)&&goalActualRequiredText(p.caregiverAction)&&goalActualRequiredText(p.observation):
+        p?.kind==='NOT_APPLICABLE'&&goalActualRequiredText(p.reason);
+    }));
+  if(!base||!c) return false;
+  if(c.statementVersion==='PERSONAL_GOAL_V3') return c.adoption==='ADOPTED'&&observationReady(c.realityChange);
+  return !digitalUse&&c.statementVersion==='PERSONAL_GOAL_V2'&&c.intent==='OBSERVABLE_CHANGE'&&
+    goalVisibleEligibilityText(target)!=='让孩子听话'&&goalActualRequiredText(c.observableChange)&&c.observableChange===target;
+}
+
 export interface GoalContractInput {
+  clarification?:GoalClarification;
   problemFormulationId: string;
   problemFormulationVersion: number;
   baselineRefs: EvidenceRef[];
@@ -47,6 +237,7 @@ export interface GoalContractInput {
 }
 
 export interface GoalRow {
+  clarification?:GoalClarification|null;
   id: string;
   goal_id: string;
   family_id: string;
@@ -186,7 +377,7 @@ export function assertGoalDependenciesCoverProblemFormulation(
   }
 }
 
-export function validateGoalContract(input: GoalContractInput): void {
+export function validateGoalContract(input: GoalContractInput, mode:'FORMAL'|'DRAFT_SAVE'='FORMAL'): void {
   if (!UUID.test(input.problemFormulationId)) {
     throw goalError('VALIDATION_ERROR', 'problemFormulationId is invalid');
   }
@@ -202,15 +393,19 @@ export function validateGoalContract(input: GoalContractInput): void {
   if (!nonBlank(input.targetDescription)) {
     throw goalError('VALIDATION_ERROR', 'targetDescription is required');
   }
-  if (!nonBlank(input.observationMethod)) {
+  const v3Draft=mode==='DRAFT_SAVE'&&input.clarification?.statementVersion==='PERSONAL_GOAL_V3'&&input.clarification.adoption==='DRAFT';
+  if (!nonBlank(input.observationMethod)&&!(v3Draft&&input.observationMethod==='')) {
     throw goalError('VALIDATION_ERROR', 'observationMethod is required');
   }
-  if (!nonBlank(input.observationWindow)) {
+  if (!nonBlank(input.observationWindow)&&!(v3Draft&&input.observationWindow==='')) {
     throw goalError('VALIDATION_ERROR', 'observationWindow is required');
   }
-  assertTextArray(input.protectiveConditions, 'protectiveConditions');
-  assertTextArray(input.parentActions, 'parentActions');
-  if (!nonBlank(input.reviewPoint)) {
+  const incompleteDraft=mode==='DRAFT_SAVE' && input.protectiveConditions.length===0
+    && input.clarification!==undefined && input.clarification!==null;
+  if (!incompleteDraft) assertTextArray(input.protectiveConditions, 'protectiveConditions');
+  if(input.clarification && !validGoalClarification(input.clarification,input.protectiveConditions)) throw goalError('VALIDATION_ERROR','Goal clarification does not match this version');
+  if(!(v3Draft&&input.parentActions.length===0)) assertTextArray(input.parentActions, 'parentActions');
+  if (!nonBlank(input.reviewPoint)&&!(v3Draft&&input.reviewPoint==='')) {
     throw goalError('VALIDATION_ERROR', 'reviewPoint is required');
   }
   if (input.dependencyRefs.length === 0) {
@@ -259,6 +454,7 @@ export function goalContractFromRow(row: GoalRow): GoalContractInput {
     problemFormulationId: row.problem_formulation_id,
     problemFormulationVersion: row.problem_formulation_version,
     baselineRefs: row.baseline_refs,
+    ...(row.clarification ? {clarification:row.clarification} : {}),
     targetDescription: row.target_description,
     observationMethod: row.observation_method,
     observationWindow: row.observation_window,
@@ -276,7 +472,7 @@ const GOAL_COLUMNS =
   'problem_formulation_version, baseline_refs, target_description, ' +
   'observation_method, observation_window, protective_conditions, ' +
   'parent_actions, review_point, dependency_refs, ' +
-  'participant_responsibilities, saved_by_person_id, ' +
+  'participant_responsibilities, clarification, saved_by_person_id, ' +
   'confirmed_by_person_id, confirmed_at, supersedes_version, ' +
   'created_at, updated_at';
 
@@ -345,10 +541,10 @@ export async function insertGoalVersion(
     'problem_formulation_id, problem_formulation_version, ' +
     'baseline_refs, target_description, observation_method, observation_window, ' +
     'protective_conditions, parent_actions, review_point, dependency_refs, ' +
-    'participant_responsibilities, saved_by_person_id, supersedes_version' +
+    'participant_responsibilities, saved_by_person_id, supersedes_version, clarification' +
     ') VALUES (' +
     'COALESCE($1::uuid, uuidv7()), $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, ' +
-    '$11::jsonb, $12::jsonb, $13, $14::jsonb, $15::jsonb, $16, $17' +
+    '$11::jsonb, $12::jsonb, $13, $14::jsonb, $15::jsonb, $16, $17, $18::jsonb' +
     ') RETURNING ' +
     GOAL_COLUMNS;
   const { rows } = await tx.query<GoalRow>(sql, [
@@ -369,6 +565,7 @@ export async function insertGoalVersion(
     JSON.stringify(contract.participantResponsibilities),
     input.savedByPersonId,
     input.supersedesVersion,
+    input.contract.clarification ? JSON.stringify(input.contract.clarification) : null,
   ]);
   const row = rows[0];
   if (!row) throw new Error('GOAL_INSERT_RETURNED_NO_ROW');

@@ -963,3 +963,5 @@ No requirement may be invented to make implementation easier.
 - **SC-011**：非 primary Case 的所有 formulation 写命令被拒绝；读取仍返回真实历史数据。
 - **SC-012**：`SAFETY_HOLD` / `CLOSED` 阻断普通推进；本 Slice 不实现 Safety State Core，也不自动解除 Safety。
 - **SC-013**：本 Slice 不修改 `Docs/**`、不改写既有 Slice 合同、不新增 UI / 通知 / AI / Scene / Goal / Plan 能力。
+## M1-1.3 同案重核有限增量
+[Scope / Specify / Clarify / Acceptance：M1 已确认理解后实质更正](m1-same-case-recheck/spec.md)。仅补 008 内部中央复核与本轮 012 受权业务接缝，不改变既有公开命令或原专业/权限语义；依其精确 Spec Freeze、后续 Planning Freeze / Audit 1 / Owner 授权执行。

@@ -1,3 +1,4 @@
+import {recordGoalFixtureObservation,withGoalFixtureObservation} from '../support/goal-v3-observation-fixture.js';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
@@ -156,23 +157,25 @@ it.each(['retract', 'withdraw without dependency', 'withdraw with dependency', '
           [familyId, caseId, manager.personId],
         )
       : { rows: [] };
+    const authored=await recordGoalFixtureObservation(app,{token:manager.token,caseId,caseVersion:currentCase.json().version,formulationId:formulation.id,formulationVersion:formulation.version});
     const saved = await app.inject({
       method: 'POST', url: `${casePath}/goals`,
       headers: {
         ...commandHeaders(manager.token, 'goal-save'),
         'if-match': `"case-v${currentCase.json().version}"`,
       },
-      payload: {
+      payload: withGoalFixtureObservation({
         operation: 'SAVE', problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
         baselineRefs: expiringBaseline
           ? [{ type: 'ASSERTION', id: expiringBaseline.id }]
           : [formulation.evidenceRefs[0]],
+        clarification:{"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"Reduce evening disruption while preserving needed contact.","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}},
         targetDescription: 'Reduce evening disruption while preserving needed contact.',
         observationMethod: 'Observe bedtime and required-contact access.', observationWindow: '14 days',
-        protectiveConditions: ['Preserve necessary family contact.'],
+        protectiveConditions: ['Preserve necessary family contact.', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
         parentActions: ['Use one agreed transition prompt.'], reviewPoint: 'After 14 days.',
         dependencyRefs: formulation.dependencyRefs, participantResponsibilities: [],
-      },
+      },authored),
     });
     expect(saved.statusCode, saved.body).toBe(201);
     const goal = saved.json();
@@ -359,16 +362,20 @@ it.each(['retract', 'withdraw without dependency', 'withdraw with dependency', '
           `INSERT INTO goals (
             goal_id,family_id,case_id,version,problem_formulation_id,problem_formulation_version,
             baseline_refs,target_description,observation_method,observation_window,protective_conditions,
-            parent_actions,review_point,dependency_refs,participant_responsibilities,saved_by_person_id,supersedes_version
+            parent_actions,review_point,dependency_refs,participant_responsibilities,saved_by_person_id,supersedes_version,clarification
           ) SELECT goal_id,family_id,case_id,version+1,problem_formulation_id,problem_formulation_version,
             baseline_refs,target_description,observation_method,observation_window,protective_conditions,
-            parent_actions,review_point,dependency_refs || $2::jsonb,$3::jsonb,saved_by_person_id,version
+            parent_actions,review_point,dependency_refs || $2::jsonb,$3::jsonb,saved_by_person_id,version,clarification
           FROM goals WHERE id=$1 RETURNING id,version`, [
             current.goal_row_id,
             JSON.stringify([{ type: 'EVIDENCE', evidence: ref }]),
             JSON.stringify([{ personId: targetPersonId, responsibility, evidenceRefs: [ref] }]),
           ],
         );
+        const bumped=await dbApp.query('UPDATE cases SET version=version+1,updated_at=now() WHERE id=$1 AND version=$2 RETURNING version',[caseId,current.version]);
+        expect(bumped.rows).toEqual([{version:current.version+1}]);
+        await dbApp.query("INSERT INTO business_audit_events(family_id,actor_account_id,event_type,resource_type,resource_id,metadata) VALUES($1,$2,'GOAL_SAVED','GOAL',$3,$4::jsonb)",
+          [familyId,manager.accountId,goal.goalId,JSON.stringify({goalVersion:successor.version,caseId,caseVersion:current.version+1,problemFormulationId:formulation.id,problemFormulationVersion:formulation.version})]);
         await dbApp.query('COMMIT');
         return successor;
       } catch (error) {
@@ -400,9 +407,9 @@ it.each(['retract', 'withdraw without dependency', 'withdraw with dependency', '
       await dbApp.query("SELECT app.set_family_context($1,$2,'FAMILY_MANAGEMENT')", [familyId, manager.personId]);
       const { rows: [transition] } = await dbApp.query(
         'SELECT app.confirm_goal_transition($1,$2,$3,$4,$5) AS version',
-        [caseId, current.version, goal.goalId, goal.goalVersion + 1, manager.personId],
+        [caseId, current.version+1, goal.goalId, goal.goalVersion + 1, manager.personId],
       );
-      expect(transition).toEqual({ version: current.version + 1 });
+      expect(transition).toEqual({ version: current.version + 2 });
       await dbApp.query('COMMIT');
     } catch (error) {
       await dbApp.query('ROLLBACK');

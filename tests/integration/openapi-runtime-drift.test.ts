@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { buildOpenApiDocument } from '../../apps/server/api/src/openapi-spec.js';
+import { CompleteDigitalUseNodeRecheckRequest } from '@xiaoshuyin/contracts';
 
 const spec = JSON.parse(
   readFileSync(join(process.cwd(), 'packages/generated/openapi.json'), 'utf-8')
@@ -61,15 +62,22 @@ describe('Runtime route status == generated OpenAPI status (MEDIUM-01)', () => {
     const published = spec.paths['/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses']
       .post.requestBody.content['application/json'].schema;
     expect(body).toEqual(published);
-    expect(body.anyOf).toHaveLength(3);
+    expect(body.anyOf).toHaveLength(4);
     expect(body.anyOf[0].not).toEqual({
       properties: {
-        response: {
-          required: ['action'],
-          properties: { action: { enum: ['EXECUTION_FEEDBACK', 'CONTINUE_AFTER_ADVICE'] } },
-        },
+        response: { anyOf: [
+          { required: ['action'], properties: { action: { enum: ['EXECUTION_FEEDBACK', 'CONTINUE_AFTER_ADVICE', 'RECHECK_PROBLEM_FORMULATION'] } } },
+          { required: ['expectedFormulationId'] },
+          { required: ['expectedFormulationVersion'] },
+          { required: ['manualReviewAction'] },
+        ] },
       },
     });
+    const { $schema: _recheckDialect, ...recheck } = CompleteDigitalUseNodeRecheckRequest
+      .toJSONSchema({ io: 'input', target: 'draft-2020-12', unrepresentable: 'any' });
+    expect(body.anyOf[3]).toEqual(recheck);
+    expect(body.anyOf[3].additionalProperties).toBe(false);
+    expect(body.anyOf[3].properties.response.additionalProperties).toBe(false);
     expect(body.anyOf[1].properties.response).toEqual(spec.components.schemas.A4011FeedbackRequest);
     const generic = body.anyOf[0].properties.response;
     expect(generic).toEqual({ type: 'object', propertyNames: { type: 'string' }, additionalProperties: {} });

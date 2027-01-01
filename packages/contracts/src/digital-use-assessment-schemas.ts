@@ -226,6 +226,70 @@ export const DigitalUseAssessmentAfterAdviceViewQuery = z.strictObject({
 export type DigitalUseAssessmentAfterAdviceViewQueryType =
   z.infer<typeof DigitalUseAssessmentAfterAdviceViewQuery>;
 
+// This opt-in is independent of the ordinary Scene and A2001 view contracts.
+export const DigitalUseProblemFormulationRecheckViewQuery = z.strictObject({
+  view: z.literal('PROBLEM_FORMULATION_RECHECK'),
+});
+export const DigitalUseProblemFormulationRecheckManualAction = z.enum([
+  'RECHECK_CURRENT_BASIS', 'REVIEW_SEPARATELY',
+]);
+export const DigitalUseProblemFormulationRecheckManualReview = z.enum([
+  'AUTOMATIC_ONLY', 'PRESERVABLE_APPEND', 'SEPARATE_REVIEW_REQUIRED',
+]);
+
+// The 008 owner alone establishes that this person's actual historical words
+// may be attributed and released now. A missing origin, time or permission
+// is an unavailable item, not a guessed attribution or a hidden payload.
+export const DigitalUseProblemFormulationRecheckManualItem = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('RETAINED_APPEND'), text: z.string().min(1),
+    originalRecordedAt: z.iso.datetime(), attribution: z.literal('SELF') }),
+  z.strictObject({ kind: z.literal('SEPARATE_REVIEW'), text: z.string().min(1),
+    originalRecordedAt: z.iso.datetime(), attribution: z.literal('SELF') }),
+  z.strictObject({ kind: z.literal('REMOVED') }),
+  z.strictObject({ kind: z.literal('UNAVAILABLE') }),
+]);
+
+const RecheckViewIdentity = z.strictObject({
+  caseId: z.string().uuid(),
+  targetPersonId: z.string().uuid(),
+  caseVersion: z.number().int().min(1).max(PG_INTEGER_MAX),
+  scenePackageVersion: z.literal('v1'),
+  nodeRevision: z.number().int().min(0).max(PG_INTEGER_MAX),
+  formulationId: z.string().uuid(),
+  formulationVersion: z.number().int().min(1).max(PG_INTEGER_MAX),
+  manualReview: DigitalUseProblemFormulationRecheckManualReview,
+  items: z.array(DigitalUseProblemFormulationRecheckManualItem),
+});
+export const DigitalUseProblemFormulationRecheckAvailable = RecheckViewIdentity.extend({
+  status: z.literal('AVAILABLE'),
+  allowedActions: z.tuple([z.literal('RECHECK_PROBLEM_FORMULATION')]),
+  // The new deterministic lead, never an old source's raw message/body or
+  // caller-editable successor. The existing current formulation endpoint
+  // independently reads the actual persisted formulation after recheck.
+  currentBasis: z.strictObject({
+    primaryProblem: z.string().min(1),
+    alternativeExplanations: z.array(z.string().min(1)).min(1),
+  }),
+});
+export const DigitalUseProblemFormulationRecheckPresented = RecheckViewIdentity.extend({
+  status: z.literal('PRESENTED_RECHECK'),
+});
+export const DigitalUseProblemFormulationRecheckUnavailable = z.strictObject({
+  status: z.literal('UNAVAILABLE'),
+});
+// Only this explicit private view uses its own status discriminant. The outer
+// Scene endpoint response is a union, not a status-only discrimination between
+// this shape and the existing after-advice AVAILABLE shape.
+export const DigitalUseProblemFormulationRecheckViewResponse = z.discriminatedUnion('status', [
+  DigitalUseProblemFormulationRecheckAvailable,
+  DigitalUseProblemFormulationRecheckPresented,
+  DigitalUseProblemFormulationRecheckUnavailable,
+]).refine(value => value.status==='UNAVAILABLE' || value.manualReview!=='AUTOMATIC_ONLY' || value.items.length===0);
+export type DigitalUseProblemFormulationRecheckViewResponseType =
+  z.infer<typeof DigitalUseProblemFormulationRecheckViewResponse>;
+
+
+
 export const DigitalUseContentProvenance = z.strictObject({
   authorityDocument: z.string().min(1),
   authorityDocumentVersion: z.string().min(1),
@@ -435,6 +499,37 @@ export const CompleteDigitalUseNodeAfterAdviceRequest = z.strictObject({
 });
 export type CompleteDigitalUseNodeAfterAdviceRequestType =
   z.infer<typeof CompleteDigitalUseNodeAfterAdviceRequest>;
+
+export const CompleteDigitalUseNodeRecheckRequest = z.strictObject({
+  targetPersonId: z.string().uuid(),
+  expectedCaseVersion: z.number().int().min(1).max(PG_INTEGER_MAX),
+  expectedNodeRevision: z.number().int().min(0).max(PG_INTEGER_MAX),
+  expectedScenePackageVersion: z.literal('v1'),
+  response: z.strictObject({
+    action: z.literal('RECHECK_PROBLEM_FORMULATION'),
+    expectedFormulationId: z.string().uuid(),
+    expectedFormulationVersion: z.number().int().min(1).max(PG_INTEGER_MAX),
+    manualReviewAction: DigitalUseProblemFormulationRecheckManualAction,
+  }),
+});
+export type CompleteDigitalUseNodeRecheckRequestType =
+  z.infer<typeof CompleteDigitalUseNodeRecheckRequest>;
+
+/** Prevent a malformed narrowly scoped recheck from falling through the
+ * legacy open response record. Ordinary node answers remain unchanged.
+ * The published OpenAPI expresses the equivalent exclusion on its legacy
+ * branch; the transit schema actually enforces it. */
+export function isProblemFormulationRecheckIntent(response: unknown): boolean {
+  if (typeof response !== 'object' || response === null || Array.isArray(response)) return false;
+  const record = response as Record<string, unknown>;
+  return record.action === 'RECHECK_PROBLEM_FORMULATION' ||
+    ['expectedFormulationId', 'expectedFormulationVersion', 'manualReviewAction']
+      .some(key => Object.hasOwn(record, key));
+}
+export const DigitalUseSceneNodeSubmissionRequest = z.union([
+  CompleteDigitalUseNodeRecheckRequest,
+  CompleteDigitalUseNodeRequest.refine(body => !isProblemFormulationRecheckIntent(body.response)),
+]);
 
 export const CompleteDigitalUseNodeResponse = DigitalUseSceneResponse;
 export type CompleteDigitalUseNodeResponseType =

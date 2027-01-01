@@ -6,6 +6,7 @@
  * event/audit and (from T1216) the authoritative Problem Formulation handoff.
  */
 import type pg from 'pg';
+import { recheckDigitalUseProblemFormulation } from './problem-formulations.js';
 import type { TokenPayload } from '../auth/session-token.js';
 import { rethrowFeedbackFailure, settleOwnFeedback } from './digital-use-phone-contract.js';
 import {
@@ -13,12 +14,14 @@ import {
   casCompleteSceneNodeState,
   casInvalidateSceneNodeForRouteSupersession,
   casRecordSceneNodeProgress,
+  rebindPendingTriageInputRefs,
   casRecompleteSceneNodeState,
   casReevaluateSceneNodeState,
   casReopenSceneNodeForRouteConvergence,
   ensureSceneNodeAvailable,
   getCaseById,
   getCurrentActivePhoneUseContract,
+  getCurrentProblemFormulation,
   getLatestDigitalUseNodeCompletionRoute,
   getLatestSceneArtifact,
   getSceneNodeState,
@@ -48,8 +51,10 @@ import {
 } from '@xiaoshuyin/scenes/digital-use';
 import {
   CompleteDigitalUseNodeAfterAdviceRequest,
+  CompleteDigitalUseNodeRecheckRequest,
   type CompleteDigitalUseNodeAfterAdviceRequestType,
   type CompleteDigitalUseNodeRequestType,
+  isProblemFormulationRecheckIntent,
   type DigitalUseSceneResponseType,
 } from '@xiaoshuyin/contracts';
 import { withDrizzleRlsTransaction, type SafetyDrizzleTx } from '../db/drizzle-tx.js';
@@ -62,6 +67,9 @@ import {
 import { toHttpError } from '../plugins/error-handler.js';
 import {
   assertBoundAssessmentCompliance,
+  readDigitalUseRecheckSession,
+  readDigitalUseRecheckSceneResponse,
+  type DigitalUseRecheckAccess,
   evaluateA2001AfterAdviceEligibility,
   requireDigitalUseAssessmentTarget,
   currentSceneEnvelope,
@@ -79,10 +87,11 @@ import {
 } from './digital-use-assessment.js';
 import {
   applyDigitalUseNodeSemantics,
+  deriveRelationshipDecision,
   shouldPrepareProblemFormulationHandoff,
 } from './digital-use-node-semantics.js';
 import { loadIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
-import {
+import { buildOwnedDigitalUseRecheckCandidate,
   prepareDigitalUseProblemFormulationHandoff,
   prepareDigitalUseAfterAdviceReceipt,
   presentDigitalUseProblemFormulationInTransaction,
@@ -116,6 +125,28 @@ function nodeError(code: string, message?: string): Error & { statusCode: number
     statusCode: mapped.statusCode,
     code: mapped.code,
   });
+}
+
+/** Translate only the existing explicitly known Core business denials to
+ * the already supported Scene HTTP error contract. A genuine database,
+ * lock/commit-unknown or infrastructure error remains an actual error. */
+function rethrowRecheckKnownError(error:unknown):never {
+  const code=typeof error==='object'&&error!==null&&'code' in error?error.code:undefined;
+  switch(code){
+    case 'PROBLEM_FORMULATION_STATE_CONFLICT':
+    case 'PROBLEM_FORMULATION_DEPENDENCY_INVALID':
+    case 'PROBLEM_FORMULATION_EVIDENCE_INVALID': throw nodeError('PROBLEM_FORMULATION_REQUIRED');
+    case 'PROBLEM_FORMULATION_VERSION_CONFLICT': throw nodeError('STALE_CASE_VERSION');
+    case 'CASE_CLOSED': throw nodeError('CASE_NOT_OPEN');
+    default:
+      if(typeof code==='string'&&[
+        'UNAUTHENTICATED','CASE_NOT_FOUND','CASE_NOT_PRIMARY','CASE_NOT_OPEN','CASE_PHASE_CONFLICT',
+        'STALE_CASE_VERSION','STALE_NODE_REVISION','STALE_SCENE_PACKAGE','SAFETY_HOLD_BLOCKED',
+        'COMPLIANCE_BLOCKED','CONSENT_BLOCKED','IDEMPOTENCY_PAYLOAD_MISMATCH','SCENE_RESPONSE_INVALID',
+        'PROBLEM_FORMULATION_REQUIRED',
+      ].includes(code))throw nodeError(code);
+      throw error;
+  }
 }
 
 function rethrowKnownBusinessError(error: unknown): never {
@@ -324,6 +355,85 @@ async function advanceHeldIntegratedTriageAfterCorrection(
   });
 }
 
+/** A previously answered intake question can be held or reopened while its
+ * projection is no longer COMPLETED/BLOCKED. The durable same-package event,
+ * newer exact row revision and actual held/reopened state distinguish this from
+ * a first answer. This does not enlarge the original reevaluation CAS. */
+async function isHistoricalTriageContinuation(tx:pg.PoolClient, current:SceneNodeStateRow):Promise<boolean> {
+  if(!isIntakeQuestionNode(current.node_code)||current.scene_package_version!==DIGITAL_USE_PACKAGE_VERSION||
+    (current.status!=='AVAILABLE'&&!(current.status==='IN_PROGRESS'&&current.branch_reason_codes.includes(INTEGRATED_TRIAGE_INSUFFICIENT_REASON))))return false;
+  const prior=await getLatestDigitalUseNodeCompletionRoute(tx,current.case_id,current.node_code,DIGITAL_USE_PACKAGE_VERSION);
+  return !!prior&&prior.nodeRevision<current.revision;
+}
+
+/** The old owner PRESENT is not a new handoff after a Case has moved past
+ * ASSESSMENT. An already established A2003 projection may be re-entered for
+ * re-assessment only against the actual old owner formulation in NEEDS_REVIEW.
+ * This path never resolves the review, creates a formulation, changes phase,
+ * or treats its old conclusion as execution authority. Family/Case are locked. */
+async function hasExistingA2003ReviewBasis(tx:pg.PoolClient,input:Pick<CompleteDigitalUseNodeInput,'caseId'|'familyId'>):Promise<boolean>{
+  const currentCase=await getCaseById(tx,input.caseId);
+  if(!currentCase||currentCase.family_id!==input.familyId||currentCase.phase==='ASSESSMENT')return false;
+  const former=await getSceneNodeState(tx,input.caseId,'A2003');
+  if(!former||former.scene_package_version!==DIGITAL_USE_PACKAGE_VERSION)return false;
+  const owner=await getCurrentProblemFormulation(tx,input.caseId);
+  return !!owner&&owner.family_id===input.familyId&&owner.case_id===input.caseId&&owner.review_state==='NEEDS_REVIEW';
+}
+
+/**
+ * 01002 and 01003 are successive questions, but both feed the decision made
+ * after 01003. A correction leaving the first edge unchanged still changes
+ * the inputs of the second edge. Do not resubmit 01003 or invent an answer.
+ * Family/Case and command guards are held by the original 01002 transaction.
+ */
+async function refreshExistingRelationshipDecision(
+  tx: pg.PoolClient, input: CompleteDigitalUseNodeInput, targetPersonId: string,
+  inputRefs: readonly StoredSceneRef[],
+): Promise<void> {
+  const current = await getSceneNodeState(tx, input.caseId, '01003', true);
+  if (!current || current.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION) return;
+  const prior = await getLatestDigitalUseNodeCompletionRoute(tx, input.caseId, '01003',DIGITAL_USE_PACKAGE_VERSION);
+  if (!prior || (!isRecoverableTriageProjection('01003', current.status) && !await isHistoricalTriageContinuation(tx,current))) return;
+  const semantic = await deriveRelationshipDecision({tx,caseId:input.caseId,targetPersonId,currentInputRefs:inputRefs});
+  await assertSemanticRefs(tx, input, semantic);
+  const route = semantic.progression === 'ROUTE'
+    ? routeSemantic(resolveDigitalUseRuntimeNode('01003'), semantic) : undefined;
+  const next = route?.kind === 'NODE' ? route.nextNodeCode : null;
+  // A new A2003 transition requires the existing PRESENT owner/approval
+  // transaction. Never mint a formulation or open its destination here.
+  if (next === 'A2003' && (prior.nextNodeCode !== next || current.status !== 'COMPLETED') && !await hasExistingA2003ReviewBasis(tx,input)) {
+    await convergeSupersededTriageRoute(tx, {caseId:input.caseId,sourceNodeCode:'01003',
+      newNextNodeCode:null,branchReasonCode:'INTEGRATED_TRIAGE_INSUFFICIENT',nextInputRefs:inputRefs});
+    if (current.status !== 'AVAILABLE') {
+      const fields={caseId:input.caseId,nodeCode:'01003',scenePackageVersion:DIGITAL_USE_PACKAGE_VERSION,expectedRevision:current.revision,branchReasonCodes:['INTEGRATED_TRIAGE_INSUFFICIENT'],inputRefs,outputRefs:semantic.outputRefs};
+      const held = isRecoverableTriageProjection('01003',current.status)?await casReevaluateSceneNodeState(tx,{...fields,status:'IN_PROGRESS'}):await casRecordSceneNodeProgress(tx,fields);
+      if (!held) throw nodeError('STALE_NODE_REVISION');
+    }
+    return;
+  }
+  const reason = route?.reasonCode ?? semantic.blockReasonCode ?? semantic.holdReasonCode;
+  if (!reason) throw nodeError('SCENE_ROUTE_UNRESOLVED');
+  const status = route ? 'COMPLETED' : semantic.progression === 'BLOCKED' ? 'BLOCKED' : 'IN_PROGRESS';
+  const fields = {caseId:input.caseId,nodeCode:'01003',scenePackageVersion:DIGITAL_USE_PACKAGE_VERSION,
+    expectedRevision:current.revision,branchReasonCodes:[reason],inputRefs,outputRefs:semantic.outputRefs};
+  const updated = current.status === 'AVAILABLE'||current.status === 'IN_PROGRESS'
+    ? (status === 'IN_PROGRESS' ? await casRecordSceneNodeProgress(tx,fields) : await casCompleteSceneNodeState(tx,{...fields,status}))
+    : await casReevaluateSceneNodeState(tx,{...fields,status});
+  if (!updated) throw nodeError('STALE_NODE_REVISION');
+  await convergeSupersededTriageRoute(tx,{caseId:input.caseId,sourceNodeCode:'01003',newNextNodeCode:next,
+    branchReasonCode:reason,nextInputRefs:nextInputRefs(semantic)});
+  if (next && (next !== prior.nextNodeCode || current.status !== 'COMPLETED')) {
+    await materializeRoutedSceneNode(tx,{familyId:input.familyId,caseId:input.caseId,
+      scenePackageVersion:DIGITAL_USE_PACKAGE_VERSION,nodeCode:next,predecessorNodeCode:'01003',
+      targetSourceNodeCode:resolveDigitalUseRuntimeNode(next).sourceNodeCode,reasonCode:reason,inputRefs:nextInputRefs(semantic)});
+  }
+  const receipt = {familyId:input.familyId,caseId:input.caseId,actorAccountId:input.actor.accountId,
+    scenePackageVersion:DIGITAL_USE_PACKAGE_VERSION,nodeCode:'01003',nodeRevision:updated.revision,
+    routeReasonCode:reason,nextNodeCode:next,terminalCode:route?.kind==='TERMINAL'?route.terminalCode:null};
+  await insertDigitalUseNodeCompletedEvent(tx,{...receipt,inputRefs,outputRefs:semantic.outputRefs});
+  await insertDigitalUseNodeCompletedAudit(tx,receipt);
+}
+
 function manifestDescendants(nodeCode: string): ReadonlySet<string> {
   const visited = new Set<string>();
   const pending = [nodeCode];
@@ -357,7 +467,7 @@ async function convergeSupersededTriageRoute(
   const prior = await getLatestDigitalUseNodeCompletionRoute(
     tx,
     input.caseId,
-    input.sourceNodeCode
+    input.sourceNodeCode, DIGITAL_USE_PACKAGE_VERSION
   );
   const oldNext = prior?.nextNodeCode ?? null;
   if (oldNext !== null && oldNext !== input.newNextNodeCode) {
@@ -380,6 +490,11 @@ async function convergeSupersededTriageRoute(
   if (input.newNextNodeCode === null) return;
   const next = resolveDigitalUseRuntimeNode(input.newNextNodeCode);
   const existing = await getSceneNodeState(tx, input.caseId, next.nodeCode, true);
+  if (existing && oldNext===next.nodeCode && ['01002','01003'].includes(input.sourceNodeCode)
+      && (existing.status==='AVAILABLE' || existing.status==='IN_PROGRESS')) {
+    await rebindPendingTriageInputRefs(tx,{caseId:input.caseId,nodeCode:next.nodeCode,scenePackageVersion:DIGITAL_USE_PACKAGE_VERSION,
+      revision:existing.revision,inputRefs:input.nextInputRefs});
+  }
   if (existing && (existing.status === 'SKIPPED' || existing.status === 'BLOCKED')) {
     const reopened = await casReopenSceneNodeForRouteConvergence(tx, {
       caseId: input.caseId,
@@ -1239,6 +1354,7 @@ export async function completeDigitalUseNodeResponse(
   input: CompleteDigitalUseNodeInput,
   options: {
     readonly feedbackSession?: TokenPayload;
+    readonly recheckAccess?: DigitalUseRecheckAccess;
     readonly professionalReviewContent?: ProfessionalReviewContentProvider;
     readonly intakePublication?: IntakeQuestionConsumer;
     readonly intakeReferenceAuthority?: A2001FirstAnswerAuthority;
@@ -1249,6 +1365,50 @@ export async function completeDigitalUseNodeResponse(
     ) => Promise<void>;
   } = {}
 ): Promise<DigitalUseSceneResponseType> {
+  if (isProblemFormulationRecheckIntent(input.response)) {
+    if (input.nodeCode !== '01003') throw nodeError('SCENE_RESPONSE_INVALID');
+    const parsed=CompleteDigitalUseNodeRecheckRequest.safeParse({
+      targetPersonId:input.targetPersonId,expectedCaseVersion:input.expectedCaseVersion,
+      expectedNodeRevision:input.expectedNodeRevision,expectedScenePackageVersion:input.expectedScenePackageVersion,
+      ...(input.expectedIntakePublicationRef===undefined?{}:{expectedIntakePublicationRef:input.expectedIntakePublicationRef}),
+      ...(input.expectedSelectionRevision===undefined?{}:{expectedSelectionRevision:input.expectedSelectionRevision}),
+      ...(input.expectedTargetRevision===undefined?{}:{expectedTargetRevision:input.expectedTargetRevision}),
+      response:input.response,
+    });
+    if(!parsed.success)throw nodeError('SCENE_RESPONSE_INVALID');
+    if(!options.recheckAccess)throw nodeError('UNAUTHENTICATED');
+    const request=parsed.data,access=options.recheckAccess;
+    const session=readDigitalUseRecheckSession(access,input.actor.accountId);
+    // 008 alone owns the new material supersession transaction. No ordinary
+    // Scene answer transaction, CASE_PRESENT, answer CAS, or publication
+    // consumption occurs for this intent. The legacy internal supplier is
+    // deliberately absent; the explicit manual intent requires the true
+    // narrowly scoped current basis supplier.
+    let result:Awaited<ReturnType<typeof recheckDigitalUseProblemFormulation>>;
+    try{
+      result=await recheckDigitalUseProblemFormulation(pool,{
+        actor:input.actor,familyId:input.familyId,caseId:input.caseId,session,
+        idempotencyKey:input.idempotencyKey,expectedCaseVersion:request.expectedCaseVersion,
+        expectedNodeRevision:request.expectedNodeRevision,scenePackageVersion:request.expectedScenePackageVersion,
+        targetPersonId:request.targetPersonId,formulationId:request.response.expectedFormulationId,
+        formulationVersion:request.response.expectedFormulationVersion,manualReviewAction:request.response.manualReviewAction,
+      },async()=>null,(tx,ownerScope)=>buildOwnedDigitalUseRecheckCandidate(tx,{
+        familyId:input.familyId,caseId:input.caseId,targetPersonId:request.targetPersonId,
+        actorPersonId:input.actor.personId,actorAccountId:input.actor.accountId,mode:'locked-write',
+        originalAssessmentRefs:ownerScope.originalAssessmentRefs,
+        authorizeAdditionalProcessingPersons:ownerScope.authorizeAdditionalProcessingPersons,
+      }));
+    }catch(error){
+      rethrowRecheckKnownError(error);
+    }
+    if(result.status!==201){
+      rethrowRecheckKnownError(result.body);
+    }
+    return readDigitalUseRecheckSceneResponse(pool,input,access);
+  }
+  if (input.nodeCode === '01003' && Object.hasOwn(input.response, 'action')) {
+    throw nodeError('SCENE_RESPONSE_INVALID');
+  }
   const afterAdviceRequest = parseContinueAfterAdviceInstruction(input);
   const scope = {
     familyId: input.familyId,
@@ -1447,7 +1607,7 @@ export async function completeDigitalUseNodeResponse(
             !afterAdviceRequest &&
             previewCase.phase !== 'ASSESSMENT' &&
             previewNode !== null &&
-            isRecoverableTriageProjection(node.nodeCode, previewNode.status);
+            (isRecoverableTriageProjection(node.nodeCode, previewNode.status)||await isHistoricalTriageContinuation(tx,previewNode));
           const a1001CorrectionHandoff =
             !afterAdviceRequest &&
             !recoveringAfterFormulation &&
@@ -1471,6 +1631,7 @@ export async function completeDigitalUseNodeResponse(
           const executeResponse = async () => {
             const handoffCandidate =
               !recoveringAfterFormulation &&
+              (!isIntakeQuestionNode(node.nodeCode)||previewCase.phase==='ASSESSMENT')&&
               !a1001CorrectionHandoff &&
               await shouldPrepareProblemFormulationHandoff({
                 tx,
@@ -1620,6 +1781,8 @@ export async function completeDigitalUseNodeResponse(
               throw nodeError('SCENE_NODE_UNREACHABLE');
             }
 
+            const convergingTriage=reevaluatingTriage||await isHistoricalTriageContinuation(tx,current);
+
             // The original receipt and private entry commit atomically. No shared projection is written.
             if (isFeedback) return { status: 200, body: await currentSceneEnvelope(tx, input.caseId) };
 
@@ -1659,7 +1822,7 @@ export async function completeDigitalUseNodeResponse(
                     outputRefs: semantic.outputRefs,
                   });
               if (!progressed) throw nodeError('STALE_NODE_REVISION');
-              if (reevaluatingTriage) {
+              if (convergingTriage) {
                 await convergeSupersededTriageRoute(tx, {
                   caseId: input.caseId,
                   sourceNodeCode: node.nodeCode,
@@ -1698,7 +1861,7 @@ export async function completeDigitalUseNodeResponse(
                     outputRefs: semantic.outputRefs,
                   });
               if (!blocked) throw nodeError('STALE_NODE_REVISION');
-              if (reevaluatingTriage) {
+              if (convergingTriage) {
                 await convergeSupersededTriageRoute(tx, {
                   caseId: input.caseId,
                   sourceNodeCode: node.nodeCode,
@@ -1788,6 +1951,10 @@ export async function completeDigitalUseNodeResponse(
             }
 
             const route = routeSemantic(node, semantic);
+            if(isIntakeQuestionNode(node.nodeCode)&&route.kind==='NODE'&&route.nextNodeCode==='A2003'&&caseRow.phase!=='ASSESSMENT'&&!await hasExistingA2003ReviewBasis(tx,input)){
+              if(convergingTriage)await convergeSupersededTriageRoute(tx,{caseId:input.caseId,sourceNodeCode:node.nodeCode,newNextNodeCode:null,branchReasonCode:'PROBLEM_FORMULATION_CARRIER_UNAVAILABLE',nextInputRefs:nextInputRefs(semantic)});
+              return {status:200,body:await recordBlockedHandoffCandidate(tx,input,node,semantic,'PROBLEM_FORMULATION_CARRIER_UNAVAILABLE')};
+            }
 
             const completed = reevaluatingTriage
               ? await casReevaluateSceneNodeState(tx, {
@@ -1830,7 +1997,7 @@ export async function completeDigitalUseNodeResponse(
               terminalCode = route.terminalCode;
             }
 
-            if (reevaluatingTriage) {
+            if (convergingTriage) {
               await convergeSupersededTriageRoute(tx, {
                 caseId: input.caseId,
                 sourceNodeCode: node.nodeCode,
@@ -1856,6 +2023,9 @@ export async function completeDigitalUseNodeResponse(
                 reasonCode: route.reasonCode,
                 inputRefs: nextInputRefs(semantic),
               });
+              if (convergingTriage && node.nodeCode === '01002' && next.nodeCode === '01003') {
+                await refreshExistingRelationshipDecision(tx, input, targetPersonId, nextInputRefs(semantic));
+              }
               if (
                 node.nodeCode === 'A2007' &&
                 routed.node_code === 'A2010' &&

@@ -1411,3 +1411,6 @@ A1001现行产品正文（Docs/V1产品需求.md:858–885）明确要求设备�
 本窄范围产品/架构未决歧义为0：现有字段的表达限制已通过保留原合同、未知设备不提交而非新增状态明确关闭；没有必须新增且缺咨询师依据的专业判断，不索取素材，不伪造专业发布。Plan须由Planning AI 2根据此精确Spec Blob继续，选择并验证实际内容版本/生成组件工程投影；若生成链无法无损表达请求输入，应报告技术阻断，不退化为any或改变本验收。相关Plan/Checklist/Tasks/Analyze/Audit 1/Planning Freeze和Owner开发授权尚未在本增量完成，实施、真实PG/HTTP/CI及生产/微信验收均NOT VERIFIED。
 
 规范任务入口仍为[tasks.md 的 FE004 A1001 product fact collection 区段](tasks.md#fe004-a1001-product-fact-collection)；这里只交接冻结Spec，不修改任务、勾选历史任务或替Planning AI 2/Audit 2记录结论。PR阶段记录由父会话发布，绑定编辑后Spec Blob与本基线Head；不以本文中的历史准入或Spec Freeze本身授权开发。
+
+## M1-1.3 同案重核有限增量
+[Scope / Specify / Clarify / Acceptance：01003 实质更正后回核并继续](m1-same-case-recheck/spec.md)。仅补原案真实可达的重核路径，依 008 中央归属，不新增临床/发布规则或改写现行 canonical 合同；后续以精确冻结与批准准入。

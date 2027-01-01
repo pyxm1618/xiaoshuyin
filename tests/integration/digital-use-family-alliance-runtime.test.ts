@@ -670,6 +670,22 @@ describe('Slice 13 FAMILY_ALLIANCE canonical runtime', () => {
           expectedTargetRevision: target.revision,
         }
       );
+      if (family.code === 'TIME_MANAGEMENT' || family.code === 'FAMILY_RELATIONSHIP') {
+        const detail = await app.inject({method:'GET',url:`/api/v1/cases/${f.caseId}/scene/nodes/${family.nodes[3]}`,
+          headers:auth(f.manager.token)});
+        expect(detail.statusCode,detail.body).toBe(200);
+        expect(detail.json().content).toMatchObject({availability:'UNAVAILABLE',body:null});
+        expect(helpResponse.statusCode,helpResponse.body).toBe(503);
+        expect(helpResponse.json().code).toBe('DEPENDENCY_UNAVAILABLE');
+        body = await getScene(f);
+        const after = body.targets.find((item:any)=>item.targetCode === family.code);
+        expect(after.revision).toBe(target.revision);
+        expect(after.helpHistoryRefs).toHaveLength(0);
+        const notes = await admin.query('SELECT count(*)::int AS n FROM assertions WHERE case_id=$1 AND content LIKE $2',
+          [f.caseId,'DUFA:v1:'+family.nodes[3]+'.help_note:%']);
+        expect(notes.rows[0].n).toBe(0);
+        continue;
+      }
       expect(helpResponse.statusCode, `${family.nodes[3]} ${helpResponse.body}`).toBe(200);
       body = helpResponse.json();
       target = body.targets.find((item: any) => item.targetCode === family.code);
@@ -738,10 +754,11 @@ describe('Slice 13 FAMILY_ALLIANCE canonical runtime', () => {
     );
     expect(history.rows).toHaveLength(10);
     // Owner decision D1: every target keeps selection + TARGET + FEASIBILITY +
-    // PROGRESS + HELP, except Emotion Regulation 1, which has no FEASIBILITY.
+    // PROGRESS + HELP, except Emotion Regulation 1 (no FEASIBILITY), and two
+    // sources which contain no help (no fake VIEWED revision).
     expect(
       history.rows.every(
-        (row) => row.n === (row.target_code === 'EMOTION_REGULATION_1' ? 4 : 5)
+        (row) => row.n === (['EMOTION_REGULATION_1','TIME_MANAGEMENT','FAMILY_RELATIONSHIP'].includes(row.target_code) ? 4 : 5)
       )
     ).toBe(true);
 
