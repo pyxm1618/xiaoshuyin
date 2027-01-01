@@ -1,3 +1,4 @@
+import {quoteSpan} from '../support/goal-v3-observation-fixture.js';
 import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/intake-publication.js';
 import { login } from '../setup/api.js';
 import { randomUUID } from 'node:crypto';
@@ -238,10 +239,10 @@ async function setupDigitalUseConfirmedFormulationScenario(
   };
 }
 
-async function origin(completeA2010=false){
+async function origin(completeA2010=false,authoredObservation?:string){
   const c=await setupDigitalUseConfirmedFormulationScenario({completeA2010});
   const url=await c.app.listen({host:'127.0.0.1',port:0});
-  const text='  Today we stopped at seven.\nThis is my observation. 今天。 ';
+  const text=authoredObservation??'  Today we stopped at seven.\nThis is my observation. 今天。 ';
   const payload={mode:'FIRST_GOAL_BASELINE',expectedCaseVersion:c.caseVersion,formulationId:c.pfId,formulationVersion:c.pfVersion,content:text};
   async function req(method:string,path:string,token:string|undefined,body?:unknown,headers:Record<string,string>={}) {
     const h:Record<string,string>={...headers}; if(token)h.authorization='Bearer '+token;
@@ -308,19 +309,26 @@ it('one new prospective original survives real logout and relogin; GET and selec
 },90000);
 
 it('holds an old confirm across an edit, recovers the author original on fresh login, and commits the repaired current goal only once',async()=>{
- const c=await origin(true);
+ const c=await origin(true,'本周晚饭一起坐下三次，希望下周多一起吃饭');
  try{
   const raw=await c.post();expect(raw.status).toBe(201);let token=c.token,version=c.caseVersion;
   const post=(body:unknown,v=version,key=randomUUID())=>c.req('POST',c.casePath+'/goals',token,body,{'If-Match':'"case-v'+v+'"','Idempotency-Key':key});
-  const clarification={"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"一起按时吃饭","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":0,"condition":"不延后睡觉","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":1,"condition":"不妨碍必要联系","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":2,"condition":"有分歧时暂停","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}};
+  const oldClarification={"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"一起按时吃饭","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":0,"condition":"不延后睡觉","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":1,"condition":"不妨碍必要联系","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":2,"condition":"有分歧时暂停","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}};
+  const source={type:'DIALOGUE_MESSAGE',id:raw.body.id};
+  const clarification={...oldClarification,statementVersion:'PERSONAL_GOAL_V3',adoption:'ADOPTED',
+    realityChange:{definition:{who:'SELF_AND_TARGET',context:'晚饭',event:'一起坐下',recognizer:'家长和孩子在餐桌旁一起坐下准备吃饭'},
+      measurement:{kind:'EVENT_COUNT',countUnit:'TIMES',episodeStart:'家长和孩子在餐桌旁一起坐下',episodeEnd:'一顿晚饭结束'},
+      baseline:{ref:source,recordedAt:raw.body.recordedAt,reportWindow:'本周',reportClause:quoteSpan(c.text,'本周晚饭一起坐下三次'),
+        windowSpan:quoteSpan(c.text,'本周'),contextSpan:quoteSpan(c.text,'晚饭'),eventSpan:quoteSpan(c.text,'一起坐下'),valueSpan:quoteSpan(c.text,'三次'),value:3},
+      comparison:{direction:'INCREASE'}}};
   const goal={operation:'SAVE',problemFormulationId:c.pfId,problemFormulationVersion:c.pfVersion,baselineRefs:[{type:'DIALOGUE_MESSAGE',id:raw.body.id}],
     targetDescription:'一起按时吃饭',observationMethod:'饭后自己记录是否都在场',observationWindow:'未来一周',
     protectiveConditions:['不延后睡觉','不妨碍必要联系','有分歧时暂停'],parentActions:['家长先收好自己的手机'],reviewPoint:'周六饭后',
-    dependencyRefs:c.formulation.dependencyRefs,participantResponsibilities:[],clarification};
+    dependencyRefs:[...c.formulation.dependencyRefs,{type:'EVIDENCE',evidence:source}],participantResponsibilities:[],clarification};
   const read=()=>c.req('GET',c.casePath+'/goals/current',token);
   const first=await post(goal);expect(first.status,JSON.stringify(first.body)).toBe(201);version=first.body.caseVersion;
   const firstView=await read(),basis=firstView.body.confirm.basis;expect(basis).toMatchObject({goalVersion:1,caseVersion:version});
-  const middle=await post({...goal,observationWindow:'下一周',clarification:{...clarification,protections:{sleep:clarification.protections.sleep,familyConflict:clarification.protections.familyConflict}}});
+  const middle=await post({...goal,observationWindow:'下一周',clarification:{...clarification,adoption:'DRAFT',protections:{sleep:clarification.protections.sleep,familyConflict:clarification.protections.familyConflict}}});
   expect(middle.status,JSON.stringify(middle.body)).toBe(201);version=middle.body.caseVersion;expect(middle.body.goalVersion).toBe(2);
   const cmd1={operation:'CONFIRM',goalId:basis.goalId,goalVersion:basis.goalVersion},cmd2={...cmd1,goalId:middle.body.goalId,goalVersion:2};
   expect((await post(cmd1,basis.caseVersion)).status).toBe(409);expect((await post(cmd1)).status).toBe(409);expect((await post(cmd2)).status).toBe(409);
@@ -520,7 +528,7 @@ it('each actual processing subject, including the valid minor target, must have 
 },90000);
 
 it('RR5 explicit withdrawn last protection becomes the actual current draft across cold login; a genuinely completed successor alone may confirm',async()=>{
- const c=await origin(true);
+ const c=await origin(true,'本周早晨我先听完再回应三次，希望下一周增加这样的回应');
  try {
   const raw=await c.post();expect(raw.status).toBe(201);
   let token=c.token,version=c.caseVersion;
@@ -528,18 +536,24 @@ it('RR5 explicit withdrawn last protection becomes the actual current draft acro
   const read=()=>c.req('GET',c.casePath+'/goals/current',token);
   const target='本人白天先听完再回应，不要求孩子改变睡觉或联系安排';
   const condition='只在原本约定的早晨交谈，不影响原有安排';
-  const ready={statementVersion:'PERSONAL_GOAL_V2',intent:'OBSERVABLE_CHANGE',observableChange:target,reduction:'NO',protections:{
+  const source={type:'DIALOGUE_MESSAGE',id:raw.body.id};
+  const ready={statementVersion:'PERSONAL_GOAL_V3',adoption:'ADOPTED',intent:'OBSERVABLE_CHANGE',observableChange:target,reduction:'NO',protections:{
    sleep:{kind:'PROVIDED',index:0,condition,caregiverAction:'本人只在约定早晨沟通',observation:'本人核对原作息是否保持'},
    necessaryLearningOrContact:{kind:'NOT_APPLICABLE',reason:'只记录成人自己的回应，不改变学习或联系安排'},
    familyConflict:{kind:'NOT_APPLICABLE',reason:'不要求别人参与新协商，只核对本人一次既有回应'}}};
+  const realityChange={definition:{who:'SELF',context:'早晨',event:'我先听完再回应',recognizer:'对方停止说话后本人开始回应'},
+      measurement:{kind:'EVENT_COUNT',countUnit:'TIMES',episodeStart:'本人听完对方的话才开始回应',episodeEnd:'此次回应结束'},
+      baseline:{ref:source,recordedAt:raw.body.recordedAt,reportWindow:'本周',reportClause:quoteSpan(c.text,'本周早晨我先听完再回应三次'),
+        windowSpan:quoteSpan(c.text,'本周'),contextSpan:quoteSpan(c.text,'早晨'),eventSpan:quoteSpan(c.text,'我先听完再回应'),valueSpan:quoteSpan(c.text,'三次'),value:3},comparison:{direction:'INCREASE'}};
+  Object.assign(ready,{realityChange});
   const base={operation:'SAVE',problemFormulationId:c.pfId,problemFormulationVersion:c.pfVersion,baselineRefs:[{type:'DIALOGUE_MESSAGE',id:raw.body.id}],
     targetDescription:target,observationMethod:'本人约定时间后核对一条记录',observationWindow:'下一周',
-    protectiveConditions:[condition],parentActions:['本人先听完再回应'],reviewPoint:'下周本人回看',dependencyRefs:c.formulation.dependencyRefs,participantResponsibilities:[]};
+    protectiveConditions:[condition],parentActions:['本人先听完再回应'],reviewPoint:'下周本人回看',dependencyRefs:[...c.formulation.dependencyRefs,{type:'EVIDENCE',evidence:source}],participantResponsibilities:[]};
   const v1=await req({...base,clarification:ready});expect(v1.status,JSON.stringify(v1.body)).toBe(201);version=v1.body.caseVersion;
   expect((await read()).body.confirm.decision).toBe('ALLOWED');
   const old= (await c.adminPool.query('SELECT target_description,protective_conditions,clarification,observation_method,parent_actions FROM goals WHERE goal_id=$1 AND version=1',[v1.body.goalId])).rows[0];
   const previousVersion=version, key=randomUUID();
-  const withdrawn={...base,protectiveConditions:[],clarification:{...ready,protections:{...ready.protections,sleep:{kind:'UNKNOWN'}}}};
+  const withdrawn={...base,protectiveConditions:[],clarification:{...ready,adoption:'DRAFT',protections:{...ready.protections,sleep:{kind:'UNKNOWN'}}}};
   const v2=await req(withdrawn,version,key);expect(v2.status,JSON.stringify(v2.body)).toBe(201);version=v2.body.caseVersion;
   expect(v2.body).toMatchObject({goalVersion:2,confirmationState:'UNCONFIRMED',phase:'GOALS'});
   expect((await req({operation:'CONFIRM',goalId:v1.body.goalId,goalVersion:1})).status).toBe(409);
