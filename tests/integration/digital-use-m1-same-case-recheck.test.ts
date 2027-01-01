@@ -41,7 +41,13 @@ afterAll(async () => {
 async function buildGoalTestApp() {
   process.env['SESSION_SECRET'] = TEST_SESSION_SECRET;
   let intakeFixture:Awaited<ReturnType<typeof prepareIntakeFixture>>;
-  const app = await buildApp({ intakePublication:intakeTestConsumer(()=>intakeFixture) });
+  let publicationCalls=0;
+  const consumer=intakeTestConsumer(()=>intakeFixture);
+  const app = await buildApp({ intakePublication:{
+    ...consumer,authority:{...consumer.authority,selectCurrent:(...args)=>{
+      publicationCalls++;return consumer.authority.selectCurrent(...args);
+    }}
+  } });
   await app.ready();
   let closingAdminPool = false;
   const adminPool = new pg.Pool({ connectionString: process.env['TEST_ADMIN_DATABASE_URL'] }).on(
@@ -53,15 +59,16 @@ async function buildGoalTestApp() {
   );
   const appPool=new pg.Pool({connectionString:process.env['DATABASE_URL']});
   try{intakeFixture=await prepareIntakeFixture(app,adminPool,appPool);}
-  finally{await appPool.end();}
+  catch(error){await Promise.all([appPool.end(),adminPool.end(),app.close()]);throw error;}
   return {
     app,
     adminPool,
     retire:(code:string)=>intakeFixture.retire(code),
+    publicationUseCount:()=>publicationCalls,
     close: async () => {
       closingAdminPool = true;
       await app.close();
-      await adminPool.end();
+      await Promise.all([adminPool.end(),appPool.end()]);
     },
   };
 }
@@ -184,7 +191,7 @@ async function setupDigitalUseConfirmedFormulationScenario(
     return {
       app,
       adminPool,
-      manager,loginCode,retire:harness.retire,
+      manager,loginCode,retire:harness.retire,publicationUseCount:harness.publicationUseCount,
       familyId,
       caseId,
       casePath,
@@ -233,7 +240,7 @@ async function setupDigitalUseConfirmedFormulationScenario(
   return {
     app,
     adminPool,
-    manager,loginCode,retire:harness.retire,
+    manager,loginCode,retire:harness.retire,publicationUseCount:harness.publicationUseCount,
     familyId,
     caseId,
     casePath,
@@ -265,6 +272,7 @@ it.each(modes)('real 012 same-case recovery / %s',async mode=>{
   // consent. This is the original legal adult caregiver / 14-17 target.
   const c=await setupDigitalUseConfirmedFormulationScenario({direct,completeA2010:false,confirmFormulation:false});
   let consentId:string|undefined;
+  let afterRetirementPublicationCalls:number|undefined;
   const {app,manager,caseId,familyId,targetPersonId,casePath,adminPool}=c;
   let token=manager.token;
   try{
@@ -384,10 +392,23 @@ it.each(modes)('real 012 same-case recovery / %s',async mode=>{
       }
       expect((await answer('01003',{state:'KNOWN',selection:'B'})).status).toBe(200);
       if(mode==='retiredQuestion'){
+        const stillValid=await read('/scene/nodes/01003');
+        const oldScene=await read('/scene'),node=oldScene.nodes.find((n:any)=>n.nodeCode==='01003');
+        expect(typeof stillValid.content.intakePublicationRef).toBe('string');
         await c.retire('01003'); // actual original professional fixture retirement
         const oldPrompt=await request('/scene/nodes/01003');
         expect(oldPrompt.status===200?oldPrompt.body.content?.intakePublicationRef===undefined:
           [409,422,503].includes(oldPrompt.status)).toBe(true);
+        const beforeStale=await snap();
+        const oldAnswer=await request(nodePath('01003'),{
+          targetPersonId,expectedCaseVersion:oldScene.caseVersion,expectedNodeRevision:node.revision,
+          expectedScenePackageVersion:'v1',expectedIntakePublicationRef:stillValid.content.intakePublicationRef,
+          response:{state:'KNOWN',selection:'A'}
+        },randomUUID());
+        expect([409,422,503]).toContain(oldAnswer.status);
+        const stale=await snap();
+        for(const name of ['a','o','nodes','p','c','artifacts','events','audits'] as const)expect(stale[name]).toEqual(beforeStale[name]);
+        afterRetirementPublicationCalls=c.publicationUseCount();
       }
       expect(await q("select * from assertions where case_id=$1 and content like 'DUA:v1:01002.emotion:%' order by id")).toEqual(stableEmotion);
       const held=await snap();expect(held.c.phase).toBe('GOALS');
@@ -397,6 +418,7 @@ it.each(modes)('real 012 same-case recovery / %s',async mode=>{
       if(historical){await throughTimeline();const stop=await answer('A2010',{action:'GENERATE_SUMMARY'});
         expect(stop.status).toBe(409);expect(stop.body.code).toBe('PROBLEM_FORMULATION_REQUIRED');await cold();}
       const before=await snap(),opt=await request(vpath);expect(opt.status).toBe(200);expect(opt.cache).toMatch(/private.*no-store/);
+      if(mode==='retiredQuestion')expect(c.publicationUseCount()).toBe(afterRetirementPublicationCalls);
       const v=opt.body;expect(v).toMatchObject({status:'AVAILABLE',caseId,targetPersonId,formulationId:original.id,formulationVersion:original.version,
         manualReview:mode==='append'?'PRESERVABLE_APPEND':manual?'SEPARATE_REVIEW_REQUIRED':'AUTOMATIC_ONLY'});
       expect(v.allowedActions).toEqual(['RECHECK_PROBLEM_FORMULATION']);
@@ -434,6 +456,7 @@ it.each(modes)('real 012 same-case recovery / %s',async mode=>{
       const replies=mode==='changed'?await Promise.all([attempt(),attempt()]):[await attempt()];
       for(const rr of replies){expect(rr.status,JSON.stringify(rr.body)).toBe(200);expect(rr.body.caseId).toBe(caseId);}
 
+      if(mode==='retiredQuestion')expect(c.publicationUseCount()).toBe(afterRetirementPublicationCalls);
       const state=await snap();expect(state.c.phase).toBe('PROBLEM_FORMULATION');expect(state.p.length).toBe(before.p.length+1);
       expect(state.p.at(-1)).toMatchObject({supersedes_version:original.version,status:'PRESENTED',review_state:'CURRENT'});
       expect(state.p.find((p:any)=>p.id===original.id).status).toBe('SUPERSEDED');
@@ -527,5 +550,6 @@ it.each(modes)('real 012 same-case recovery / %s',async mode=>{
     const end=await snap();expect(end.c.phase).toBe('PLANNING');expect(end.goals.find((g:any)=>g.goal_id===saved.goalId&&g.version===saved.goalVersion)).toMatchObject({confirmation_state:'CONFIRMED'});
     await cold();const out=await read('/goals/current');expect(out.goal).toMatchObject({goalId:saved.goalId,goalVersion:saved.goalVersion,confirmationState:'CONFIRMED',boundFormulation:{state:'AVAILABLE',formulationId:accepted.id,formulationVersion:accepted.version}});
     expect((await snap()).c.phase).toBe('PLANNING');
+    if(mode==='retiredQuestion')expect(c.publicationUseCount()).toBe(afterRetirementPublicationCalls);
   }finally{await c.cleanup();}
 },120000);
