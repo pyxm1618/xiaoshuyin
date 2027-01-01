@@ -71,13 +71,7 @@ import {
   withIdentityTransaction,
   withRlsTransaction,
 } from '../db/tx.js';
-import {
-  bindCurrentGoalObservation,
-  currentGoalObservationPointer,
-  firstGoalBaselineBasis,
-  lockCurrentGoalObservationBasis,
-  prepareCurrentGoalObservation,
-} from '../services/goals.js';
+import { bindCurrentGoalObservation, currentGoalObservationPointer, firstGoalBaselineBasis, lockCurrentGoalObservationBasis, prepareCurrentGoalObservation } from '../services/goals.js';
 import { withAuthorizedCaseRead } from '../auth/case-read-release.js';
 import { requireCurrentFamily } from '../family-context.js';
 import { lockA2001ModelPurpose } from '../services/a2001-model-purpose.js';
