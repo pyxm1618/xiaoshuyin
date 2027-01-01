@@ -545,12 +545,12 @@ interface RecheckTriageScope {
 // Match the existing current-target DUA adapter, but enumerate only refs
 // before acquiring source authority. Never interpret a partially accessible
 // triage snapshot: an omitted report could change conflict or priority.
-const RECHECK_TRIAGE_SCOPE = `a.family_id = $1 AND a.case_id = $2
-  AND a.subject_person_id = $3 AND a.kind = 'STATEMENT'
-  AND a.content LIKE 'DUA:v1:%'
-  AND (a.valid_from IS NULL OR a.valid_from <= $4)
-  AND (a.valid_until IS NULL OR a.valid_until > $4)
+const RECHECK_DUA_CASE_SCOPE = `a.family_id = $1 AND a.case_id = $2
+  AND a.kind = 'STATEMENT' AND a.content LIKE 'DUA:v1:%'
   AND NOT EXISTS (SELECT 1 FROM assertions successor WHERE successor.supersedes_id = a.id)`;
+const RECHECK_TRIAGE_SCOPE = `${RECHECK_DUA_CASE_SCOPE} AND a.subject_person_id = $3
+  AND (a.valid_from IS NULL OR a.valid_from <= $4)
+  AND (a.valid_until IS NULL OR a.valid_until > $4)`;
 
 export async function listAccessibleDigitalUseRecheckTriageRefs(
   tx: Tx,
@@ -568,9 +568,29 @@ export async function listAccessibleDigitalUseRecheckTriageRefs(
 export async function readAccessibleDigitalUseRecheckTriage(
   tx: Tx,
   input: RecheckTriageScope
-): Promise<{ refs: EvidenceRef[]; rows: SceneEvidenceStatementRow[] } | null> {
+): Promise<{ refs: EvidenceRef[]; rows: SceneEvidenceStatementRow[]; nextSourceActivationAt: Date | null } | null> {
   const refs = await listAccessibleDigitalUseRecheckTriageRefs(tx, input);
   if (refs === null) return null;
+  // The current target triage and the existing deterministic candidate's own
+  // A200x reports (except target-owned observed_effect) can gain a source
+  // through time alone. Read only the earliest possible activation metadata
+  // under the held Family/Case owner locks; no pending source body or ID is
+  // disclosed, including sources not individually available to this actor.
+  // Anchor at transaction_timestamp(), not the later triage sample: the
+  // existing candidate reader uses now() for its current Evidence windows.
+  const { rows: [activation] } = await tx.query<{ next_activation_at: Date | null }>(
+    `SELECT MIN(a.valid_from) AS next_activation_at FROM assertions a
+      WHERE ${RECHECK_DUA_CASE_SCOPE}
+        AND (a.subject_person_id = $3 OR
+          (a.subject_person_id = app_person_id()
+            AND starts_with(a.content, 'DUA:v1:a200')
+            AND NOT starts_with(a.content, 'DUA:v1:a2003.observed_effect:')))
+        AND a.valid_from > transaction_timestamp()
+        AND (a.valid_until IS NULL OR a.valid_until > a.valid_from)`,
+    [input.familyId, input.caseId, input.targetPersonId]
+  );
+  if (!activation || (activation.next_activation_at !== null &&
+      (!(activation.next_activation_at instanceof Date) || !Number.isFinite(activation.next_activation_at.getTime())))) return null;
   const { rows } = await tx.query<SceneEvidenceStatementRow>(
     `SELECT a.id, a.family_id, a.case_id, a.subject_person_id, a.source_person_id,
             a.content, a.confirmation_status, a.conflict_group_id, a.recorded_at
@@ -579,7 +599,7 @@ export async function readAccessibleDigitalUseRecheckTriage(
     [input.familyId, input.caseId, input.targetPersonId, input.asOf, refs.map(({ id }) => id)]
   );
   if (rows.length !== refs.length) return null;
-  return { refs, rows };
+  return { refs, rows, nextSourceActivationAt: activation.next_activation_at };
 }
 
 export async function resolveEvidenceRefs(

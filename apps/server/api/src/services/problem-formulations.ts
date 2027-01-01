@@ -2400,6 +2400,10 @@ export async function recheckDigitalUseProblemFormulation(
         if (triage === null) {
           throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'formulation source is unavailable for this purpose');
         }
+        // An already scheduled source can become current before the candidate
+        // is built, even though no competing writer can change the locked Case.
+        // Do not use an earlier transaction-time source set across activation.
+        await assertReleaseDeadline(policyUntil, triage.nextSourceActivationAt);
         // Preserve the existing evaluator and its priority: only the complete
         // source-authorized snapshot may establish this positive-impact route.
         if (evaluateIntegratedTriage(projectIntegratedTriageEvidence(triage.rows)).outcome !== 'A2003') {
@@ -2487,7 +2491,13 @@ export async function recheckDigitalUseProblemFormulation(
             throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'formulation source unavailable at settlement');
           }
           const evidenceUntil = await currentEvidenceDeadline(refs, basisAt);
-          await assertReleaseDeadline(deadline, evidenceUntil);
+          const activationAt = triage.nextSourceActivationAt;
+          const sourceUntil = activationAt !== null && (evidenceUntil === null || activationAt < evidenceUntil)
+            ? activationAt : evidenceUntil;
+          // Both disappearance of an admitted source and appearance of a new
+          // applicable source invalidate the earlier candidate. The release
+          // clock must still be the final SQL after all of these reads.
+          await assertReleaseDeadline(deadline, sourceUntil);
         };
         await assertCurrentSettlement();
         const resolutionResult = await resolveProblemFormulationReviewState(tx, {

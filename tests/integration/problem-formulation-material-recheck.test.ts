@@ -3,8 +3,10 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import * as central from '../../apps/server/api/src/services/problem-formulations.js';
-import { buildDigitalUseProblemFormulationCandidate } from '../../apps/server/api/src/services/digital-use-problem-formulation.js';
-import { listFormulationAccessibleEvidenceRefs, recordStatement, type ProblemFormulationContent } from '@xiaoshuyin/domain';
+import { buildDigitalUseProblemFormulationCandidate, readDigitalUseProblemFormulationSources } from '../../apps/server/api/src/services/digital-use-problem-formulation.js';
+import { projectIntegratedTriageEvidence } from '../../apps/server/api/src/services/digital-use-triage-evidence.js';
+import { evaluateIntegratedTriage } from '@xiaoshuyin/scenes/digital-use';
+import { listFormulationAccessibleEvidenceRefs, readAccessibleDigitalUseRecheckTriage, recordStatement, type ProblemFormulationContent } from '@xiaoshuyin/domain';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { buildApp } from '../../apps/server/api/src/app.js';
 import { signToken, verifyToken } from '../../apps/server/api/src/auth/session-token.js';
@@ -869,5 +871,142 @@ it('M1PF C01 physical post-receipt authority revalidation crosses a real Evidenc
     expect(proof.settlementPrecedingStatements).toEqual([expect.stringContaining('clock_timestamp() AS release_at')]);
     expect(await fx.snapshot()).toEqual(before);
     expect(await count()).toBe(slotsBefore);
+  }finally{await fx.cleanup()}
+},60_000);
+
+
+// Time windows of actual persisted Evidence, not a mock clock, simulated
+// clinical rule or administrative mutation. The existing 003 owner accepts
+// these synthetic structured statements and their future validFrom.
+async function futureRecheckMaterial(scope:'target'|'actor') {
+  const fx=await preparedRecheck();
+  try{
+    const {rows:[clock]}=await fx.adminPool.query("SELECT clock_timestamp()+interval '6 seconds' AS deadline");
+    const deadline=clock.deadline as Date;
+    const ctx={...fx.input.actor,familyId:fx.familyId,purpose:'FAMILY_MANAGEMENT'};
+    const evidence=await withRlsTransaction(fx.pool,ctx,
+      tx=>recordStatement(tx,{familyId:fx.familyId,caseId:fx.caseId,actorAccountId:fx.manager.accountId,
+        actorPersonId:fx.manager.personId,purpose:'FAMILY_MANAGEMENT'},{
+        subjectPersonId:scope==='target'?fx.targetPersonId:fx.manager.personId,
+        sourcePersonId:fx.manager.personId,sourceKind:scope==='target'?'OTHER_MEMBER_RELAY':'SELF_STATEMENT',
+        occurredTimeState:'UNKNOWN',confirmationStatus:'UNCONFIRMED',validFrom:deadline,
+        content:scope==='target'
+          ? 'DUA:v1:01003.family_relationship:'+JSON.stringify({state:'KNOWN',selection:'F'})
+          : 'DUA:v1:a2003.reason:'+JSON.stringify({state:'KNOWN',text:'隔离试验未来生效的本人说明'})
+      }));
+    const allowed=await withRlsTransaction(fx.pool,ctx,
+      tx=>listFormulationAccessibleEvidenceRefs(tx,fx.caseId,[{type:'ASSERTION',id:evidence.id}]));
+    expect(allowed).toEqual([{type:'ASSERTION',id:evidence.id}]);
+    const count=async()=>Number((await fx.adminPool.query(
+      "SELECT count(*) AS n FROM idempotency_keys WHERE actor_account_id=$1 AND command_type='PROBLEM_FORMULATION_REVIEW_RESOLVE'",
+      [fx.manager.accountId])).rows[0].n);
+    const read=async()=>withRlsTransaction(fx.pool,ctx,async(tx)=>{
+      const {rows:[clock]}=await tx.query('SELECT clock_timestamp() AS t');
+      const asOf=clock.t as Date;
+      const snapshot=await readAccessibleDigitalUseRecheckTriage(tx,{familyId:fx.familyId,caseId:fx.caseId,
+        targetPersonId:fx.targetPersonId,asOf});
+      expect(snapshot).not.toBeNull();
+      const sources=await readDigitalUseProblemFormulationSources(tx,{actor:fx.input.actor,familyId:fx.familyId,caseId:fx.caseId});
+      return {asOf,refCount:snapshot!.refs.length,triageHasFuture:snapshot!.refs.some(r=>r.id===evidence.id),
+        outcome:evaluateIntegratedTriage(projectIntegratedTriageEvidence(snapshot!.rows)).outcome,
+        candidateHasFuture:sources.ok&&sources.refs.some(r=>r.id===evidence.id)};
+    });
+    return {...fx,evidence,deadline,count,read};
+  }catch(e){await fx.cleanup();throw e}
+}
+
+it('M1PF C01 future validFrom boundary permits ordinary settlement while the complete source snapshot is still current',async()=>{
+  const fx=await futureRecheckMaterial('target');
+  try{
+    const before=await fx.read();
+    expect(before.asOf.getTime()).toBeLessThan(fx.deadline.getTime());
+    expect(before).toMatchObject({outcome:'A2003',triageHasFuture:false,candidateHasFuture:false});
+    const slotsBefore=await fx.count();
+    const proof=await observeC01Sql(fx.pool,()=>central.recheckDigitalUseProblemFormulation(fx.pool,fx.input,async(tx)=>{
+      const candidate=await fx.candidate(tx);
+      expect(candidate).not.toBeNull();
+      expect(candidate!.dependencyRefs.some(d=>d.type==='EVIDENCE'&&d.evidence.id===fx.evidence.id)).toBe(false);
+      return candidate;
+    }));
+    const {rows:[afterClock]}=await fx.adminPool.query('SELECT clock_timestamp() AS t');
+    expect((afterClock.t as Date).getTime()).toBeLessThan(fx.deadline.getTime());
+    expect(proof.value.status).toBe(201);
+    expect(proof.settlementPrecedingStatements).toEqual([expect.stringContaining('clock_timestamp() AS release_at')]);
+    expect(await fx.count()-slotsBefore).toBe(1);
+    expect((await fx.snapshot()).pf).toHaveLength(2);
+    console.log('C01_VALID_FROM_WITHIN_WINDOW '+JSON.stringify({outcome:before.outcome,refs:before.refCount,
+      futureExcluded:!before.triageHasFuture,status:proof.value.status,receiptDelta:await fx.count()-slotsBefore}));
+  }finally{await fx.cleanup()}
+},60_000);
+
+it.each(['target','actor'] as const)('M1PF C01 future validFrom boundary crossing during post-receipt authority queries rolls back stale candidate (%s source)',async(scope)=>{
+  const fx=await futureRecheckMaterial(scope);
+  try{
+    const sourceBefore=await fx.read(), before=await fx.snapshot(), slotsBefore=await fx.count();
+    expect(sourceBefore.asOf.getTime()).toBeLessThan(fx.deadline.getTime());
+    expect(sourceBefore).toMatchObject({outcome:'A2003',triageHasFuture:false,candidateHasFuture:false});
+    let wroteReceipt=false,sleptAfterAuthorityRead=false,supplierCalls=0;
+    const proof=await observeC01Sql(fx.pool,()=>central.recheckDigitalUseProblemFormulation(fx.pool,fx.input,async(tx)=>{
+      supplierCalls++;
+      const candidate=await fx.candidate(tx);
+      expect(candidate).not.toBeNull();
+      expect(candidate!.dependencyRefs.some(d=>d.type==='EVIDENCE'&&d.evidence.id===fx.evidence.id)).toBe(false);
+      return candidate;
+    }).then(value=>({value,error:null}),error=>({value:null,error})),async(statement,query)=>{
+      if(/^UPDATE idempotency_keys\b/i.test(statement.trim()))wroteReceipt=true;
+      if(wroteReceipt&&!sleptAfterAuthorityRead&&/source_kind, valid_from, valid_until, supersedes_id/i.test(statement)){
+        sleptAfterAuthorityRead=true;
+        const beforeSleep=(await query('SELECT clock_timestamp() AS t')).rows[0].t as Date;
+        expect(beforeSleep.getTime()).toBeLessThan(fx.deadline.getTime());
+        await query("SELECT pg_sleep(GREATEST(0,extract(epoch FROM $1::timestamptz-clock_timestamp()))::double precision+0.12)",[fx.deadline]);
+      }
+    });
+    const sourceAfter=await fx.read(), after=await fx.snapshot();
+    expect(sourceAfter.asOf.getTime()).toBeGreaterThanOrEqual(fx.deadline.getTime());
+    if(scope==='target'){
+      expect(sourceAfter).toMatchObject({outcome:'BLOCKED',triageHasFuture:true});
+      expect(sourceAfter.refCount).toBe(sourceBefore.refCount+1);
+    }else{
+      expect(sourceAfter).toMatchObject({outcome:'A2003',triageHasFuture:false,candidateHasFuture:true});
+      expect(sourceAfter.refCount).toBe(sourceBefore.refCount);
+    }
+    console.log('C01_VALID_FROM_CROSS_WINDOW '+JSON.stringify({scope,wroteReceipt,sleptAfterAuthorityRead,supplierCalls,
+      before:{outcome:sourceBefore.outcome,refs:sourceBefore.refCount,candidateHasFuture:sourceBefore.candidateHasFuture},
+      after:{outcome:sourceAfter.outcome,refs:sourceAfter.refCount,candidateHasFuture:sourceAfter.candidateHasFuture},
+      status:proof.value.value?.status??null,code:proof.value.error?.code??null,receiptDelta:await fx.count()-slotsBefore,
+      resultingPhase:after.case.phase,formulations:after.pf.length,
+      finalClock:proof.settlementPrecedingStatements.at(-1)?.includes('clock_timestamp() AS release_at')===true}));
+    expect(wroteReceipt).toBe(true);
+    expect(sleptAfterAuthorityRead).toBe(true);
+    expect(supplierCalls).toBe(1);
+    expect(proof.value.error).toMatchObject({code:'PROBLEM_FORMULATION_DEPENDENCY_INVALID'});
+    expect(proof.settlementPrecedingStatements).toEqual([expect.stringContaining('clock_timestamp() AS release_at')]);
+    expect(after).toEqual(before);
+    expect(await fx.count()).toBe(slotsBefore);
+    if(scope==='target'){
+      // New explicit request after the material becomes current: the old
+      // positive route is no longer available. Do not invoke the supplier.
+      let retryCalls=0;
+      const retry=await central.recheckDigitalUseProblemFormulation(fx.pool,{...fx.input,idempotencyKey:randomUUID()},async()=>{
+        retryCalls++;return null;
+      });
+      expect(retry.status).toBe(409);
+      expect(retryCalls).toBe(0);
+      expect(await fx.snapshot()).toEqual(before);
+    }else{
+      // New explicit request after the authorized report has become current:
+      // the actual deterministic candidate must now retain its new dependency.
+      const retry=await central.recheckDigitalUseProblemFormulation(fx.pool,{...fx.input,idempotencyKey:randomUUID()},async(tx)=>{
+        const candidate=await fx.candidate(tx);
+        expect(candidate).not.toBeNull();
+        expect(candidate!.dependencyRefs.some(d=>d.type==='EVIDENCE'&&d.evidence.id===fx.evidence.id)).toBe(true);
+        return candidate;
+      });
+      expect(retry.status).toBe(201);
+      const settled=await fx.snapshot();
+      expect(settled.pf).toHaveLength(2);
+      expect(settled.pf.at(-1)?.dependency_refs).toEqual(expect.arrayContaining([{type:'EVIDENCE',evidence:{type:'ASSERTION',id:fx.evidence.id}}]));
+      expect(await fx.count()-slotsBefore).toBe(1);
+    }
   }finally{await fx.cleanup()}
 },60_000);
