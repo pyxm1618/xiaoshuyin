@@ -1,0 +1,11 @@
+# Goal current-source 联合 Checklist（均未实施）
+- [ ] GB-A1：003和Goal精确spec/归属/当前后端实际source gap，独立新任务界定；#528实际保护合入只准单一126，现有 owner、无127/新registry/改旧120/99/125/原Authority；共享输出单写。
+- [ ] GSR01：真实本人旧未确认稿手机时长、真实新观察原语和原writer/new MESSAGE_RECORDED/关联物理同txn、201只基本receipt；当前目标/F/Case version/adopted/资格无自动修改。
+- [ ] GSR02：原Case同一 Goal/F 正确exact pending 来源，前一txn已COMMIT后家长明确采用的真实新版SAVE，observed extent/typed count和源事实、保护/行动/同源实际版；明确本人CONFIRM后PLANNING及重登。旧无关源不作新依据。
+- [ ] GSR03：普通历史/先于prospective的同txn普通message/缺真实audit/假receipt/错scope/错期望、尚未提交source、THIS_SAVE或旧手机ref冒新数字、错观察/单位/期间、未采用等阻断；直接普通PG新物理row/audit/时间/命令边界实查；无非法关联或推进。
+- [ ] GSR04：当前本人/Family/Case/F/Goal精确scope与用途/成年/权限/账号epoch/expired fence，源停/删/权限撤回的真顺序（读取先成立/失权先成立），GET/HTTP/PG安全拒或合法继续。只原资料类别不冒已核原文、不返回未经授权或来源数据数量。事务最后时间锁覆盖真实物理结算。
+- [ ] GSR05：显式 pending/adopted 精确读取与选择/替换/明确携带/拒绝；换版和多pending歧义不猜，只有可核来源的真正明确新SAVE传递，已合法记录不重录。仅GSR09精确专属立即后继可依法只读核真实前趋实际采用，其他来源无此例外。
+- [ ] GSR06：真实同键同参/异参、二窗、原owner源权撤回与 adopt/CONFIRM两种合法结算序、prepare-only/无审计/F变/故障完整rollback；合法先记录后SAVE失败保真原消息，未确认目标不提前推进。
+- [ ] GSR07：旧第一基线/ordinary raw/DIALOGUE/首述/旧哈希与历史已确认合法 replay 保留，实际旧121→124→125→126、fresh迁移，原权限/059责任/原目标现势保护不损；新 mode不能泛读源或回标旧消息。
+- [ ] GSR08：原M1-GR01–08及1.3实际纠错四组，同一BE整树真API/普通PG；后端真保护合并且FE独立sync后两真实Goal入口、prior直接采用/编辑/拒绝/重登同案同版；合法退出如实。适用CI、新A2、Owner决定及合后核验独立，不报真实家庭或M1产品PASS。
+- [ ] GSR09：家长真实v2直接采用；14–17真实另会话本人责任提交Assertion basis=v2；原家长负责的manager SAVE仅真实责任+精确对应依赖成为v3，原059/125真实全量约束、非空合法责任及全部实质、同家同案F/本人、准确直接前趋和当前原源权均验证。家长v3 exact只读取并确认v3、新旧页两序实际锁权至最终结算；v2实际采用人/时刻保留，零新marker/adoption/重录/额外v4，孩子无新原文权益。普通SAVE即使同字节无实际责任增量、非立即/递归继承/错主体/错误撤回依赖/多余变化/PENDING only/无直接实际采用/源停删/撤权/expiry/F变化分别拒；不偷改旧059/125原责任门。
