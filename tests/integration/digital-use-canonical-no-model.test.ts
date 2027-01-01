@@ -1,3 +1,4 @@
+import { withPre126ChildGoal } from '../support/pre-126-child-goal.js';
 import { recordGoalFixtureObservation, withGoalFixtureObservation } from '../support/goal-v3-observation-fixture.js';
 import { intakeTestConsumer, prepareIntakeFixture, readIntakePublicationRef } from '../support/intake-publication.js';
 import { readCurrentA2001FirstAnswerMetadata, type A1000ApprovedPolicy, type A1000ProfessionalContentSource } from '../../apps/server/api/src/services/digital-use-assessment.js';
@@ -5419,7 +5420,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     });
   }
 
-  async function prepareCatalogCase(label: string, caregiverMessage?: string, signInCode?: string, guardianEvidence: 'OBSERVATION' | 'RELAY' | 'CHILD_SELF_STATEMENT' | null = null, pinUnboundConsent = false, useAssessmentBaseline = false) {
+  async function prepareCatalogCase(label: string, caregiverMessage?: string, signInCode?: string, guardianEvidence: 'OBSERVATION' | 'RELAY' | null = null, pinUnboundConsent = false, useAssessmentBaseline = false) {
     const f = await fixture(label, signInCode);
     let caregiverMessageId: string | undefined;
     if (caregiverMessage !== undefined) {
@@ -5434,16 +5435,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     let scene = await finishA2010ForGoal(f);
     const formulation = await currentGoalFormulation(f);
     let guardianBaseline: { type: 'ASSERTION' | 'OBSERVATION'; id: string } | undefined;
-    if (guardianEvidence === 'CHILD_SELF_STATEMENT') {
-      const { rows: [childStatement] } = await admin.query(
-        `INSERT INTO assertions (family_id,case_id,subject_person_id,source_kind,source_person_id,
-          occurred_time_state,confirmation_status,kind,content)
-         VALUES ($1,$2,$3,'SELF_STATEMENT',$3,'UNKNOWN','UNCONFIRMED','STATEMENT',
-          'This statement is mine, not a caregiver observation.') RETURNING id`,
-        [f.familyId, f.caseId, f.targetPersonId],
-      );
-      guardianBaseline = { type: 'ASSERTION', id: childStatement.id };
-    } else if (guardianEvidence) {
+    if (guardianEvidence) {
       await admin.query('UPDATE person_compliance_profiles SET guardian_person_id=$1 WHERE person_id=$2',
         [f.manager.personId, f.targetPersonId]);
       const evidence = await withRlsTransaction(appPool, {
@@ -5538,9 +5530,9 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     return grant.id;
   }
 
-  async function createCatalogReviewer() {
-    const reviewer = await loginWithLabel(app, 'goal-catalog-reviewer-' + crypto.randomUUID());
-    await admin.query(
+  async function createCatalogReviewer(db = { app, admin }) {
+    const reviewer = await loginWithLabel(db.app, 'goal-catalog-reviewer-' + crypto.randomUUID());
+    await db.admin.query(
       "INSERT INTO staff_assignments (account_id,person_id,capability,scope_type,granted_by_account_id) VALUES ($1,$2,'PROFESSIONAL_REVIEW','GLOBAL',$1)",
       [reviewer.accountId, reviewer.personId],
     );
@@ -5552,6 +5544,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     fixedReviewDay = false,
     requiredParticipation: readonly string[] = [],
     options: { effectiveTo?: string; approvalAvailable?: boolean; scheduleSeparately?: boolean } = {},
+    db = { app, admin, appPool },
   ) {
     const semantic = interventionSemantic({
       ...(fixedReviewDay ? { review_window_and_criteria: { min_days: 7, max_days: 7, criteria: ['Review actual effort'] } } : {}),
@@ -5562,7 +5555,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       age_and_development_scope: { min_age_years: null, max_age_years: null, development_stages: [] },
       participation_and_consent_requirements: { required_participation_refs: [...requiredParticipation], required_consent_purposes: [] },
     });
-    const candidate = await createInterventionDefinitionCandidate(appPool, {
+    const candidate = await createInterventionDefinitionCandidate(db.appPool, {
       actor,
       sceneId: 'DIGITAL_USE',
       interventionCode: 'TEST_CATALOG_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase(),
@@ -5572,7 +5565,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     }, TEST_ONLY_QUALIFICATION_PROVIDER);
     // A real professional publication can only reference a retained CURRENT
     // definition; current application-role writes remain CANDIDATE-only.
-    const currentDefinition = (await admin.query<{
+    const currentDefinition = (await db.admin.query<{
       id: string; intervention_code: string; version: number; content_hash: string; revision: number;
     }>(
       `INSERT INTO intervention_definitions
@@ -5590,7 +5583,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       definitionVersion: currentDefinition.version,
       contentHash: currentDefinition.content_hash,
     };
-    const publication = await publishProtectedIntervention({ admin, pool: appPool, login: (label) => login(app, label) }, {
+    const publication = await publishProtectedIntervention({ admin: db.admin, pool: db.appPool, login: (label) => login(db.app, label) }, {
       definition: exactDefinition,
       semantic,
       scenePackageVersion: 'v1',
@@ -7730,30 +7723,61 @@ describe('Slice 12 canonical no-model production orchestration', () => {
   );
 
   it('rejects a child-sourced baseline at the caregiver selection endpoint', async () => {
-    const f = await prepareCatalogCase('caregiver-private-child-baseline', undefined, undefined, 'CHILD_SELF_STATEMENT');
-    const reviewer = await createCatalogReviewer();
-    const { definition, exactDefinition } = await createCatalogDefinition(reviewer);
-    const { rows: [basis] } = await admin.query(
-      `SELECT c.version,g.goal_id,g.version AS goal_version FROM cases c
-       JOIN goals g ON g.case_id=c.id AND g.confirmation_state='CONFIRMED' WHERE c.id=$1`, [f.caseId]);
-    catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
-    try {
-      const result = await app.inject({
-        method: 'POST',
-        url: `/api/v1/cases/${f.caseId}/interventions/${definition.interventionCode}/select`,
-        headers: { ...commandHeaders(f.manager.token), 'if-match': `"case-v${basis.version}"` },
-        payload: { release: exactDefinition, goal: { id: basis.goal_id, version: basis.goal_version } },
-      });
-      expect(result.statusCode, result.body).toBe(404);
-      expect(result.json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
-      const absence = await admin.query(
-        'SELECT 1 FROM intervention_instances WHERE case_id=$1', [f.caseId]);
-      expect(absence.rows).toEqual([]);
-    } finally {
-      catalogFixture.releases.length = 0;
-      catalogFixture.resolveProtectiveFacts = undefined;
-    }
-  });
+    // Today this private source cannot even be adopted by the caregiver. An
+    // early refusal does not, on its own, test the historical Selection guard.
+    const f = await fixture('caregiver-private-child-baseline');
+    const scene = await finishA2010ForGoal(f);
+    const formulation = await currentGoalFormulation(f);
+      const { rows: [childStatement] } = await admin.query(
+        `INSERT INTO assertions (family_id,case_id,subject_person_id,source_kind,source_person_id,
+          occurred_time_state,confirmation_status,kind,content)
+         VALUES ($1,$2,$3,'SELF_STATEMENT',$3,'UNKNOWN','UNCONFIRMED','STATEMENT',
+          'This statement is mine, not a caregiver observation.') RETURNING id`,
+        [f.familyId, f.caseId, f.targetPersonId],
+      );
+    const rejected = await saveGoalFor(f, scene.caseVersion, formulation, crypto.randomUUID(), {
+      baselineRefs: [{ type: 'ASSERTION', id: childStatement.id }],
+    });
+    expect(rejected.statusCode, rejected.body).toBe(409);
+    expect(rejected.json().code).toBe('CASE_PHASE_CONFLICT');
+    expect((await admin.query('SELECT id FROM goals WHERE case_id=$1',[f.caseId])).rows).toEqual([]);
+
+    // Reopen the actual previously confirmed V2 Goal in its upgraded 125→126
+    // database. Never rewrite an author's identity, evidence or Case phase.
+    await withPre126ChildGoal(async ({admin, pool: appPool, env, cases}) => {
+      const app = await buildApp({ env });
+      try {
+        const db = { app, admin, appPool };
+        const reviewer = await createCatalogReviewer(db);
+        const { definition, exactDefinition } = await createCatalogDefinition(reviewer, false, [], {}, db);
+        catalogFixture.releases.push({ ...exactDefinition, scenePackageVersion: 'v1' });
+        const [child, control] = cases;
+        const select = async (f: typeof cases[number]) => {
+          const actor = await login(app, f.code);
+          expect(actor.personId).toBe(f.managerId);
+          const { rows: [basis] } = await admin.query(
+            `SELECT c.version,g.goal_id,g.version AS goal_version FROM cases c
+             JOIN goals g ON g.case_id=c.id AND g.confirmation_state='CONFIRMED' WHERE c.id=$1`, [f.caseId]);
+          return app.inject({
+            method: 'POST', url: `/api/v1/cases/${f.caseId}/interventions/${definition.interventionCode}/select`,
+            headers: { ...commandHeaders(actor.token), 'if-match': `"case-v${basis.version}"` },
+            payload: { release: exactDefinition, goal: { id: basis.goal_id, version: basis.goal_version } },
+          });
+        };
+        const allowed = await select(control!);
+        expect(allowed.statusCode, allowed.body).toBe(201);
+        const result = await select(child!);
+        expect(result.statusCode, result.body).toBe(404);
+        expect(result.json()).toMatchObject({ code: 'CASE_NOT_FOUND' });
+        const absence = await admin.query('SELECT 1 FROM intervention_instances WHERE case_id=$1', [child!.caseId]);
+        expect(absence.rows).toEqual([]);
+      } finally {
+        catalogFixture.releases.length = 0;
+        catalogFixture.resolveProtectiveFacts = undefined;
+        await app.close();
+      }
+    });
+  }, 120_000);
 
   it('reads only the exact caregiver draft after a recorded refusal and real Goal confirmation', async () => {
     const signInCode = `draft-caregiver-${crypto.randomUUID()}`;
