@@ -16,7 +16,7 @@ import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
 import type { TokenPayload } from '../auth/session-token.js';
 import { isLiveDeterministicPrimary } from './digital-use-problem-formulation.js';
 import { assertAssessmentCompliance } from './digital-use-assessment.js';
-import { loadIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
+import { projectIntegratedTriageEvidence } from './digital-use-triage-evidence.js';
 import { DIGITAL_USE_PACKAGE_VERSION, evaluateIntegratedTriage } from '@xiaoshuyin/scenes/digital-use';
 import {
   assertCaseGuards,
@@ -40,7 +40,8 @@ import {
   sampleDatabaseReleaseClock,
   getSceneNodeState,
   getScenePackageBinding,
-  listCurrentSceneEvidenceStatements,
+  listAccessibleDigitalUseRecheckTriageRefs,
+  readAccessibleDigitalUseRecheckTriage,
   getLockedCaseCreationMode,
   getAssessmentInitialStatement,
   readAssessmentReturnHistory,
@@ -2262,11 +2263,14 @@ export async function recheckDigitalUseProblemFormulation(
           (await lockPersonForRead(tx, input.actor.personId))?.account_id !== input.actor.accountId) {
         throw httpError('UNAUTHENTICATED');
       }
-      const assertReleaseDeadline = async (policyUntil: Date | null = null): Promise<Date> => {
+      const assertReleaseDeadline = async (policyUntil: Date | null = null, evidenceUntil: Date | null = null): Promise<Date> => {
         const {releaseAt} = await sampleDatabaseReleaseClock(tx);
         if (releaseAt.getTime() >= session.exp * 1000) throw httpError('UNAUTHENTICATED');
         if (policyUntil !== null && releaseAt.getTime() >= policyUntil.getTime()) {
           throw httpError('COMPLIANCE_BLOCKED');
+        }
+        if (evidenceUntil !== null && releaseAt.getTime() >= evidenceUntil.getTime()) {
+          throw pfError('PROBLEM_FORMULATION_DEPENDENCY_INVALID');
         }
         return releaseAt;
       };
@@ -2274,6 +2278,8 @@ export async function recheckDigitalUseProblemFormulation(
       // Existing identity-to-current-Family entry seam: the Account and
       // Person remain pinned in this very transaction; all case business
       // reads/locks/slots use FAMILY_MANAGEMENT after the explicit switch.
+      await tx.query('SELECT app.set_identity_context($1, $2)', [input.actor.accountId, 'FAMILY_MANAGEMENT']);
+      await assertIdentityContextMatches(tx, familyManagementRlsContext(input));
       const family = await resolveCurrentFamily(tx, input.actor.personId);
       if (family.status !== 'RESOLVED' || family.family.id !== input.familyId) throw httpError('CASE_NOT_FOUND');
       await setFamilyContext(tx, input.familyId, input.actor.personId, 'FAMILY_MANAGEMENT');
@@ -2330,20 +2336,49 @@ export async function recheckDigitalUseProblemFormulation(
           throw e;
         }
       };
+      const currentEvidenceDeadline = async (refs: readonly EvidenceRef[], asOf: Date): Promise<Date | null> => {
+        const resolution = await resolveEvidenceRefs(tx, input.caseId, refs, asOf);
+        const members = [...resolution.members.values()];
+        if (resolution.missing.length > 0 || members.some((member) =>
+          !member.usable || member.familyId !== input.familyId || member.caseId !== input.caseId)) {
+          throw pfError('PROBLEM_FORMULATION_DEPENDENCY_INVALID');
+        }
+        return members.reduce<Date | null>((earliest, member) =>
+          member.validUntil !== null && (earliest === null || member.validUntil < earliest)
+            ? member.validUntil : earliest, null);
+      };
       const idempotency = { actor: input.actor, commandType, caseId: input.caseId, keyBytes, slot };
       if (slot.kind === 'REPLAY') {
         // The successful recheck itself moved phase/version. Permission and
         // purpose are still checked, but don't reapply the old version guard,
         // rerun the supplier or return old free-text from a cached envelope.
-        const { caseRow } = await ownerLocks();
+        const { caseRow, current } = await ownerLocks();
         assertCaseGuards(caseRow, caseRow.version, caseRow.phase);
         const policyUntil = await ensureCurrentProcessing(caseRow);
-        await assertReleaseDeadline(policyUntil);
-        return executeIdempotentBusiness(tx, idempotency, async () => {
+        const result = await executeIdempotentBusiness(tx, idempotency, async () => {
           throw new Error('RECHECK_REPLAY_MUST_NOT_EXECUTE');
         });
+        const basisAt = await assertReleaseDeadline(policyUntil);
+        let evidenceUntil: Date | null = null;
+        if (result.status === 201 && current !== null) {
+          const content = contentOf(current);
+          const refs = await accessibleFormulationSources(tx, input.caseId, content, [], undefined, basisAt);
+          if (refs === null) throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID');
+          if (!await hasCurrentFormulationConsent(tx, content.dependencyRefs)) {
+            throw pfError('PROBLEM_FORMULATION_DEPENDENCY_INVALID');
+          }
+          // A subsequent lawful change may already have put the Case back
+          // into NEEDS_REVIEW. The minimal receipt is not a current basis
+          // and never revives that older version.
+          if (current.review_state === 'CURRENT') {
+            evidenceUntil = await currentEvidenceDeadline(refs, basisAt);
+          }
+        }
+        await assertReleaseDeadline(policyUntil, evidenceUntil);
+        return result;
       }
-      return executeIdempotentBusiness(tx, idempotency, async () => {
+      let finalizeSuccess: (() => Promise<void>) | undefined;
+      const result = await executeIdempotentBusiness(tx, idempotency, async () => {
         const { caseRow, current } = await ownerLocks();
         assertCaseGuards(caseRow, input.expectedCaseVersion, 'GOALS');
         if (!current || current.id !== input.formulationId ||
@@ -2359,11 +2394,15 @@ export async function recheckDigitalUseProblemFormulation(
         }
         if (node.status !== 'COMPLETED') throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
         const policyUntil = await ensureCurrentProcessing(caseRow);
-        await assertReleaseDeadline(policyUntil);
-        // The finite M1 path is the existing positive-impact continuation.
-        // Never create a successor for severe, blocked, advice-only or missing
-        // evidence by turning the current route into a new professional rule.
-        if (evaluateIntegratedTriage(await loadIntegratedTriageEvidence(tx, input.caseId)).outcome !== 'A2003') {
+        const triageAsOf = await assertReleaseDeadline(policyUntil);
+        const triageScope = { familyId: input.familyId, caseId: input.caseId, targetPersonId: input.targetPersonId };
+        const triage = await readAccessibleDigitalUseRecheckTriage(tx, { ...triageScope, asOf: triageAsOf });
+        if (triage === null) {
+          throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'formulation source is unavailable for this purpose');
+        }
+        // Preserve the existing evaluator and its priority: only the complete
+        // source-authorized snapshot may establish this positive-impact route.
+        if (evaluateIntegratedTriage(projectIntegratedTriageEvidence(triage.rows)).outcome !== 'A2003') {
           throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
         }
 
@@ -2398,6 +2437,9 @@ export async function recheckDigitalUseProblemFormulation(
         const unchanged = oldEvidence.filter((dep) =>
           resolution.members.get(canonicalEvidenceKey(dep.evidence))?.usable === true
         );
+        if (triage.refs.some((ref) => !candidateKeys.has(canonicalEvidenceKey(ref)))) {
+          throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'current triage evidence not covered');
+        }
         if (unchanged.some((dep) => !candidateKeys.has(canonicalEvidenceKey(dep.evidence))) ||
             !isDependencySubset([...mandatory, ...nonEvidence, ...unchanged], candidate.dependencyRefs)) {
           throw pfError('PROBLEM_FORMULATION_DEPENDENCY_INVALID');
@@ -2413,8 +2455,8 @@ export async function recheckDigitalUseProblemFormulation(
         const nodeOutputs = new Set(node.output_refs
           .filter((ref): ref is EvidenceRef => ref.type === 'ASSERTION')
           .map(canonicalEvidenceKey));
-        const revised = (await listCurrentSceneEvidenceStatements(tx, input.caseId, 'DUA:v1:01003.family_relationship:'))
-          .filter((row) => row.subject_person_id === input.targetPersonId)
+        const revised = triage.rows
+          .filter((row) => row.content.startsWith('DUA:v1:01003.family_relationship:'))
           .map((row): EvidenceRef => ({type:'ASSERTION',id:row.id}))
           .filter((ref) => nodeOutputs.has(canonicalEvidenceKey(ref)) && candidateKeys.has(canonicalEvidenceKey(ref)));
         let real01003Change = false;
@@ -2430,16 +2472,22 @@ export async function recheckDigitalUseProblemFormulation(
         }
         if (!real01003Change) throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'current 01003 lineage not established');
 
-        const assertCurrentSettlement = async () => {
-          const releaseAt = await assertReleaseDeadline(policyUntil);
-          if (!await accessibleFormulationSources(tx, input.caseId, old, [], undefined, releaseAt) ||
-              !await accessibleFormulationSources(tx, input.caseId, candidate, [], undefined, releaseAt)) {
+        const assertCurrentSettlement = async (deadline: Date | null = policyUntil) => {
+          const basisAt = await assertReleaseDeadline(deadline);
+          const refs = await accessibleFormulationSources(tx, input.caseId, candidate, [], undefined, basisAt);
+          if (!await accessibleFormulationSources(tx, input.caseId, old, [], undefined, basisAt) || refs === null) {
             throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'formulation source unavailable at settlement');
           }
-          await revalidateStoredEvidenceDependencies(tx, input.caseId, candidate.dependencyRefs, releaseAt);
+          await revalidateStoredEvidenceDependencies(tx, input.caseId, candidate.dependencyRefs, basisAt);
           if (!await hasCurrentFormulationConsent(tx, candidate.dependencyRefs)) {
             throw pfError('PROBLEM_FORMULATION_DEPENDENCY_INVALID');
           }
+          const currentTriageRefs = await listAccessibleDigitalUseRecheckTriageRefs(tx, { ...triageScope, asOf: basisAt });
+          if (currentTriageRefs === null || !isDeepStrictEqual(currentTriageRefs, triage.refs)) {
+            throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID', 'formulation source unavailable at settlement');
+          }
+          const evidenceUntil = await currentEvidenceDeadline(refs, basisAt);
+          await assertReleaseDeadline(deadline, evidenceUntil);
         };
         await assertCurrentSettlement();
         const resolutionResult = await resolveProblemFormulationReviewState(tx, {
@@ -2480,16 +2528,38 @@ export async function recheckDigitalUseProblemFormulation(
             fromPhase: 'GOALS', toPhase: 'PROBLEM_FORMULATION', version: updated.version,
           },
         });
-        // The write may also have crossed an existing policy/Evidence expiry.
-        // A typed denial here causes the existing business savepoint to roll
-        // back successor, event and audit, not just suppress the response.
-        await assertCurrentSettlement();
+        // This verification runs only after the shared idempotent helper
+        // has released its savepoint and written the successful receipt.
+        // A denial there must roll back the outer transaction, including that
+        // receipt, rather than be converted into a cached business error.
+        finalizeSuccess = async () => {
+          const settled = await ownerLocks();
+          assertCaseGuards(settled.caseRow, updated.version, 'PROBLEM_FORMULATION');
+          if (settled.current?.id !== successor.id || settled.current.version !== successor.version ||
+              settled.current.status !== 'PRESENTED' || settled.current.review_state !== 'CURRENT') {
+            throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
+          }
+          const currentPolicyUntil = await ensureCurrentProcessing(settled.caseRow);
+          const currentCompliance = await runComplianceGate(tx, persons, 'PUBLIC');
+          if (!isDependencySubset(mandatoryDependencies(authoritative, currentCompliance), candidate.dependencyRefs)) {
+            throw pfError('PROBLEM_FORMULATION_DEPENDENCY_INVALID');
+          }
+          const deadline = policyUntil !== null && (currentPolicyUntil === null || policyUntil < currentPolicyUntil)
+            ? policyUntil : currentPolicyUntil;
+          await assertCurrentSettlement(deadline);
+        };
         return {
           status: 201,
           body: { action: 'MATERIAL_RECHECK', caseId: input.caseId, caseVersion: updated.version, formulationVersion: successor.version },
           etag: caseVersionEtag(updated.version),
         };
       });
+      if (result.status === 201) {
+        if (!finalizeSuccess) throw new Error('RECHECK_SETTLEMENT_MISSING');
+        // The final release clock is the last database action before COMMIT.
+        await finalizeSuccess();
+      }
+      return result;
     });
   } catch (error) {
     return mapServiceError(error);

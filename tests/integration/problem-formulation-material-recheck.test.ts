@@ -4,10 +4,10 @@ import pg from 'pg';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import * as central from '../../apps/server/api/src/services/problem-formulations.js';
 import { buildDigitalUseProblemFormulationCandidate } from '../../apps/server/api/src/services/digital-use-problem-formulation.js';
-import type { ProblemFormulationContent } from '@xiaoshuyin/domain';
+import { listFormulationAccessibleEvidenceRefs, recordStatement, type ProblemFormulationContent } from '@xiaoshuyin/domain';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { buildApp } from '../../apps/server/api/src/app.js';
-import { verifyToken } from '../../apps/server/api/src/auth/session-token.js';
+import { signToken, verifyToken } from '../../apps/server/api/src/auth/session-token.js';
 import {
   auth,
   commandHeaders,
@@ -587,4 +587,287 @@ it('M1PF C01 an assessment policy that expires while the same transaction awaits
       }
     }finally{await migration.end();await fx.cleanup()}
   }
+},60_000);
+
+it('M1PF C01 physical successful receipt UPDATE crosses a real policy deadline and must roll back every write including the receipt', async () => {
+  const fx = await preparedRecheck();
+  const migration = new pg.Client({connectionString:process.env.MIGRATION_DATABASE_URL});
+  await migration.connect();
+  const policy = async (old:number,n:number,applicability:string,delayMilliseconds:number) =>
+    migration.query(`SELECT app.publish_compliance_feature_policy(
+      'DIGITAL_USE_ASSESSMENT_RUNTIME','v1',$1,$2,$3,'BASELINE','BASELINE','BASELINE','BASELINE',
+      'Isolated receipt expiry fixture',$4,clock_timestamp()+($5::int * interval '1 millisecond'),'migration:m1-c01-test')`,
+      [old,n,applicability,'evidence://tests/m1/'+randomUUID(),delayMilliseconds]);
+  const count = async () => Number((await fx.adminPool.query(
+    "SELECT count(*)::int AS n FROM idempotency_keys WHERE actor_account_id=$1 AND command_type='PROBLEM_FORMULATION_REVIEW_RESOLVE'",
+    [fx.manager.accountId])).rows[0].n);
+  const initial = Number((await migration.query(
+    "SELECT policy_version FROM compliance_feature_policies WHERE feature_code='DIGITAL_USE_ASSESSMENT_RUNTIME' AND feature_contract_revision='v1' AND effective_until IS NULL")).rows[0].policy_version);
+  let published=false,installed=false;
+  try {
+    const before=await fx.snapshot(); const slotsBefore=await count();
+    await policy(initial,initial+1,'UNKNOWN',4000);published=true;
+    const deadline=(await migration.query(
+      "SELECT effective_from FROM compliance_feature_policies WHERE feature_code='DIGITAL_USE_ASSESSMENT_RUNTIME' AND feature_contract_revision='v1' AND policy_version=$1",[initial+1])).rows[0].effective_from as Date;
+    // The ordinary command actually writes the new 201 receipt. A disposable
+    // test-only trigger makes that physical SQL statement cross the existing
+    // policy effective boundary without changing clock or business data.
+    await fx.adminPool.query(`CREATE FUNCTION c01_receipt_deadline_delay() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        PERFORM pg_sleep(GREATEST(0,extract(epoch FROM timestamptz '${deadline.toISOString()}'-clock_timestamp()))::double precision + 0.1);
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER c01_receipt_deadline_delay BEFORE UPDATE ON idempotency_keys FOR EACH ROW
+      WHEN (NEW.command_type='PROBLEM_FORMULATION_REVIEW_RESOLVE' AND NEW.response_status=201)
+      EXECUTE FUNCTION c01_receipt_deadline_delay()`);
+    installed=true;
+    const operation=central.recheckDigitalUseProblemFormulation(fx.pool,fx.input,fx.candidate)
+      .then(value=>({value,error:null}),error=>({value:null,error}));
+    let sawReceiptSleep=false,finished=false;
+    void operation.then(()=>{finished=true});
+    for(let i=0;i<240 && !finished;i++){
+      const observed=await fx.adminPool.query(
+        "SELECT 1 FROM pg_stat_activity WHERE wait_event='PgSleep' AND query LIKE 'UPDATE idempotency_keys%'");
+      if(observed.rowCount){sawReceiptSleep=true;break}
+      await new Promise(r=>setTimeout(r,25));
+    }
+    const outcome=await operation;
+    const observedAfter=await fx.snapshot();
+    console.log('C01_RECEIPT_DEADLINE_CONTRAST '+JSON.stringify({
+      sawReceiptSleep,returnedStatus:outcome.value?.status??null,errorCode:outcome.error?.code??null,
+      resultingPhase:observedAfter.case.phase,formulations:observedAfter.pf.length,receiptDelta:await count()-slotsBefore,
+    }));
+    expect(sawReceiptSleep,'the actual success receipt UPDATE must have reached the delayed server-side SQL').toBe(true);
+    expect(outcome.error).toMatchObject({code:'COMPLIANCE_BLOCKED'});
+    expect(await fx.snapshot()).toEqual(before);
+    expect(await count()).toBe(slotsBefore);
+  }finally{
+    try {
+      if(installed)await fx.adminPool.query('DROP TRIGGER c01_receipt_deadline_delay ON idempotency_keys; DROP FUNCTION c01_receipt_deadline_delay()');
+      if(published){
+        await migration.query(`SELECT pg_sleep(GREATEST(0,extract(epoch FROM effective_from-clock_timestamp()))::double precision)
+          FROM compliance_feature_policies WHERE feature_code='DIGITAL_USE_ASSESSMENT_RUNTIME'
+          AND feature_contract_revision='v1' AND policy_version=$1`,[initial+1]);
+        await policy(initial+1,initial+2,'NOT_APPLICABLE',0);
+      }
+    }finally{await migration.end();await fx.cleanup()}
+  }
+},60_000);
+
+
+// Instrument the dedicated real pool, not the domain decisions or returned
+// rows. Read the actual installed RLS purpose just before the first Family
+// resolution, and count SQL statements selecting structured assertion bodies
+// (without inspecting or logging their actual values).
+async function observeC01Sql<T>(pool:pg.Pool, action:()=>Promise<T>,
+  afterQuery?:(statement:string,query:(sql:string,values?:unknown[])=>Promise<any>)=>Promise<void>) {
+  const originalConnect=pool.connect.bind(pool);
+  const familyPurposes:string[]=[];
+  let rawStructuredReads=0;
+  const settlementPrecedingStatements:string[]=[];
+  const spy=vi.spyOn(pool,'connect').mockImplementation((async()=>{
+    const client=await originalConnect();
+    const originalQuery=client.query;
+    const originalRelease=client.release;
+    const query=originalQuery.bind(client) as any;
+    let previousStatement='';
+    client.query=(async(sql:any,...args:any[])=>{
+      const statement=typeof sql==='string'?sql:sql.text as string;
+      if(/FROM families f\s+JOIN family_members fm/i.test(statement)){
+        const row=(await query('SELECT app_current_purpose() AS purpose')).rows[0];
+        familyPurposes.push(String(row.purpose));
+      }
+      const from=statement.search(/\bFROM assertions a\b/i);
+      if(from>=0&&/\ba\.content\b/.test(statement.slice(0,from)))rawStructuredReads++;
+      const result=await query(sql,...args);
+      if(statement==='COMMIT'||statement==='ROLLBACK')settlementPrecedingStatements.push(previousStatement);
+      previousStatement=statement;
+      if(afterQuery)await afterQuery(statement,query);
+      return result;
+    }) as typeof client.query;
+    client.release=((...args:any[])=>{
+      client.query=originalQuery;client.release=originalRelease;return (originalRelease as any).apply(client,args);
+    }) as typeof client.release;
+    return client;
+  }) as any);
+  try{return {value:await action(),familyPurposes,rawStructuredReads,settlementPrecedingStatements}}finally{spy.mockRestore()}
+}
+
+it('M1PF C01 performs the first actual Family membership resolution only in FAMILY_MANAGEMENT after authenticated identity',async()=>{
+  const fx=await preparedRecheck();
+  try{
+    const proof=await observeC01Sql(fx.pool,()=>central.recheckDigitalUseProblemFormulation(fx.pool,fx.input,fx.candidate));
+    console.log('C01_FIRST_FAMILY_PURPOSE '+JSON.stringify({first:proof.familyPurposes[0],count:proof.familyPurposes.length,status:proof.value.status}));
+    expect(proof.value.status).toBe(201);
+    expect(proof.familyPurposes.length).toBeGreaterThan(0);
+    expect(proof.familyPurposes.every(p=>p==='FAMILY_MANAGEMENT')).toBe(true);
+    expect(proof.rawStructuredReads).toBeGreaterThan(0);
+    expect(proof.settlementPrecedingStatements).toEqual([expect.stringContaining('clock_timestamp() AS release_at')]);
+    const replay=await observeC01Sql(fx.pool,()=>central.recheckDigitalUseProblemFormulation(fx.pool,fx.input,async()=>{
+      throw new Error('must not rerun candidate');
+    }));
+    expect(replay.value).toEqual(proof.value);
+    expect(replay.settlementPrecedingStatements).toEqual([expect.stringContaining('clock_timestamp() AS release_at')]);
+  }finally{await fx.cleanup()}
+},60_000);
+
+it.each(['B','F'] as const)('M1PF C01 rejects unavailable same-case participant structured source before triage body projection (%s synthetic contrast)',async(selection)=>{
+  const fx=await preparedRecheck();
+  try{
+    // Two genuine authenticated subjects in one family and case; use the
+    // existing invitation/identity binding and participation response routes.
+    const invitation=await invite(fx.app,fx.manager.token,fx.caseId,fx.targetPersonId);
+    expect(invitation.statusCode).toBe(201);
+    const {inviteToken,participationId}=invitation.json();
+    const harness={app:fx.app,admin:fx.adminPool,close:async()=>{}};
+    const binding=await startBinding(harness,{
+      guardian:fx.manager,familyId:fx.familyId,targetPersonId:fx.targetPersonId,
+      invitationToken:inviteToken,participationId,
+    },'m1-c01-private-'+randomUUID());
+    const confirmed=await confirmerDecision(harness,fx.manager.token,binding.pairingChallenge,{personId:fx.targetPersonId,decision:'AFFIRM'});
+    expect(confirmed.statusCode).toBe(200);
+    const issued=await candidateSession(harness,binding.contextToken);expect(issued.statusCode).toBe(200);
+    const teenToken=issued.json().sessionToken as string;
+    const teenSession=verifyToken(teenToken,TEST_SESSION_SECRET,-1)!;
+    expect(teenSession.accountId).not.toBe(fx.manager.accountId);
+    const accepted=await acceptInvite(fx.app,teenToken,inviteToken);expect(accepted.statusCode).toBe(200);
+    const source=await fx.app.inject({method:'POST',url:'/api/v1/participations/'+participationId+'/responses',
+      headers:commandHeaders(teenToken,randomUUID()),payload:{content:'隔离测试本人关系回答 '+selection}});
+    expect(source.statusCode).toBe(201);
+    const privateMessage=source.json().id as string;
+    const sourceProof=await fx.adminPool.query('SELECT actor_account_id,source_person_id,case_id FROM dialogue_messages WHERE id=$1',[privateMessage]);
+    expect(sourceProof.rows).toEqual([{actor_account_id:teenSession.accountId,source_person_id:fx.targetPersonId,case_id:fx.caseId}]);
+    // Test-only existing historical structured material based on that real
+    // private source. There is no new participant-assessment write route;
+    // the fixture does not simulate a Case phase or assert a production writer.
+    const {rows:[privateRow]}=await fx.adminPool.query(`INSERT INTO assertions
+      (family_id,case_id,subject_person_id,source_person_id,source_message_id,source_kind,
+       occurred_time_state,confirmation_status,kind,content)
+      VALUES ($1,$2,$3,$3,$4,'SELF_STATEMENT','UNKNOWN','UNCONFIRMED','STATEMENT',$5) RETURNING id`,
+      [fx.familyId,fx.caseId,fx.targetPersonId,privateMessage,'DUA:v1:01003.family_relationship:'+JSON.stringify({state:'KNOWN',selection})]);
+    const {rows:[ownRow]}=await fx.adminPool.query(`SELECT a.id FROM assertions a WHERE a.case_id=$1 AND a.source_person_id=$2
+       AND starts_with(a.content,'DUA:v1:01003.family_relationship:')
+       AND NOT EXISTS(SELECT 1 FROM assertions s WHERE s.supersedes_id=a.id)`,
+       [fx.caseId,fx.manager.personId]);
+    const ownRef={type:'ASSERTION' as const,id:ownRow.id as string};
+    const privateRef={type:'ASSERTION' as const,id:privateRow.id as string};
+    const allowed=await withRlsTransaction(fx.pool,{...fx.input.actor,familyId:fx.familyId,purpose:'FAMILY_MANAGEMENT'},
+      tx=>listFormulationAccessibleEvidenceRefs(tx,fx.caseId,[ownRef,privateRef]));
+    expect(allowed).toEqual([ownRef]);
+    const read=await fx.app.inject({method:'GET',url:fx.casePath+'/scene',headers:auth(fx.manager.token)});
+    expect(read.statusCode).toBe(200);
+    const scene=read.json();
+    const node=scene.nodes.find((n:any)=>n.nodeCode==='01003');
+    const before=await fx.snapshot();
+    let supplierCalls=0;
+    const proof=await observeC01Sql(fx.pool,()=>central.recheckDigitalUseProblemFormulation(fx.pool,{
+      ...fx.input,expectedCaseVersion:scene.caseVersion,expectedNodeRevision:node.revision,
+    },async(tx)=>{supplierCalls++;return fx.candidate(tx)}));
+    const after=await fx.snapshot();
+    console.log('C01_PRIVATE_SOURCE_CONTRAST '+JSON.stringify({
+      authorizedSourceCount:allowed.length,rawStructuredReads:proof.rawStructuredReads,supplierCalls,
+      status:proof.value.status,code:(proof.value.body as any)?.code,unchanged:JSON.stringify(before)===JSON.stringify(after)
+    }));
+    expect(proof.rawStructuredReads).toBe(0);
+    expect(supplierCalls).toBe(0);
+    expect(proof.value.status).toBe(422);
+    expect(proof.value.body).toMatchObject({code:'PROBLEM_FORMULATION_EVIDENCE_INVALID'});
+    expect(after).toEqual(before);
+  }finally{await fx.cleanup()}
+},60_000);
+
+
+it('M1PF C01 physical successful receipt UPDATE crosses real session expiry independently of assessment policy',async()=>{
+  const fx=await preparedRecheck();
+  let installed=false;
+  try {
+    const before=await fx.snapshot();
+    const count=async()=>Number((await fx.adminPool.query(
+      "SELECT count(*) AS n FROM idempotency_keys WHERE actor_account_id=$1 AND command_type='PROBLEM_FORMULATION_REVIEW_RESOLVE'",
+      [fx.manager.accountId])).rows[0].n);
+    const slotsBefore=await count();
+    // Isolated server fixture only: the actual logged-in account & epoch,
+    // verified through the existing token implementation, with a short TTL.
+    const exp=Math.ceil(Date.now()/1000)+4;
+    const shortToken=signToken({...fx.input.session,exp},TEST_SESSION_SECRET);
+    const session=verifyToken(shortToken,TEST_SESSION_SECRET,fx.input.session.epoch);
+    expect(session).not.toBeNull();
+    await fx.adminPool.query(`CREATE FUNCTION c01_session_deadline_delay() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        PERFORM pg_sleep(GREATEST(0,extract(epoch FROM to_timestamp(${exp})-clock_timestamp()))::double precision + 0.1);
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER c01_session_deadline_delay BEFORE UPDATE ON idempotency_keys FOR EACH ROW
+      WHEN (NEW.command_type='PROBLEM_FORMULATION_REVIEW_RESOLVE' AND NEW.response_status=201)
+      EXECUTE FUNCTION c01_session_deadline_delay()`);
+    installed=true;
+    const operation=central.recheckDigitalUseProblemFormulation(fx.pool,{...fx.input,session:session!},fx.candidate)
+      .then(value=>({value,error:null}),error=>({value:null,error}));
+    let sawReceiptSleep=false,finished=false;
+    void operation.then(()=>{finished=true});
+    for(let i=0;i<240&&!finished;i++){
+      const observed=await fx.adminPool.query("SELECT 1 FROM pg_stat_activity WHERE wait_event='PgSleep' AND query LIKE 'UPDATE idempotency_keys%'");
+      if(observed.rowCount){sawReceiptSleep=true;break}
+      await new Promise(r=>setTimeout(r,25));
+    }
+    const outcome=await operation;
+    console.log('C01_SESSION_DEADLINE_CONTRAST '+JSON.stringify({sawReceiptSleep,code:outcome.error?.code??null,receiptDelta:await count()-slotsBefore}));
+    expect(sawReceiptSleep).toBe(true);
+    expect(outcome.error).toMatchObject({code:'UNAUTHENTICATED'});
+    expect(await fx.snapshot()).toEqual(before);
+    expect(await count()).toBe(slotsBefore);
+  }finally{
+    if(installed)await fx.adminPool.query('DROP TRIGGER c01_session_deadline_delay ON idempotency_keys; DROP FUNCTION c01_session_deadline_delay()');
+    await fx.cleanup();
+  }
+},60_000);
+
+it('M1PF C01 physical post-receipt authority revalidation crosses a real Evidence expiry independently of policy and session',async()=>{
+  const fx=await preparedRecheck();
+  try{
+    const {rows:[clock]}=await fx.adminPool.query("SELECT clock_timestamp()+interval '5 seconds' AS deadline");
+    const deadline=clock.deadline as Date;
+    // An actual authorized, currently valid structured statement through the
+    // existing Evidence owner. It is mandatory for the complete triage snapshot
+    // and candidate; no professional threshold or Case state is simulated.
+    const evidence=await withRlsTransaction(fx.pool,{...fx.input.actor,familyId:fx.familyId,purpose:'FAMILY_MANAGEMENT'},
+      tx=>recordStatement(tx,{familyId:fx.familyId,caseId:fx.caseId,actorAccountId:fx.manager.accountId,
+        actorPersonId:fx.manager.personId,purpose:'FAMILY_MANAGEMENT'},{
+        subjectPersonId:fx.targetPersonId,sourcePersonId:fx.manager.personId,sourceKind:'OTHER_MEMBER_RELAY',
+        occurredTimeState:'UNKNOWN',confirmationStatus:'UNCONFIRMED',validUntil:deadline,
+        content:'DUA:v1:triage.other_needs:'+JSON.stringify({state:'KNOWN',present:false})
+      }));
+    const before=await fx.snapshot();
+    const count=async()=>Number((await fx.adminPool.query(
+      "SELECT count(*) AS n FROM idempotency_keys WHERE actor_account_id=$1 AND command_type='PROBLEM_FORMULATION_REVIEW_RESOLVE'",
+      [fx.manager.accountId])).rows[0].n);
+    const slotsBefore=await count();
+    const allowed=await withRlsTransaction(fx.pool,{...fx.input.actor,familyId:fx.familyId,purpose:'FAMILY_MANAGEMENT'},
+      tx=>listFormulationAccessibleEvidenceRefs(tx,fx.caseId,[{type:'ASSERTION',id:evidence.id}]));
+    expect(allowed).toHaveLength(1);
+    let wroteReceipt=false,sleptAfterAuthorityRead=false,candidateHadEvidence=false;
+    const proof=await observeC01Sql(fx.pool,()=>central.recheckDigitalUseProblemFormulation(fx.pool,fx.input,async(tx)=>{
+      const candidate=await fx.candidate(tx);
+      candidateHadEvidence=candidate?.dependencyRefs.some(dep=>dep.type==='EVIDENCE'&&dep.evidence.id===evidence.id)===true;
+      expect(candidateHadEvidence).toBe(true);
+      return candidate;
+    }).then(value=>({value,error:null}),error=>({value:null,error})),async(statement,query)=>{
+      if(/^UPDATE idempotency_keys\b/i.test(statement.trim()))wroteReceipt=true;
+      if(wroteReceipt&&!sleptAfterAuthorityRead&&/source_kind, valid_from, valid_until, supersedes_id/i.test(statement)){
+        sleptAfterAuthorityRead=true;
+        const beforeSleep=(await query('SELECT clock_timestamp() AS t')).rows[0].t as Date;
+        expect(beforeSleep.getTime()).toBeLessThan(deadline.getTime());
+        await query("SELECT pg_sleep(GREATEST(0,extract(epoch FROM $1::timestamptz-clock_timestamp()))::double precision+0.1)",[deadline]);
+      }
+    });
+    console.log('C01_EVIDENCE_DEADLINE_CONTRAST '+JSON.stringify({wroteReceipt,sleptAfterAuthorityRead,candidateHadEvidence,
+      code:proof.value.error?.code??null,receiptDelta:await count()-slotsBefore,
+      finalClock:proof.settlementPrecedingStatements.at(-1)?.includes('clock_timestamp() AS release_at')===true}));
+    expect(wroteReceipt).toBe(true);
+    expect(sleptAfterAuthorityRead).toBe(true);
+    expect(proof.value.error).toMatchObject({code:'PROBLEM_FORMULATION_DEPENDENCY_INVALID'});
+    expect(proof.settlementPrecedingStatements).toEqual([expect.stringContaining('clock_timestamp() AS release_at')]);
+    expect(await fx.snapshot()).toEqual(before);
+    expect(await count()).toBe(slotsBefore);
+  }finally{await fx.cleanup()}
 },60_000);

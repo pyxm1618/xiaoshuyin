@@ -14,7 +14,7 @@ import type { PoolClient } from 'pg';
 import { getCaseForUpdate, type CaseRow, type CasePhaseValue } from './cases.js';
 import { canonicalJson, hashPayload } from './idempotency.js';
 import { decideOrdinaryProgression } from './safety/guard.js';
-import { listCurrentSceneEvidenceStatements, readDigitalUseAssessmentTarget } from './scene-runtime-repository.js';
+import { listCurrentSceneEvidenceStatements, readDigitalUseAssessmentTarget, type SceneEvidenceStatementRow } from './scene-runtime-repository.js';
 
 type Tx = PoolClient;
 
@@ -533,6 +533,53 @@ export async function listFormulationAccessibleEvidenceRefs(
       .map((type) => refs.filter((ref) => ref.type === type).map((ref) => ref.id)), confirmedSourceOwner ?? null]
   );
   return canonicalEvidenceRefs(rows);
+}
+
+interface RecheckTriageScope {
+  familyId: string;
+  caseId: string;
+  targetPersonId: string;
+  asOf: Date;
+}
+
+// Match the existing current-target DUA adapter, but enumerate only refs
+// before acquiring source authority. Never interpret a partially accessible
+// triage snapshot: an omitted report could change conflict or priority.
+const RECHECK_TRIAGE_SCOPE = `a.family_id = $1 AND a.case_id = $2
+  AND a.subject_person_id = $3 AND a.kind = 'STATEMENT'
+  AND a.content LIKE 'DUA:v1:%'
+  AND (a.valid_from IS NULL OR a.valid_from <= $4)
+  AND (a.valid_until IS NULL OR a.valid_until > $4)
+  AND NOT EXISTS (SELECT 1 FROM assertions successor WHERE successor.supersedes_id = a.id)`;
+
+export async function listAccessibleDigitalUseRecheckTriageRefs(
+  tx: Tx,
+  input: RecheckTriageScope
+): Promise<EvidenceRef[] | null> {
+  const { rows } = await tx.query<{ id: string }>(
+    `SELECT a.id FROM assertions a WHERE ${RECHECK_TRIAGE_SCOPE}`,
+    [input.familyId, input.caseId, input.targetPersonId, input.asOf]
+  );
+  const refs = canonicalEvidenceRefs(rows.map(({ id }) => ({ type: 'ASSERTION', id })));
+  const allowed = await listFormulationAccessibleEvidenceRefs(tx, input.caseId, refs);
+  return allowed.length === refs.length ? refs : null;
+}
+
+export async function readAccessibleDigitalUseRecheckTriage(
+  tx: Tx,
+  input: RecheckTriageScope
+): Promise<{ refs: EvidenceRef[]; rows: SceneEvidenceStatementRow[] } | null> {
+  const refs = await listAccessibleDigitalUseRecheckTriageRefs(tx, input);
+  if (refs === null) return null;
+  const { rows } = await tx.query<SceneEvidenceStatementRow>(
+    `SELECT a.id, a.family_id, a.case_id, a.subject_person_id, a.source_person_id,
+            a.content, a.confirmation_status, a.conflict_group_id, a.recorded_at
+       FROM assertions a WHERE ${RECHECK_TRIAGE_SCOPE} AND a.id = ANY($5::uuid[])
+      ORDER BY a.recorded_at ASC, a.id ASC`,
+    [input.familyId, input.caseId, input.targetPersonId, input.asOf, refs.map(({ id }) => id)]
+  );
+  if (rows.length !== refs.length) return null;
+  return { refs, rows };
 }
 
 export async function resolveEvidenceRefs(
