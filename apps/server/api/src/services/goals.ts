@@ -29,6 +29,7 @@ import {
   goalContractFromRow,
   goalClarificationReady,
   type GoalClarification,
+  type CurrentObservationSelection,
   hashPayload,
   insertGoalAudit,
   insertGoalVersion,
@@ -76,6 +77,7 @@ import { assertIdentityContextMatches, setFamilyContext, withRlsTransaction } fr
 import { decideFamilyAction, isKnownAuthorizationDenial, requireFamilyAction } from '../authz.js';
 import {
   runIdempotentCommandInTransaction,
+  lockIdempotentCommandInTransaction,
   type CommandOutcome,
 } from '../idempotency.js';
 import { toHttpError } from '../plugins/error-handler.js';
@@ -104,6 +106,7 @@ export interface SaveGoalInput {
   expectedCaseVersion: number;
   idempotencyKey: string;
   contract: GoalContractInput;
+  currentObservationSelection?:CurrentObservationSelection;
   markedSourceSession?: {authorization: string | undefined; secret: string};
 }
 
@@ -115,6 +118,7 @@ export interface ConfirmGoalInput {
   idempotencyKey: string;
   goalId: string;
   goalVersion: number;
+  markedSourceSession?:{authorization:string|undefined;secret:string};
 }
 
 export interface GoalCommandResult {
@@ -145,9 +149,9 @@ function rethrowKnown(error: unknown): never {
   if (
     code === '23514' &&
     error instanceof Error &&
-    error.message === 'GOAL_RESPONSIBILITY_BASIS_CHANGED'
+    (error.message === 'GOAL_RESPONSIBILITY_BASIS_CHANGED'||error.message.startsWith('GOAL_OBSERVATION_')||error.message==='GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID')
   ) {
-    throw httpError('CASE_PHASE_CONFLICT', 'Goal responsibility basis changed');
+    throw httpError('CASE_PHASE_CONFLICT', 'Goal basis changed');
   }
   if (typeof code === 'string') {
     const mapped = toHttpError(code);
@@ -664,6 +668,60 @@ export async function firstGoalBaselineBasis(tx: pg.PoolClient, actor: GoalServi
   }
 }
 
+export interface CurrentGoalObservationBasisInput {
+  actor: GoalServiceActor; familyId:string; caseId:string; expectedCaseVersion:number;
+  formulationId:string; formulationVersion:number; goalId:string; goalVersion:number;
+}
+export async function lockCurrentGoalObservationBasis(tx:pg.PoolClient,input:CurrentGoalObservationBasisInput) {
+  await authorizeGoal(tx,{...input,action:'CASE_SAVE_GOAL'});
+  await requireFamilyAction(tx,{...input.actor,familyId:input.familyId,caseId:input.caseId,action:'CASE_READ',purpose:'FAMILY_MANAGEMENT',
+    resource:{type:'CASE',familyId:input.familyId,caseId:input.caseId}});
+  const {caseRow,formulation}=await lockGoalBasis(tx,input);
+  const active=await lockActiveGoal(tx,input.caseId);
+  if(!active || active.goal_id!==input.goalId.toLowerCase() || active.version!==input.goalVersion ||
+      active.saved_by_person_id!==input.actor.personId || active.lifecycle_status!=='ACTIVE' ||
+      active.review_state!=='CURRENT' || active.confirmation_state!=='UNCONFIRMED' ||
+      formulation.id!==input.formulationId.toLowerCase() || formulation.version!==input.formulationVersion ||
+      active.problem_formulation_id!==formulation.id || active.problem_formulation_version!==formulation.version)
+    throw httpError('CASE_PHASE_CONFLICT','Current observation unavailable');
+  await assertCurrentFormulationExecutionBasis(tx,formulation);
+  const clock=await sampleDatabaseReleaseClock(tx);
+  const basis=await firstGoalBaselineBasis(tx,input.actor,caseRow,formulation,clock.releaseAt,true);
+  if(!basis) throw httpError('CASE_PHASE_CONFLICT','Current observation unavailable');
+  const contract=goalContractFromRow(active);
+  assertExactFormulation(formulation,contract);
+  const expiry=await assertGoalEvidence(tx,{caseId:input.caseId,actorPersonId:input.actor.personId,contract,formulationDependencies:formulation.dependency_refs});
+  await assertGoalDependencyConsents(tx,contract.dependencyRefs);
+  await assertGoalPackageDependencies(tx,input.caseId,contract.dependencyRefs);
+  const end=Math.min(expiry?.getTime()??Infinity,basis.earliestEvidenceExpiry?.getTime()??Infinity);
+  return {earliestExpiry:Number.isFinite(end)?new Date(end):null};
+}
+type CaptureSelection={action:'RECORD_IF_NONE'}|{action:'REPLACE_PENDING';expectedSelectionToken:string};
+function rethrowObservation(error:unknown):never {
+  if(error instanceof Error && (error as {code?:string}).code==='23514' && error.message.startsWith('GOAL_OBSERVATION_'))
+    throw httpError('CASE_PHASE_CONFLICT','Current observation unavailable');
+  throw error;
+}
+export async function prepareCurrentGoalObservation(tx:pg.PoolClient,input:CurrentGoalObservationBasisInput & {selection:CaptureSelection;content:string}) {
+  const basis=await lockCurrentGoalObservationBasis(tx,input);
+  try {
+    const {rows}=await tx.query<{ticket:string}>('SELECT app.prepare_current_goal_observation($1,$2,$3,$4,$5,$6,$7,$8,$9) AS ticket',
+      [input.caseId,input.expectedCaseVersion,input.formulationId,input.formulationVersion,input.goalId,input.goalVersion,input.selection.action,
+        input.selection.action==='REPLACE_PENDING'?input.selection.expectedSelectionToken:null,input.content]);
+    if(!rows[0]?.ticket) throw new Error('Missing current observation ticket');
+    return {...basis,ticket:rows[0].ticket};
+  } catch(error){return rethrowObservation(error);}
+}
+export async function bindCurrentGoalObservation(tx:pg.PoolClient,input:{ticket:string;messageId:string;recordedAt:Date}):Promise<void> {
+  try {await tx.query('SELECT app.bind_current_goal_observation($1,$2,$3)',[input.ticket,input.messageId,input.recordedAt]);}
+  catch(error){return rethrowObservation(error);}
+}
+export async function currentGoalObservationPointer(tx:pg.PoolClient,input:{caseId:string;goalId:string;goalVersion:number;kind:'PENDING'|'ADOPTED'}) {
+  const {rows}=await tx.query<{source_id:string;recorded_at:Date;selection_token:string|null;adopted_goal_version:number|null}>(
+    'SELECT * FROM app.current_goal_observation($1,$2,$3,$4)',[input.caseId,input.goalId,input.goalVersion,input.kind]);
+  return rows.length===1?rows[0]!:null;
+}
+
 async function assertExplicitGoalSources(tx: pg.PoolClient,input:SaveGoalInput,kase:CaseRow,
     formulation: NonNullable<Awaited<ReturnType<typeof lockCurrentProblemFormulation>>>,active:GoalRow|null) {
   let bound=false;
@@ -700,6 +758,41 @@ async function assertExplicitGoalSources(tx: pg.PoolClient,input:SaveGoalInput,k
   return Math.min(session.exp*1000,basis.earliestEvidenceExpiry?.getTime()??Infinity);
 }
 
+async function verifyGoalWriteSession(tx:pg.PoolClient,input:{actor:GoalServiceActor;familyId:string;markedSourceSession?:{authorization:string|undefined;secret:string}}) {
+  const auth=input.markedSourceSession;
+  const session=auth?.authorization?.startsWith('Bearer ')?verifyToken(auth.authorization.slice(7),auth.secret,-1):null;
+  if(!session||session.accountId!==input.actor.accountId) throw httpError('UNAUTHENTICATED');
+  await tx.query("SELECT app.set_identity_context($1,'SELF_IDENTITY')",[input.actor.accountId]);
+  await assertIdentityContextMatches(tx,{...input.actor,purpose:'SELF_IDENTITY'});
+  const account=await getAccountById(tx,input.actor.accountId,'FOR SHARE');
+  const person=await lockPersonForRead(tx,input.actor.personId);
+  if(!account||!person||person.account_id!==account.id||!hasAuthenticatedSessionAuthority({status:account.status,sessionEpoch:account.session_epoch},session.epoch))
+    throw httpError('UNAUTHENTICATED');
+  await setFamilyContext(tx,input.familyId,input.actor.personId,'FAMILY_MANAGEMENT');
+  if(!await lockFamilyMemberForRead(tx,input.familyId,input.actor.personId)||await requireCurrentFamily(tx,input.actor.personId)!==input.familyId) throw httpError('CASE_NOT_FOUND');
+  return session.exp*1000;
+}
+async function prepareObservationSave(tx:pg.PoolClient,input:SaveGoalInput,active:GoalRow|null) {
+  const c=input.contract.clarification;
+  const selection=input.currentObservationSelection;
+  if(c?.statementVersion!=='PERSONAL_GOAL_V3') {
+    if(selection) throw httpError('VALIDATION_ERROR','Observation selection requires the V3 contract');
+    return null;
+  }
+  if(selection&&(!active||active.goal_id!==selection.goalId.toLowerCase()||active.version!==selection.goalVersion)) throw httpError('CASE_PHASE_CONFLICT','Observation selection changed');
+  const source=c.realityChange?.baseline?.ref?.id??null;
+  let action:string|null=selection?.action??null;
+  if(c.adoption==='ADOPTED'&&!action){
+    if(active?.clarification?.statementVersion==='PERSONAL_GOAL_V3'&&active.clarification.adoption==='ADOPTED'&&hashPayload(active.clarification)===hashPayload(c)) return null;
+    action='FIRST_ADOPT';
+  }
+  if(!action) return null;
+  const {rows}=await tx.query<{ticket:string}>('SELECT app.prepare_goal_observation_save($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10) AS ticket',[
+    input.caseId,input.expectedCaseVersion,input.contract.problemFormulationId,input.contract.problemFormulationVersion,active?.goal_id??null,active?.version??null,
+    action,selection?.expectedSelectionToken??null,JSON.stringify(c),source]);
+  if(!rows[0]?.ticket) throw new Error('Missing observation SAVE ticket');
+  return rows[0].ticket;
+}
 export async function saveGoal(
   pool: pg.Pool,
   input: SaveGoalInput
@@ -729,8 +822,15 @@ export async function saveGoal(
           expectedCaseVersion: input.expectedCaseVersion,
           operation: 'SAVE',
           contract: normalizedGoalContract(input.contract),
+          ...(input.currentObservationSelection?{currentObservationSelection:input.currentObservationSelection}:{}),
         });
 
+        const isV3=input.contract.clarification?.statementVersion==='PERSONAL_GOAL_V3';
+        let observationReleaseEnd=Infinity;
+        if(isV3){
+          await lockIdempotentCommandInTransaction(tx,{accountId:input.actor.accountId,commandType:'GOAL_SAVE',idempotencyKey:input.idempotencyKey});
+          observationReleaseEnd=await verifyGoalWriteSession(tx,input);
+        }
         const outcome = await runIdempotentCommandInTransaction(
           tx,
           {
@@ -746,7 +846,7 @@ export async function saveGoal(
             const active = await lockActiveGoal(tx, input.caseId);
             await assertCurrentFormulationExecutionBasis(tx, formulation);
             assertExactFormulation(formulation, input.contract);
-            await assertGoalEvidence(tx, {
+            const evidenceExpiry=await assertGoalEvidence(tx, {
               caseId: input.caseId,
               actorPersonId: input.actor.personId,
               contract: input.contract,
@@ -779,6 +879,10 @@ export async function saveGoal(
             }
 
             const baselineExpiry = await assertExplicitGoalSources(tx,input,caseRow,formulation,active);
+            if(isV3&&input.contract.clarification?.adoption==='ADOPTED'&&!goalClarificationReady(input.contract.clarification,input.contract.protectiveConditions,
+              (await getScenePackageBinding(tx,input.caseId))!==null,input.contract.targetDescription,input.contract))
+              throw httpError('CASE_PHASE_CONFLICT','Goal observation is incomplete');
+            const observationTicket=await prepareObservationSave(tx,input,active);
             const nextVersion = active ? active.version + 1 : 1;
             if (nextVersion > 2147483647) {
               throw httpError(
@@ -824,6 +928,11 @@ export async function saveGoal(
               },
             });
 
+            if(observationTicket) await tx.query('SELECT app.finish_goal_observation_save($1,$2,$3)',[observationTicket,goal.goal_id,goal.version]);
+            else if(isV3&&goal.clarification?.adoption==='ADOPTED'&&
+              !await currentGoalObservationPointer(tx,{caseId:input.caseId,goalId:goal.goal_id,goalVersion:goal.version,kind:'ADOPTED'}))
+              throw httpError('CASE_PHASE_CONFLICT','A new Goal version requires actual adoption');
+            if(isV3) observationReleaseEnd=Math.min(observationReleaseEnd,evidenceExpiry?.getTime()??Infinity,baselineExpiry??Infinity);
             if (baselineExpiry!==null && (await sampleDatabaseReleaseClock(tx)).releaseAt.getTime()>=baselineExpiry)
               throw httpError('CASE_PHASE_CONFLICT','Explicit original baseline expired');
             return {
@@ -840,6 +949,8 @@ export async function saveGoal(
           }
         );
 
+        if(isV3&&(await sampleDatabaseReleaseClock(tx)).releaseAt.getTime()>=observationReleaseEnd)
+          throw httpError('CASE_PHASE_CONFLICT','Goal observation expired');
         return commandResult(outcome);
       }
     );
@@ -878,6 +989,11 @@ export async function confirmGoal(
           goalVersion: input.goalVersion,
         });
 
+        let observationReleaseEnd=Infinity;
+        if(input.markedSourceSession){
+          await lockIdempotentCommandInTransaction(tx,{accountId:input.actor.accountId,commandType:'GOAL_CONFIRM',idempotencyKey:input.idempotencyKey});
+          observationReleaseEnd=await verifyGoalWriteSession(tx,input);
+        }
         const outcome = await runIdempotentCommandInTransaction(
           tx,
           {
@@ -904,13 +1020,20 @@ export async function confirmGoal(
 
             await assertCurrentFormulationExecutionBasis(tx, formulation);
             if (!goalClarificationReady(goal.clarification, goal.protective_conditions,(await getScenePackageBinding(tx,input.caseId))!==null,goal.target_description,{observationMethod:goal.observation_method,observationWindow:goal.observation_window,parentActions:goal.parent_actions,reviewPoint:goal.review_point})) throw httpError('CASE_PHASE_CONFLICT','Goal needs explicit clarification');
-            await assertStoredGoalCurrent(tx, {
+            if(goal.clarification?.statementVersion==='PERSONAL_GOAL_V3'&&
+              !await currentGoalObservationPointer(tx,{caseId:input.caseId,goalId:goal.goal_id,goalVersion:goal.version,kind:'ADOPTED'}))
+              throw httpError('CASE_PHASE_CONFLICT','Goal observation unavailable');
+            const stored=await assertStoredGoalCurrent(tx, {
               caseId: input.caseId,
               actorPersonId: input.actor.personId,
               goal,
               formulation,
             });
 
+            if(goal.clarification?.statementVersion==='PERSONAL_GOAL_V3'){
+              if(!input.markedSourceSession) throw httpError('UNAUTHENTICATED');
+              observationReleaseEnd=Math.min(observationReleaseEnd,stored.earliestExpiry?.getTime()??Infinity);
+            }
             await assertGoalCompliance(
               tx,
               await resolveGoalProcessingPersonIds(tx, {
@@ -950,6 +1073,8 @@ export async function confirmGoal(
           }
         );
 
+        if((await sampleDatabaseReleaseClock(tx)).releaseAt.getTime()>=observationReleaseEnd)
+          throw httpError('CASE_PHASE_CONFLICT','Goal observation expired');
         return commandResult(outcome);
       }
     );
@@ -1045,7 +1170,9 @@ export type GoalConfirmReadDecision =
   | { decision: 'UNKNOWN' };
 
 type OriginalBaselineView = {state:'UNAVAILABLE'}|{state:'AVAILABLE';caseId:string;caseVersion:number;goalId:string;goalVersion:number;formulationId:string;formulationVersion:number;messageId:string;recordedAt:string;content:string};
+type OwnObservationView={state:'UNAVAILABLE'}|({state:'AVAILABLE';kind:'PENDING'|'ADOPTED';proof:{kind:'DIRECT';selectionToken:string}|{kind:'RESPONSIBILITY_SUCCESSOR';adoptedGoalVersion:number}}&Omit<Extract<OriginalBaselineView,{state:'AVAILABLE'}>,'state'>);
 export interface CurrentGoalReadView {
+  ownCurrentObservation?:OwnObservationView;
   ownOriginalBaseline?:OriginalBaselineView;
   caseId: string;
   caseVersion: number;
@@ -1057,6 +1184,7 @@ export interface CurrentGoalReadView {
 
 export interface GetCurrentGoalViewInput {
   ownOriginalFor?:{goalId:string;goalVersion:number};
+  ownObservationFor?:{goalId:string;goalVersion:number;kind:'PENDING'|'ADOPTED'};
   pool: pg.Pool;
   actor: { accountId: string | null | undefined; personId: string | null | undefined } | null | undefined;
   authorizationHeader: string | undefined;
@@ -1418,6 +1546,22 @@ export async function getCurrentGoalView(
           if(!basis) baselineSource=null; else baselineExpires=basis.earliestEvidenceExpiry;
         }
       }
+      const askedObservation=input.ownObservationFor;
+      let observationPointer:Awaited<ReturnType<typeof currentGoalObservationPointer>>=null;
+      let observationExpiry:Date|null=null;
+      if(askedObservation&&canSaveAction&&caseEligibleForGoals&&activeGoal?.goal_id===askedObservation.goalId&&activeGoal.version===askedObservation.goalVersion&&
+        activeGoal.saved_by_person_id===actor.personId&&rawCurrentFormulation){
+        try {
+          const basis=await lockCurrentGoalObservationBasis(tx,{actor,familyId,caseId:caseRow.id,expectedCaseVersion:caseRow.version,
+            formulationId:rawCurrentFormulation.id,formulationVersion:rawCurrentFormulation.version,goalId:askedObservation.goalId,goalVersion:askedObservation.goalVersion});
+          observationExpiry=basis.earliestExpiry;
+          observationPointer=await currentGoalObservationPointer(tx,{caseId:caseRow.id,...askedObservation});
+        }catch(error){if(!isExpectedBusinessRejection(error)) throw error;}
+      }
+      let observationReadyForRead=true;
+      if(confirmEligibleStructure&&activeGoal?.clarification?.statementVersion==='PERSONAL_GOAL_V3'){
+        observationReadyForRead=!!await currentGoalObservationPointer(tx,{caseId:caseRow.id,goalId:activeGoal.goal_id,goalVersion:activeGoal.version,kind:'ADOPTED'});
+      }
       const digitalUseGoal = confirmEligibleStructure && (await getScenePackageBinding(tx,caseRow.id))!==null;
       // Sample releaseAt only after every blocking row lock above (including protected 059 locks) is held.
       const { transactionId, releaseAt } = await ctx.sampleReleaseClock();
@@ -1528,7 +1672,7 @@ export async function getCurrentGoalView(
         confirmDecision = { decision: 'BLOCKED' };
       } else if (goalSummary.state !== 'PRESENT' || goalSummary.content.state !== 'AVAILABLE') {
         confirmDecision = {decision:'UNKNOWN'};
-      } else if (!goalClarificationReady(activeGoal.clarification, activeGoal.protective_conditions,digitalUseGoal,activeGoal.target_description,{observationMethod:activeGoal.observation_method,observationWindow:activeGoal.observation_window,parentActions:activeGoal.parent_actions,reviewPoint:activeGoal.review_point})) {
+      } else if (!observationReadyForRead||!goalClarificationReady(activeGoal.clarification, activeGoal.protective_conditions,digitalUseGoal,activeGoal.target_description,{observationMethod:activeGoal.observation_method,observationWindow:activeGoal.observation_window,parentActions:activeGoal.parent_actions,reviewPoint:activeGoal.review_point})) {
         confirmDecision = {decision:'BLOCKED'};
       } else {
         let nonProtectedGoalExpiry: Date | null = null;
@@ -1601,8 +1745,22 @@ export async function getCurrentGoalView(
             goalVersion:asked.goalVersion,formulationId:rawCurrentFormulation.id,formulationVersion:rawCurrentFormulation.version,...original};
         }
       }
+      let ownCurrentObservation:OwnObservationView={state:'UNAVAILABLE'};
+      if(askedObservation&&observationPointer&&(!observationExpiry||observationExpiry>releaseAt)&&rawCurrentFormulation&&
+        goalSummary.state==='PRESENT'&&goalSummary.content.state==='AVAILABLE'&&saveDecision.decision==='ALLOWED'){
+        const original=await firstGoalOriginal(tx,{actorAccountId:actor.accountId,actorPersonId:actor.personId,
+          familyId,caseId:caseRow.id,purpose:'FAMILY_MANAGEMENT'},observationPointer.source_id);
+        const proof=observationPointer.selection_token?{kind:'DIRECT' as const,selectionToken:observationPointer.selection_token}:
+          observationPointer.adopted_goal_version?{kind:'RESPONSIBILITY_SUCCESSOR' as const,adoptedGoalVersion:observationPointer.adopted_goal_version}:null;
+        if(original&&proof){
+          ctx.registerNonProtectedExpiry(observationExpiry);
+          ownCurrentObservation={state:'AVAILABLE',kind:askedObservation.kind,caseId:caseRow.id,caseVersion:caseRow.version,
+            goalId:askedObservation.goalId,goalVersion:askedObservation.goalVersion,formulationId:rawCurrentFormulation.id,formulationVersion:rawCurrentFormulation.version,...original,proof};
+        }
+      }
       return {
         ...(asked?{ownOriginalBaseline}:{}),
+        ...(askedObservation?{ownCurrentObservation}:{}),
         caseId: caseRow.id,
         caseVersion: caseRow.version,
         currentFormulation,

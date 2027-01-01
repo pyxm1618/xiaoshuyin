@@ -56,7 +56,7 @@ const protection = z.discriminatedUnion('kind', [
   z.strictObject({kind:z.literal('NONE')}),
   z.strictObject({kind:z.literal('UNKNOWN')}),
 ]);
-export const GoalExplicitClarification = z.strictObject({
+const GoalExplicitClarificationV2 = z.strictObject({
   statementVersion:z.literal('PERSONAL_GOAL_V2').optional(),
   intent:z.enum(['OBSERVABLE_CHANGE','OBEDIENCE_ONLY','DURATION_ONLY','UNSURE']).optional(),
   observableChange:partialGoalText,
@@ -65,18 +65,38 @@ export const GoalExplicitClarification = z.strictObject({
   protections:z.strictObject({sleep:protection.optional(),necessaryLearningOrContact:protection.optional(),familyConflict:protection.optional()}).optional(),
 });
 
+const ObservationSpan=z.strictObject({start:z.number().int().min(0).max(8000),end:z.number().int().min(1).max(8000)});
+const provenanceValue=z.discriminatedUnion('kind',[z.strictObject({kind:z.literal('PRIOR_OWN_SOURCE'),span:ObservationSpan}),z.strictObject({kind:z.literal('THIS_SAVE')})]);
+const observationValue=z.union([z.number().int().min(0).max(MAX_INT),z.boolean()]);
+const GoalExplicitClarificationV3=z.strictObject({
+  statementVersion:z.literal('PERSONAL_GOAL_V3'),adoption:z.enum(['DRAFT','ADOPTED']),
+  intent:z.enum(['OBSERVABLE_CHANGE','OBEDIENCE_ONLY','DURATION_ONLY','UNSURE']).optional(),
+  originalExpectation:z.string().max(4000).optional(),observableChange:partialGoalText,reduction:z.enum(['YES','NO','UNSURE']).optional(),
+  protections:z.strictObject({sleep:protection.optional(),necessaryLearningOrContact:protection.optional(),familyConflict:protection.optional()}).optional(),
+  realityChange:z.strictObject({
+    definition:z.strictObject({who:z.enum(['SELF','ASSESSMENT_TARGET','SELF_AND_TARGET']).optional(),context:partialGoalText,event:partialGoalText,recognizer:partialGoalText}).optional(),
+    measurement:z.strictObject({kind:z.enum(['EVENT_COUNT','OCCURRENCE','TIME_OF_DAY','DURATION']).optional(),episodeStart:partialGoalText,episodeEnd:partialGoalText,countUnit:z.enum(['TIMES','DAYS','ITEMS']).optional(),clockOriginMinute:z.number().int().min(0).max(1439).optional(),unit:z.enum(['SECOND','MINUTE']).optional()}).optional(),
+    baseline:z.strictObject({ref:EvidenceRef.optional(),recordedAt:z.iso.datetime({precision:3}).optional(),reportWindow:partialGoalText,reportClause:ObservationSpan.optional(),windowSpan:ObservationSpan.optional(),contextSpan:ObservationSpan.optional(),eventSpan:ObservationSpan.optional(),valueSpan:ObservationSpan.optional(),value:observationValue.optional()}).optional(),
+    comparison:z.strictObject({direction:z.enum(['DECREASE','INCREASE','EARLIER','LATER','BECOME_PRESENT','BECOME_ABSENT','TARGET']).optional(),threshold:observationValue.optional()}).optional(),
+    provenance:z.strictObject({context:provenanceValue.optional(),event:provenanceValue.optional(),recognizer:provenanceValue.optional(),observationMethod:provenanceValue.optional(),observationWindow:provenanceValue.optional(),reviewPoint:provenanceValue.optional(),originalExpectation:provenanceValue.optional(),reportWindow:provenanceValue.optional(),parentAction:provenanceValue.optional()}).optional(),
+  }).optional(),
+});
+export const GoalExplicitClarification=z.union([GoalExplicitClarificationV2,GoalExplicitClarificationV3]);
+const CurrentObservationSelection=z.strictObject({action:z.enum(['ADOPT_PENDING','CARRY_PENDING','CARRY_ADOPTED','DISCARD_PENDING']),goalId:UUID,goalVersion:POSITIVE_INT,expectedSelectionToken:UUID});
+
 export const SaveGoalRequest = z.strictObject({
   operation: z.literal('SAVE'),
+  currentObservationSelection:CurrentObservationSelection.optional(),
   problemFormulationId: UUID,
   problemFormulationVersion: z.number().int().min(1).max(MAX_INT),
   baselineRefs: z.array(EvidenceRef).min(1),
   clarification: GoalExplicitClarification.optional(),
   targetDescription: z.string().min(1).max(4000),
-  observationMethod: z.string().min(1).max(4000),
-  observationWindow: z.string().min(1).max(2000),
+  observationMethod: z.string().max(4000),
+  observationWindow: z.string().max(2000),
   protectiveConditions: z.array(z.string().min(1).max(2000)).min(0),
-  parentActions: z.array(z.string().min(1).max(2000)).min(1),
-  reviewPoint: z.string().min(1).max(2000),
+  parentActions: z.array(z.string().min(1).max(2000)),
+  reviewPoint: z.string().max(2000),
   dependencyRefs: z.array(GoalDependencyRef).min(1),
   participantResponsibilities: z.array(ParticipantResponsibility),
 });
@@ -161,11 +181,11 @@ const ReadParticipantResponsibility = z.strictObject({
 const GoalReadContent = z.strictObject({
   clarification: GoalExplicitClarification.optional(),
   targetDescription: z.string().min(1).max(4000),
-  observationMethod: z.string().min(1).max(4000),
-  observationWindow: z.string().min(1).max(2000),
+  observationMethod: z.string().max(4000),
+  observationWindow: z.string().max(2000),
   protectiveConditions: z.array(z.string().min(1).max(2000)).min(0),
-  parentActions: z.array(z.string().min(1).max(2000)).min(1),
-  reviewPoint: z.string().min(1).max(2000),
+  parentActions: z.array(z.string().min(1).max(2000)),
+  reviewPoint: z.string().max(2000),
   baselineRefs: z.discriminatedUnion('state', [
     z.strictObject({ state: z.literal('AVAILABLE'), value: z.array(ReadEvidenceRef).min(1) }),
     z.strictObject({ state: z.literal('MASKED') }),
@@ -240,11 +260,20 @@ const OwnGoalSource = z.discriminatedUnion('state',[
     formulationId:UUID,formulationVersion:POSITIVE_INT,messageId:UUID,recordedAt:z.string().datetime(),content:z.string()})
 ]);
 const baselineVersion = z.string().regex(/^[1-9]\d{0,9}$/).refine(s => Number(s)<=MAX_INT);
-const CurrentGoalQuery = z.union([z.strictObject({}),z.strictObject({baselineForGoalId:UUID,baselineForGoalVersion:baselineVersion})]);
+const CurrentGoalQuery = z.union([z.strictObject({}),z.strictObject({baselineForGoalId:UUID,baselineForGoalVersion:baselineVersion}),
+  z.strictObject({observationForGoalId:UUID,observationForGoalVersion:baselineVersion,observationKind:z.enum(['PENDING','ADOPTED'])})]);
+const OwnCurrentObservation=z.discriminatedUnion('state',[
+  z.strictObject({state:z.literal('UNAVAILABLE')}),
+  z.strictObject({state:z.literal('AVAILABLE'),kind:z.enum(['PENDING','ADOPTED']),caseId:UUID,caseVersion:POSITIVE_INT,
+    goalId:UUID,goalVersion:POSITIVE_INT,formulationId:UUID,formulationVersion:POSITIVE_INT,messageId:UUID,recordedAt:z.iso.datetime(),content:z.string(),
+    proof:z.discriminatedUnion('kind',[z.strictObject({kind:z.literal('DIRECT'),selectionToken:UUID}),
+      z.strictObject({kind:z.literal('RESPONSIBILITY_SUCCESSOR'),adoptedGoalVersion:POSITIVE_INT})])}),
+]);
 export const CurrentGoalResponse = z.strictObject({
   caseId: UUID,
   caseVersion: POSITIVE_INT,
   ownOriginalBaseline: OwnGoalSource.optional(),
+  ownCurrentObservation:OwnCurrentObservation.optional(),
   currentFormulation: CurrentFormulationReadSummary,
   goal: GoalReadSummary,
   save: GoalSaveReadDecision,
@@ -335,6 +364,7 @@ export function registerGoalRoutes(
       const query=CurrentGoalQuery.parse(req.query);
       const body = await getCurrentGoalView({
         ...('baselineForGoalId' in query ? {ownOriginalFor:{goalId:query.baselineForGoalId.toLowerCase(),goalVersion:Number(query.baselineForGoalVersion)}}:{}),
+        ...('observationForGoalId' in query?{ownObservationFor:{goalId:query.observationForGoalId.toLowerCase(),goalVersion:Number(query.observationForGoalVersion),kind:query.observationKind}}:{}),
         pool,
         actor: req.actor,
         authorizationHeader: req.headers.authorization,
@@ -396,6 +426,7 @@ export function registerGoalRoutes(
             expectedCaseVersion,
             idempotencyKey,
             markedSourceSession: {authorization:req.headers.authorization,secret:sessionSecret},
+            ...(body.currentObservationSelection?{currentObservationSelection:body.currentObservationSelection}:{}),
             contract: {
               problemFormulationId: body.problemFormulationId,
               problemFormulationVersion: body.problemFormulationVersion,
@@ -435,6 +466,7 @@ export function registerGoalRoutes(
           caseId,
           expectedCaseVersion,
           idempotencyKey,
+          markedSourceSession:{authorization:req.headers.authorization,secret:sessionSecret},
           goalId: body.goalId,
           goalVersion: body.goalVersion,
         })
