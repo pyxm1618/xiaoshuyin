@@ -31,36 +31,166 @@ ALTER TABLE app.goal_observation_sources ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.goal_observation_selections ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON app.goal_observation_capture_intents,app.goal_observation_sources,app.goal_observation_selections FROM PUBLIC,xiaoshuyin_app;
 
+-- These scoped checks are not a general evidence reader. Resolve the actual
+-- current F and (when required) actual Goal dependencies under the existing
+-- family RLS and the same authoritative evidence/Consent predicates used by
+-- ConfirmGoal; only a boolean leaves this private function.
+CREATE FUNCTION app.goal_observation_dependency_scope(p_case uuid,p_f uuid,p_fv integer,p_goal_row uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE f public.problem_formulations; g public.goals; deps jsonb; refs jsonb; ref jsonb; dep jsonb; r jsonb;
+  ref_id uuid; subject uuid; source_person uuid; source_message uuid; group_ref uuid; member_ids uuid[]; participant uuid; scope_fam uuid:=public.app_family_id();
+  owner_person uuid:=public.app_person_id(); package_version text; consent_id uuid; guardian uuid; protected_ref boolean;
+BEGIN
+  SELECT * INTO f FROM public.problem_formulations x WHERE x.id=p_f AND x.version=p_fv AND x.case_id=p_case AND x.family_id=scope_fam AND x.status='CONFIRMED' AND x.review_state='CURRENT'
+    AND NOT EXISTS(SELECT FROM public.problem_formulations n WHERE n.case_id=p_case AND n.status<>'SUPERSEDED' AND n.version>x.version);
+  IF f.id IS NULL THEN RETURN false; END IF;
+  deps:=f.dependency_refs; refs:=f.evidence_refs||coalesce(f.primary_problem->'evidenceRefs','[]');
+  FOR r IN SELECT value FROM jsonb_array_elements(f.key_factors||f.unknowns||f.conflicts) LOOP
+    refs:=refs||coalesce(r->'evidenceRefs','[]');
+  END LOOP;
+  FOR r IN SELECT value FROM jsonb_array_elements(f.conflicts) LOOP
+    IF r->>'conflictGroupId' IS NOT NULL THEN
+      group_ref:=(r->>'conflictGroupId')::uuid;
+      IF (SELECT count(*) FROM (
+        SELECT a.id FROM public.assertions a WHERE a.case_id=p_case AND a.family_id=scope_fam AND a.conflict_group_id=group_ref
+        UNION ALL SELECT o.id FROM public.observations o WHERE o.case_id=p_case AND o.family_id=scope_fam AND o.conflict_group_id=group_ref) x)<2 THEN RETURN false; END IF;
+      refs:=refs||coalesce((SELECT jsonb_agg(x.item) FROM (
+        SELECT jsonb_build_object('type','ASSERTION','id',a.id) item FROM public.assertions a WHERE a.case_id=p_case AND a.family_id=scope_fam AND a.conflict_group_id=group_ref
+        UNION ALL SELECT jsonb_build_object('type','OBSERVATION','id',o.id) FROM public.observations o WHERE o.case_id=p_case AND o.family_id=scope_fam AND o.conflict_group_id=group_ref) x),'[]');
+    END IF;
+  END LOOP;
+  IF p_goal_row IS NOT NULL THEN
+    SELECT * INTO g FROM public.goals x WHERE x.id=p_goal_row AND x.family_id=scope_fam AND x.case_id=p_case AND x.problem_formulation_id=p_f AND x.problem_formulation_version=p_fv
+      AND x.saved_by_person_id=owner_person AND x.lifecycle_status='ACTIVE' AND x.confirmation_state='UNCONFIRMED' AND x.review_state='CURRENT';
+    IF g.id IS NULL OR EXISTS(SELECT FROM jsonb_array_elements(f.dependency_refs) x
+      WHERE NOT EXISTS(SELECT FROM jsonb_array_elements(g.dependency_refs) y WHERE x=y OR (x->>'type'='CONSENT' AND app.consent_dependency_matches(x,y))))
+    THEN RETURN false; END IF;
+    deps:=deps||g.dependency_refs; refs:=refs||g.baseline_refs;
+    FOR r IN SELECT value FROM jsonb_array_elements(g.participant_responsibilities) LOOP
+      IF r->>'personId'=owner_person::text THEN refs:=refs||(r->'evidenceRefs');
+      ELSE
+        IF NOT app.validate_goal_self_responsibility_delta_at(g.id,clock_timestamp(),true) THEN RETURN false; END IF;
+      END IF;
+    END LOOP;
+  END IF;
+  IF jsonb_typeof(refs) IS DISTINCT FROM 'array' OR jsonb_array_length(refs)=0 THEN RETURN false; END IF;
+  SELECT a.scene_package_version INTO package_version FROM public.scene_node_states a WHERE a.case_id=p_case AND a.node_code='A1001';
+  FOR dep IN SELECT DISTINCT value FROM jsonb_array_elements(deps) LOOP
+    IF dep->>'type'='EVIDENCE' THEN refs:=refs||jsonb_build_array(dep->'evidence');
+    ELSIF dep->>'type'='PACKAGE' THEN
+      IF dep->>'key' IS DISTINCT FROM 'DIGITAL_USE' OR dep->>'version' IS DISTINCT FROM package_version THEN RETURN false; END IF;
+    ELSIF dep->>'type'='CONSENT' THEN
+      consent_id:=(dep->>'id')::uuid;
+      PERFORM 1 FROM public.consent_records c WHERE c.id=consent_id AND c.family_id=scope_fam AND c.purpose='UNDER_14_GUARDIAN_CONSENT' FOR SHARE NOWAIT;
+      IF NOT FOUND OR NOT EXISTS(SELECT FROM public.consent_records c WHERE c.id=consent_id AND c.family_id=scope_fam AND c.purpose='UNDER_14_GUARDIAN_CONSENT' AND c.decision='GRANTED'
+        AND (NOT dep?'version' OR c.version=(dep->>'version')::integer) AND NOT EXISTS(SELECT FROM public.consent_records n WHERE n.supersedes_id=c.id)
+        AND jsonb_typeof(c.evidence)='object' AND c.evidence ?& ARRAY['channel','accepted_text_hash','declared_age_band','client_ip_hash','user_agent_hash']
+        AND (c.evidence-ARRAY['channel','accepted_text_hash','declared_age_band','client_ip_hash','user_agent_hash'])='{}'
+        AND jsonb_typeof(c.evidence->'channel')='string' AND jsonb_typeof(c.evidence->'declared_age_band')='string'
+        AND jsonb_typeof(c.evidence->'accepted_text_hash')='string' AND jsonb_typeof(c.evidence->'client_ip_hash')='string' AND jsonb_typeof(c.evidence->'user_agent_hash')='string'
+        AND c.evidence->>'channel' IN ('MINIPROGRAM','TEST') AND c.evidence->>'declared_age_band'='UNDER_14'
+        AND c.evidence->>'accepted_text_hash' ~ '^[0-9a-f]{64}$' AND c.evidence->>'client_ip_hash' ~ '^[0-9a-f]{64}$' AND c.evidence->>'user_agent_hash' ~ '^[0-9a-f]{64}$')
+      THEN RETURN false; END IF;
+    ELSE RETURN false; END IF;
+  END LOOP;
+  SELECT array_agg(x.id) INTO member_ids FROM (SELECT owner_person AS id
+    UNION SELECT c.created_by_person_id FROM public.cases c WHERE c.id=p_case AND c.family_id=scope_fam
+    UNION SELECT cp.person_id FROM public.case_participants cp WHERE cp.case_id=p_case AND cp.family_id=scope_fam AND cp.state='ACTIVE'
+    UNION SELECT t.target_person_id FROM public.digital_use_assessment_context t WHERE t.case_id=p_case AND t.family_id=scope_fam) x;
+  FOR ref IN SELECT DISTINCT value FROM jsonb_array_elements(refs) LOOP
+    IF coalesce(ref->>'id','') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN false; END IF;
+    ref_id:=(ref->>'id')::uuid;
+    protected_ref:=false;
+    IF g.id IS NOT NULL AND ref->>'type'='ASSERTION' THEN
+      FOR r IN SELECT value FROM jsonb_array_elements(g.participant_responsibilities) LOOP
+        IF r->>'personId'<>owner_person::text AND r->'evidenceRefs' @> jsonb_build_array(ref) THEN
+          IF f.evidence_refs @> jsonb_build_array(ref) OR g.baseline_refs @> jsonb_build_array(ref)
+            OR f.dependency_refs @> jsonb_build_array(jsonb_build_object('type','EVIDENCE','evidence',ref))
+            OR NOT app.goal_self_responsibility_valid_at(g.id,ref_id,(r->>'personId')::uuid,r->>'responsibility',clock_timestamp(),true)
+            THEN RETURN false; END IF;
+          protected_ref:=true;
+        END IF;
+      END LOOP;
+    END IF;
+    IF protected_ref THEN CONTINUE; END IF;
+    IF ref->>'type'='DIALOGUE_MESSAGE' THEN
+      SELECT d.source_person_id,NULL::uuid INTO source_person,subject FROM public.dialogue_messages d WHERE d.id=ref_id AND d.case_id=p_case AND d.family_id=scope_fam AND d.source_person_id=owner_person AND d.actor_account_id=public.app_account_id() AND NOT d.rights_stopped;
+      IF NOT FOUND THEN RETURN false; END IF;
+      IF source_person=owner_person AND NOT app.lock_own_message_for_use(scope_fam,p_case,ref_id) THEN RETURN false; END IF;
+    ELSIF ref->>'type'='ASSERTION' THEN
+      SELECT a.source_person_id,a.subject_person_id,a.source_message_id INTO source_person,subject,source_message FROM public.assertions a WHERE a.id=ref_id AND a.case_id=p_case AND a.family_id=scope_fam AND NOT a.rights_stopped
+        AND (a.source_kind<>'SELF_STATEMENT' OR a.source_person_id=owner_person)
+        AND CASE WHEN a.source_message_id IS NOT NULL THEN EXISTS(SELECT FROM public.dialogue_messages d WHERE d.id=a.source_message_id AND d.case_id=p_case
+          AND d.family_id=scope_fam AND d.source_person_id=owner_person AND d.actor_account_id=public.app_account_id() AND NOT d.rights_stopped)
+          WHEN a.source_kind='SELF_STATEMENT' THEN true
+          ELSE EXISTS(SELECT FROM public.business_audit_events evt WHERE evt.family_id=scope_fam AND evt.actor_account_id=public.app_account_id()
+            AND evt.event_type='ASSERTION_RECORDED' AND evt.resource_type='ASSERTION' AND evt.resource_id=a.id) END
+        AND (a.valid_from IS NULL OR a.valid_from<=clock_timestamp()) AND (a.valid_until IS NULL OR a.valid_until>clock_timestamp())
+        AND NOT EXISTS(SELECT FROM public.assertions n WHERE n.supersedes_id=a.id);
+      IF NOT FOUND THEN RETURN false; END IF;
+      IF source_message IS NOT NULL AND NOT app.lock_own_message_for_use(scope_fam,p_case,source_message) THEN RETURN false; END IF;
+    ELSIF ref->>'type'='OBSERVATION' THEN
+      SELECT o.source_person_id,o.subject_person_id,o.source_message_id INTO source_person,subject,source_message FROM public.observations o WHERE o.id=ref_id AND o.case_id=p_case AND o.family_id=scope_fam AND NOT o.rights_stopped
+        AND (o.source_kind<>'SELF_STATEMENT' OR o.source_person_id=owner_person)
+        AND CASE WHEN o.source_message_id IS NOT NULL THEN EXISTS(SELECT FROM public.dialogue_messages d WHERE d.id=o.source_message_id AND d.case_id=p_case
+          AND d.family_id=scope_fam AND d.source_person_id=owner_person AND d.actor_account_id=public.app_account_id() AND NOT d.rights_stopped)
+          WHEN o.source_kind='SELF_STATEMENT' THEN true
+          ELSE EXISTS(SELECT FROM public.business_audit_events evt WHERE evt.family_id=scope_fam AND evt.actor_account_id=public.app_account_id()
+            AND evt.event_type='OBSERVATION_RECORDED' AND evt.resource_type='OBSERVATION' AND evt.resource_id=o.id) END
+        AND (o.valid_from IS NULL OR o.valid_from<=clock_timestamp()) AND (o.valid_until IS NULL OR o.valid_until>clock_timestamp())
+        AND NOT EXISTS(SELECT FROM public.observations n WHERE n.supersedes_id=o.id);
+      IF NOT FOUND THEN RETURN false; END IF;
+      IF source_message IS NOT NULL AND NOT app.lock_own_message_for_use(scope_fam,p_case,source_message) THEN RETURN false; END IF;
+    ELSE RETURN false; END IF;
+    member_ids:=member_ids||ARRAY[source_person,subject];
+  END LOOP;
+  FOR participant IN SELECT DISTINCT x FROM unnest(member_ids) x WHERE x IS NOT NULL ORDER BY x LOOP
+    SELECT p.guardian_consent_record_id INTO guardian FROM public.person_compliance_profiles p WHERE p.person_id=participant
+      AND p.age_band IN ('ADULT','MINOR_14_17') AND p.effective_at<=clock_timestamp()
+      AND p.verified_source IN ('SELF_STATEMENT','GUARDIAN_RELAY','GUARDIAN_OBSERVATION','OTHER_MEMBER_RELAY') FOR SHARE NOWAIT;
+    IF NOT FOUND THEN RETURN false; END IF;
+    IF guardian IS NOT NULL THEN
+      PERFORM 1 FROM public.consent_records c WHERE c.id=guardian AND c.purpose='UNDER_14_GUARDIAN_CONSENT' FOR SHARE NOWAIT;
+      IF NOT FOUND OR EXISTS(SELECT FROM public.consent_records n WHERE n.supersedes_id=guardian) THEN RETURN false; END IF;
+    END IF;
+  END LOOP;
+  RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION app.goal_observation_dependency_scope(uuid,uuid,integer,uuid) FROM PUBLIC,xiaoshuyin_app;
 -- Only Goal-owned functions can see the private relations. Every scoped
 -- entrance verifies actual identity, not simply the caller's set_context.
-CREATE FUNCTION app.goal_observation_scope(p_case uuid,p_goal uuid,p_version integer)
+CREATE FUNCTION app.goal_observation_scope(p_case uuid,p_goal uuid,p_version integer,p_validate_goal boolean DEFAULT true)
 RETURNS public.goals LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE g public.goals; f uuid:=public.app_family_id(); actor uuid:=public.app_person_id(); acct uuid:=public.app_account_id();
 BEGIN
   IF session_user <> 'xiaoshuyin_app' OR public.app_current_purpose() IS DISTINCT FROM 'FAMILY_MANAGEMENT' OR f IS NULL OR actor IS NULL OR acct IS NULL
     OR NOT EXISTS (SELECT FROM public.accounts a JOIN public.persons p ON p.account_id=a.id WHERE a.id=acct AND a.status='ACTIVE' AND p.id=actor)
   THEN RETURN NULL; END IF;
+  PERFORM 1 FROM public.accounts a JOIN public.persons p ON p.account_id=a.id WHERE a.id=acct AND a.status='ACTIVE' AND p.id=actor FOR SHARE OF a,p NOWAIT;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  IF (SELECT count(*) FROM public.families h JOIN public.family_members own ON own.family_id=h.id AND own.person_id=actor WHERE h.created_by_person_id=actor)<>1 THEN RETURN NULL; END IF;
   PERFORM 1 FROM public.families h WHERE h.id=f AND h.created_by_person_id=actor
     AND EXISTS(SELECT FROM public.family_members m WHERE m.family_id=f AND m.person_id=actor) FOR SHARE NOWAIT;
   IF NOT FOUND THEN RETURN NULL; END IF;
   PERFORM 1 FROM public.cases c WHERE c.id=p_case AND c.family_id=f AND c.is_primary AND c.status='OPEN' AND c.phase='GOALS' FOR SHARE NOWAIT;
   IF NOT FOUND THEN RETURN NULL; END IF;
   SELECT * INTO g FROM public.goals x WHERE x.case_id=p_case AND x.family_id=f AND x.goal_id=p_goal AND x.version=p_version
-    AND x.lifecycle_status='ACTIVE' AND x.review_state='CURRENT' AND x.confirmation_state='UNCONFIRMED' AND x.saved_by_person_id=actor;
+    AND x.lifecycle_status='ACTIVE' AND (NOT p_validate_goal OR x.review_state='CURRENT') AND x.confirmation_state='UNCONFIRMED' AND x.saved_by_person_id=actor;
   IF NOT FOUND THEN RETURN NULL; END IF;
   PERFORM 1 FROM public.problem_formulations v WHERE v.id=g.problem_formulation_id AND v.version=g.problem_formulation_version
     AND v.case_id=p_case AND v.family_id=f AND v.status='CONFIRMED' AND v.review_state='CURRENT'
     AND NOT EXISTS (SELECT FROM public.problem_formulations n WHERE n.case_id=p_case AND n.status<>'SUPERSEDED' AND n.version>v.version)
     FOR SHARE NOWAIT;
   IF NOT FOUND THEN RETURN NULL; END IF;
-  PERFORM 1 FROM public.goals v WHERE v.id=g.id AND v.lifecycle_status='ACTIVE' AND v.review_state='CURRENT' AND v.confirmation_state='UNCONFIRMED' FOR SHARE NOWAIT;
+  PERFORM 1 FROM public.goals v WHERE v.id=g.id AND v.lifecycle_status='ACTIVE' AND (NOT p_validate_goal OR v.review_state='CURRENT') AND v.confirmation_state='UNCONFIRMED' FOR SHARE NOWAIT;
   IF NOT FOUND THEN RETURN NULL; END IF;
   PERFORM 1 FROM public.person_compliance_profiles p WHERE p.person_id=actor AND p.age_band='ADULT' AND NOT p.minor_mode
     AND p.effective_at<=clock_timestamp() AND p.verified_source IN ('SELF_STATEMENT','GUARDIAN_RELAY','GUARDIAN_OBSERVATION','OTHER_MEMBER_RELAY') FOR SHARE NOWAIT;
   IF NOT FOUND THEN RETURN NULL; END IF;
+  IF NOT app.goal_observation_dependency_scope(g.case_id,g.problem_formulation_id,g.problem_formulation_version,CASE WHEN p_validate_goal THEN g.id ELSE NULL END) THEN RETURN NULL; END IF;
   RETURN g;
 END $$;
-REVOKE ALL ON FUNCTION app.goal_observation_scope(uuid,uuid,integer) FROM PUBLIC,xiaoshuyin_app;
+REVOKE ALL ON FUNCTION app.goal_observation_scope(uuid,uuid,integer,boolean) FROM PUBLIC,xiaoshuyin_app;
 
 CREATE FUNCTION app.goal_capture_must_settle() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
@@ -417,7 +547,7 @@ BEGIN
     OR NOT EXISTS(SELECT FROM public.cases c WHERE c.id=p_case AND c.family_id=fam AND c.version=p_case_version AND c.status='OPEN' AND c.is_primary AND c.phase='GOALS')
     THEN RAISE EXCEPTION 'GOAL_OBSERVATION_SAVE_SCOPE_INVALID' USING ERRCODE='23514'; END IF;
   IF p_prev IS NOT NULL THEN
-    g:=app.goal_observation_scope(p_case,p_prev,p_pv);
+    g:=app.goal_observation_scope(p_case,p_prev,p_pv,false);
     IF g.id IS NULL OR g.problem_formulation_id IS DISTINCT FROM p_f OR g.problem_formulation_version IS DISTINCT FROM p_fv
       THEN RAISE EXCEPTION 'GOAL_OBSERVATION_SAVE_SCOPE_INVALID' USING ERRCODE='23514'; END IF;
   ELSIF EXISTS(SELECT FROM public.goals a WHERE a.case_id=p_case AND a.lifecycle_status='ACTIVE') OR p_action<>'FIRST_ADOPT'
@@ -431,6 +561,9 @@ BEGIN
           OR g.clarification=p_clarification))
       OR NOT EXISTS(SELECT FROM app.first_goal_baseline_binding(p_case,p_f,p_fv,p_source) x WHERE x.disposition='BOUND' AND x.source_id=p_source)
       THEN RAISE EXCEPTION 'GOAL_OBSERVATION_FIRST_SOURCE_INVALID' USING ERRCODE='23514'; END IF;
+    PERFORM 1 FROM public.accounts a JOIN public.persons p ON p.account_id=a.id WHERE a.id=acct AND p.id=actor AND a.status='ACTIVE' FOR SHARE OF a,p NOWAIT;
+    IF NOT FOUND OR (SELECT count(*) FROM public.families h JOIN public.family_members own ON own.family_id=h.id AND own.person_id=actor WHERE h.created_by_person_id=actor)<>1
+      OR NOT app.goal_observation_dependency_scope(p_case,p_f,p_fv,NULL) THEN RAISE EXCEPTION 'GOAL_OBSERVATION_SAVE_SCOPE_INVALID' USING ERRCODE='23514'; END IF;
     src:=p_source;src_origin:='FIRST';
   ELSE
     SELECT * INTO l FROM app.goal_observation_selections s WHERE s.goal_row_id=g.id AND s.token=p_token AND s.current_selection
@@ -527,7 +660,7 @@ BEGIN
       IF ref->>'type'<>'ASSERTION' OR NOT app.goal_self_responsibility_valid_at(g.id,(ref->>'id')::uuid,(r->>'personId')::uuid,r->>'responsibility',clock_timestamp(),true) THEN RETURN; END IF;
     END LOOP;
   END LOOP;
-  IF affected=0 OR NOT app.validate_goal_self_responsibility_delta(g.id) THEN RETURN; END IF;
+  IF affected=0 OR NOT app.validate_goal_self_responsibility_delta_at(g.id,clock_timestamp(),true) THEN RETURN; END IF;
   SELECT * INTO l FROM app.goal_observation_selections s WHERE s.goal_row_id=p.id AND s.current_selection AND s.kind='ADOPTED';
   IF app.goal_observation_selected_source(g,l) AND app.goal_v3_witness_valid(g,l.source_id) THEN RETURN QUERY SELECT l.source_id,NULL::uuid,p.version; END IF;
 END $$;
@@ -708,8 +841,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.goals g WHERE g.id=v_goal_row_id
     AND app.goal_clarification_valid(g.clarification,g.protective_conditions,true,v_package_binding IS NOT NULL,g.target_description)
     AND app.goal_actual_required_text(g.observation_method) AND app.goal_actual_required_text(g.observation_window)
-    AND app.goal_actual_required_text(g.review_point)
-    AND (g.clarification->>'statementVersion' IS DISTINCT FROM 'PERSONAL_GOAL_V3' OR EXISTS(SELECT FROM app.goal_observation_adopted(g)))) THEN
+    AND app.goal_actual_required_text(g.review_point)) THEN
     RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID' USING ERRCODE='23514';
   END IF;
 
@@ -1212,7 +1344,7 @@ BEGIN
   -- Recheck the adopted current witness after all downstream guards and
   -- while the exact current Goal, actual source and Case remain locked.
   IF EXISTS(SELECT FROM public.goals g WHERE g.id=v_goal_row_id AND g.clarification->>'statementVersion'='PERSONAL_GOAL_V3'
-      AND NOT EXISTS(SELECT FROM app.goal_observation_adopted(g))) THEN
+      AND ((app.goal_observation_scope(p_case_id,p_goal_id,p_goal_version)).id IS NULL OR NOT EXISTS(SELECT FROM app.goal_observation_adopted(g)))) THEN
     RAISE EXCEPTION 'GOAL_CONFIRM_TRANSITION_CONTRACT_INVALID' USING ERRCODE='23514';
   END IF;
 

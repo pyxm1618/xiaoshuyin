@@ -1020,9 +1020,6 @@ export async function confirmGoal(
 
             await assertCurrentFormulationExecutionBasis(tx, formulation);
             if (!goalClarificationReady(goal.clarification, goal.protective_conditions,(await getScenePackageBinding(tx,input.caseId))!==null,goal.target_description,{observationMethod:goal.observation_method,observationWindow:goal.observation_window,parentActions:goal.parent_actions,reviewPoint:goal.review_point})) throw httpError('CASE_PHASE_CONFLICT','Goal needs explicit clarification');
-            if(goal.clarification?.statementVersion==='PERSONAL_GOAL_V3'&&
-              !await currentGoalObservationPointer(tx,{caseId:input.caseId,goalId:goal.goal_id,goalVersion:goal.version,kind:'ADOPTED'}))
-              throw httpError('CASE_PHASE_CONFLICT','Goal observation unavailable');
             const stored=await assertStoredGoalCurrent(tx, {
               caseId: input.caseId,
               actorPersonId: input.actor.personId,
@@ -1043,6 +1040,9 @@ export async function confirmGoal(
               })
             );
             await assertA2010Completed(tx, input.caseId);
+            if(goal.clarification?.statementVersion==='PERSONAL_GOAL_V3'&&
+              !await currentGoalObservationPointer(tx,{caseId:input.caseId,goalId:goal.goal_id,goalVersion:goal.version,kind:'ADOPTED'}))
+              throw httpError('CASE_PHASE_CONFLICT','Goal observation unavailable');
 
             const transition = await confirmGoalTransition(tx, {
               caseId: input.caseId,

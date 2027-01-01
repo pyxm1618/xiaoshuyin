@@ -1,3 +1,4 @@
+import {recordGoalFixtureObservation,withGoalFixtureObservation} from '../support/goal-v3-observation-fixture.js';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
@@ -156,13 +157,14 @@ it.each(['retract', 'withdraw without dependency', 'withdraw with dependency', '
           [familyId, caseId, manager.personId],
         )
       : { rows: [] };
+    const authored=await recordGoalFixtureObservation(app,{token:manager.token,caseId,caseVersion:currentCase.json().version,formulationId:formulation.id,formulationVersion:formulation.version});
     const saved = await app.inject({
       method: 'POST', url: `${casePath}/goals`,
       headers: {
         ...commandHeaders(manager.token, 'goal-save'),
         'if-match': `"case-v${currentCase.json().version}"`,
       },
-      payload: {
+      payload: withGoalFixtureObservation({
         operation: 'SAVE', problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
         baselineRefs: expiringBaseline
           ? [{ type: 'ASSERTION', id: expiringBaseline.id }]
@@ -173,7 +175,7 @@ it.each(['retract', 'withdraw without dependency', 'withdraw with dependency', '
         protectiveConditions: ['Preserve necessary family contact.', 'Usual bedtime stays unchanged.', 'Necessary learning and family contact stay available.', 'Pause discussion when disagreement escalates.'],
         parentActions: ['Use one agreed transition prompt.'], reviewPoint: 'After 14 days.',
         dependencyRefs: formulation.dependencyRefs, participantResponsibilities: [],
-      },
+      },authored),
     });
     expect(saved.statusCode, saved.body).toBe(201);
     const goal = saved.json();
@@ -370,6 +372,10 @@ it.each(['retract', 'withdraw without dependency', 'withdraw with dependency', '
             JSON.stringify([{ personId: targetPersonId, responsibility, evidenceRefs: [ref] }]),
           ],
         );
+        const bumped=await dbApp.query('UPDATE cases SET version=version+1,updated_at=now() WHERE id=$1 AND version=$2 RETURNING version',[caseId,current.version]);
+        expect(bumped.rows).toEqual([{version:current.version+1}]);
+        await dbApp.query("INSERT INTO business_audit_events(family_id,actor_account_id,event_type,resource_type,resource_id,metadata) VALUES($1,$2,'GOAL_SAVED','GOAL',$3,$4::jsonb)",
+          [familyId,manager.accountId,goal.goalId,JSON.stringify({goalVersion:successor.version,caseId,caseVersion:current.version+1,problemFormulationId:formulation.id,problemFormulationVersion:formulation.version})]);
         await dbApp.query('COMMIT');
         return successor;
       } catch (error) {
@@ -401,9 +407,9 @@ it.each(['retract', 'withdraw without dependency', 'withdraw with dependency', '
       await dbApp.query("SELECT app.set_family_context($1,$2,'FAMILY_MANAGEMENT')", [familyId, manager.personId]);
       const { rows: [transition] } = await dbApp.query(
         'SELECT app.confirm_goal_transition($1,$2,$3,$4,$5) AS version',
-        [caseId, current.version, goal.goalId, goal.goalVersion + 1, manager.personId],
+        [caseId, current.version+1, goal.goalId, goal.goalVersion + 1, manager.personId],
       );
-      expect(transition).toEqual({ version: current.version + 1 });
+      expect(transition).toEqual({ version: current.version + 2 });
       await dbApp.query('COMMIT');
     } catch (error) {
       await dbApp.query('ROLLBACK');

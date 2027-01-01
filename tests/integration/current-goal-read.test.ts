@@ -1,3 +1,4 @@
+import {recordGoalFixtureObservation,withGoalFixtureObservation} from '../support/goal-v3-observation-fixture.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/intake-publication.js';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -437,11 +438,12 @@ async function setupProtectedGoalScenario(
     expect(accept.statusCode, accept.body).toBe(200);
 
     const baselineRef = formulation.evidenceRefs[0];
+    const observationReceipt=await recordGoalFixtureObservation(app,{token:manager.token,caseId,caseVersion:ctx.caseVersion,formulationId:pfId,formulationVersion:pfVersion});
     const saveV1 = await app.inject({
       method: 'POST',
       url: `${casePath}/goals`,
       headers: { ...commandHeaders(manager.token, 'cgr-prot-v1'), 'if-match': `"case-v${ctx.caseVersion}"` },
-      payload: {
+      payload: withGoalFixtureObservation({
         operation: 'SAVE',
         clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"Protected phone boundary","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
         problemFormulationId: pfId,
@@ -455,7 +457,7 @@ async function setupProtectedGoalScenario(
         reviewPoint: 'Day 7',
         dependencyRefs: formulation.dependencyRefs,
         participantResponsibilities: [],
-      },
+      },observationReceipt),
     });
     expect(saveV1.statusCode, saveV1.body).toBe(201);
     const g1 = saveV1.json();
@@ -479,7 +481,7 @@ async function setupProtectedGoalScenario(
       method: 'POST',
       url: `${casePath}/goals`,
       headers: { ...commandHeaders(manager.token, 'cgr-prot-v2'), 'if-match': `"case-v${g1.caseVersion}"` },
-      payload: {
+      payload: withGoalFixtureObservation({
         operation: 'SAVE',
         clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"Protected phone boundary","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
         problemFormulationId: pfId,
@@ -502,12 +504,12 @@ async function setupProtectedGoalScenario(
             evidenceRefs: [{ type: 'ASSERTION', id: committedAssertionId }],
           },
         ],
-      },
+      },observationReceipt),
     });
     expect(saveV2.statusCode, saveV2.body).toBe(201);
     const g2 = saveV2.json();
 
-    return { keyId, secret, migrator, participationId, childToken, g2, committedAssertionId };
+    return { keyId, secret, migrator, participationId, childToken, g2, committedAssertionId,observationReceipt };
   } catch (err) {
     await migrator.end().catch(() => {});
     throw err;
@@ -895,7 +897,7 @@ it('B-1 / 55P03 / post-commit: recovers DB 42501 via SAVEPOINT without silent RO
       method: 'POST',
       url: `${casePath}/goals`,
       headers: { ...commandHeaders(manager.token, 'cgr-obs-goal'), 'if-match': `"case-v${prot.g2.caseVersion}"` },
-      payload: {
+      payload: withGoalFixtureObservation({
         operation: 'SAVE',
         clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"Expiring obs test","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
         problemFormulationId: pfId,
@@ -912,7 +914,7 @@ it('B-1 / 55P03 / post-commit: recovers DB 42501 via SAVEPOINT without silent RO
           { type: 'EVIDENCE', evidence: { type: 'OBSERVATION', id: expiringObs.id } },
         ],
         participantResponsibilities: [],
-      },
+      },prot.observationReceipt),
     });
     expect(saveObsGoal.statusCode, saveObsGoal.body).toBe(201);
 
@@ -969,11 +971,12 @@ it('B-2 / Concurrency matrix: samples releaseAt after downstream compliance/cons
       [familyId, caseId, targetPersonId, manager.personId]
     );
 
+    const observationReceipt=await recordGoalFixtureObservation(app,{token:manager.token,caseId,caseVersion:ctx.caseVersion,formulationId:pfId,formulationVersion:pfVersion});
     const saveGoalRes = await app.inject({
       method: 'POST',
       url: `${casePath}/goals`,
       headers: { ...commandHeaders(manager.token, 'b2-save-goal'), 'if-match': `"case-v${ctx.caseVersion}"` },
-      payload: {
+      payload: withGoalFixtureObservation({
         operation: 'SAVE',
         clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"B-2 clock & concurrency target","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
         problemFormulationId: pfId,
@@ -991,7 +994,7 @@ it('B-2 / Concurrency matrix: samples releaseAt after downstream compliance/cons
           { type: 'EVIDENCE', evidence: { type: 'OBSERVATION', id: obsRow.id } },
         ],
         participantResponsibilities: [],
-      },
+      },observationReceipt),
     });
     expect(saveGoalRes.statusCode, saveGoalRes.body).toBe(201);
     const savedGoal = saveGoalRes.json();
@@ -1450,11 +1453,12 @@ it('B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gate
 
     const baselineRef = formulation.evidenceRefs[0];
     const b3Deps = [...formulation.dependencyRefs, { type: 'CONSENT', id: b3ConsentId, version: 1 }];
+    const observationReceipt=await recordGoalFixtureObservation(app,{token:manager.token,caseId,caseVersion:ctx.caseVersion,formulationId:pfId,formulationVersion:pfVersion});
     const saveRes = await app.inject({
       method: 'POST',
       url: `${casePath}/goals`,
       headers: { ...commandHeaders(manager.token, 'b3-save-ok'), 'if-match': `"case-v${ctx.caseVersion}"` },
-      payload: {
+      payload: withGoalFixtureObservation({
         operation: 'SAVE',
         clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"B-3 matrix goal","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
         problemFormulationId: pfId,
@@ -1468,7 +1472,7 @@ it('B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gate
         reviewPoint: 'Day 7',
         dependencyRefs: b3Deps,
         participantResponsibilities: [],
-      },
+      },observationReceipt),
     });
     expect(saveRes.statusCode, saveRes.body).toBe(201);
     const g1 = saveRes.json();
@@ -1510,7 +1514,7 @@ it('B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gate
       method: 'POST',
       url: `${casePath}/goals`,
       headers: { ...commandHeaders(manager.token, 'b3-save-v2'), 'if-match': `"case-v${g1.caseVersion}"` },
-      payload: {
+      payload: withGoalFixtureObservation({
         operation: 'SAVE',
         clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"B-3 matrix goal v2","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
         problemFormulationId: pfId,
@@ -1524,7 +1528,7 @@ it('B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gate
         reviewPoint: 'Day 7',
         dependencyRefs: b3Deps2,
         participantResponsibilities: [],
-      },
+      },observationReceipt),
     });
     expect(saveV2B3.statusCode, saveV2B3.body).toBe(201);
     const g2B3 = saveV2B3.json();
@@ -1581,7 +1585,7 @@ it('B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gate
       method: 'POST',
       url: `${casePath}/goals`,
       headers: { ...commandHeaders(manager.token, 'b3-save-v4'), 'if-match': `"case-v${g2B3.caseVersion}"` },
-      payload: {
+      payload: withGoalFixtureObservation({
         operation: 'SAVE',
         clarification: {"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"B-3 matrix goal v4","reduction":"NO","protections":{"sleep":{"kind":"PROVIDED","index":1,"condition":"Usual bedtime stays unchanged.","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":2,"condition":"Necessary learning and family contact stay available.","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":3,"condition":"Pause discussion when disagreement escalates.","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}} as const,
         problemFormulationId: pfId,
@@ -1595,7 +1599,7 @@ it('B-3 Negative matrix: enforces 404/409 boundaries, SAVE/CONFIRM negative gate
         reviewPoint: 'Day 7',
         dependencyRefs: b3Deps2,
         participantResponsibilities: [],
-      },
+      },observationReceipt),
     });
     expect(saveV4B3.statusCode, saveV4B3.body).toBe(201);
 
@@ -1660,14 +1664,17 @@ it('requires persisted explicit clarification at the actual family entry, preser
   try {
     const {app,casePath,manager,formulation,pfId,pfVersion}=ctx;
     let version=ctx.caseVersion;
+    const observationReceipt=await recordGoalFixtureObservation(app,{token:manager.token,caseId:ctx.caseId,caseVersion:version,formulationId:pfId,formulationVersion:pfVersion});
+    const observationEvidence={type:'DIALOGUE_MESSAGE',id:observationReceipt.id};
     const target='孩子愿意和我们一起吃晚饭，自愿按约定过渡；‘听话’不是唯一目的，两小时只是观察指标。';
     const base = {operation:'SAVE',problemFormulationId:pfId,problemFormulationVersion:pfVersion,
-      baselineRefs:[formulation.evidenceRefs[0]],targetDescription:target,observationMethod:'一起记录几点睡、是否争执',
+      baselineRefs:[formulation.evidenceRefs[0],observationEvidence],targetDescription:target,observationMethod:'一起记录几点睡、是否争执',
       observationWindow:'未来一周',protectiveConditions:['照常睡觉','保留联系','有分歧先暂停'],parentActions:['我先关掉自己的屏幕'],
-      reviewPoint:'下个周末一起复盘',dependencyRefs:formulation.dependencyRefs,participantResponsibilities:[]};
+      reviewPoint:'下个周末一起复盘',dependencyRefs:[...formulation.dependencyRefs,{type:'EVIDENCE',evidence:observationEvidence}],participantResponsibilities:[]};
     const req=(payload:Record<string,unknown>,key:string,v:number)=>app.inject({method:'POST',url:casePath+'/goals',
       headers:{...auth(manager.token),'idempotency-key':key,'if-match':'"case-v'+v+'"'},payload});
     const ready={"statementVersion":"PERSONAL_GOAL_V2","intent":"OBSERVABLE_CHANGE","observableChange":"孩子愿意和我们一起吃晚饭，自愿按约定过渡；‘听话’不是唯一目的，两小时只是观察指标。","reduction":"YES","protections":{"sleep":{"kind":"PROVIDED","index":0,"condition":"照常睡觉","caregiverAction":"I stop my own prompt before bedtime.","observation":"Record usual bedtime."},"necessaryLearningOrContact":{"kind":"PROVIDED","index":1,"condition":"保留联系","caregiverAction":"I keep essential access available.","observation":"Check whether an essential contact or task was missed."},"familyConflict":{"kind":"PROVIDED","index":2,"condition":"有分歧先暂停","caregiverAction":"I pause my own discussion when conflict increases.","observation":"Record whether we stopped the discussion as agreed."}}};
+    const readyV3=withGoalFixtureObservation({...base,clarification:ready},observationReceipt);
     const partial={sleep:ready.protections.sleep,familyConflict:ready.protections.familyConflict};
     for(const raw of ['让孩子听话','每天少玩两个小时','Reduce evening phone time']){
       const exactOld={intent:'OBSERVABLE_CHANGE',reduction:'YES',observableChange:raw==='让孩子听话'?'孩子更听话一些':raw,protections:{sleep:{kind:'CONDITION',index:0},necessaryLearningOrContact:{kind:'CONDITION',index:0},familyConflict:{kind:'CONDITION',index:0}}};
@@ -1686,15 +1693,15 @@ it('requires persisted explicit clarification at the actual family entry, preser
       {...ready,protections:{...ready.protections,sleep:{kind:'PROVIDED',condition:'照常睡觉',index:0}}}, {observableChange:'尚未做出单选的本人原话'},
       {...ready,intent:'DURATION_ONLY'}, {...ready,reduction:'NO',protections:partial},
       {intent:'OBSERVABLE_CHANGE',reduction:'NO',observableChange:'完成晚饭交接'},undefined,{intent:'UNSURE',reduction:'NO'}, {intent:'OBEDIENCE_ONLY',reduction:'NO'},
-      {intent:'OBSERVABLE_CHANGE',reduction:'UNSURE'}, {...ready,protections:partial},ready].entries()) {
-      const payload=c===undefined?base:{...base,clarification:c}; const old=version;const sk='real-save-125-'+i;
+      {intent:'OBSERVABLE_CHANGE',reduction:'UNSURE'}, {...ready,protections:partial},ready,readyV3.clarification].entries()) {
+      const payload=c===readyV3.clarification?readyV3:c===undefined?base:{...base,clarification:c}; const old=version;const sk='real-save-125-'+i;
       const saved=await req(payload,sk,version);expect(saved.statusCode,saved.body).toBe(201);const row=saved.json();version=row.caseVersion;
       const replay=await req(payload,sk,old);expect(replay.statusCode,replay.body).toBe(201);expect(replay.json()).toEqual(row);
       const different=await req({...base,clarification:{intent:'UNSURE',reduction:'UNSURE'}},sk,old);expect(different.statusCode,different.body).toBe(409);
       const view=await app.inject({method:'GET',url:casePath+'/goals/current',headers:auth(manager.token)});expect(view.statusCode,view.body).toBe(200);
       expect(view.json().goal.content.value.targetDescription).toBe(target);
       expect(view.json().goal.content.value.clarification).toEqual(c);
-      const ok=c===ready;
+      const ok=c===readyV3.clarification;
       expect(view.json().confirm.decision).toBe(ok?'ALLOWED':'BLOCKED');
       const cmd={operation:'CONFIRM',goalId:row.goalId,goalVersion:row.goalVersion};
       const answer=await req(cmd,'real-confirm-125-'+i,version);expect(answer.statusCode,answer.body).toBe(ok?200:409);
@@ -1717,9 +1724,11 @@ it('requires persisted explicit clarification at the actual family entry, preser
 it('RR8 actual authored Goal qualification rejects four exact independent examples and visible empty protected fields without rewriting raw drafts',async()=>{
  const ctx=await setupDigitalUseConfirmedFormulationScenario();try{
   const {app,casePath,manager,formulation,pfId,pfVersion,adminPool,caseId}=ctx;let version=ctx.caseVersion;
-  const base={operation:'SAVE',problemFormulationId:pfId,problemFormulationVersion:pfVersion,baselineRefs:[formulation.evidenceRefs[0]],
+  const observationReceipt=await recordGoalFixtureObservation(app,{token:manager.token,caseId:ctx.caseId,caseVersion:version,formulationId:pfId,formulationVersion:pfVersion});
+  const observationEvidence={type:'DIALOGUE_MESSAGE',id:observationReceipt.id};
+  const base={operation:'SAVE',problemFormulationId:pfId,problemFormulationVersion:pfVersion,baselineRefs:[formulation.evidenceRefs[0],observationEvidence],
     targetDescription:'减少晚间使用对睡眠的影响',observationMethod:'记录实际入睡安排与争执',observationWindow:'未来一周',
-    protectiveConditions:['维持原来睡眠安排','保留必要学习联系','有分歧时先停'],parentActions:['我按约结束自己的提醒'],reviewPoint:'下周末回顾',dependencyRefs:formulation.dependencyRefs,participantResponsibilities:[]};
+    protectiveConditions:['维持原来睡眠安排','保留必要学习联系','有分歧时先停'],parentActions:['我按约结束自己的提醒'],reviewPoint:'下周末回顾',dependencyRefs:[...formulation.dependencyRefs,{type:'EVIDENCE',evidence:observationEvidence}],participantResponsibilities:[]};
   const domains=['sleep','necessaryLearningOrContact','familyConflict'];const protections=Object.fromEntries(domains.map((k,i)=>[k,{kind:'PROVIDED',index:i,condition:base.protectiveConditions[i],caregiverAction:'本人具体如何保留该条件',observation:'本人记录条件是否仍可用'}]));
   const declaration=(target:string,parts:any=protections)=>({statementVersion:'PERSONAL_GOAL_V2',intent:'OBSERVABLE_CHANGE',reduction:'YES',observableChange:target,protections:parts});
   const req=(payload:Record<string,unknown>,key:string)=>app.inject({method:'POST',url:casePath+'/goals',headers:{...auth(manager.token),'idempotency-key':key,'if-match':'"case-v'+version+'"'},payload});
@@ -1761,9 +1770,9 @@ it('RR8 actual authored Goal qualification rejects four exact independent exampl
    for(const old of history)expect(await inspect(row.goalId,old.version)).toEqual(old);history.push(await inspect(row.goalId,row.goalVersion));
   }
   // Keep the explicit valid number target with actual meaningful protections and the containing-word positive.
-  const numeric=await req({...base,targetDescription:'每天少玩两个小时',clarification:declaration('每天少玩两个小时')},'rr8-legitimate-metric');expect(numeric.statusCode,numeric.body).toBe(201);version=numeric.json().caseVersion;
+  const numeric=await req(withGoalFixtureObservation({...base,targetDescription:'每天少玩两个小时',clarification:declaration('每天少玩两个小时')},observationReceipt),'rr8-legitimate-metric');expect(numeric.statusCode,numeric.body).toBe(201);version=numeric.json().caseVersion;
   expect((await app.inject({method:'GET',url:casePath+'/goals/current',headers:auth(manager.token)})).json().confirm.decision).toBe('ALLOWED');
-  const positive='“不再只要求孩子听话，减少冲突并观察入睡时间，观察两小时仅作量度。”';const saved=await req({...base,targetDescription:positive,clarification:declaration(positive)},'rr8-real-positive');expect(saved.statusCode,saved.body).toBe(201);const row=saved.json();version=row.caseVersion;
+  const positive='“不再只要求孩子听话，减少冲突并观察入睡时间，观察两小时仅作量度。”';const saved=await req(withGoalFixtureObservation({...base,targetDescription:positive,clarification:declaration(positive)},observationReceipt),'rr8-real-positive');expect(saved.statusCode,saved.body).toBe(201);const row=saved.json();version=row.caseVersion;
   const current=await app.inject({method:'GET',url:casePath+'/goals/current',headers:auth(manager.token)});expect(current.json().confirm.decision).toBe('ALLOWED');const confirm=await req({operation:'CONFIRM',goalId:row.goalId,goalVersion:row.goalVersion},'rr8-valid-confirm');expect(confirm.statusCode,confirm.body).toBe(200);expect(confirm.json().phase).toBe('PLANNING');
   for(const old of history)expect(await inspect(row.goalId,old.version)).toEqual(old);
  }finally{await ctx.cleanup();}
