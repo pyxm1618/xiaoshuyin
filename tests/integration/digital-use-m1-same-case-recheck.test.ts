@@ -406,7 +406,7 @@ it.each(modes)('real 012 same-case recovery / %s',async mode=>{
       if(manual)expect(hasString(v,careText)).toBe(true);
       const envelope={targetPersonId,expectedCaseVersion:v.caseVersion,expectedNodeRevision:v.nodeRevision,expectedScenePackageVersion:'v1',
         response:{action:'RECHECK_PROBLEM_FORMULATION',expectedFormulationId:v.formulationId,expectedFormulationVersion:v.formulationVersion,
-          manual&&mode!=='append'?'REVIEW_SEPARATELY':'RECHECK_CURRENT_BASIS'}};
+          manualReviewAction:manual&&mode!=='append'?'REVIEW_SEPARATELY':'RECHECK_CURRENT_BASIS'}};
       if(mode==='changed'){
         const malformedQueries=[vpath+'&view=PROBLEM_FORMULATION_RECHECK',vpath+'&v%69ew=A2001_AFTER_ADVICE',vpath+'&extra=1',vpath+'&%5F%5Fproto%5F%5F=no','/scene?view=&view=PROBLEM_FORMULATION_RECHECK'];
         for(const p of malformedQueries){const a=await request(p);expect(a.status).toBe(422);expect(a.cache).toMatch(/private.*no-store/)}
