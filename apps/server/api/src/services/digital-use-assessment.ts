@@ -32,7 +32,7 @@ import {
   getAccountById,
   getAssessmentInitialStatement,
   getCaseById,
-  getCurrentProblemFormulation,
+  type ProblemFormulationRow,
   readCurrentA2001FirstAnswerReceipt,
   hasA2001FirstAnswerLink,
   insertA2001FirstAnswerLink,
@@ -2662,7 +2662,7 @@ type RecheckPhaseCandidate = 'AFFECTED_CURRENT' | 'POSSIBLE_RECHECK_PRESENTATION
  * The 008 owner supplies those independently verified facts. */
 export function classifyDigitalUseRecheckPhase(
   caseRow: Pick<SceneCaseRow,'status'|'is_primary'|'phase'>,
-  formulation: Pick<NonNullable<Awaited<ReturnType<typeof getCurrentProblemFormulation>>>,'status'|'review_state'> | null,
+  formulation: Pick<ProblemFormulationRow,'status'|'review_state'> | null,
 ): RecheckPhaseCandidate | null {
   if (caseRow.status !== 'OPEN' || !caseRow.is_primary || !formulation) return null;
   if (caseRow.phase === 'GOALS' && formulation.status === 'CONFIRMED') {
@@ -2687,9 +2687,10 @@ export async function readDigitalUseRecheckSceneBasis(
     if (caseRow.family_id !== input.familyId) throw sceneError('CASE_NOT_FOUND', 'Case not found');
     if (caseRow.status !== 'OPEN' || !caseRow.is_primary ||
         !['GOALS','PROBLEM_FORMULATION'].includes(caseRow.phase)) return null;
-    const formulation = await getCurrentProblemFormulation(tx, input.caseId);
-    const candidate = classifyDigitalUseRecheckPhase(caseRow, formulation);
-    if (!formulation || !candidate || formulation.family_id !== input.familyId) return null;
+    // The later exact 008 owner seam supplies Core metadata (not a whole
+    // formulation row) for classifyDigitalUseRecheckPhase and disclosure.
+    // CASE_READ_ASSESSMENT_SCENE alone is not authority to fetch private
+    // old understanding or manual amendment contents.
     const node = await getSceneNodeState(tx, input.caseId, '01003');
     if (!node || node.family_id !== input.familyId || node.case_id !== input.caseId ||
         node.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION || node.status !== 'COMPLETED') return null;
@@ -2697,9 +2698,13 @@ export async function readDigitalUseRecheckSceneBasis(
     if (!targetPersonId) return null;
     await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
     const complianceUntil = await assertAssessmentComplianceRead(tx, input.actor.personId, targetPersonId);
-    const { releaseAt } = await sampleDatabaseReleaseClock(tx);
+    const { rows: [clock] } = await tx.query<{ release_at: Date }>('SELECT clock_timestamp() AS release_at');
+    if (!clock || !(clock.release_at instanceof Date) || !Number.isFinite(clock.release_at.getTime())) {
+      throw new Error('DIGITAL_USE_RECHECK_CLOCK_UNAVAILABLE');
+    }
+    const releaseAt = clock.release_at;
     if (complianceUntil !== null && complianceUntil <= releaseAt) return null;
-    return { candidate, caseRow, formulation, node, targetPersonId, complianceUntil, releaseAt };
+    return { caseRow, node, targetPersonId, complianceUntil, releaseAt };
   } catch (error) {
     if (hasErrorCode(error, 'SCENE_NODE_UNREACHABLE','STALE_SCENE_PACKAGE',
       'CASE_NOT_OPEN','CASE_NOT_PRIMARY','CASE_CLOSED','CASE_PHASE_CONFLICT',

@@ -1040,6 +1040,115 @@ export async function listCurrentSceneEvidenceStatements(
   return rows;
 }
 
+/** Only the approved recheck caller's real, already authorized family/Case,
+ * target and actor. IDs are checked against the current DB scope; these are
+ * not permission to access any raw Evidence. */
+export interface DigitalUseRecheckStatementScope {
+  familyId: string;
+  caseId: string;
+  targetPersonId: string;
+  actorPersonId: string;
+  actorAccountId: string;
+}
+
+export interface DigitalUseRecheckStatementMetadata extends Omit<SceneEvidenceStatementRow, 'content'> {
+  field_code: string;
+  subject_kind: 'ACTOR' | 'TARGET';
+  source_kind: string;
+  source_message_id: string | null;
+  valid_from: Date | null;
+  valid_until: Date | null;
+  supersedes_id: string | null;
+  has_visible_successor: boolean;
+}
+
+/** M1 recheck ONLY. Identify exact fields without projecting statement bodies.
+ * Keep historical and future rows in the metadata set; the caller must prove
+ * actual linked/current sources and deadline boundaries before reading exact
+ * authorized bodies. RLS-visible rows alone are not proof of a complete set
+ * or conflict membership. Do not broaden the original Scene read helpers. */
+export async function listDigitalUseRecheckStatementMetadata(
+  tx: Tx, scope: DigitalUseRecheckStatementScope,
+): Promise<DigitalUseRecheckStatementMetadata[]> {
+  const { rows } = await tx.query<DigitalUseRecheckStatementMetadata>(
+    `WITH field_scope(field_code, subject_kind) AS (VALUES
+       ('a1001.devices', 'TARGET'),
+       ('a1001.reported_age_years', 'TARGET'),
+       ('a1001.duration.learning_research_homework', 'TARGET'),
+       ('a1001.duration.necessary_contact', 'TARGET'),
+       ('a1001.duration.entertainment_gaming_video_social_non_learning', 'TARGET'),
+       ('a1001.duration.total_auxiliary', 'TARGET'),
+       ('a1001.duration.historical_band_auxiliary', 'TARGET'),
+       ('a1001.impact.sleep', 'TARGET'),
+       ('a1001.impact.study_or_necessary_affairs', 'TARGET'),
+       ('a1001.impact.real_world_activity_displacement', 'TARGET'),
+       ('01002.emotion', 'TARGET'),
+       ('01003.family_relationship', 'TARGET'),
+       ('triage.other_needs', 'TARGET'),
+       ('a2003.observed_effect', 'TARGET'),
+       ('a2001.user_choice', 'ACTOR'),
+       ('a2002.user_choice', 'ACTOR'),
+       ('a2003.expected_duration', 'ACTOR'),
+       ('a2003.reason', 'ACTOR'),
+       ('a2003.prior_methods', 'ACTOR'),
+       ('a2003.difficulties', 'ACTOR'),
+       ('a2004.collaborative_duration', 'ACTOR'),
+       ('a2005.solution_willingness', 'ACTOR'),
+       ('a2006.motivation_reconsider', 'ACTOR'),
+       ('a2008.family_alliance_agreement', 'ACTOR'),
+       ('a2009.relationship_assessment', 'ACTOR')
+     )
+     SELECT a.id, a.family_id, a.case_id, f.field_code, f.subject_kind,
+            a.subject_person_id, a.source_person_id, a.source_kind, a.source_message_id,
+            a.confirmation_status, a.conflict_group_id, a.recorded_at, a.valid_from,
+            a.valid_until, a.supersedes_id, EXISTS (
+              SELECT 1 FROM assertions successor
+               WHERE successor.family_id = $1 AND successor.case_id = $2
+                 AND successor.supersedes_id = a.id
+            ) AS has_visible_successor
+       FROM assertions a JOIN field_scope f
+         ON starts_with(a.content, 'DUA:v1:' || f.field_code || ':')
+        AND a.subject_person_id = CASE WHEN f.subject_kind = 'TARGET' THEN $3::uuid ELSE $4::uuid END
+       WHERE a.family_id = $1 AND a.case_id = $2
+         AND a.kind = 'STATEMENT'
+         AND (a.family_alliance_source_key IS NULL OR NOT starts_with(a.content, $6))
+         AND app_family_id() = $1 AND app_person_id() = $4 AND app_account_id() = $5
+         AND app_current_purpose() = 'FAMILY_MANAGEMENT'
+         AND EXISTS (SELECT 1 FROM digital_use_assessment_context ctx
+                      WHERE ctx.family_id = $1 AND ctx.case_id = $2 AND ctx.target_person_id = $3)
+       ORDER BY a.recorded_at ASC, a.id ASC`,
+    [scope.familyId, scope.caseId, scope.targetPersonId, scope.actorPersonId,
+      scope.actorAccountId, FAMILY_ALLIANCE_BODY_MARKER_PREFIX]
+  );
+  return rows;
+}
+
+/** Source-message identities for the exact already-authorized recheck refs,
+ * including an assertion carrier or an authoritative group observation.
+ * No body, permission, guessed source, lock or generic history read. */
+export async function listDigitalUseRecheckExactSourceMessageMetadata(
+  tx: Tx, scope: DigitalUseRecheckStatementScope, refs: readonly StoredEvidenceRef[]
+): Promise<Array<{ref_type:'ASSERTION'|'OBSERVATION';id:string;source_message_id:string|null}>> {
+  const assertionIds=refs.filter(r=>r.type==='ASSERTION').map(r=>r.id);
+  const observationIds=refs.filter(r=>r.type==='OBSERVATION').map(r=>r.id);
+  if(!assertionIds.length&&!observationIds.length)return [];
+  const {rows}=await tx.query<{ref_type:'ASSERTION'|'OBSERVATION';id:string;source_message_id:string|null}>(
+    `SELECT 'ASSERTION'::text AS ref_type,a.id,a.source_message_id
+       FROM assertions a
+       WHERE a.family_id=$1 AND a.case_id=$2 AND a.id=ANY($3::uuid[])
+         AND app_family_id()=$1 AND app_account_id()=$5 AND app_person_id()=$6
+         AND app_current_purpose()='FAMILY_MANAGEMENT'
+     UNION ALL
+     SELECT 'OBSERVATION'::text AS ref_type,o.id,o.source_message_id
+       FROM observations o
+       WHERE o.family_id=$1 AND o.case_id=$2 AND o.id=ANY($4::uuid[])
+         AND app_family_id()=$1 AND app_account_id()=$5 AND app_person_id()=$6
+         AND app_current_purpose()='FAMILY_MANAGEMENT'`,
+    [scope.familyId,scope.caseId,assertionIds,observationIds,scope.actorAccountId,scope.actorPersonId]
+  );
+  return rows;
+}
+
 type FamilyAllianceStatementSource = Omit<SceneEvidenceStatementRow, 'content'>;
 
 export async function listCurrentFamilyAllianceStatementSources(
