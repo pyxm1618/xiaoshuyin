@@ -6811,7 +6811,7 @@
     ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","limits real series growth: SDK overflow prevents precise windows without changing request success"],
     ["Phase 5 E ordinary HTTP observations: local OTLP/HTTP, not staff, tracing or billing","uses the existing full application and real HTTP, without adding a metrics endpoint or changing access"]
   ] },
-  "tests/integration/problem-formulation-m1-manual-provenance.test.ts": { "sourceSha256": "551ed011586e72357a4d508446a572dc4eec83fe10fc5952f81cd9c803cf7108", "cases": [
+  "tests/integration/problem-formulation-m1-manual-provenance.test.ts": { "sourceSha256": "8327691398fb241287ccc0f0f1b193a94327524618a35c1150e4164da2ad65ac", "cases": [
     ["C02 reference-only same-case HTTP originals and actual internal central: append"],
     ["C02 reference-only same-case HTTP originals and actual internal central: appendTwice"],
     ["C02 reference-only same-case HTTP originals and actual internal central: consentAfter"],
@@ -6826,7 +6826,11 @@
     ["C02 reference-only same-case HTTP originals and actual internal central: reorder"],
     ["C02 reference-only same-case HTTP originals and actual internal central: replaceCorrect"],
     ["C02 reference-only same-case HTTP originals and actual internal central: replaceDispute"],
-    ["C02 reference-only same-case HTTP originals and actual internal central: risk"]
+    ["C02 reference-only same-case HTTP originals and actual internal central: risk"],
+    ["C02 reference-only same-case HTTP originals and actual internal central: sceneFitConsentBefore"],
+    ["M1 same digital-use case after noCorrection"],
+    ["M1 same digital-use case after primaryCorrection"],
+    ["M1 same digital-use case after sceneFitCorrection"]
   ] },
   "tests/integration/problem-formulation-material-recheck.test.ts": { "sourceSha256": "3c49e283fe3b0bfed1da0fb9e699d5c4e056eb92ac6b9f23d478294a624b1aec", "cases": [
     ["M1PF C01 an assessment policy that expires while the same transaction awaits its candidate cannot settle that candidate"],
