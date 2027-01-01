@@ -1,5 +1,5 @@
 # 012 同案重核验收 Checklist（执行前未勾选）
-- [ ] D01-01：实际 #526 合入树、继承的真实定向证据、原 008/012 Scope 和唯一写者；不抢改前置 PR。
+- [ ] D01-01：原路径实际 #526 合入树；新组合以真实 #528 protected base及#526不可变祖先的完整同仓树、继承的真实定向证据、原 008/012 Scope 和唯一写者；不抢改前置 PR。
 - [ ] D01-02：新 opt-in GET 只读、精确且现权隐藏；旧无 view/after-advice 和旧生成 schema 可用，非法 view/字段拒绝，不回退普通处理。
 - [ ] D01-03：仅 01003 新严格意图、只传所见版本；禁止答题值、任意 review/phase/source/授权；其它 node、非法外/内字段、不同案/版、错目标拒绝，重核不产生新答题。
 - [ ] D01-04：核真实新证据 lineage/原题版本、全部所需依赖；保留未改 Evidence、人工陈述和旧历史；不把旧来源可见当目前有效；未知或拒答中间态各自保留。
@@ -17,3 +17,9 @@
 
 - [ ] IPQ-01：真实合法旧01003答与更正已结算；题面换版/撤下但无直接依赖且当前家庭 Evidence/主体/用途仍合格时纯重核可真续行，无新题面/答/发布租约/新写或伪造历史 published.identity；另在真正可答/补答原路径提交陈旧 ref 须明确拒绝或重读，合法旧同键回执仅按原授权/hash重放；新合法答/专业使用依当前严格guard。
 - [ ] IPQ-02：实际家庭来源/权限/Consent 或确实适用的已存 PACKAGE/POLICY/CONTENT_VERSION/EVIDENCE 等依赖受影响时，按原 owner 停步、保原历史、无非法后继/泄露/推进，绝不删依赖或用不存在的 resolver 伪证。缺真实专业依赖证据时记阻断并交真实 owner；旧/新题答仍严格拒绝陈旧发布。
+
+
+- [ ] NARROW-01：精确d6f4e6af的既有 registry 6a935430 EXACT shared path授权012；只012 owner写新的 scene-runtime-repository metadata窄函数，008独立内核不写此path，原Spec、权威、表/权限、旧共有函数不变。新组合正式记录/适用授权后实施。
+- [ ] NARROW-02：新 GET/POST 真实同事务 SQL family+case+固定25 field codes+正确 subject/target/actor，显式metadata列无payload/原文或whole row；三类当前合法来源（包括a2003.actor和target observed_effect）及必要其他来源与 group 全体meta/真实 lineage/现权先核。未授权、案内无关人/另户、伪prefix未调用原文读取；不可读的必要source或未证完整组绝不是无记录，当前真实合法完整组保原分流。
+- [ ] NARROW-03：实际合法 source/全部必要group锁权及真实id匹配以后才逐个 getSceneEvidenceText 精确case+authorized ASSERTION id，纯原projectIntegratedTriageEvidence/evaluateIntegratedTriage和candidate同snapshot，禁止新路径绕宽取或再次原首次PRESENT/题源租约。案例验证未获授权一侧及实际停/过期/被更正、真正分歧、拒答和缺失原各状态，失败零非法新理解/原文/后继。
+- [ ] NARROW-04：真实普通PG/HTTP记录SQL列/参数与实际调用次序、节点引用/候选refs；真实已获准 current a2003本人四字段与 target observed_effect保持，未来起效源及最后可能等待锁后真正时间边界双序，真实源撤权/expiry和 group/新源变动导致旧候选拒绝；GET只读现权且不会被时钟过期释放旧正文。旧first PRESENT/旧无view、普通答题、更正/IPQ、after-advice、共享013/016 contracts真实回归；不以mock/测试数或源码静态作为功能PASS。
