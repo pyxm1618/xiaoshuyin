@@ -26,4 +26,5 @@
 
 
 - [ ] C02-REF-VIEW：同一真现权008引用投影供精确既有AVAILABLE/PRESENTED_RECHECK与普通当前读，原字保留在原版，纯追加/待核/真实本人已处理分别说明，旧源/人/记录时刻不明不给正文及误认；绝不把rendered body/引用当新自动Evidence、临床材料、历史通用读取或缓存写入。真实原本人确认新合法自动依据不解决旧待核。
-- [ ] C02-REF-CONTROL：真实原curl/HTTP ordinary current→confirm/correction/dispute/暂缓/重登、原纯追加/替换/重叠真可达；当前必要源/全用途Consent停和仅原旧版独有源失权两个不同真案，后者不泄旧原文且当前依法可继续，若不能证明实际依赖区别明确NOT VERIFIED不冒充。旧无view、普通答案/after-advice、原狭读源权和IPQ边界不改。
+- [ ] C02-REF-CONTROL：真实原curl/HTTP ordinary current→confirm/correction/dispute/暂缓/重登、原纯追加/替换/重叠真可达；当前必要源/全用途Consent停和仅原旧版独有源失权两个不同真实类型，若真实可操作后者必须不泄旧原文且当前依法可继续；仅下条实际直接structured旧源B条件留项，不能证明实际依赖区别或单撤真实行为不得冒充。旧无view、普通答案/after-advice、原狭读源权和IPQ边界不改。
+原 C02-REF-CONTROL 的本关特定证据留项（NOT VERIFIED，不勾项）：Owner 2027-01-01 12:53:52 原文“同意，本关保留该项未验证”；仅真实旧01003直接structured报告source_message_id=NULL、v2独占旧报告/v3独占后继且现有合法单撤入口不可达。原独立票 archive SHA256 540864346080f02b12a6f6f713f6b75e4e47df839e697733a7f129dabfce8a08。待原合法权威出现或其它真实可达源必须补真B，不能称已完成/能力存在；A当前必要/整用途/共同权的真实撤回及其它原验收含幸存项、真实源权等均必验。
