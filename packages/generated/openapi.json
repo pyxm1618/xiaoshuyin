@@ -15990,14 +15990,17 @@
             "required": false,
             "schema": {
               "type": "string",
-              "const": "A2001_AFTER_ADVICE"
+              "enum": [
+                "A2001_AFTER_ADVICE",
+                "PROBLEM_FORMULATION_RECHECK"
+              ]
             },
-            "description": "Explicit, authorized A2001_AFTER_ADVICE view only. Empty view, wrong-case or unknown view values, duplicate view, or any other query field alongside view are rejected; omitting view returns the original response unchanged."
+            "description": "Explicit authorized private view only: one exact A2001_AFTER_ADVICE or PROBLEM_FORMULATION_RECHECK. Empty/unknown/wrong-case/duplicate view or any other query field alongside view is rejected; omitting view returns the original response unchanged."
           }
         ],
         "responses": {
           "200": {
-            "description": "Authorized current Digital Use Scene projection; only an explicit, authorized A2001_AFTER_ADVICE view returns the AVAILABLE or UNAVAILABLE two-state result, while without view the default body is returned unchanged.",
+            "description": "Authorized current Digital Use Scene projection. A2001_AFTER_ADVICE retains its existing two states; PROBLEM_FORMULATION_RECHECK returns only its current authorized AVAILABLE/PRESENTED_RECHECK/UNAVAILABLE result; without view the default body is unchanged.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20086,6 +20089,386 @@
                         "status"
                       ],
                       "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "caseId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "targetPersonId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "caseVersion": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 2147483647
+                        },
+                        "scenePackageVersion": {
+                          "type": "string",
+                          "const": "v1"
+                        },
+                        "nodeRevision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 2147483647
+                        },
+                        "formulationId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "formulationVersion": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 2147483647
+                        },
+                        "manualReview": {
+                          "type": "string",
+                          "enum": [
+                            "AUTOMATIC_ONLY",
+                            "PRESERVABLE_APPEND",
+                            "SEPARATE_REVIEW_REQUIRED"
+                          ]
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "RETAINED_APPEND"
+                                  },
+                                  "text": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "originalRecordedAt": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  },
+                                  "attribution": {
+                                    "type": "string",
+                                    "const": "SELF"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "text",
+                                  "originalRecordedAt",
+                                  "attribution"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "SEPARATE_REVIEW"
+                                  },
+                                  "text": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "originalRecordedAt": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  },
+                                  "attribution": {
+                                    "type": "string",
+                                    "const": "SELF"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "text",
+                                  "originalRecordedAt",
+                                  "attribution"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "REMOVED"
+                                  }
+                                },
+                                "required": [
+                                  "kind"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "UNAVAILABLE"
+                                  }
+                                },
+                                "required": [
+                                  "kind"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
+                        },
+                        "status": {
+                          "type": "string",
+                          "const": "AVAILABLE"
+                        },
+                        "allowedActions": {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "string",
+                              "const": "RECHECK_PROBLEM_FORMULATION"
+                            }
+                          ],
+                          "items": false,
+                          "minItems": 1,
+                          "maxItems": 1
+                        },
+                        "currentBasis": {
+                          "type": "object",
+                          "properties": {
+                            "primaryProblem": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "alternativeExplanations": {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            }
+                          },
+                          "required": [
+                            "primaryProblem",
+                            "alternativeExplanations"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "caseId",
+                        "targetPersonId",
+                        "caseVersion",
+                        "scenePackageVersion",
+                        "nodeRevision",
+                        "formulationId",
+                        "formulationVersion",
+                        "manualReview",
+                        "items",
+                        "status",
+                        "allowedActions",
+                        "currentBasis"
+                      ],
+                      "additionalProperties": false,
+                      "if": {
+                        "required": [
+                          "manualReview"
+                        ],
+                        "properties": {
+                          "manualReview": {
+                            "const": "AUTOMATIC_ONLY"
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "items": {
+                            "maxItems": 0
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "caseId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "targetPersonId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "caseVersion": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 2147483647
+                        },
+                        "scenePackageVersion": {
+                          "type": "string",
+                          "const": "v1"
+                        },
+                        "nodeRevision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 2147483647
+                        },
+                        "formulationId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "formulationVersion": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 2147483647
+                        },
+                        "manualReview": {
+                          "type": "string",
+                          "enum": [
+                            "AUTOMATIC_ONLY",
+                            "PRESERVABLE_APPEND",
+                            "SEPARATE_REVIEW_REQUIRED"
+                          ]
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "RETAINED_APPEND"
+                                  },
+                                  "text": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "originalRecordedAt": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  },
+                                  "attribution": {
+                                    "type": "string",
+                                    "const": "SELF"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "text",
+                                  "originalRecordedAt",
+                                  "attribution"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "SEPARATE_REVIEW"
+                                  },
+                                  "text": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "originalRecordedAt": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  },
+                                  "attribution": {
+                                    "type": "string",
+                                    "const": "SELF"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "text",
+                                  "originalRecordedAt",
+                                  "attribution"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "REMOVED"
+                                  }
+                                },
+                                "required": [
+                                  "kind"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "UNAVAILABLE"
+                                  }
+                                },
+                                "required": [
+                                  "kind"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
+                        },
+                        "status": {
+                          "type": "string",
+                          "const": "PRESENTED_RECHECK"
+                        }
+                      },
+                      "required": [
+                        "caseId",
+                        "targetPersonId",
+                        "caseVersion",
+                        "scenePackageVersion",
+                        "nodeRevision",
+                        "formulationId",
+                        "formulationVersion",
+                        "manualReview",
+                        "items",
+                        "status"
+                      ],
+                      "additionalProperties": false,
+                      "if": {
+                        "required": [
+                          "manualReview"
+                        ],
+                        "properties": {
+                          "manualReview": {
+                            "const": "AUTOMATIC_ONLY"
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "items": {
+                            "maxItems": 0
+                          }
+                        }
+                      }
                     }
                   ]
                 }
@@ -20093,7 +20476,7 @@
             },
             "headers": {
               "Cache-Control": {
-                "description": "Present as private, no-store on the explicit, authorized A2001_AFTER_ADVICE view, including its error responses.",
+                "description": "Present as private, no-store on either explicit private view, including its error responses.",
                 "schema": {
                   "type": "string",
                   "const": "private, no-store"
@@ -26229,7 +26612,7 @@
             "$ref": "#/components/parameters/IdempotencyKeyHeader"
           }
         ],
-        "description": "A4011 EXECUTION_FEEDBACK uses the strict A4011FeedbackRequest as response; the receipt contains no private feedback. A2001 CONTINUE_AFTER_ADVICE is accepted only for an A2001 node and uses the strict CompleteDigitalUseNodeAfterAdviceRequest outer envelope with explicit choice CONTINUE_DIGITAL_USE and expectedAdviceRevision. Every new caller choice requires a new Idempotency-Key and must not reuse any key from an earlier A2001 or A1000 request; replay is allowed only for the same subject, same key and same request when the prior result is unknown. Unauthorized or forbidden callers and any invalid new intent (wrong action, choice, revision or package version, missing or extra outer/response fields) are blocked and never fall back to the legacy submission; legacy actions such as EXIT and RETURN_MAIN remain on the first branch. Actual HTTP node routing and wrong-case action rejection are verified by service tests, not by cross-path OpenAPI parameter validation; success and error responses are unchanged.",
+        "description": "A4011 EXECUTION_FEEDBACK uses the strict A4011FeedbackRequest as response; the receipt contains no private feedback. A2001 CONTINUE_AFTER_ADVICE is accepted only for an A2001 node and uses the strict CompleteDigitalUseNodeAfterAdviceRequest outer envelope with explicit choice CONTINUE_DIGITAL_USE and expectedAdviceRevision. Every new caller choice requires a new Idempotency-Key and must not reuse any key from an earlier A2001 or A1000 request; replay is allowed only for the same subject, same key and same request when the prior result is unknown. Unauthorized or forbidden callers and any invalid new intent (wrong action, choice, revision or package version, missing or extra outer/response fields) are blocked and never fall back to the legacy submission; PROBLEM_FORMULATION_RECHECK uses only the strict RECHECK_PROBLEM_FORMULATION action on 01003 with exact old formulation ID/version and explicit manualReviewAction; reserved recheck fields cannot fall back to legacy. Legacy actions such as EXIT and RETURN_MAIN remain on the first branch. Actual HTTP node routing and wrong-case action rejection are verified by service tests, not by cross-path OpenAPI parameter validation; success and error responses are unchanged.",
         "requestBody": {
           "required": true,
           "content": {
@@ -26292,17 +26675,37 @@
                     "not": {
                       "properties": {
                         "response": {
-                          "required": [
-                            "action"
-                          ],
-                          "properties": {
-                            "action": {
-                              "enum": [
-                                "EXECUTION_FEEDBACK",
-                                "CONTINUE_AFTER_ADVICE"
+                          "anyOf": [
+                            {
+                              "required": [
+                                "action"
+                              ],
+                              "properties": {
+                                "action": {
+                                  "enum": [
+                                    "EXECUTION_FEEDBACK",
+                                    "CONTINUE_AFTER_ADVICE",
+                                    "RECHECK_PROBLEM_FORMULATION"
+                                  ]
+                                }
+                              }
+                            },
+                            {
+                              "required": [
+                                "expectedFormulationId"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "expectedFormulationVersion"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "manualReviewAction"
                               ]
                             }
-                          }
+                          ]
                         }
                       }
                     }
@@ -26428,6 +26831,71 @@
                           "action",
                           "choice",
                           "expectedAdviceRevision"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "targetPersonId",
+                      "expectedCaseVersion",
+                      "expectedNodeRevision",
+                      "expectedScenePackageVersion",
+                      "response"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "targetPersonId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedCaseVersion": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "expectedNodeRevision": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2147483647
+                      },
+                      "expectedScenePackageVersion": {
+                        "type": "string",
+                        "const": "v1"
+                      },
+                      "response": {
+                        "type": "object",
+                        "properties": {
+                          "action": {
+                            "type": "string",
+                            "const": "RECHECK_PROBLEM_FORMULATION"
+                          },
+                          "expectedFormulationId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "expectedFormulationVersion": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 2147483647
+                          },
+                          "manualReviewAction": {
+                            "type": "string",
+                            "enum": [
+                              "RECHECK_CURRENT_BASIS",
+                              "REVIEW_SEPARATELY"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "action",
+                          "expectedFormulationId",
+                          "expectedFormulationVersion",
+                          "manualReviewAction"
                         ],
                         "additionalProperties": false
                       }

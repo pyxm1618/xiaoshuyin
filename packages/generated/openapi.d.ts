@@ -1027,7 +1027,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description A4011 EXECUTION_FEEDBACK uses the strict A4011FeedbackRequest as response; the receipt contains no private feedback. A2001 CONTINUE_AFTER_ADVICE is accepted only for an A2001 node and uses the strict CompleteDigitalUseNodeAfterAdviceRequest outer envelope with explicit choice CONTINUE_DIGITAL_USE and expectedAdviceRevision. Every new caller choice requires a new Idempotency-Key and must not reuse any key from an earlier A2001 or A1000 request; replay is allowed only for the same subject, same key and same request when the prior result is unknown. Unauthorized or forbidden callers and any invalid new intent (wrong action, choice, revision or package version, missing or extra outer/response fields) are blocked and never fall back to the legacy submission; legacy actions such as EXIT and RETURN_MAIN remain on the first branch. Actual HTTP node routing and wrong-case action rejection are verified by service tests, not by cross-path OpenAPI parameter validation; success and error responses are unchanged. */
+        /** @description A4011 EXECUTION_FEEDBACK uses the strict A4011FeedbackRequest as response; the receipt contains no private feedback. A2001 CONTINUE_AFTER_ADVICE is accepted only for an A2001 node and uses the strict CompleteDigitalUseNodeAfterAdviceRequest outer envelope with explicit choice CONTINUE_DIGITAL_USE and expectedAdviceRevision. Every new caller choice requires a new Idempotency-Key and must not reuse any key from an earlier A2001 or A1000 request; replay is allowed only for the same subject, same key and same request when the prior result is unknown. Unauthorized or forbidden callers and any invalid new intent (wrong action, choice, revision or package version, missing or extra outer/response fields) are blocked and never fall back to the legacy submission; PROBLEM_FORMULATION_RECHECK uses only the strict RECHECK_PROBLEM_FORMULATION action on 01003 with exact old formulation ID/version and explicit manualReviewAction; reserved recheck fields cannot fall back to legacy. Legacy actions such as EXIT and RETURN_MAIN remain on the first branch. Actual HTTP node routing and wrong-case action rejection are verified by service tests, not by cross-path OpenAPI parameter validation; success and error responses are unchanged. */
         post: operations["completeDigitalUseSceneNode"];
         delete?: never;
         options?: never;
@@ -17576,8 +17576,8 @@ export interface operations {
     getDigitalUseScene: {
         parameters: {
             query?: {
-                /** @description Explicit, authorized A2001_AFTER_ADVICE view only. Empty view, wrong-case or unknown view values, duplicate view, or any other query field alongside view are rejected; omitting view returns the original response unchanged. */
-                view?: "A2001_AFTER_ADVICE";
+                /** @description Explicit authorized private view only: one exact A2001_AFTER_ADVICE or PROBLEM_FORMULATION_RECHECK. Empty/unknown/wrong-case/duplicate view or any other query field alongside view is rejected; omitting view returns the original response unchanged. */
+                view?: "A2001_AFTER_ADVICE" | "PROBLEM_FORMULATION_RECHECK";
             };
             header?: never;
             path: {
@@ -17587,10 +17587,10 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Authorized current Digital Use Scene projection; only an explicit, authorized A2001_AFTER_ADVICE view returns the AVAILABLE or UNAVAILABLE two-state result, while without view the default body is returned unchanged. */
+            /** @description Authorized current Digital Use Scene projection. A2001_AFTER_ADVICE retains its existing two states; PROBLEM_FORMULATION_RECHECK returns only its current authorized AVAILABLE/PRESENTED_RECHECK/UNAVAILABLE result; without view the default body is unchanged. */
             200: {
                 headers: {
-                    /** @description Present as private, no-store on the explicit, authorized A2001_AFTER_ADVICE view, including its error responses. */
+                    /** @description Present as private, no-store on either explicit private view, including its error responses. */
                     "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
@@ -18451,6 +18451,91 @@ export interface operations {
                     } | {
                         /** @constant */
                         status: "UNAVAILABLE";
+                    } | {
+                        /** Format: uuid */
+                        caseId: string;
+                        /** Format: uuid */
+                        targetPersonId: string;
+                        caseVersion: number;
+                        /** @constant */
+                        scenePackageVersion: "v1";
+                        nodeRevision: number;
+                        /** Format: uuid */
+                        formulationId: string;
+                        formulationVersion: number;
+                        /** @enum {string} */
+                        manualReview: "AUTOMATIC_ONLY" | "PRESERVABLE_APPEND" | "SEPARATE_REVIEW_REQUIRED";
+                        items: ({
+                            /** @constant */
+                            kind: "RETAINED_APPEND";
+                            text: string;
+                            /** Format: date-time */
+                            originalRecordedAt: string;
+                            /** @constant */
+                            attribution: "SELF";
+                        } | {
+                            /** @constant */
+                            kind: "SEPARATE_REVIEW";
+                            text: string;
+                            /** Format: date-time */
+                            originalRecordedAt: string;
+                            /** @constant */
+                            attribution: "SELF";
+                        } | {
+                            /** @constant */
+                            kind: "REMOVED";
+                        } | {
+                            /** @constant */
+                            kind: "UNAVAILABLE";
+                        })[];
+                        /** @constant */
+                        status: "AVAILABLE";
+                        allowedActions: [
+                            "RECHECK_PROBLEM_FORMULATION"
+                        ];
+                        currentBasis: {
+                            primaryProblem: string;
+                            alternativeExplanations: string[];
+                        };
+                    } | {
+                        /** Format: uuid */
+                        caseId: string;
+                        /** Format: uuid */
+                        targetPersonId: string;
+                        caseVersion: number;
+                        /** @constant */
+                        scenePackageVersion: "v1";
+                        nodeRevision: number;
+                        /** Format: uuid */
+                        formulationId: string;
+                        formulationVersion: number;
+                        /** @enum {string} */
+                        manualReview: "AUTOMATIC_ONLY" | "PRESERVABLE_APPEND" | "SEPARATE_REVIEW_REQUIRED";
+                        items: ({
+                            /** @constant */
+                            kind: "RETAINED_APPEND";
+                            text: string;
+                            /** Format: date-time */
+                            originalRecordedAt: string;
+                            /** @constant */
+                            attribution: "SELF";
+                        } | {
+                            /** @constant */
+                            kind: "SEPARATE_REVIEW";
+                            text: string;
+                            /** Format: date-time */
+                            originalRecordedAt: string;
+                            /** @constant */
+                            attribution: "SELF";
+                        } | {
+                            /** @constant */
+                            kind: "REMOVED";
+                        } | {
+                            /** @constant */
+                            kind: "UNAVAILABLE";
+                        })[];
+                        /** @constant */
+                        status: "PRESENTED_RECHECK";
                     };
                 };
             };
@@ -19777,6 +19862,22 @@ export interface operations {
                         /** @constant */
                         choice: "CONTINUE_DIGITAL_USE";
                         expectedAdviceRevision: number;
+                    };
+                } | {
+                    /** Format: uuid */
+                    targetPersonId: string;
+                    expectedCaseVersion: number;
+                    expectedNodeRevision: number;
+                    /** @constant */
+                    expectedScenePackageVersion: "v1";
+                    response: {
+                        /** @constant */
+                        action: "RECHECK_PROBLEM_FORMULATION";
+                        /** Format: uuid */
+                        expectedFormulationId: string;
+                        expectedFormulationVersion: number;
+                        /** @enum {string} */
+                        manualReviewAction: "RECHECK_CURRENT_BASIS" | "REVIEW_SEPARATELY";
                     };
                 };
             };

@@ -804,6 +804,48 @@ it('keeps the private A4011 GET and POST additive with no new generic response f
 });
 
 
+describe('M1 private same-case recheck additive comparator',()=>{
+  const harness=`
+    import {readFileSync} from 'node:fs';
+    import {compareSubset} from './scripts/openapi-check.mjs';
+    const frozen=Bun.YAML.parse(readFileSync('specs/012-digital-use-assessment-runtime/contracts/digital-use-assessment-api.openapi.yaml','utf8'));
+    const generated=JSON.parse(readFileSync('packages/generated/openapi.json','utf8'));
+    const scene=generated.paths['/api/v1/cases/{id}/scene'].get;
+    const read=scene.responses['200'].content['application/json'].schema.anyOf;
+    const post=generated.paths['/api/v1/cases/{id}/scene/nodes/{nodeCode}/responses'].post;
+    const write=post.requestBody.content['application/json'].schema.anyOf;
+    switch(process.argv[1]){
+      case 'valid':break;
+      case 'wrong-selector':scene.parameters[1].schema.enum.pop();break;
+      case 'missing-state':read.pop();break;
+      case 'old-advice-drift':read[1].properties.allowedChoices.items.const='OTHER';break;
+      case 'private-extra':read[3].properties.raw={type:'string'};break;
+      case 'automatic-manual-leak':delete read[3].then;break;
+      case 'legacy-fallthrough':write[0].not.properties.response.anyOf.pop();break;
+      case 'recheck-unversioned':write[3].properties.response.required.pop();break;
+      case 'feedback-drift':write[1].properties.response.additionalProperties=true;break;
+      case 'old-advice-write-drift':write[2].properties.response.properties.choice.const='OTHER';break;
+      default:throw Error('unknown probe');
+    }
+    compareSubset(frozen,generated,'012-digital-use-assessment-runtime',new Set());
+    console.log('M1 exact additive comparison complete');
+  `;
+  const run=(probe:string)=>spawnSync('bun',['-e',harness,probe],{cwd:ROOT,encoding:'utf8',timeout:15000});
+  it('keeps original A2001/A4011/default branches and exact new private response/strict write',()=>{
+    const r=run('valid');
+    expect(r.error).toBeUndefined();
+    expect(r.status,r.stderr).toBe(0);
+    expect(r.stdout).toContain('M1 exact additive comparison complete');
+  });
+  it.each(['wrong-selector','missing-state','old-advice-drift','private-extra','automatic-manual-leak',
+    'legacy-fallthrough','recheck-unversioned','feedback-drift','old-advice-write-drift'])('rejects %s without modifying historical contracts',probe=>{
+    const r=run(probe);
+    expect(r.error).toBeUndefined();
+    expect(r.status,r.stderr).toBe(1);
+    expect(r.stderr).toContain('openapi-check: FAIL');
+  });
+});
+
 describe('035 CONTACT_SELECTION exact additive frozen comparator', () => {
   const path = '/api/v1/staff/cases/{id}/referrals';
   // Compare the actual frozen YAML with the actual generated artifact, in a

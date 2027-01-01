@@ -27,7 +27,7 @@ import {
   CreateReferralRequest, ReferralCommandRequest, ReferralListResponse, ReferralReceiptResponse,
   StaffReferralReadResponse, StaffReferralViewQuery, StaffReferralConnectedRequest, StaffReferralContactedRequest, StaffReferralUnreachableRequest,
 } from '../../../../packages/contracts/src/referral-schemas.js';
-import { A4011FeedbackRequest, A4011FeedbackView, A1001Response, Assessment01002Answer, Assessment01003Answer, CompleteDigitalUseNodeRequest, CompleteDigitalUseNodeAfterAdviceRequest, DigitalUseAssessmentAfterAdviceAvailableResponse, DigitalUseAssessmentAfterAdviceUnavailableResponse } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
+import { A4011FeedbackRequest, A4011FeedbackView, A1001Response, Assessment01002Answer, Assessment01003Answer, CompleteDigitalUseNodeRequest, CompleteDigitalUseNodeAfterAdviceRequest, CompleteDigitalUseNodeRecheckRequest, DigitalUseAssessmentAfterAdviceAvailableResponse, DigitalUseAssessmentAfterAdviceUnavailableResponse, DigitalUseProblemFormulationRecheckAvailable, DigitalUseProblemFormulationRecheckPresented } from '../../../../packages/contracts/src/digital-use-assessment-schemas.js';
 import {
   CaregiverCurrentOwnDraft, CaregiverCurrentOwnPendingConfirmation, CaregiverDraftVersionResponse, CaregiverInterventionOptionsResponse,
   CaregiverInterventionSelectionRequest, CaregiverInterventionSelectionResponse, CaregiverPlanProposalRequest,
@@ -167,6 +167,14 @@ function toJsonSchema(
   delete json['$schema'];
   if (componentRefs) delete json['$id'];
   return json;
+}
+
+// The explicit private recheck view must not label old personal notes as
+// absent while returning them in an automatic-only response. Zod refine is
+// enforced at runtime; publish that same specific cross-field condition.
+function withAutomaticOnlyNoManualItems(schema: JsonSchema): JsonSchema {
+  return { ...schema, if: { required: ['manualReview'], properties: { manualReview: { const: 'AUTOMATIC_ONLY' } } },
+    then: { properties: { items: { maxItems: 0 } } } };
 }
 
 function ref(name: string) {
@@ -1811,21 +1819,23 @@ export function buildOpenApiDocument() {
         security: [{ bearerAuth: [] }],
         parameters: [
           paramRef('CaseId'),
-          { name: 'view', in: 'query', required: false, schema: { type: 'string', const: 'A2001_AFTER_ADVICE' },
-            description: 'Explicit, authorized A2001_AFTER_ADVICE view only. Empty view, wrong-case or unknown view values, duplicate view, or any other query field alongside view are rejected; omitting view returns the original response unchanged.' },
+          { name: 'view', in: 'query', required: false, schema: { type: 'string', enum: ['A2001_AFTER_ADVICE', 'PROBLEM_FORMULATION_RECHECK'] },
+            description: 'Explicit authorized private view only: one exact A2001_AFTER_ADVICE or PROBLEM_FORMULATION_RECHECK. Empty/unknown/wrong-case/duplicate view or any other query field alongside view is rejected; omitting view returns the original response unchanged.' },
         ],
         responses: {
           '200': {
-            ...jsonResponse('Authorized current Digital Use Scene projection; only an explicit, authorized A2001_AFTER_ADVICE view returns the AVAILABLE or UNAVAILABLE two-state result, while without view the default body is returned unchanged.', {
+            ...jsonResponse('Authorized current Digital Use Scene projection. A2001_AFTER_ADVICE retains its existing two states; PROBLEM_FORMULATION_RECHECK returns only its current authorized AVAILABLE/PRESENTED_RECHECK/UNAVAILABLE result; without view the default body is unchanged.', {
               anyOf: [
                 toJsonSchema(DigitalUseSceneResponse),
                 toJsonSchema(DigitalUseAssessmentAfterAdviceAvailableResponse),
                 toJsonSchema(DigitalUseAssessmentAfterAdviceUnavailableResponse),
+                withAutomaticOnlyNoManualItems(toJsonSchema(DigitalUseProblemFormulationRecheckAvailable)),
+                withAutomaticOnlyNoManualItems(toJsonSchema(DigitalUseProblemFormulationRecheckPresented)),
               ],
             }),
             headers: {
               'Cache-Control': {
-                description: 'Present as private, no-store on the explicit, authorized A2001_AFTER_ADVICE view, including its error responses.',
+                description: 'Present as private, no-store on either explicit private view, including its error responses.',
                 schema: toJsonSchema(z.literal('private, no-store')),
               },
             },
@@ -1882,13 +1892,19 @@ export function buildOpenApiDocument() {
           paramRef('NodeCode'),
           paramRef('IdempotencyKeyHeader'),
         ],
-        description: 'A4011 EXECUTION_FEEDBACK uses the strict A4011FeedbackRequest as response; the receipt contains no private feedback. A2001 CONTINUE_AFTER_ADVICE is accepted only for an A2001 node and uses the strict CompleteDigitalUseNodeAfterAdviceRequest outer envelope with explicit choice CONTINUE_DIGITAL_USE and expectedAdviceRevision. Every new caller choice requires a new Idempotency-Key and must not reuse any key from an earlier A2001 or A1000 request; replay is allowed only for the same subject, same key and same request when the prior result is unknown. Unauthorized or forbidden callers and any invalid new intent (wrong action, choice, revision or package version, missing or extra outer/response fields) are blocked and never fall back to the legacy submission; legacy actions such as EXIT and RETURN_MAIN remain on the first branch. Actual HTTP node routing and wrong-case action rejection are verified by service tests, not by cross-path OpenAPI parameter validation; success and error responses are unchanged.',
+        description: 'A4011 EXECUTION_FEEDBACK uses the strict A4011FeedbackRequest as response; the receipt contains no private feedback. A2001 CONTINUE_AFTER_ADVICE is accepted only for an A2001 node and uses the strict CompleteDigitalUseNodeAfterAdviceRequest outer envelope with explicit choice CONTINUE_DIGITAL_USE and expectedAdviceRevision. Every new caller choice requires a new Idempotency-Key and must not reuse any key from an earlier A2001 or A1000 request; replay is allowed only for the same subject, same key and same request when the prior result is unknown. Unauthorized or forbidden callers and any invalid new intent (wrong action, choice, revision or package version, missing or extra outer/response fields) are blocked and never fall back to the legacy submission; PROBLEM_FORMULATION_RECHECK uses only the strict RECHECK_PROBLEM_FORMULATION action on 01003 with exact old formulation ID/version and explicit manualReviewAction; reserved recheck fields cannot fall back to legacy. Legacy actions such as EXIT and RETURN_MAIN remain on the first branch. Actual HTTP node routing and wrong-case action rejection are verified by service tests, not by cross-path OpenAPI parameter validation; success and error responses are unchanged.',
         requestBody: jsonBody({ anyOf: [
           { ...toJsonSchema(CompleteDigitalUseNodeRequest), not: {
-            properties: { response: { required: ['action'], properties: { action: { enum: ['EXECUTION_FEEDBACK', 'CONTINUE_AFTER_ADVICE'] } } } },
+            properties: { response: { anyOf: [
+              { required: ['action'], properties: { action: { enum: ['EXECUTION_FEEDBACK', 'CONTINUE_AFTER_ADVICE', 'RECHECK_PROBLEM_FORMULATION'] } } },
+              { required: ['expectedFormulationId'] },
+              { required: ['expectedFormulationVersion'] },
+              { required: ['manualReviewAction'] },
+            ] } },
           } },
           toJsonSchema(CompleteDigitalUseNodeRequest.extend({ response: A4011FeedbackRequest }), undefined, 'input'),
           toJsonSchema(CompleteDigitalUseNodeAfterAdviceRequest, undefined, 'input'),
+          toJsonSchema(CompleteDigitalUseNodeRecheckRequest, undefined, 'input'),
         ] }),
         responses: {
           '200': jsonResponse('Node response committed or idempotently replayed', toJsonSchema(DigitalUseSceneResponse)),

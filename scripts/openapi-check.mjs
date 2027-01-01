@@ -587,17 +587,19 @@ export function compareSubset(frozen, generated, label, collidingSchemaNames, op
         g = { ...g, parameters: g.parameters.slice(0, 2), responses: { ...g.responses,
           '200': { ...success, content: { 'application/json': { schema: choices[0] } } } } };
       } else if (key === 'GET /api/v1/cases/{id}/scene') {
+        const m1=JSON.parse(readFileSync(join(ROOT,'specs/012-digital-use-assessment-runtime/m1-same-case-recheck/contract.openapi.json'),'utf8'));
         const queries = g.parameters.slice(1).map(({ description, ...param }) => param);
         if (g.parameters.length !== 2
             || !equal(g.parameters[0], { $ref: '#/components/parameters/CaseId' })
-            || !equal(queries, [{ name: 'view', in: 'query', required: false, schema: { type: 'string', const: 'A2001_AFTER_ADVICE' } }])) {
+            || !equal(queries, [{ name: 'view', in: 'query', required: false,
+              schema: { type: 'string', enum: ['A2001_AFTER_ADVICE','PROBLEM_FORMULATION_RECHECK'] } }])) {
           fail('A2001 after-advice scene query differs');
         }
         const success = g.responses['200'];
         const responseSchema = success.content['application/json'].schema;
         const choices = responseSchema.anyOf;
-        if (!equal(Object.keys(responseSchema), ['anyOf']) || !Array.isArray(choices) || choices.length !== 3) {
-          fail('A2001 after-advice scene response union differs');
+        if (!equal(Object.keys(responseSchema), ['anyOf']) || !Array.isArray(choices) || choices.length !== 5 || !equal(choices.slice(3),m1.recheckViewBranches)) {
+          fail('A2001 original + M1 exact recheck scene response union differs');
         }
         const sceneKeys = ['targetPersonId', 'caseId', 'caseVersion', 'sceneCode', 'scenePackageVersion',
           'currentNode', 'activeNodes', 'reachableNodes', 'nodes', 'artifacts', 'targetSelectionRevision',
@@ -637,12 +639,13 @@ export function compareSubset(frozen, generated, label, collidingSchemaNames, op
           '200': { ...defaultSuccess, content: { ...success.content,
             'application/json': { ...success.content['application/json'], schema: choices[0] } } } } };
       } else if (key === `POST ${nodePath}/responses`) {
+        const m1=JSON.parse(readFileSync(join(ROOT,'specs/012-digital-use-assessment-runtime/m1-same-case-recheck/contract.openapi.json'),'utf8'));
         const requestContent = g.requestBody.content;
         const media = requestContent?.['application/json'];
         const writeSchema = media?.schema;
         const choices = writeSchema?.anyOf;
-        if (!equal(Object.keys(writeSchema ?? {}), ['anyOf']) || !Array.isArray(choices) || choices.length !== 3) {
-          fail('Missing strict A4011/A2001 write branches');
+        if (!equal(Object.keys(writeSchema ?? {}), ['anyOf']) || !Array.isArray(choices) || choices.length !== 4 || !equal(choices[3],m1.recheckCommand)) {
+          fail('Missing strict original A4011/A2001 plus exact M1 recheck command');
         }
         const { not, ...base } = choices[0];
         const expected = { ...base, properties: { ...base.properties, response: generated.components.schemas.A4011FeedbackRequest } };
@@ -657,8 +660,12 @@ export function compareSubset(frozen, generated, label, collidingSchemaNames, op
             expectedAdviceRevision: { type: 'integer', minimum: 0, maximum: 2147483647 },
           }),
         });
-        if (!equal(not, { properties: { response: { required: ['action'],
-              properties: { action: { enum: ['EXECUTION_FEEDBACK', 'CONTINUE_AFTER_ADVICE'] } } } } })
+        if (!equal(not, { properties: { response: { anyOf: [
+              { required: ['action'], properties: { action: { enum: ['EXECUTION_FEEDBACK','CONTINUE_AFTER_ADVICE','RECHECK_PROBLEM_FORMULATION'] } } },
+              { required: ['expectedFormulationId'] },
+              { required: ['expectedFormulationVersion'] },
+              { required: ['manualReviewAction'] },
+            ] } } })
             || !equal(choices[1], expected)
             || !equal(choices[2], afterAdvice)) {
           fail('A4011/A2001 write differs from strict branches or original outer envelope');
