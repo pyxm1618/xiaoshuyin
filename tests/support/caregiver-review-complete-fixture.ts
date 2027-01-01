@@ -1,3 +1,4 @@
+import { recordGoalFixtureObservation, withGoalFixtureObservation } from './goal-v3-observation-fixture.js';
 import { buildIntakeFixtureApp, readIntakePublicationRef } from './intake-publication.js';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, vi } from 'vitest';
@@ -314,13 +315,16 @@ export function registerCaregiverReviewCompleteFixture(beforePlanCommand?: (
         familyConflict:{kind:'NOT_APPLICABLE',reason:'本人只记录自己的独立回应，不要求孩子执行新规则或加入新协商。'}
       }
     } as const;
-    const goalPayload = { operation: 'SAVE', clarification, problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
-        baselineRefs: [{ type: 'DIALOGUE_MESSAGE', id: message.json().id }], targetDescription: actualTarget,
+    const observation = await recordGoalFixtureObservation(api, {
+      token: manager.token, caseId, caseVersion: scene.caseVersion, formulationId: formulation.id, formulationVersion: formulation.version,
+    });
+    const goalPayload = withGoalFixtureObservation({ operation: 'SAVE', clarification, problemFormulationId: formulation.id, problemFormulationVersion: formulation.version,
+        baselineRefs: [{ type: 'DIALOGUE_MESSAGE' as const, id: message.json().id }], targetDescription: actualTarget,
         observationMethod: '记录睡眠、冲突和本人回应。', observationWindow: '14天', protectiveConditions: originalProtection,
         parentActions: ['本人使用一次平静提示。'], reviewPoint: '约定日期复盘。', dependencyRefs: [...formulation.dependencyRefs,
           ...(assessment === 'linked' ? [{ type: 'EVIDENCE', evidence: assertion }] : []), ...(consentId ? [{ type: 'CONSENT', id: consentId, version: 1 }] : [])],
-        participantResponsibilities: [] };
-    let saved = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/goals`, headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${scene.caseVersion}"` }, payload: goalPayload });
+        participantResponsibilities: [] }, observation);
+    let saved = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/goals`, headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${scene.caseVersion}"` }, payload: withGoalHistory ? { ...goalPayload, clarification: { ...goalPayload.clarification, adoption: 'DRAFT' } } : goalPayload });
     expect(saved.statusCode, saved.body).toBe(201);
     if (withGoalHistory) {
       saved = await request({ method: 'POST', url: `/api/v1/cases/${caseId}/goals`, headers: { ...commandHeaders(manager.token), 'if-match': `"case-v${saved.json().caseVersion}"` },

@@ -1,3 +1,4 @@
+import { recordGoalFixtureObservation, withGoalFixtureObservation } from '../support/goal-v3-observation-fixture.js';
 import { runIdempotentCommandInTransaction } from '../../apps/server/api/src/idempotency.js';
 import { intakeTestConsumer, prepareIntakeFixture, readIntakePublicationRef } from '../support/intake-publication.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -637,7 +638,9 @@ describe('Digital Use vertical convergence', () => {
         'idempotency-key': `phase2-t1-goal-save-${crypto.randomUUID()}`,
         'if-match': `"case-v${caseVersion}"`,
       },
-      payload: phase2T1GoalSavePayload(formulation),
+      payload: withGoalFixtureObservation(phase2T1GoalSavePayload(formulation), await recordGoalFixtureObservation(app, {
+        token: f.manager.token, caseId: f.caseId, caseVersion, formulationId: formulation.id, formulationVersion: formulation.version,
+      })),
     });
   }
 

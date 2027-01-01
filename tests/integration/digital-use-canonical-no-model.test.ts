@@ -1,3 +1,4 @@
+import { recordGoalFixtureObservation, withGoalFixtureObservation } from '../support/goal-v3-observation-fixture.js';
 import { intakeTestConsumer, prepareIntakeFixture, readIntakePublicationRef } from '../support/intake-publication.js';
 import { readCurrentA2001FirstAnswerMetadata, type A1000ApprovedPolicy, type A1000ProfessionalContentSource } from '../../apps/server/api/src/services/digital-use-assessment.js';
 import { updateHistoricalClosedCase } from '../setup/db.js';
@@ -54,7 +55,6 @@ import { acceptInvite, createCase, invite } from '../setup/participation.js';
 import { candidateSession, confirmerDecision, startBinding } from '../setup/identity-binding.js';
 import { getCurrentNoticeHash } from '@xiaoshuyin/compliance';
 import {
-  insertGoalVersion,
   runSafetyPrecheck,
   recordObservation,
   recordStatement,
@@ -4760,6 +4760,27 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     };
   }
 
+  // The source is prospective and first-only. Replays and successors use the same
+  // original receipt, not another message or a source invented after SAVE.
+  const goalObservations = new WeakMap<Fixture, Awaited<ReturnType<typeof recordGoalFixtureObservation>>>();
+  async function ownGoalObservation(f: Fixture, caseVersion: number, formulation: any) {
+    const existing = goalObservations.get(f);
+    if (existing) return existing;
+    const observation = await recordGoalFixtureObservation(app, {
+      token: f.manager.token, caseId: f.caseId, caseVersion, formulationId: formulation.id, formulationVersion: formulation.version,
+    });
+    goalObservations.set(f, observation);
+    return observation;
+  }
+
+  async function carryGoalObservation(f: Fixture, goalId: string, goalVersion: number) {
+    const view = await app.inject({ url: `/api/v1/cases/${f.caseId}/goals/current?observationForGoalId=${goalId}&observationForGoalVersion=${goalVersion}&observationKind=ADOPTED`, headers: auth(f.manager.token) });
+    expect(view.statusCode, view.body).toBe(200);
+    const proof = view.json().ownCurrentObservation.proof;
+    expect(proof.selectionToken).toEqual(expect.any(String));
+    return { action: 'CARRY_ADOPTED' as const, goalId, goalVersion, expectedSelectionToken: proof.selectionToken };
+  }
+
   async function saveGoalFor(
     f: Fixture,
     caseVersion: number,
@@ -4767,6 +4788,24 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     key: string,
     extra: Record<string, unknown> = {}
   ) {
+    const observation = await ownGoalObservation(f, caseVersion, formulation);
+    const payload = withGoalFixtureObservation({ ...goalSavePayload(formulation), ...extra }, observation);
+    return postGoalSave(f, caseVersion, key, payload);
+  }
+
+  // These draft-only negative transport/business cases never attempt formal
+  // confirmation. They must still exercise their original V2 payload unchanged.
+  function saveDraftOnlyFor(
+    f: Fixture,
+    caseVersion: number,
+    formulation: any,
+    key: string,
+    extra: Record<string, unknown> = {}
+  ) {
+    return postGoalSave(f, caseVersion, key, { ...goalSavePayload(formulation), ...extra });
+  }
+
+  function postGoalSave(f: Fixture, caseVersion: number, key: string, payload: Record<string, unknown>) {
     return app.inject({
       method: 'POST',
       url: '/api/v1/cases/' + f.caseId + '/goals',
@@ -4775,10 +4814,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
         'idempotency-key': key,
         'if-match': '"case-v' + caseVersion + '"',
       },
-      payload: {
-        ...goalSavePayload(formulation),
-        ...extra,
-      },
+      payload,
     });
   }
 
@@ -4817,7 +4853,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       let scene = await triage(f, true, 'A', 'A');
       scene = await confirmCurrentFormulation(f, scene);
       const formulation = await currentGoalFormulation(f);
-      const rejected = await saveGoalFor(
+      const rejected = await saveDraftOnlyFor(
         f,
         scene.caseVersion,
         formulation,
@@ -4839,7 +4875,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       scene = await confirmCurrentFormulation(f, scene);
       const formulation = await currentGoalFormulation(f);
       const dependency = { type: 'PACKAGE' as const, key: 'package', version: 'v1' };
-      const rejected = await saveGoalFor(
+      const rejected = await saveDraftOnlyFor(
         f,
         scene.caseVersion,
         formulation,
@@ -4866,7 +4902,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     // remaining fail-closed case is a Goal contract that does not cover the
     // current Problem Formulation. A submission that silently drops the
     // formulation's PACKAGE dependency must still be rejected.
-    const rejected = await saveGoalFor(
+    const rejected = await saveDraftOnlyFor(
       f,
       scene.caseVersion,
       formulation,
@@ -4925,7 +4961,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
     });
     expect(privateResponse.statusCode, privateResponse.body).toBe(201);
     const { id } = privateResponse.json();
-    const rejected = await saveGoalFor(f, scene.caseVersion, formulation, 'goal-private-action-reuse', {
+    const rejected = await saveDraftOnlyFor(f, scene.caseVersion, formulation, 'goal-private-action-reuse', {
       participantResponsibilities: [{
         personId: f.targetPersonId, responsibility,
         evidenceRefs: [{ type: 'DIALOGUE_MESSAGE', id }],
@@ -4974,32 +5010,38 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       accountId: f.manager.accountId, personId: f.manager.personId,
       familyId: f.familyId, purpose: 'FAMILY_MANAGEMENT',
     };
-    // Seed an unconfirmed draft produced by the previous permissive version.
-    // The normal SAVE route above remains the authority for all new drafts.
-    const { operation: _operation, ...contract } = goalSavePayload(formulation);
-    const legacy = await withRlsTransaction(appPool, asManager, (tx) => insertGoalVersion(tx, {
-      goalId: null, familyId: f.familyId, caseId: f.caseId, version: 1, supersedesVersion: null,
-      savedByPersonId: f.manager.personId,
-      contract: { ...contract, participantResponsibilities: responsibilityFor(unrelated.id) },
-    }));
-    const legacyConfirm = await confirmGoalFor(
-      f, scene.caseVersion, legacy.goal_id, legacy.version, 'goal-legacy-action-confirm'
+    // Reproduce the historical permissive-row condition without manufacturing a
+    // Goal or an adoption proof. First SAVE real, valid evidence for both the
+    // observed outcome and the responsibility. Only the latter, unmarked test
+    // message is then changed into an unrelated statement.
+    const legacyAction = await submitSource(responsibility);
+    const initial = await saveWith(legacyAction.id);
+    expect(initial.statusCode, initial.body).toBe(201);
+    const { goalId: originalId, goalVersion: originalVersion, caseVersion: originalCaseVersion } = initial.json();
+    const currentObservationSelection = await carryGoalObservation(f, originalId, originalVersion);
+    const changed = await admin.query(
+      'UPDATE dialogue_messages SET content=$1 WHERE id=$2 AND case_id=$3 AND actor_account_id=$4 AND content=$5',
+      ['We had breakfast at the usual time.', legacyAction.id, f.caseId, f.manager.accountId, responsibility]
     );
+    expect(changed.rowCount).toBe(1);
+    const legacyConfirm = await confirmGoalFor(f, originalCaseVersion, originalId, originalVersion, 'goal-legacy-action-confirm');
     expect(legacyConfirm.statusCode, legacyConfirm.body).toBe(422);
     await expect(withRlsTransaction(appPool, asManager, (tx) => tx.query(
       'SELECT app.confirm_goal_transition($1,$2,$3,$4,$5)',
-      [f.caseId, scene.caseVersion, legacy.goal_id, legacy.version, f.manager.personId]
+      [f.caseId, originalCaseVersion, originalId, originalVersion, f.manager.personId]
     ))).rejects.toThrow('GOAL_CONFIRM_TRANSITION_PARTICIPANT_EVIDENCE_INVALID');
     const oldState = await admin.query(
-      'SELECT c.phase,c.version,g.confirmation_state FROM cases c JOIN goals g ON g.case_id=c.id WHERE g.id=$1',
-      [legacy.id]
+      'SELECT c.phase,c.version,g.confirmation_state FROM cases c JOIN goals g ON g.case_id=c.id WHERE g.goal_id=$1 AND g.version=$2',
+      [originalId, originalVersion]
     );
     expect(oldState.rows).toEqual([{
-      phase: 'GOALS', version: scene.caseVersion, confirmation_state: 'UNCONFIRMED',
+      phase: 'GOALS', version: originalCaseVersion, confirmation_state: 'UNCONFIRMED',
     }]);
 
     const action = await submitSource(responsibility);
-    const saved = await saveWith(action.id);
+    const saved = await saveGoalFor(f, originalCaseVersion, formulation, `goal-responsibility-${action.id}`, {
+      participantResponsibilities: responsibilityFor(action.id), currentObservationSelection,
+    });
     expect(saved.statusCode, saved.body).toBe(201);
     const { goalId, goalVersion, caseVersion } = saved.json();
     const readGoal = () => admin.query(
@@ -5009,7 +5051,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       [goalId, goalVersion]
     );
     const savedContract = {
-      parent_actions: contract.parentActions,
+      parent_actions: goalSavePayload(formulation).parentActions,
       participant_responsibilities: responsibilityFor(action.id),
     };
     expect((await readGoal()).rows).toEqual([{
@@ -8222,7 +8264,7 @@ describe('Slice 12 canonical no-model production orchestration', () => {
       first.json().caseVersion,
       formulation,
       'goal-save-successor-v2-' + crypto.randomUUID(),
-      { reviewPoint: 'Review after 10 days.' }
+      { reviewPoint: 'Review after 10 days.', currentObservationSelection: await carryGoalObservation(f, first.json().goalId, first.json().goalVersion) }
     );
     expect(second.statusCode, second.body).toBe(201);
     expect(second.json().goalId).toBe(first.json().goalId);
