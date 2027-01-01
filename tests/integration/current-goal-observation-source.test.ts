@@ -3,6 +3,7 @@ import { buildIntakeFixtureApp, readIntakePublicationRef } from '../support/inta
 import { randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { recordDialogueMessage } from '../../packages/domain/src/internal/message-writer.js';
 import { withRlsTransaction } from '../../apps/server/api/src/db/tx.js';
 import { signToken } from '../../apps/server/api/src/auth/session-token.js';
 import {
@@ -251,8 +252,20 @@ function observation(source:string,receipt:{id:string;recordedAt:string},kind='A
       baseline:{ref:{type:'DIALOGUE_MESSAGE',id:receipt.id},recordedAt:receipt.recordedAt,reportWindow:'这周',reportClause:slice(source,'这周睡前争执三次'),windowSpan:slice(source,'这周'),contextSpan:slice(source,'睡前'),eventSpan:slice(source,'争执'),valueSpan:slice(source,'三次'),value:3},
       comparison:{direction:'DECREASE'},provenance:{observationMethod:{kind:'PRIOR_OWN_SOURCE',span:slice(source,'记录实际争执次数')},parentAction:{kind:'PRIOR_OWN_SOURCE',span:slice(source,'我会睡前商量计划')},event:{kind:'PRIOR_OWN_SOURCE',span:slice(source,'争执')},reportWindow:{kind:'PRIOR_OWN_SOURCE',span:slice(source,'这周')},context:{kind:'PRIOR_OWN_SOURCE',span:slice(source,'睡前')},recognizer:{kind:'THIS_SAVE'}}}};
 }
+const typedExamples={
+ OCCURRENCE:{source:'昨晚饭后一起商量第二天安排未发生',window:'昨晚',context:'饭后',event:'一起商量第二天安排',recognizer:'双方把商量确定的一件安排写到纸上',unit:'未发生',value:false,measurement:{kind:'OCCURRENCE'},comparison:{direction:'BECOME_PRESENT'}},
+ TIME_OF_DAY:{source:'本周睡前关灯22:30',window:'本周',context:'睡前',event:'关灯',recognizer:'本人看到卧室主灯关闭的本地时间',unit:'22:30',value:1350,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},comparison:{direction:'EARLIER'}},
+ DURATION:{source:'昨天晚饭后交谈25分钟',window:'昨天',context:'晚饭后',event:'交谈',recognizer:'本人记录双方开始与结束商量的时刻',unit:'25分钟',value:25,measurement:{kind:'DURATION',unit:'MINUTE',episodeStart:'开始商量',episodeEnd:'结束商量'},comparison:{direction:'DECREASE'}},
+} as const;
+function typedObservation(k:keyof typeof typedExamples,receipt:{id:string;recordedAt:string}){
+ const t=typedExamples[k],raw=t.source;
+ return {statementVersion:'PERSONAL_GOAL_V3',adoption:'ADOPTED',reduction:'NO',protections:clarificationProtections,
+   realityChange:{definition:{who:'SELF',event:t.event,context:t.context,recognizer:t.recognizer},measurement:t.measurement,
+     baseline:{ref:{type:'DIALOGUE_MESSAGE',id:receipt.id},recordedAt:receipt.recordedAt,reportWindow:t.window,reportClause:slice(raw,raw),
+       windowSpan:slice(raw,t.window),contextSpan:slice(raw,t.context),eventSpan:slice(raw,t.event),valueSpan:slice(raw,t.unit),value:t.value},comparison:t.comparison}};
+}
 const rawTargets=['让孩子听话','让孩子更听话','我希望孩子能听话'];
-async function runCase(which:'OLD'|'V3'|'WRONG_SOURCE'|'SQL_POSITIVE'|'BLANK'){
+async function runCase(which:'OLD'|'V3'|'WRONG_SOURCE'|'SQL_POSITIVE'|'BLANK'|'STOPPED'|'CONSENT_REVOKED'|keyof typeof typedExamples){
  const ctx=await setupDigitalUseConfirmedFormulationScenario();
  const pool=new pg.Pool({connectionString:process.env.DATABASE_URL});
  try {
@@ -265,15 +278,18 @@ async function runCase(which:'OLD'|'V3'|'WRONG_SOURCE'|'SQL_POSITIVE'|'BLANK'){
       const res=await fetch(url+casePath+path,{method:body?'POST':'GET',headers,...(body?{body:JSON.stringify(body)}:{})});
       return {status:res.status,body:await res.json() as any};
    };
-   const source=which==='OLD'||which==='WRONG_SOURCE'?'这周有三天在晚上十点以后还在用手机。':actualSource;
+   const typed=which in typedExamples?typedExamples[which as keyof typeof typedExamples]:null;
+   const source=which==='OLD'||which==='WRONG_SOURCE'?'这周有三天在晚上十点以后还在用手机。':typed?.source??actualSource;
    const first=await req('/messages',{mode:'FIRST_GOAL_BASELINE',expectedCaseVersion:v,formulationId:pfId,formulationVersion:pfVersion,content:source});
    expect(first.status,JSON.stringify(first.body)).toBe(201);
    const original=await req('/messages/first-goal-baseline-receipt');
    expect(original.body).toMatchObject({state:'AVAILABLE',messageId:first.body.id,content:source});
    const ref={type:'DIALOGUE_MESSAGE',id:first.body.id};
+   let consentId:string|null=null;
+   if(which==='CONSENT_REVOKED'){const request=await createConsentRequest(app,manager.token,'m1-consent-'+randomUUID());expect(request.statusCode,request.body).toBe(201);const granted=await grantConsent(app,manager.token,'m1-consent-grant-'+randomUUID(),request.json().requestId);expect(granted.statusCode,granted.body).toBe(201);consentId=granted.json().id as string;}
    const base={operation:'SAVE',problemFormulationId:pfId,problemFormulationVersion:pfVersion,baselineRefs:[ref],
-      targetDescription:'不再只要求孩子听话，减少真实睡前争执',observationMethod:'记录实际争执次数',observationWindow:'下一周',protectiveConditions:protections,parentActions:['我会睡前商量计划'],reviewPoint:'周日',
-      dependencyRefs:[...formulation.dependencyRefs,{type:'EVIDENCE',evidence:ref}],participantResponsibilities:[]};
+      targetDescription:typed?'本人要改变具体事件：'+typed.event:'不再只要求孩子听话，减少真实睡前争执',observationMethod:typed?'按已选口径实际记录'+typed.event:'记录实际争执次数',observationWindow:'下一周',protectiveConditions:protections,parentActions:['我会睡前商量计划'],reviewPoint:'周日',
+      dependencyRefs:[...formulation.dependencyRefs,{type:'EVIDENCE',evidence:ref},...(consentId?[{type:'CONSENT',id:consentId,version:1}]:[])],participantResponsibilities:[]};
    const db=async(goalId:string,version:number)=> (await ctx.adminPool.query('SELECT g.target_description,g.clarification,g.confirmation_state,c.phase FROM goals g JOIN cases c ON c.id=g.case_id WHERE g.goal_id=$1 AND g.version=$2',[goalId,version])).rows[0];
    const direct=(id:string,gv:number,cv:number)=>withRlsTransaction(pool,{familyId:ctx.familyId,accountId:manager.accountId,personId:manager.personId,purpose:'FAMILY_MANAGEMENT'},
       tx=>tx.query('SELECT app.confirm_goal_transition($1,$2,$3,$4,$5)',[caseId,cv,id,gv,manager.personId]));
@@ -297,7 +313,7 @@ async function runCase(which:'OLD'|'V3'|'WRONG_SOURCE'|'SQL_POSITIVE'|'BLANK'){
       expect(view.body.confirm.decision).toBe('BLOCKED');
       return;
    }
-   const candidate=observation(actualSource,first.body);
+   const candidate=typed?typedObservation(which as keyof typeof typedExamples,first.body):observation(actualSource,first.body);
    const saved=await req('/goals',{...base,clarification:candidate},v,'V3-source-first-'+which);
    if(which==='WRONG_SOURCE'){
       expect(saved.status,JSON.stringify(saved.body)).toBe(409);
@@ -310,12 +326,25 @@ async function runCase(which:'OLD'|'V3'|'WRONG_SOURCE'|'SQL_POSITIVE'|'BLANK'){
    const view=await req('/goals/current');expect(view.status,JSON.stringify(view.body)).toBe(200);
    expect(view.body.confirm.decision).toBe('ALLOWED');
    expect(view.body.goal.content.value.clarification).toEqual(candidate);
+   if(which==='STOPPED'||which==='CONSENT_REVOKED'){
+      if(which==='STOPPED') await ctx.adminPool.query('UPDATE dialogue_messages SET rights_stopped=true WHERE id=$1',[first.body.id]);
+      else {const result=await revokeConsent(app,manager.token,'m1-revoke-'+randomUUID(),consentId!);expect(result.statusCode,result.body).toBe(200);}
+      const blocked=await req('/goals/current?observationForGoalId='+saved.body.goalId+'&observationForGoalVersion='+saved.body.goalVersion+'&observationKind=ADOPTED');
+      expect(blocked.body.confirm.decision).not.toBe('ALLOWED');
+      expect(blocked.body.ownCurrentObservation).toEqual({state:'UNAVAILABLE'});
+      const confirmation=await req('/goals',{operation:'CONFIRM',goalId:saved.body.goalId,goalVersion:saved.body.goalVersion},v);
+      expect([403,409]).toContain(confirmation.status);
+      if(which==='CONSENT_REVOKED')expect(confirmation.body.code).toBe('CONSENT_BLOCKED');
+      await expect(direct(saved.body.goalId,saved.body.goalVersion,v)).rejects.toMatchObject({code:'23514'});
+      expect(await db(saved.body.goalId,saved.body.goalVersion)).toMatchObject({confirmation_state:'UNCONFIRMED',phase:'GOALS'});
+      return;
+   }
    if(which==='SQL_POSITIVE') await direct(saved.body.goalId,saved.body.goalVersion,v);
    else expect((await req('/goals',{operation:'CONFIRM',goalId:saved.body.goalId,goalVersion:saved.body.goalVersion},v))).toMatchObject({status:200,body:{phase:'PLANNING'}});
    expect(await db(saved.body.goalId,saved.body.goalVersion)).toMatchObject({confirmation_state:'CONFIRMED',phase:'PLANNING',clarification:candidate});
  }finally{await pool.end();await ctx.cleanup();}
 }
-it.each(['OLD','V3','WRONG_SOURCE','SQL_POSITIVE','BLANK'] as const)('Goal M1.4 ordinary PG exact %s',async which=>runCase(which),60000);
+it.each(['OLD','V3','WRONG_SOURCE','SQL_POSITIVE','BLANK','STOPPED','CONSENT_REVOKED','OCCURRENCE','TIME_OF_DAY','DURATION'] as const)('Goal M1.4 ordinary PG exact %s',async which=>runCase(which),60000);
 
 it('M1.4 supplemental source is a different committed authored fact, then explicit current version adoption',async()=>{
  const ctx=await setupDigitalUseConfirmedFormulationScenario();
@@ -374,5 +403,104 @@ it('M1.4 supplemental source is a different committed authored fact, then explic
  const done=await req('/goals',{operation:'CONFIRM',goalId,goalVersion:2},v,'supplement-formal-exact');
  expect(done.status,JSON.stringify(done.body)).toBe(200);expect(done.body.phase).toBe('PLANNING');
  expect((await req(query(2,'ADOPTED'))).body.ownCurrentObservation).toEqual({state:'UNAVAILABLE'});
+ }finally{await ctx.cleanup();}
+},60000);
+
+it('M1.4 protected prospective capture rejects old ids, earlier messages in the same transaction, missing audit and unconsumed tickets',async()=>{
+ const ctx=await setupDigitalUseConfirmedFormulationScenario();
+ const pool=new pg.Pool({connectionString:process.env.DATABASE_URL});
+ try{
+  const {app,casePath,caseId,manager,pfId,pfVersion,formulation,familyId}=ctx;
+  const first=await app.inject({method:'POST',url:casePath+'/messages',headers:commandHeaders(manager.token),payload:{mode:'FIRST_GOAL_BASELINE',expectedCaseVersion:ctx.caseVersion,formulationId:pfId,formulationVersion:pfVersion,content:'我想保存一个目标'}});expect(first.statusCode,first.body).toBe(201);
+  const ref={type:'DIALOGUE_MESSAGE',id:first.json().id};
+  const draft=await app.inject({method:'POST',url:casePath+'/goals',headers:{...commandHeaders(manager.token),'if-match':'"case-v'+ctx.caseVersion+'"'},payload:{
+   operation:'SAVE',problemFormulationId:pfId,problemFormulationVersion:pfVersion,baselineRefs:[ref],dependencyRefs:[...formulation.dependencyRefs,{type:'EVIDENCE',evidence:ref}],
+   participantResponsibilities:[],targetDescription:'我想澄清实际观察',observationMethod:'',observationWindow:'',reviewPoint:'',parentActions:[],protectiveConditions:[],clarification:{statementVersion:'PERSONAL_GOAL_V3',adoption:'DRAFT'}}});
+  expect(draft.statusCode,draft.body).toBe(201);
+  const row=draft.json();
+  const scope={familyId,accountId:manager.accountId,personId:manager.personId,purpose:'FAMILY_MANAGEMENT' as const};
+  const sourceText='本周睡前争执三次';
+  const prepare=async(tx:pg.PoolClient)=>(await tx.query("SELECT app.prepare_current_goal_observation($1,$2,$3,$4,$5,$6,'RECORD_IF_NONE',NULL,$7) AS ticket",
+    [caseId,row.caseVersion,pfId,pfVersion,row.goalId,row.goalVersion,sourceText])).rows[0].ticket;
+  const raw=(tx:pg.PoolClient)=>recordDialogueMessage(tx,{actorAccountId:manager.accountId,actorPersonId:manager.personId,familyId,caseId,purpose:'FAMILY_MANAGEMENT'},sourceText);
+  const bind=(tx:pg.PoolClient,ticket:string,m:{id:string;recordedAt:Date})=>tx.query('SELECT app.bind_current_goal_observation($1,$2,$3)',[ticket,m.id,m.recordedAt]);
+  const snapshot=async()=> (await ctx.adminPool.query(`SELECT
+    (SELECT count(*)::int FROM dialogue_messages WHERE case_id=$1) AS messages,
+    (SELECT count(*)::int FROM app.goal_observation_sources WHERE case_id=$1) AS sources,
+    (SELECT count(*)::int FROM app.goal_observation_capture_intents WHERE case_id=$1) AS tickets,
+    (SELECT count(*)::int FROM business_audit_events WHERE family_id=$2 AND event_type='MESSAGE_RECORDED') AS audits`,[caseId,familyId])).rows[0];
+  const committed=await withRlsTransaction(pool,scope,raw);
+  const before=await snapshot();
+  await expect(withRlsTransaction(pool,scope,async tx=>bind(tx,await prepare(tx),committed))).rejects.toMatchObject({code:'23514',message:'GOAL_OBSERVATION_SOURCE_INVALID'});
+  await expect(withRlsTransaction(pool,scope,async tx=>{const earlier=await raw(tx);return bind(tx,await prepare(tx),earlier);})).rejects.toMatchObject({code:'23514',message:'GOAL_OBSERVATION_SOURCE_INVALID'});
+  await expect(withRlsTransaction(pool,scope,async tx=>{
+    const ticket=await prepare(tx);
+    const result=await tx.query('INSERT INTO dialogue_messages(family_id,case_id,actor_account_id,source_person_id,content) VALUES($1,$2,$3,$4,$5) RETURNING id,recorded_at',[familyId,caseId,manager.accountId,manager.personId,sourceText]);
+    return bind(tx,ticket,{id:result.rows[0].id,recordedAt:result.rows[0].recorded_at});
+  })).rejects.toMatchObject({code:'23514',message:'GOAL_OBSERVATION_AUDIT_INVALID'});
+  await expect(withRlsTransaction(pool,scope,prepare)).rejects.toMatchObject({code:'23514',message:'GOAL_OBSERVATION_CAPTURE_UNSETTLED'});
+  expect(await snapshot()).toEqual(before);
+  const newSource=await withRlsTransaction(pool,scope,async tx=>{
+    const ticket=await prepare(tx);const source=await raw(tx);await bind(tx,ticket,source);
+    const uncommitted=await tx.query("SELECT * FROM app.current_goal_observation($1,$2,$3,'PENDING')",[caseId,row.goalId,row.goalVersion]);
+    expect(uncommitted.rows).toEqual([]);return source;
+  });
+  const committedPointer=await withRlsTransaction(pool,scope,tx=>tx.query("SELECT * FROM app.current_goal_observation($1,$2,$3,'PENDING')",[caseId,row.goalId,row.goalVersion]));
+  expect(committedPointer.rows).toHaveLength(1);expect(committedPointer.rows[0].source_id).toBe(newSource.id);
+  expect(await snapshot()).toEqual({...before,messages:before.messages+1,sources:before.sources+1,audits:before.audits+1});
+ }finally{await pool.end();await ctx.cleanup();}
+},60000);
+
+it('M1.4 explicitly carries, discards and adopts a selected current source without implicit carry or repeat prompting',async()=>{
+ const ctx=await setupDigitalUseConfirmedFormulationScenario();
+ try{
+  const {app,casePath,manager,pfId,pfVersion,formulation,caseId}=ctx;let v=ctx.caseVersion;
+  const post=async(path:string,body:unknown)=>{
+    const res=await app.inject({method:'POST',url:casePath+path,headers:{...commandHeaders(manager.token),'if-match':'"case-v'+v+'"'},payload:body as any});
+    expect(res.statusCode,res.body).toBe(201);return res.json();
+  };
+  const read=async(goalId:string,goalVersion:number,kind:string)=>{
+    const res=await app.inject({method:'GET',url:casePath+'/goals/current?observationForGoalId='+goalId+'&observationForGoalVersion='+goalVersion+'&observationKind='+kind,headers:auth(manager.token)});
+    expect(res.statusCode,res.body).toBe(200);return res.json();
+  };
+  const original=await post('/messages',{mode:'FIRST_GOAL_BASELINE',expectedCaseVersion:v,formulationId:pfId,formulationVersion:pfVersion,content:'原先记录过手机使用情况'});
+  const originalRef={type:'DIALOGUE_MESSAGE',id:original.id};
+  const draft={operation:'SAVE',problemFormulationId:pfId,problemFormulationVersion:pfVersion,baselineRefs:[originalRef],
+    dependencyRefs:[...formulation.dependencyRefs,{type:'EVIDENCE',evidence:originalRef}],participantResponsibilities:[],targetDescription:'还在澄清实际生活变化',
+    observationMethod:'',observationWindow:'',reviewPoint:'',protectiveConditions:[],parentActions:[],clarification:{statementVersion:'PERSONAL_GOAL_V3',adoption:'DRAFT'}};
+  let goal=await post('/goals',draft);v=goal.caseVersion;
+  const goalId=goal.goalId;
+  const capture=async()=>post('/messages',{mode:'CURRENT_GOAL_OBSERVATION',content:actualSource,expectedCaseVersion:v,formulationId:pfId,formulationVersion:pfVersion,goalId,goalVersion:goal.goalVersion,selection:{action:'RECORD_IF_NONE'}});
+  const first=await capture();
+  const p1=(await read(goalId,1,'PENDING')).ownCurrentObservation;
+  expect(p1).toMatchObject({state:'AVAILABLE',messageId:first.id});
+  goal=await post('/goals',{...draft,currentObservationSelection:{action:'CARRY_PENDING',goalId,goalVersion:1,expectedSelectionToken:p1.proof.selectionToken}});
+  v=goal.caseVersion;expect(goal.goalVersion).toBe(2);
+  const p2=(await read(goalId,2,'PENDING')).ownCurrentObservation;
+  expect(p2).toMatchObject({state:'AVAILABLE',messageId:first.id});expect(p2.proof.selectionToken).not.toBe(p1.proof.selectionToken);
+  expect((await read(goalId,1,'PENDING')).ownCurrentObservation).toEqual({state:'UNAVAILABLE'});
+  expect((await read(goalId,2,'ADOPTED')).ownCurrentObservation).toEqual({state:'UNAVAILABLE'});
+  goal=await post('/goals',{...draft,currentObservationSelection:{action:'DISCARD_PENDING',goalId,goalVersion:2,expectedSelectionToken:p2.proof.selectionToken}});
+  v=goal.caseVersion;expect(goal.goalVersion).toBe(3);
+  expect((await read(goalId,3,'PENDING')).ownCurrentObservation).toEqual({state:'UNAVAILABLE'});
+  expect((await ctx.adminPool.query('SELECT content FROM dialogue_messages WHERE id=$1 AND case_id=$2',[first.id,caseId])).rows[0].content).toBe(actualSource);
+  // Explicit new capture may replace the selection without altering old raw/history.
+  const source=await capture();expect(source.id).not.toBe(first.id);
+  const pending=(await read(goalId,3,'PENDING')).ownCurrentObservation;
+  const ref={type:'DIALOGUE_MESSAGE',id:source.id};
+  const adoptedPayload={...draft,targetDescription:'减少真实睡前争执',observationMethod:'记录实际争执次数',observationWindow:'下一周',reviewPoint:'周日',protectiveConditions:protections,parentActions:['我会睡前商量计划'],
+    baselineRefs:[originalRef,ref],dependencyRefs:[...draft.dependencyRefs,{type:'EVIDENCE',evidence:ref}],clarification:observation(actualSource,source)};
+  goal=await post('/goals',{...adoptedPayload,currentObservationSelection:{action:'ADOPT_PENDING',goalId,goalVersion:3,expectedSelectionToken:pending.proof.selectionToken}});
+  v=goal.caseVersion;expect(goal.goalVersion).toBe(4);
+  const selected=(await read(goalId,4,'ADOPTED')).ownCurrentObservation;
+  expect(selected).toMatchObject({state:'AVAILABLE',messageId:source.id});
+  goal=await post('/goals',{...adoptedPayload,reviewPoint:'周六',currentObservationSelection:{action:'CARRY_ADOPTED',goalId,goalVersion:4,expectedSelectionToken:selected.proof.selectionToken}});
+  v=goal.caseVersion;expect(goal.goalVersion).toBe(5);
+  const latest=await read(goalId,5,'ADOPTED');
+  expect(latest.confirm.decision).toBe('ALLOWED');
+  expect(latest.ownCurrentObservation).toMatchObject({state:'AVAILABLE',messageId:source.id,content:actualSource});
+  expect(latest.ownCurrentObservation.proof.selectionToken).not.toBe(selected.proof.selectionToken);
+  const final=await app.inject({method:'POST',url:casePath+'/goals',headers:{...commandHeaders(manager.token),'if-match':'"case-v'+v+'"'},payload:{operation:'CONFIRM',goalId,goalVersion:5}});
+  expect(final.statusCode,final.body).toBe(200);expect(final.json().phase).toBe('PLANNING');
  }finally{await ctx.cleanup();}
 },60000);
