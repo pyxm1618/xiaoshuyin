@@ -5,6 +5,8 @@ import {
   validateGoalContract,
   goalClarificationReady,
   goalObservationComparison,
+  compareGoalObservationRecords,
+  type GoalComparableObservationRecord,
   type GoalClarification,
   type DependencyRef,
   type GoalContractInput,
@@ -212,4 +214,26 @@ it('M1.4 compares same-definition observations in four typed ways without assign
  expect(goalObservationComparison('TIME_OF_DAY',{direction:'EARLIER'},10,1430,0)).toBe(false);
  expect(goalObservationComparison('DURATION',{direction:'DECREASE'},25,10)).toBe(true);
  expect(goalObservationComparison('DURATION',{direction:'TARGET',threshold:10},25,10)).toBe(true);
+});
+
+it('M1.4 only compares actual observation records with the same reporter, subjects, definition, measure and window length',()=>{
+ const baseline:GoalComparableObservationRecord={
+   definition:{who:'SELF',context:'睡前',event:'争执',recognizer:'本人提高音量打断对话'},
+   measurement:{kind:'EVENT_COUNT',countUnit:'TIMES',episodeStart:'本人提高音量打断',episodeEnd:'恢复正常交流'},
+   reporterPersonId:PERSON_ID,subjectPersonIds:[PERSON_ID],window:{from:'2026-12-21',through:'2026-12-27'},
+   observedOn:'2026-12-27',context:'睡前',event:'争执',observedCondition:'本周记录三次本人提高音量打断后恢复交流',value:3};
+ const later:GoalComparableObservationRecord={...baseline,window:{from:'2026-12-28',through:'2027-01-03'},observedOn:'2027-01-03',
+   observedCondition:'同一记录口径下，期间只有一次本人提高音量打断后恢复交流',value:1};
+ expect(compareGoalObservationRecords(baseline,later,{direction:'DECREASE'})).toBe(true);
+ expect(compareGoalObservationRecords(baseline,{...later,value:3},{direction:'DECREASE'})).toBe(false);
+ for(const changed of [
+   {...later,definition:{...later.definition,recognizer:'另一项不同的生活变化'}},
+   {...later,measurement:{...later.measurement,countUnit:'DAYS' as const}},
+   {...later,reporterPersonId:PF_ID,subjectPersonIds:[PF_ID]},
+   {...later,subjectPersonIds:[PF_ID]},
+   {...later,window:{from:'2026-12-28',through:'2027-01-04'}},
+   {...later,observedOn:'2027-01-04'},
+   {...later,event:'另一项独立保护观察'},
+   {...later,observedCondition:''},
+ ])expect(compareGoalObservationRecords(baseline,changed,{direction:'DECREASE'})).toBeNull();
 });

@@ -96,6 +96,53 @@ export function goalObservationComparison(kind:ObservationKind,comparison:GoalOb
   if(kind==='TIME_OF_DAY') return comparison.direction==='EARLIER'?b<a:comparison.direction==='LATER'&&b>a;
   return comparison.direction==='DECREASE'?b<a:comparison.direction==='INCREASE'&&b>a;
 }
+/** A concrete, comparable observation record template, not an implemented
+ * future review workflow. Caller supplies actual observed facts under the
+ * persisted definition; this pure comparison never decides who may record
+ * or whether the user's report is true. */
+export interface GoalComparableObservationRecord {
+  definition:GoalObservationDefinition;
+  measurement:GoalObservationMeasurement;
+  reporterPersonId:string;
+  subjectPersonIds:readonly string[];
+  window:{from:string;through:string};
+  observedOn:string;
+  context:string;
+  event:string;
+  observedCondition:string;
+  value:number|boolean;
+}
+function canonicalObservationRule(r:GoalComparableObservationRecord):string {
+  const d=r.definition,m=r.measurement;
+  return JSON.stringify([d.who,d.context,d.event,d.recognizer,m.kind,m.episodeStart,m.episodeEnd,m.countUnit,m.clockOriginMinute,m.unit]);
+}
+function dayNumber(value:string):number|null {
+  if(!/^\d{4}-\d\d-\d\d$/.test(value))return null;
+  const ms=Date.parse(value+'T00:00:00.000Z');
+  return Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,10)===value?ms/86400000:null;
+}
+/** null means that the records cannot be compared, not that the goal failed. */
+export function compareGoalObservationRecords(prior:GoalComparableObservationRecord,later:GoalComparableObservationRecord,comparison:GoalObservationComparison):boolean|null {
+  const usable=(r:GoalComparableObservationRecord)=>{
+    const from=dayNumber(r.window.from),through=dayNumber(r.window.through),date=dayNumber(r.observedOn);
+    const persons=[...r.subjectPersonIds].map(s=>s.toLowerCase());
+    const who=r.definition.who,reporter=r.reporterPersonId.toLowerCase();
+    if(from===null||through===null||date===null||from>through||date<from||date>through||!UUID.test(reporter)
+      ||persons.some(id=>!UUID.test(id))||new Set(persons).size!==persons.length
+      ||!goalActualRequiredText(r.observedCondition)||!goalActualRequiredText(r.definition.recognizer)
+      ||r.context!==r.definition.context||r.event!==r.definition.event
+      ||!observationValueValid(r.measurement.kind,r.value))return null;
+    if(who==='SELF'?(persons.length!==1||persons[0]!==reporter):
+        who==='ASSESSMENT_TARGET'?(persons.length!==1||persons[0]===reporter):
+        who==='SELF_AND_TARGET'?(persons.length!==2||!persons.includes(reporter)):true)return null;
+    return {from,through,date,persons:persons.sort().join(',')};
+  };
+  const a=usable(prior),b=usable(later);
+  if(!a||!b||!prior.measurement.kind||canonicalObservationRule(prior)!==canonicalObservationRule(later)
+    ||prior.reporterPersonId.toLowerCase()!==later.reporterPersonId.toLowerCase()||a.persons!==b.persons
+    ||a.through>=b.from||a.through-a.from!==b.through-b.from)return null;
+  return goalObservationComparison(prior.measurement.kind,comparison,prior.value,later.value,prior.measurement.clockOriginMinute??0);
+}
 function observationReady(r:GoalRealityChange|undefined):boolean {
   if(!r||!validRealityChange(r)) return false;
   const {definition:d,measurement:m,baseline:b,comparison:c}=r;
