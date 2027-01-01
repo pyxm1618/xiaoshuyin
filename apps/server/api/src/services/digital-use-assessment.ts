@@ -32,6 +32,7 @@ import {
   getAccountById,
   getAssessmentInitialStatement,
   getCaseById,
+  getCurrentProblemFormulation,
   readCurrentA2001FirstAnswerReceipt,
   hasA2001FirstAnswerLink,
   insertA2001FirstAnswerLink,
@@ -2652,6 +2653,80 @@ export async function getDigitalUseScene(
       return currentSceneEnvelope(tx, input.caseId);
     }
   );
+}
+
+type RecheckPhaseCandidate = 'AFFECTED_CURRENT' | 'POSSIBLE_RECHECK_PRESENTATION';
+
+/** Coarse phase compatibility is only a prefilter. It never proves actual
+ * correction lineage or that an existing PRESENTED row came from a recheck.
+ * The 008 owner supplies those independently verified facts. */
+export function classifyDigitalUseRecheckPhase(
+  caseRow: Pick<SceneCaseRow,'status'|'is_primary'|'phase'>,
+  formulation: Pick<NonNullable<Awaited<ReturnType<typeof getCurrentProblemFormulation>>>,'status'|'review_state'> | null,
+): RecheckPhaseCandidate | null {
+  if (caseRow.status !== 'OPEN' || !caseRow.is_primary || !formulation) return null;
+  if (caseRow.phase === 'GOALS' && formulation.status === 'CONFIRMED') {
+    if (formulation.review_state === 'NEEDS_REVIEW') return 'AFFECTED_CURRENT';
+    if (formulation.review_state === 'CURRENT') return 'POSSIBLE_RECHECK_PRESENTATION';
+  }
+  if (caseRow.phase === 'PROBLEM_FORMULATION' &&
+      formulation.status === 'PRESENTED' && formulation.review_state === 'CURRENT') {
+    return 'POSSIBLE_RECHECK_PRESENTATION';
+  }
+  return null;
+}
+
+/** Read-only, existing Scene eligibility layer. Raw owner row fragments never
+ * become a public response; caller must resolve 008 provenance and disclosure
+ * separately under its authorized read contract. */
+export async function readDigitalUseRecheckSceneBasis(
+  tx: pg.PoolClient, input: ReadDigitalUseSceneInput
+) {
+  try {
+    const caseRow = await authorizeSceneRead(tx, input);
+    if (caseRow.family_id !== input.familyId) throw sceneError('CASE_NOT_FOUND', 'Case not found');
+    if (caseRow.status !== 'OPEN' || !caseRow.is_primary ||
+        !['GOALS','PROBLEM_FORMULATION'].includes(caseRow.phase)) return null;
+    const formulation = await getCurrentProblemFormulation(tx, input.caseId);
+    const candidate = classifyDigitalUseRecheckPhase(caseRow, formulation);
+    if (!formulation || !candidate || formulation.family_id !== input.familyId) return null;
+    const node = await getSceneNodeState(tx, input.caseId, '01003');
+    if (!node || node.family_id !== input.familyId || node.case_id !== input.caseId ||
+        node.scene_package_version !== DIGITAL_USE_PACKAGE_VERSION || node.status !== 'COMPLETED') return null;
+    const targetPersonId = await readDigitalUseAssessmentTarget(tx, input.caseId);
+    if (!targetPersonId) return null;
+    await assertOrdinaryProgressionAllowedRaw(tx, { caseId: input.caseId });
+    const complianceUntil = await assertAssessmentComplianceRead(tx, input.actor.personId, targetPersonId);
+    const { releaseAt } = await sampleDatabaseReleaseClock(tx);
+    if (complianceUntil !== null && complianceUntil <= releaseAt) return null;
+    return { candidate, caseRow, formulation, node, targetPersonId, complianceUntil, releaseAt };
+  } catch (error) {
+    if (hasErrorCode(error, 'SCENE_NODE_UNREACHABLE','STALE_SCENE_PACKAGE',
+      'CASE_NOT_OPEN','CASE_NOT_PRIMARY','CASE_CLOSED','CASE_PHASE_CONFLICT',
+      'SAFETY_HOLD_BLOCKED','CONSENT_BLOCKED','COMPLIANCE_BLOCKED','TARGET_SCOPE_INVALID')) return null;
+    throw error;
+  }
+}
+
+/** Recheck opt-in's independent authorized, physically read-only seam.
+ * An absent exact Core review candidate is unavailable rather than a
+ * substitute ordinary Scene response. No new write, answer or publication use. */
+export async function getDigitalUseProblemFormulationRecheckView(
+  pool: pg.Pool, input: ReadDigitalUseSceneInput
+): Promise<{ status: 'UNAVAILABLE' }> {
+  return withRlsTransaction(pool, {
+    familyId: input.familyId,
+    accountId: input.actor.accountId,
+    personId: input.actor.personId,
+    purpose: 'FAMILY_MANAGEMENT',
+    isolationLevel: 'REPEATABLE READ',
+  }, async tx => {
+    await tx.query('SET TRANSACTION READ ONLY');
+    await readDigitalUseRecheckSceneBasis(tx, input);
+    // No claim of availability without the actual immutable affected basis
+    // and 008 disclosure; do not use this preparatory branch as a product.
+    return { status: 'UNAVAILABLE' };
+  });
 }
 
 export interface A2001AfterAdviceEligibilityInput {

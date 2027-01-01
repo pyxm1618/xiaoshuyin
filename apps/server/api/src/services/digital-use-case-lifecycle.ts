@@ -51,6 +51,11 @@ const FORMULATION_FLOW_NODES = new Set([
 ]);
 
 function lifecycleError(code: string): never {
+  // Only this observed lifecycle gate was erroneously escaping as a 500.
+  // Unrelated exceptions (including actual database errors) still propagate.
+  if (code === 'PROBLEM_FORMULATION_REQUIRED') {
+    throw Object.assign(new Error(code), toHttpError(code));
+  }
   throw Object.assign(new Error(code), { code });
 }
 

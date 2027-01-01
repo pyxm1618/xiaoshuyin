@@ -226,6 +226,18 @@ export const DigitalUseAssessmentAfterAdviceViewQuery = z.strictObject({
 export type DigitalUseAssessmentAfterAdviceViewQueryType =
   z.infer<typeof DigitalUseAssessmentAfterAdviceViewQuery>;
 
+// This opt-in is independent of the ordinary Scene and A2001 view contracts.
+export const DigitalUseProblemFormulationRecheckViewQuery = z.strictObject({
+  view: z.literal('PROBLEM_FORMULATION_RECHECK'),
+});
+export const DigitalUseProblemFormulationRecheckManualAction = z.enum([
+  'RECHECK_CURRENT_BASIS', 'REVIEW_SEPARATELY',
+]);
+export const DigitalUseProblemFormulationRecheckManualReview = z.enum([
+  'AUTOMATIC_ONLY', 'PRESERVABLE_APPEND', 'SEPARATE_REVIEW_REQUIRED',
+]);
+
+
 export const DigitalUseContentProvenance = z.strictObject({
   authorityDocument: z.string().min(1),
   authorityDocumentVersion: z.string().min(1),
@@ -435,6 +447,37 @@ export const CompleteDigitalUseNodeAfterAdviceRequest = z.strictObject({
 });
 export type CompleteDigitalUseNodeAfterAdviceRequestType =
   z.infer<typeof CompleteDigitalUseNodeAfterAdviceRequest>;
+
+export const CompleteDigitalUseNodeRecheckRequest = z.strictObject({
+  targetPersonId: z.string().uuid(),
+  expectedCaseVersion: z.number().int().min(1).max(PG_INTEGER_MAX),
+  expectedNodeRevision: z.number().int().min(0).max(PG_INTEGER_MAX),
+  expectedScenePackageVersion: z.literal('v1'),
+  response: z.strictObject({
+    action: z.literal('RECHECK_PROBLEM_FORMULATION'),
+    expectedFormulationId: z.string().uuid(),
+    expectedFormulationVersion: z.number().int().min(1).max(PG_INTEGER_MAX),
+    manualReviewAction: DigitalUseProblemFormulationRecheckManualAction,
+  }),
+});
+export type CompleteDigitalUseNodeRecheckRequestType =
+  z.infer<typeof CompleteDigitalUseNodeRecheckRequest>;
+
+/** Prevent a malformed narrowly scoped recheck from falling through the
+ * legacy open response record. Ordinary node answers remain unchanged.
+ * The published OpenAPI expresses the equivalent exclusion on its legacy
+ * branch; the transit schema actually enforces it. */
+export function isProblemFormulationRecheckIntent(response: unknown): boolean {
+  if (typeof response !== 'object' || response === null || Array.isArray(response)) return false;
+  const record = response as Record<string, unknown>;
+  return record.action === 'RECHECK_PROBLEM_FORMULATION' ||
+    ['expectedFormulationId', 'expectedFormulationVersion', 'manualReviewAction']
+      .some(key => Object.hasOwn(record, key));
+}
+export const DigitalUseSceneNodeSubmissionRequest = z.union([
+  CompleteDigitalUseNodeRecheckRequest,
+  CompleteDigitalUseNodeRequest.refine(body => !isProblemFormulationRecheckIntent(body.response)),
+]);
 
 export const CompleteDigitalUseNodeResponse = DigitalUseSceneResponse;
 export type CompleteDigitalUseNodeResponseType =
