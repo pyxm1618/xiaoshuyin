@@ -1,0 +1,8 @@
+# M1.4 有限实施任务（未实施）
+- [ ] M1G-A01 [REQ:U07,V1-C05,M1-G01,M1-G02,M1-G03,M1-G04,M1-G05,M1-G06] 精确 Spec Freeze、Plan/Checklist/Tasks/Analyze/Audit1 与独立 126 EXACT admission，先在保护分支真实生效；原125保全。 [VERIFY:实际 registry 净差一条、准确head/base/tree/blob、正式 CI/审核与 Owner 合并及合后归属，数字不冲突。]
+- [ ] M1G-R01 [REQ:U07,V1-C05,M1-G01,M1-G02,M1-G03,M1-GR01,M1-GR02] 精确 #526 基准继承三种服从反例实测，真实现权请求及普通 PG，先固定红测；任意标签+数字或按钮、与定义无关 witness 不得合格。 [VERIFY:真实隔离环境源/F/Goal版本及 SAVE/GET/HTTP/受锁SQL，明确原已失败行为与待修。]
+- [ ] M1G-R02 [REQ:U07,V1-C05,M1-G01,M1-G02,M1-G03,M1-G04,M1-G05,M1-GR03,M1-GR04,M1-GR05] 现有 goal-runtime/routes/services 新严格 V3 draft + definition/witness/实际纪录比较、来源与本人采用；不得以自然语言猜测/同义词判据。 [VERIFY:定向 test-first TS/Zod结构正负、实际本人保存读回、真实来源与 prior 直接采用/编辑/拒、开放含同词正例、同版可复盘规则与保护正负。]
+- [ ] M1G-R03 [REQ:U07,V1-C05,M1-G05,M1-G06,M1-G07,M1-GR01,M1-GR02,M1-GR06,M1-GR07] 仅真实 admission 之后实施新126，125原封不动；原不可变草稿版本链及真实 CONFIRM 最终 SQL owner 中的同一正式门、原源/权限及历史。 [VERIFY:121→124→125→126真实升级及fresh全迁移，普通角色实际 SQL 拒绝/正例，TS/Zod/SQL一致；原历史及合法同键回执不重写，旧非数字场景/059责任及保护保持。]
+- [ ] M1G-R04 [REQ:U07,V1-C05,M1-G04,M1-G06,M1-G07,M1-GR05,M1-GR07] 仅已有授权读取与合法 prior source；真正缺口归原 owner，实际状态/版本/低龄/撤回/幂等两序/冷恢复。 [VERIFY:HTTP/PG 精确来源/当事人/有效期，真实错案错版/并发/撤回/失败回滚，失权无旧内容，合法重新选不用重输。]
+- [ ] M1G-R05 [REQ:U06,U07,V1-C05,M1-GR03,M1-GR04,M1-GR06,M1-GR08] 实际已合 admission base 新完整后端候选保留 #526 祖先和 #527 合法成果，经实际有限 D01 再冻结/审核生效再组合；仅一 changed manifest、共享 OpenAPI/G1 单写。 [VERIFY:精确 base/head/tree/祖先、净差 scope/无registry或Authority差量、openapi:generate/openapi:check、typecheck/guard:static、定向真实PG、1.3三链与1.4真对照、新独立A2/适用正式CI、Owner唯一合并与合后验证。]
+- [ ] M1G-R06 [REQ:U07,V1-C05,M1-G01,M1-G04,M1-G07,M1-GR05,M1-GR08] 真实完整 BE 合入保护后，FE006 独立同步正式生成合同并用原两真实入口；四同案组完整跨端/重登。 [VERIFY:真实正式sync/CI/A2及合后、页面+请求+普通PG确认到PLANNING、每组原case/版连续；不具条件按阻断，不涉真实家庭或M2。]
