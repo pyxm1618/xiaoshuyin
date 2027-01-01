@@ -545,6 +545,8 @@ const quantityCases:ExactQuantityCase[]=[
  {name:'clock 22:30 clipped to 2:30',source:'昨天晚饭后关灯22:30',event:'关灯',unitQuote:'2:30',typedValue:150,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:false},
  {name:'clock 晚上十点三十分',source:'昨天晚饭后关灯晚上十点三十分',event:'关灯',unitQuote:'晚上十点三十分',typedValue:1350,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:true},
  {name:'clock 晚上十点三十分 prefix clipped',source:'昨天晚饭后关灯晚上十点三十分',event:'关灯',unitQuote:'晚上十点',typedValue:1320,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:false},
+ {name:'A2 midnight explicitly 晚上00:30 is 00:30',source:'昨天晚饭后关灯晚上00:30',event:'关灯',unitQuote:'晚上00:30',typedValue:30,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:true},
+ {name:'A2 midnight 晚上十二点半 is 00:30',source:'昨天晚饭后关灯晚上十二点半',event:'关灯',unitQuote:'晚上十二点半',typedValue:30,measurement:{kind:'TIME_OF_DAY',clockOriginMinute:720},direction:'EARLIER',expected:true},
  {name:'occurrence 未发生 clipped to 发生',source:'昨天晚饭后交谈未发生',event:'交谈',unitQuote:'发生',typedValue:true,measurement:{kind:'OCCURRENCE'},direction:'BECOME_ABSENT',expected:false},
  {name:'occurrence 没有发生 clipped to 有发生',source:'昨天晚饭后交谈没有发生',event:'交谈',unitQuote:'有发生',typedValue:true,measurement:{kind:'OCCURRENCE'},direction:'BECOME_ABSENT',expected:false},
  {name:'occurrence 未发生 actual false',source:'昨天晚饭后交谈未发生',event:'交谈',unitQuote:'未发生',typedValue:false,measurement:{kind:'OCCURRENCE'},direction:'BECOME_PRESENT',expected:true},

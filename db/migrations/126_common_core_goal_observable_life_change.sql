@@ -543,7 +543,10 @@ BEGIN
       minutes:=CASE WHEN mm[3] IS NULL THEN 0 WHEN mm[3]='半' THEN 30 ELSE app.goal_v3_integer_word(regexp_replace(mm[3],'分$','')) END;
     END IF;
     IF hours IS NULL OR minutes IS NULL OR hours NOT BETWEEN 0 AND 23 OR minutes NOT BETWEEN 0 AND 59 THEN RETURN NULL; END IF;
-    IF period IN ('下午','晚上','中午') AND hours<12 THEN hours:=hours+12;
+    -- An expressly reported midnight (晚上零点/十二点) remains midnight,
+    -- not midday. The actual selected 24-hour value is never shifted twice.
+    IF period='晚上' AND hours IN (0,12) THEN hours:=0;
+    ELSIF period IN ('下午','晚上','中午') AND hours<12 THEN hours:=hours+12;
     ELSIF period IN ('上午','早上','凌晨') AND hours=12 THEN hours:=0;
     ELSIF period IN ('上午','早上','凌晨') AND hours>12 THEN RETURN NULL; END IF;
     RETURN to_jsonb(hours*60+minutes);
