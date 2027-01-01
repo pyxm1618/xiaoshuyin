@@ -249,7 +249,7 @@ async function setupDigitalUseConfirmedFormulationScenario(
 
 // Private runnable draft; deploy nowhere. DTO test pointers below must be set to
 // the eventual exact 012 DTO fields; no recursive text search to pair note and clock.
-const m1Modes=['append','appendTwice','replaceCorrect','replaceDispute','deleteWait','duplicate','risk','consentBefore','consentAfter','partialDelete','partialEdit','reorder','duplicateHistorical','duplicateReduction'] as const;
+const m1Modes=['append','appendTwice','replaceCorrect','replaceDispute','deleteWait','duplicate','risk','consentBefore','consentAfter','partialDelete','partialEdit','reorder','duplicateHistorical','duplicateReduction','postRefPartialDelete'] as const;
 const ownText='本次合成家长还想核对自己的排班是否影响晚间安排。';
 const extraText='另一次补充：周三晚上由我接孩子。';
 const editedText='周三安排变了，改由我周四接孩子。';
@@ -274,7 +274,7 @@ it.each(m1Modes)('C02 reference-only same-case HTTP originals and actual interna
   // route; standalone 008 tests still use the existing protected internal
   // owner seam because their original source tree precedes the 012 route.
   const realPublic=process.env['M1_C02_REAL_PUBLIC']==='1';
-  const append=mode==='append'||mode==='appendTwice'||mode==='risk'||consentMode;
+  const append=mode==='append'||mode==='appendTwice'||mode==='risk'||mode==='postRefPartialDelete'||consentMode;
   const fx=await setupDigitalUseConfirmedFormulationScenario({confirmFormulation:false,completeA2010:false});
   const {app,adminPool,casePath,caseId,familyId,manager,targetPersonId}=fx;
   const pool=new pg.Pool({connectionString:process.env.DATABASE_URL});
@@ -357,11 +357,11 @@ it.each(m1Modes)('C02 reference-only same-case HTTP originals and actual interna
     const current=()=>get('/problem-formulations/current');
     const acts:(()=>Promise<any>)[]=[];
     const tc=(s:string)=>({text:s});
-    async function correct(items:{text:string}[],deps?:any[]){
+    async function correct(items:{text:string}[],deps?:any[],expectedRaw=items){
       const before=await current(),url='/problem-formulations/'+before.current.version+'/corrections',k=randomUUID(),payload={changes:{alternativeExplanations:items,...(deps?{dependencyRefs:deps}:{})}};
       acts.push(()=>http(url,payload,k,before.caseVersion));
       const r=await acts.at(-1)!();expect(r.code,JSON.stringify(r.data)).toBe(201);
-      expect(r.data.current.alternativeExplanations).toEqual(items);expect(r.data.current.userResponse.actorPersonId).toBe(manager.personId);
+      expect(r.data.current.alternativeExplanations).toEqual(expectedRaw);expect(r.data.current.userResponse.actorPersonId).toBe(manager.personId);
       const newrow=r.data.current;
       const ev=await sql(`SELECT e.id event_id,b.id audit_id, e.occurred_at=(b.occurred_at) AND e.occurred_at=p.created_at same_time,
         e.occurred_at orig, e.actor_account_id actor FROM problem_formulations p JOIN case_events e
@@ -541,6 +541,41 @@ it.each(m1Modes)('C02 reference-only same-case HTTP originals and actual interna
       expect((await current()).current.alternativeExplanations).toEqual([tc(nextAuto),tc(ownText)]);
     }
     if(mode==='replaceCorrect'){await correct([tc(nextAuto),tc('我想重新说明：两件事不能混在一起。')]);expect((await current()).current.version).toBe(newF.version+1)}
+    if(mode==='postRefPartialDelete'){
+      // A prior actual C02 successor already has a stored reference to the
+      // first note. Now use ordinary corrections to add TWO new raw manual
+      // statements and remove only the latter. Persisted carry records
+      // written by each correction must not reset the newer raw origins.
+      const freshOrigin=await correct([tc(nextAuto),tc(ownText),tc(extraText)],undefined,[tc(nextAuto),tc(extraText)]);
+      await correct([tc(nextAuto),tc(extraText),tc(ownText),tc(editedText)],undefined,[tc(nextAuto),tc(extraText),tc(editedText)]);
+      await correct([tc(nextAuto),tc(extraText),tc(ownText)],undefined,[tc(nextAuto),tc(extraText)]);
+      const old=await confirm(), prior=await snap();
+      expect((await current()).current.alternativeExplanations).toEqual([tc(nextAuto),tc(extraText),tc(ownText)]);
+      const s2=await get('/scene'),node2=s2.nodes.find((x:any)=>x.nodeCode==='01003');
+      const question2=await get('/scene/nodes/01003');
+      const changed=await http(n03,{targetPersonId,expectedCaseVersion:s2.caseVersion,expectedNodeRevision:node2.revision,
+        expectedScenePackageVersion:'v1',expectedIntakePublicationRef:question2.content.intakePublicationRef,response:{state:'KNOWN',selection:'A'}});
+      expect(changed.code,JSON.stringify(changed.data)).toBe(200);
+      const again=await get(rv);
+      expect(again).toMatchObject({status:'AVAILABLE',manualReview:'SEPARATE_REVIEW_REQUIRED',formulationId:old.current.id,formulationVersion:old.current.version});
+      checkOrigin(again,ownText,firstOrigin.stamp);checkOrigin(again,extraText,freshOrigin.stamp);
+      expect(JSON.stringify(again.items)).not.toContain(editedText);expect(again.items).toContainEqual({kind:'REMOVED'});
+      const key2=randomUUID(),body2={targetPersonId,expectedCaseVersion:again.caseVersion,expectedNodeRevision:again.nodeRevision,expectedScenePackageVersion:'v1',
+        response:{action:'RECHECK_PROBLEM_FORMULATION',expectedFormulationId:again.formulationId,expectedFormulationVersion:again.formulationVersion,manualReviewAction:'REVIEW_SEPARATELY'}};
+      const recovered=await http(n03,body2,key2);expect(recovered.code,JSON.stringify(recovered.data)).toBe(200);
+      const now=await snap();expect(now.pf.length).toBe(prior.pf.length+1);
+      expect(now.pf.at(-1).alternative_explanations).toEqual([tc(oldAuto)]);
+      const view2=await get(rv);checkOrigin(view2,ownText,firstOrigin.stamp);checkOrigin(view2,extraText,freshOrigin.stamp);
+      expect(JSON.stringify(view2.items)).not.toContain(editedText);
+      const audit2=now.ba.find((x:any)=>x.event_type==='CASE_PROBLEM_FORMULATION_MATERIAL_CHANGE_RESOLVED'&&x.resource_id===now.pf.at(-1).id);
+      for(const o of [firstOrigin,freshOrigin])expect(audit2.metadata.manualReview.refs).toContainEqual(expect.objectContaining({version:o.version,id:o.id,eventId:o.event,kind:'RETAINED_APPEND'}));
+      for(const text of [ownText,extraText,editedText])expect(JSON.stringify(audit2)).not.toContain(text);
+      expect((await current()).current.alternativeExplanations).toEqual([tc(oldAuto),tc(ownText),tc(extraText)]);
+      expect((await http(n03,body2,key2)).code).toBe(200);expect(await snap()).toEqual(now);
+      await confirm();await cold();const finalView=await get(rv);
+      expect(finalView.status).toBe('PRESENTED_RECHECK');checkOrigin(finalView,ownText,firstOrigin.stamp);checkOrigin(finalView,extraText,freshOrigin.stamp);
+      expect(JSON.stringify(finalView.items)).not.toContain(editedText);expect((await snap()).c.phase).toBe('GOALS');return;
+    }
     await confirm();await cold();const final=await current();expect(final.current.status).toBe('CONFIRMED');
     expect((await snap()).c.phase).toBe('GOALS');if(append)checkOrigin(await get(rv),ownText,firstOrigin.stamp);if(complex)checkComplex(await get(rv));
   }finally{await pool.end();await fx.cleanup()}
