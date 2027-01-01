@@ -28,6 +28,7 @@ import {
   InitialProblemStatementReceiptResponse,
   FirstGoalBaselineReceipt,
   type FirstGoalBaselineRequestType,
+  type CurrentGoalObservationRequestType,
   A2001FirstAnswerUnavailableError,
   type CaseMessageResponseType,
   type InitialProblemStatementRequestType,
@@ -70,7 +71,13 @@ import {
   withIdentityTransaction,
   withRlsTransaction,
 } from '../db/tx.js';
-import { firstGoalBaselineBasis } from '../services/goals.js';
+import {
+  bindCurrentGoalObservation,
+  currentGoalObservationPointer,
+  firstGoalBaselineBasis,
+  lockCurrentGoalObservationBasis,
+  prepareCurrentGoalObservation,
+} from '../services/goals.js';
 import { withAuthorizedCaseRead } from '../auth/case-read-release.js';
 import { requireCurrentFamily } from '../family-context.js';
 import { lockA2001ModelPurpose } from '../services/a2001-model-purpose.js';
@@ -78,6 +85,7 @@ import { hasAuthenticatedSessionAuthority } from '../auth/account-authority.js';
 import { parseTokenPayload, type TokenPayload } from '../auth/session-token.js';
 import {
   lockIdempotentCommandInTransaction,
+  peekIdempotentCommandInTransaction,
   readIdempotencyKey,
   runLockedIdempotentCommandInTransaction,
   runIdempotentCommand,
@@ -207,7 +215,8 @@ async function requireCurrentMessageAccount(
   tx: pg.PoolClient,
   ctx: Pick<CaseContext, 'accountId' | 'personId' | 'familyId'>,
   session: TokenPayload,
-  lock: boolean
+  lock: boolean,
+  requireBoundPerson = false
 ) {
   // Account authority is visible only to the caller in the SELF_IDENTITY context.
   // The write rechecks it after Case locking and holds it stable until commit.
@@ -220,6 +229,10 @@ async function requireCurrentMessageAccount(
     Date.now() / 1000 > session.exp
   ) {
     throw toHttpError('UNAUTHENTICATED');
+  }
+  if (requireBoundPerson) {
+    const person = await lockPersonForRead(tx, ctx.personId);
+    if (!person || person.account_id !== ctx.accountId) throw toHttpError('UNAUTHENTICATED');
   }
   await setFamilyContext(tx, ctx.familyId, ctx.personId, PURPOSE);
 }
@@ -485,6 +498,80 @@ async function recordFirstGoalBaseline(pool:pg.Pool,ctx:CaseContext,session:Toke
   });
 }
 
+function observationUnavailable() {
+  return Object.assign(new Error('Current Goal observation is unavailable'), {
+    statusCode: 409, code: 'CASE_PHASE_CONFLICT',
+  });
+}
+
+/** Record, never adopt. A matching old receipt is only releasable for the
+ * still selected source, with the same live Goal authority as a fresh write. */
+async function recordCurrentGoalObservation(
+  pool: pg.Pool, ctx: CaseContext, session: TokenPayload,
+  idempotencyKey: string, body: CurrentGoalObservationRequestType
+) {
+  const config = {
+    accountId: ctx.accountId, personId: ctx.personId, purpose: PURPOSE,
+    commandType: COMMAND, idempotencyKey, requestHash: hashPayload({ ...ctx, purpose: PURPOSE, body }),
+  };
+  const scope = {
+    actor: { accountId: ctx.accountId, personId: ctx.personId }, familyId: ctx.familyId,
+    caseId: ctx.caseId, expectedCaseVersion: body.expectedCaseVersion,
+    formulationId: body.formulationId, formulationVersion: body.formulationVersion,
+    goalId: body.goalId, goalVersion: body.goalVersion,
+  };
+  return withRlsTransaction(pool, { ...ctx, purpose: PURPOSE }, async tx => {
+    // No historical receipt (or mismatch) before the live author and Case checks.
+    await requireAuthorizedCase(tx, ctx);
+    await lockIdempotentCommandInTransaction(tx, config);
+    await requireCurrentMessageAccount(tx, ctx, session, true, true);
+    if (!await lockFamilyForPrimaryDecision(tx, ctx.familyId) ||
+        !await lockFamilyMemberForRead(tx, ctx.familyId, ctx.personId) ||
+        await requireCurrentFamily(tx, ctx.personId) !== ctx.familyId) throw caseNotFound();
+    await requireAuthorizedCase(tx, ctx);
+
+    let earliestExpiry: Date | null = null;
+    const stored = await peekIdempotentCommandInTransaction(tx, config);
+    let outcome;
+    if (stored) {
+      ({ earliestExpiry } = await lockCurrentGoalObservationBasis(tx, scope));
+      if (stored.action === 'REPLAY') {
+        const receipt = CaseMessageResponse.parse(stored.body);
+        if (stored.status !== 201 || receipt.caseId !== ctx.caseId) throw new Error('Invalid Goal observation receipt');
+        const pointer = await currentGoalObservationPointer(tx, {
+          caseId: ctx.caseId, goalId: body.goalId, goalVersion: body.goalVersion, kind: 'PENDING',
+        });
+        if (!pointer || pointer.source_id !== receipt.id || pointer.recorded_at.toISOString() !== receipt.recordedAt) {
+          throw observationUnavailable();
+        }
+        await requireUsableDialogueSource(tx, ctx.familyId, ctx.caseId, pointer.source_id);
+      }
+      outcome = stored;
+    } else {
+      outcome = await runLockedIdempotentCommandInTransaction(tx, config, async client => {
+        const capture = await prepareCurrentGoalObservation(client, {
+          ...scope, selection: body.selection, content: body.content,
+        });
+        earliestExpiry = capture.earliestExpiry;
+        const message = await recordDialogueMessage(client, {
+          familyId: ctx.familyId, caseId: ctx.caseId, actorAccountId: ctx.accountId,
+          actorPersonId: ctx.personId, purpose: PURPOSE,
+        }, body.content);
+        await bindCurrentGoalObservation(client, {
+          ticket: capture.ticket, messageId: message.id, recordedAt: message.recordedAt,
+        });
+        return {status: 201, body: {id: message.id, caseId: ctx.caseId, recordedAt: message.recordedAt.toISOString()}};
+      });
+    }
+
+    // Sample again after every lock, the raw+audit and the stored receipt.
+    const release = (await sampleDatabaseReleaseClock(tx)).releaseAt;
+    if (release.getTime() >= session.exp * 1000) throw toHttpError('UNAUTHENTICATED');
+    if (earliestExpiry !== null && release >= earliestExpiry) throw observationUnavailable();
+    return outcome;
+  });
+}
+
 export function registerMessageRoutes(
   app: FastifyInstance,
   pool: pg.Pool,
@@ -546,6 +633,13 @@ export function registerMessageRoutes(
       try {
         if ('mode' in parsed.data) {
           const session = authenticatedMessageSession(req.headers.authorization, accountId);
+          if (parsed.data.mode === 'CURRENT_GOAL_OBSERVATION') {
+            reply.header('Cache-Control', 'no-store');
+            // The strict version range in the body and the one canonical Goal
+            // ETag together reject weak, list, stale and mismatched validators.
+            if (req.headers['if-match'] !== '"case-v' + parsed.data.expectedCaseVersion + '"') throw validationError();
+            return sendCommandOutcome(reply, await recordCurrentGoalObservation(pool, ctx, session, idempotencyKey, parsed.data));
+          }
           if(parsed.data.mode==='FIRST_GOAL_BASELINE') {
             reply.header('Cache-Control','no-store');
             return sendCommandOutcome(reply,await recordFirstGoalBaseline(pool,ctx,session,idempotencyKey,parsed.data));
