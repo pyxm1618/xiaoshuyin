@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { getSystemErrorMap } from 'node:util';
 import { z } from 'zod';
 import { ProfessionalReviewPresentationFields, ProfessionalReviewPackageExpectation } from '@xiaoshuyin/contracts';
 /**
@@ -258,30 +259,48 @@ function presentationMode(provider:ProfessionalReviewContentProvider):boolean{
   if(provider.selectCurrent!==undefined)presentationProviders.add(provider);
   return presentationProviders.has(provider);
 }
+// Identify a transport-level connection refusal by the runtime's system error
+// mapping, not a message, claimed name or a platform-specific errno value.
+function isNativeConnectionRefusal(error:unknown):boolean{
+  return error instanceof Error&&isRecord(error)&&error.code==='ECONNREFUSED'&&
+    error.syscall==='connect'&&typeof error.errno==='number'&&getSystemErrorMap().get(error.errno)?.[0]==='ECONNREFUSED';
+}
+function isConnectionRefusal(error:unknown):boolean{
+  if(isNativeConnectionRefusal(error))return true;
+  // Node's multi-address connect reports all attempted native errors. An empty
+  // or mixed failure is not evidence that the source was simply unavailable.
+  return error instanceof AggregateError&&isRecord(error)&&error.code==='ECONNREFUSED'&&
+    Array.isArray(error.errors)&&error.errors.length>0&&Array.from(error.errors).every(isNativeConnectionRefusal);
+}
 /** Only explicit temporary dependency failures are normalized. Unexpected
  * programming faults remain genuine 500s; no legacy opaque contract is widened. */
 function isPresentationDependencyFailure(error:unknown):boolean{
   return isRecord(error)&&(error.code==='DEPENDENCY_UNAVAILABLE'||error.code==='ETIMEDOUT'||
     // Node's AbortSignal.timeout() throws this native DOMException. An ordinary
     // AbortError or a self-named Error is not evidence of a dependency deadline.
-    (error instanceof DOMException&&error.name==='TimeoutError'&&error.code===DOMException.TIMEOUT_ERR));
+    (error instanceof DOMException&&error.name==='TimeoutError'&&error.code===DOMException.TIMEOUT_ERR)||
+    isConnectionRefusal(error)||
+    // Native HTTP fetch wraps a network failure in a TypeError with its actual
+    // cause. A bare TypeError or a code-only cause remains an unknown fault.
+    (error instanceof TypeError&&isConnectionRefusal(error.cause)));
 }
 async function selectedIdentity(provider:ProfessionalReviewContentProvider,scope:ProfessionalReviewPackageScope):Promise<ReviewIdentity>{
   if(!presentationMode(provider)||typeof provider.selectCurrent!=='function') unavailable();
+  let selected:ReviewIdentity|null;
   try {
-    const selected=await provider.selectCurrent({
+    selected=await provider.selectCurrent({
       stream:scope.stream,scenePackageVersion:scope.scenePackageVersion,
     });
-    const value=readableIdentity.safeParse(selected);
-    // The legacy request DTO trims IDs. A provider's actual chosen identity
-    // must be usable verbatim, not reinterpreted as a different release.
-    if(value.success&&selected!==null&&selected.packageId===value.data.packageId&&
-       selected.packageVersion===value.data.packageVersion&&selected.contentHash===value.data.contentHash&&
-       fixedPgJsonCompatible(value.data))return value.data;
   }catch(error){
     if(isPresentationDependencyFailure(error))unavailable();
     throw error;
   }
+  const value=readableIdentity.safeParse(selected);
+  // The legacy request DTO trims IDs. A provider's actual chosen identity
+  // must be usable verbatim, not reinterpreted as a different release.
+  if(value.success&&selected!==null&&selected.packageId===value.data.packageId&&
+     selected.packageVersion===value.data.packageVersion&&selected.contentHash===value.data.contentHash&&
+     fixedPgJsonCompatible(value.data))return value.data;
   return unavailable();
 }
 function identityOf(input:ReviewIdentity):ReviewIdentity {
