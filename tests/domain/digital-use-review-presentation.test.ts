@@ -400,4 +400,68 @@ describe('M2 015 exact loaded presentation contract',()=>{
       }
     });
   }
+
+  // G8: literal display operators are not executable markup. Keep the same
+  // package validation on the public read and both writer checks.
+  const plainOperatorLabels=[
+    '记录顺序示例：先出门，再到站。',
+    '记录顺序示例：先出门 -> 再到站。',
+    '本周填写的次数比上周少',
+    '本周填写的次数 < 上周',
+    '记录顺序 A <- B，A <-> B',
+    '3 < 5；9 > 2；1 <= 2；6 >= 4',
+    'a<b；A>B；x<5；5>y',
+    '5 < 7 and 9 > 2',
+    '5≤7；９＞２；〈普通记录〉；《记录》',
+    '单独符号 < 和 >；<>；<<；>>',
+    '<', '>', '->', '≤', '  <  ',
+    '记录 < 说明 > 仍为普通文字',
+    '记录 & 比较 < 2；“普通”',
+    '普通记录\u3000<\u3000参考',
+    '< 记录 >',
+    '普通文字 **记录** 与 Unicode →',
+    '中'.repeat(199)+'<',
+  ];
+  const excludedMarkupOrBounds=[
+    '普通<b>记录</b>', '普通<item />', '普通</item>',
+    '普通<item title="note">', '普通<标记>',
+    '普通<!--记录说明-->', '普通<!DOCTYPE note>',
+    '普通<?xml version="1.0"?>',
+    'https://neutral.invalid/sample', 'www.例子.invalid',
+    '记录\n说明', '记录\t说明', '普通\u007f说明',
+    '普通\u0000说明', '', ' \u3000 ', '中'.repeat(200)+'<',
+  ];
+  for(const s of reviewScopes){
+    it(`allows literal comparison signs and arrows as exact display text, not executable markup: ${s.stream}`,async()=>{
+      const p=new TestPresentationProfessionalReviewProvider();
+      for(const label of plainOperatorLabels){
+        for(const position of ['FIELD','OPTION'] as const){
+          p.packages.set(s.stream,testPresentationPackage(s.stream));
+          rebuild(p,m=>{
+            if(position==='FIELD')m.fields[0].label=label;else m.fields[0].options[1].label=label;
+            m.responseContract.textNormalization='PRESERVE';
+          },s);
+          const ready=await read(p,s);
+          expect(position==='FIELD'?ready.fields[0].label:(ready.fields[0] as any).options[1].label).toBe(label);
+          for(const mode of ['RESOLVE','REVALIDATE'] as const){
+            const v=await consumer.requireProfessionalReviewPackage(p,{...s,...ready.professionalPackage},mode);
+            expect(v.validateAndNormalizeResponse({outcome:'SAME',note:'  我记下 A < B -> C  '})).toEqual({outcome:'SAME',note:'  我记下 A < B -> C  '});
+          }
+        }
+      }
+    });
+    it(`retains static structured markup, URL, control bytes and declared display bounds: ${s.stream}`,async()=>{
+      const p=new TestPresentationProfessionalReviewProvider();
+      for(const label of excludedMarkupOrBounds){
+        for(const position of ['FIELD','OPTION'] as const){
+          p.packages.set(s.stream,testPresentationPackage(s.stream));
+          rebuild(p,m=>{if(position==='FIELD')m.fields[0].label=label;else m.fields[0].options[1].label=label;},s);
+          const id=(await p.selectCurrent(s))!;
+          await unavailable(read(p,s));
+          for(const mode of ['RESOLVE','REVALIDATE'] as const)
+            await unavailable(consumer.requireProfessionalReviewPackage(p,{...s,...id},mode));
+        }
+      }
+    });
+  }
 });

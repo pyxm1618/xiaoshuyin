@@ -3006,9 +3006,11 @@
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in RESOLVE"],
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in REVALIDATE"]
   ] },
-  "tests/domain/digital-use-review-presentation.test.ts": { "sourceSha256": "022c4fd417081a5535a2ba9482236d9cd6426e74175e3251fb1d3ad00f769f6f", "cases": [
+  "tests/domain/digital-use-review-presentation.test.ts": { "sourceSha256": "3bfe5085865ff47a791a57bf736e59ccb1e04c59fd12ed9144c458c011ad46fd", "cases": [
     ["M2 015 exact loaded presentation contract","allows complete ordinary words, compound labels and multilingual punctuation unchanged: FAMILY_ALLIANCE_REVIEW"],
     ["M2 015 exact loaded presentation contract","allows complete ordinary words, compound labels and multilingual punctuation unchanged: PHONE_USE_CONTRACT_REVIEW"],
+    ["M2 015 exact loaded presentation contract","allows literal comparison signs and arrows as exact display text, not executable markup: FAMILY_ALLIANCE_REVIEW"],
+    ["M2 015 exact loaded presentation contract","allows literal comparison signs and arrows as exact display text, not executable markup: PHONE_USE_CONTRACT_REVIEW"],
     ["M2 015 exact loaded presentation contract","an opt-in provider cannot become a legacy opaque provider after losing selection"],
     ["M2 015 exact loaded presentation contract","derives the ordered fields and actual writer validator from the same bytes; stream identities independent"],
     ["M2 015 exact loaded presentation contract","does not conceal a programming fault as dependency outage: resolve"],
@@ -3100,6 +3102,8 @@
     ["M2 015 exact loaded presentation contract","retains legacy opaque native deadline behavior: REVALIDATE"],
     ["M2 015 exact loaded presentation contract","retains legacy opaque supplier error and classifies opt-in timeout during writer lookup: RESOLVE"],
     ["M2 015 exact loaded presentation contract","retains legacy opaque supplier error and classifies opt-in timeout during writer lookup: REVALIDATE"],
+    ["M2 015 exact loaded presentation contract","retains static structured markup, URL, control bytes and declared display bounds: FAMILY_ALLIANCE_REVIEW"],
+    ["M2 015 exact loaded presentation contract","retains static structured markup, URL, control bytes and declared display bounds: PHONE_USE_CONTRACT_REVIEW"],
     ["M2 015 exact loaded presentation contract","retains the independent opaque marker and full URL/markup/control boundary in both labels: FAMILY_ALLIANCE_REVIEW"],
     ["M2 015 exact loaded presentation contract","retains the independent opaque marker and full URL/markup/control boundary in both labels: PHONE_USE_CONTRACT_REVIEW"]
   ] },
