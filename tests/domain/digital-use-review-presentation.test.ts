@@ -217,4 +217,39 @@ describe('M2 015 exact loaded presentation contract',()=>{
     expect(old).toMatchObject({status:500,code:'INTERNAL_ERROR'});
     expect(old.original).toBe(error);
   });
+
+  for(const s of reviewScopes){
+    for(const normalization of ['TRIM','PRESERVE'] as const){
+      it.each(['RESOLVE','REVALIDATE'] as const)(`enforces only declared required text in ${s.stream}, ${normalization}: %s`,async mode=>{
+        const p=new TestPresentationProfessionalReviewProvider();
+        rebuild(p,m=>{
+          m.fields=[
+            {key:'statement',label:'隔离技术测试：明确记录',required:true,kind:'TEXT',maxLength:40},
+            {key:'additional',label:'隔离技术测试：补充记录',required:false,kind:'TEXT',maxLength:40},
+          ];
+          m.responseContract.textNormalization=normalization;
+        },s);
+        const ready=await read(p,s);
+        expect(ready.fields.map(f=>[f.key,f.required])).toEqual([['statement',true],['additional',false]]);
+        const compiled=await consumer.requireProfessionalReviewPackage(p,{...s,...ready.professionalPackage},mode);
+        for(const empty of [{},{additional:'可选内容'},{statement:''},{statement:'   '},{statement:'\t\n\r'},{statement:'\u00a0\u3000'},{statement:' '.repeat(41)}]){
+          expect(()=>compiled.validateAndNormalizeResponse(empty)).toThrow('PROFESSIONAL_RESPONSE_INVALID');
+        }
+        const authored='  不知道  ';
+        const normalized=normalization==='TRIM'?authored.trim():authored;
+        expect(compiled.validateAndNormalizeResponse({statement:authored})).toEqual({statement:normalized});
+        expect(compiled.validateAndNormalizeResponse({statement:'嗯'})).toEqual({statement:'嗯'});
+        expect(compiled.validateAndNormalizeResponse({statement:authored,additional:'  '})).toEqual({statement:normalized,additional:normalization==='TRIM'?'':'  '});
+        expect(compiled.validateAndNormalizeResponse({statement:'x'.repeat(40)})).toEqual({statement:'x'.repeat(40)});
+        expect(()=>compiled.validateAndNormalizeResponse({statement:' '+ 'x'.repeat(40)})).toThrow('PROFESSIONAL_RESPONSE_INVALID');
+      });
+    }
+  }
+  it.each(['RESOLVE','REVALIDATE'] as const)('keeps the prior opaque response grammar unchanged: %s',async mode=>{
+    const p=new TestProfessionalReviewContentProvider();
+    const compiled=await consumer.requireProfessionalReviewPackage(p,{...scope,...TEST_A5001_PACKAGE},mode);
+    expect(compiled.validateAndNormalizeResponse({outcome:'SAME',note:'  原回答  '})).toEqual({outcome:'SAME',note:'原回答'});
+    // Existing opaque supplier remains independently responsible for its own grammar.
+    expect(compiled.validateAndNormalizeResponse({outcome:'SAME',note:'  '})).toEqual({outcome:'SAME',note:''});
+  });
 });
