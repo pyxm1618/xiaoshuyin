@@ -614,11 +614,42 @@ export const AssessmentStartValidationError = z.union([
 import { A5001FamilyAllianceSubjectExpectation, A5002PhoneUseContractSubject, ProfessionalReviewPackageExpectation } from './digital-use-review-schemas.js';
 const reviewKey = z.string().min(1).max(80).regex(/^[A-Za-z][A-Za-z0-9_]*$/)
   .refine((key) => !Object.hasOwn(Object.prototype, key) && key !== 'prototype');
-// Reject full hierarchical URLs by their scheme syntax, regardless of protocol;
-// preserve the original unsafe opaque-scheme/www checks. A bare colon in
-// ordinary display text (including times) is not a URL.
+// Recognize independent URI markers, not suffixes of ordinary words or
+// compound identifiers. Preserve the executable javascript marker, and for
+// other opaque schemes distinguish actual URI syntax from prose headings.
+function hasOpaqueReviewLabelUrl(text: string): boolean {
+  for (const match of text.matchAll(/[a-z0-9+._-]+:/gi)) {
+    const scheme = match[0].slice(0, -1).replace(/^[0-9+._-]+/, '').toLowerCase();
+    const raw = text.slice(match.index + match[0].length);
+    const payload = raw.trimStart();
+    const spaced = payload.length !== raw.length;
+    if (scheme === 'javascript') return true;
+    if (scheme === 'data') {
+      // A data URI has a comma separating its resource descriptor and data.
+      // Ordinary prose following a spaced colon is not a MIME descriptor.
+      const comma = payload.indexOf(',');
+      if (comma !== -1) {
+        const descriptor = payload.slice(0, comma).trim();
+        if ((!spaced && !/\s/.test(descriptor)) || descriptor === '' ||
+          /^[^,;\s]+\/[^,;\s]+(?:\s*;[^,]*)?$/.test(descriptor) || /^;[^,]*$/.test(descriptor)) return true;
+      }
+    } else if (scheme === 'file') {
+      // Keep unspaced file identifiers and explicit paths after whitespace.
+      // A spaced natural-language heading does not supply a file path.
+      if (payload && (!spaced || /^(?:[\\/]|\.{1,2}[\\/]|[a-z]:[\\/])/i.test(payload))) return true;
+    } else if (scheme === 'mailto') {
+      // An empty mailto URI can itself open a composer. A spaced readable
+      // mailbox/query is still a link; prose without either is not.
+      if (!payload || !spaced || /^(?:\?|[^\s@]+@[^\s@]+)/.test(payload)) return true;
+    }
+  }
+  return false;
+}
+// Full hierarchical URLs, the existing www marker, markup and control bytes
+// remain disallowed. Ordinary display text is kept verbatim.
 const reviewLabel = z.string().min(1).max(200).refine((text) => text.trim().length > 0 &&
-  !/[<>\u0000-\u001f\u007f]|(?:[a-z][a-z0-9+.-]*:\/\/|www\.|(?:javascript|data|file|mailto):)/i.test(text));
+  !/[<>\u0000-\u001f\u007f]|(?:[a-z][a-z0-9+.-]*:\/\/|www\.)/i.test(text) &&
+  !hasOpaqueReviewLabelUrl(text));
 const reviewFieldBase = { key: reviewKey, label: reviewLabel, required: z.boolean() };
 export const ProfessionalReviewPresentationField = z.discriminatedUnion('kind', [
   z.strictObject({...reviewFieldBase, kind:z.literal('SINGLE_CHOICE'), options:z.array(z.strictObject({

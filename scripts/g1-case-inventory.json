@@ -3006,7 +3006,9 @@
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in RESOLVE"],
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in REVALIDATE"]
   ] },
-  "tests/domain/digital-use-review-presentation.test.ts": { "sourceSha256": "3402c6c56b07779d235337e6ef7f67c224fc965459b69171d2951b117e819983", "cases": [
+  "tests/domain/digital-use-review-presentation.test.ts": { "sourceSha256": "6c513c9b66ed807cbbb3818b00c9382d003f25aa74ae4e8ae715035e73ea4aae", "cases": [
+    ["M2 015 exact loaded presentation contract","allows complete ordinary words, compound labels and multilingual punctuation unchanged: FAMILY_ALLIANCE_REVIEW"],
+    ["M2 015 exact loaded presentation contract","allows complete ordinary words, compound labels and multilingual punctuation unchanged: PHONE_USE_CONTRACT_REVIEW"],
     ["M2 015 exact loaded presentation contract","an opt-in provider cannot become a legacy opaque provider after losing selection"],
     ["M2 015 exact loaded presentation contract","derives the ordered fields and actual writer validator from the same bytes; stream identities independent"],
     ["M2 015 exact loaded presentation contract","does not conceal a programming fault as dependency outage: resolve"],
@@ -3097,7 +3099,9 @@
     ["M2 015 exact loaded presentation contract","retains legacy opaque native deadline behavior: RESOLVE"],
     ["M2 015 exact loaded presentation contract","retains legacy opaque native deadline behavior: REVALIDATE"],
     ["M2 015 exact loaded presentation contract","retains legacy opaque supplier error and classifies opt-in timeout during writer lookup: RESOLVE"],
-    ["M2 015 exact loaded presentation contract","retains legacy opaque supplier error and classifies opt-in timeout during writer lookup: REVALIDATE"]
+    ["M2 015 exact loaded presentation contract","retains legacy opaque supplier error and classifies opt-in timeout during writer lookup: REVALIDATE"],
+    ["M2 015 exact loaded presentation contract","retains the independent opaque marker and full URL/markup/control boundary in both labels: FAMILY_ALLIANCE_REVIEW"],
+    ["M2 015 exact loaded presentation contract","retains the independent opaque marker and full URL/markup/control boundary in both labels: PHONE_USE_CONTRACT_REVIEW"]
   ] },
   "tests/domain/digital-use-scene-read.test.ts": { "sourceSha256": "acfd39c840ea52014861a1eafc350e47eb5b9206d3e3f1c1fecdfe94272f2218", "cases": [
     ["T1208 authorized Scene/node read contracts","keeps A200401 and fabricated identities non-addressable"],
