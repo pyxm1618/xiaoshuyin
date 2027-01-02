@@ -555,11 +555,12 @@ describe('M2 015 exact loaded presentation contract',()=>{
     expect(actual).toMatchObject({code:'ECONNREFUSED',syscall:'connect'});
     const fake=Object.assign(new Error('ordinary error with matching code'),{code:'ECONNREFUSED'});
     const unknown=new TypeError('ordinary programming fault');
-    const unrelatedWrapper=new TypeError('unrelated computation failed',{cause:actual});
-    const falseCause=new TypeError('fetch failed',{cause:{code:'ECONNREFUSED',syscall:'connect'}});
+    const unrelatedWrapper=new TypeError('unrelated computation failed',{cause:unknown});
+    const otherWrapper=new Error('unexpected implementation fault',{cause:actual});
+    const falseCause=new TypeError('unproven transport information',{cause:{code:'ECONNREFUSED',syscall:'connect'}});
     const unknownMixed=Object.assign(new AggregateError([actual,unknown],'ordinary mixed error'),{code:'ECONNREFUSED'});
     const explicit={code:'DEPENDENCY_UNAVAILABLE'};
-    for(const error of [fake,{code:'ECONNREFUSED'},unknown,unrelatedWrapper,falseCause,unknownMixed,explicit] as const){
+    for(const error of [fake,{code:'ECONNREFUSED'},unknown,unrelatedWrapper,otherWrapper,falseCause,unknownMixed,explicit] as const){
       const p=new TestPresentationProfessionalReviewProvider();
       const previous=p.selectCurrent.bind(p);
       p.selectCurrent=async()=>{throw error;};
