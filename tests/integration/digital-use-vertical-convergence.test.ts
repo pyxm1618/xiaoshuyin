@@ -198,9 +198,15 @@ describe('Digital Use vertical convergence', () => {
   const readableReviewProvider=new TestPresentationProfessionalReviewProvider();
 
   let roleplayAdapterRef='test:vertical-roleplay-v1';
+  let rotateAdapterOnAvailability: string | null = null;
+  let rotateAdapterOnAuthority: { remaining: number; ref: string } | null = null;
   const roleplayAdapter: RoleplayAdapter = {
     get adapterRef(){return roleplayAdapterRef;},
     async isAvailable() {
+      if (rotateAdapterOnAvailability !== null) {
+        roleplayAdapterRef = rotateAdapterOnAvailability;
+        rotateAdapterOnAvailability = null;
+      }
       return adapterAvailable;
     },
     async createTurn(input) {
@@ -225,7 +231,12 @@ describe('Digital Use vertical convergence', () => {
           version: 'test-professional-roleplay-v1',
           authorityRef: 'test-authority:vertical-roleplay-v1',
         },
-        roleplayModelPromptAuthority: async () => ({
+        roleplayModelPromptAuthority: async () => {
+          if (rotateAdapterOnAuthority !== null && --rotateAdapterOnAuthority.remaining === 0) {
+            roleplayAdapterRef = rotateAdapterOnAuthority.ref;
+            rotateAdapterOnAuthority = null;
+          }
+          return {
           model: {
             status: 'CURRENT_APPROVED',
             modelRef: 'test-model:vertical-v1',
@@ -236,7 +247,8 @@ describe('Digital Use vertical convergence', () => {
             promptVersionRef: 'test-prompt:vertical-v1',
             authorityRef: 'test-authority:prompt:vertical-v1',
           },
-        }),
+          };
+        },
       },
       digitalUseReview: {
         professionalContent: professionalReviewProvider,
@@ -2943,6 +2955,70 @@ describe('Digital Use vertical convergence', () => {
       expect(await replay()).toEqual(expectedResults);
     } finally {
       adapterAvailable = priorAdapterAvailability;
+    }
+  });
+
+  it('M2 A4003 START requires the same currently available persistable adapter identity, without changing the frozen create command', async () => {
+    const previousAvailability=adapterAvailable, previousRef=roleplayAdapterRef;
+    adapterAvailable=true;
+    try{
+      const f=await fixture('m2-roleplay-adapter-durable-identity');
+      await advanceToParallelLanes(f);
+      await respondNode(f,'A4001',{contentVersion:'phone-use-contract-v1',answers:[true,false,false,false,false]});
+      await respondNode(f,'A4002',{contentVersion:'phone-use-contract-v1',action:'ACKNOWLEDGE_TEMPLATE'});
+      const scene=await getScene(f),path='/api/v1/cases/'+f.caseId+'/digital-use/roleplays';
+      const snapshot=async()=>{
+        const out:Record<string,unknown>={};
+        for(const t of ['roleplay_sessions','roleplay_turns','scene_node_states','scene_artifacts','case_events'])
+          out[t]=(await admin.query('select to_jsonb(t) as row from '+t+' t where case_id=$1 order by id',[f.caseId])).rows;
+        out.audit=(await admin.query('select * from business_audit_events where family_id=$1 order by id',[f.familyId])).rows;
+        out.idempotency=(await admin.query('select * from idempotency_keys where actor_account_id=$1 order by id',[f.manager.accountId])).rows;
+        return out;
+      };
+      const read=async(sessionId?:string)=>{
+        const before=await snapshot();
+        const r=await app.inject({method:'GET',url:path+'/entry'+(sessionId?'?sessionId='+sessionId:''),headers:auth(f.manager.token)});
+        expect(r.statusCode,r.body).toBe(200);expect(r.headers['cache-control']).toBe('private, no-store');
+        expect(await snapshot()).toEqual(before);return r.json();
+      };
+      const held=async()=>{
+        const result=await read();expect(result).toMatchObject({kind:'HOLD',reasonCode:'DOWNSTREAM_AI_UNAVAILABLE'});
+        expect(result).not.toHaveProperty('mode');expect(result).not.toHaveProperty('session');expect(result).not.toHaveProperty('professionalContentVersion');
+        expect((await getScene(f)).nodes.some((n:any)=>n.nodeCode==='A4004')).toBe(false);
+      };
+      const create=()=>app.inject({method:'POST',url:path,headers:commandHeaders(f.manager.token,crypto.randomUUID()),payload:{
+        expectedCaseVersion:scene.caseVersion,professionalContentVersion:'test-professional-roleplay-v1',
+      }});
+      for(const invalid of ['', 'x'.repeat(257),'𐀀'.repeat(257),'x\0y','x\ud800']){
+        roleplayAdapterRef=invalid;await held();
+        // Exclude lossy UTF-16 from the old command exercise: node-pg may
+        // encode a replacement scalar; the read must never promise that identity.
+        if(invalid!=='x\ud800'){
+          const before=await snapshot();const old=await create();
+          expect(old.statusCode,old.body).toBe(500);expect(old.json().code).toBe('INTERNAL_ERROR');
+          expect(await snapshot()).toEqual(before);
+        }
+      }
+      for(const later of ['','test:another-valid-adapter']){
+        roleplayAdapterRef=previousRef;rotateAdapterOnAvailability=later;await held();
+        roleplayAdapterRef=previousRef;rotateAdapterOnAuthority={remaining:3,ref:later};await held();
+      }
+      // PostgreSQL UTF8 text length counts Unicode scalars, not JS UTF16 units
+      // or grapheme clusters. A space is a legal length-one stored identity;
+      // this tests storage compatibility, not a new naming convention.
+      for(const legal of [' ','𐀀'.repeat(256),previousRef]){
+        roleplayAdapterRef=legal;
+        const ready=await read();expect(ready).toMatchObject({kind:'READY',mode:'START'});
+        const created=await create();expect(created.statusCode,created.body).toBe(201);
+        expect(created.json().adapterRef).toBe(legal);
+        const stored=await admin.query('select adapter_ref,length(adapter_ref) as characters from roleplay_sessions where id=$1',[created.json().id]);
+        expect(stored.rows).toEqual([{adapter_ref:legal,characters:[...legal].length}]);
+        expect(await read(created.json().id)).toMatchObject({kind:'READY',mode:'RESUME',session:{id:created.json().id,revision:created.json().revision}});
+      }
+      expect((await getScene(f)).nodes.some((n:any)=>n.nodeCode==='A4004')).toBe(false);
+    }finally{
+      adapterAvailable=previousAvailability;roleplayAdapterRef=previousRef;
+      rotateAdapterOnAvailability=null;rotateAdapterOnAuthority=null;
     }
   });
 
