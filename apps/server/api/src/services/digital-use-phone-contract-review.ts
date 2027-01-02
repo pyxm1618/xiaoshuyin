@@ -292,7 +292,7 @@ function artifactMatchesContract(
 function sourceRefsFor(
   contract: PhoneUseContractVersionRow,
   artifacts: readonly SceneArtifactRow[],
-  submission: A5002PhoneUseContractReviewSubmissionType,
+  submission: Pick<A5002PhoneUseContractReviewSubmissionType, 'evidenceRefs'>,
   previousArtifactId?: string
 ): StoredSceneRef[] {
   const contractRefs = contract.dependency_refs as StoredSceneRef[];
@@ -795,4 +795,35 @@ export async function executeA5002ReviewInTransaction(
   } catch (error) {
     rethrowKnown(error);
   }
+}
+
+/** Current A5002 authoritative version only, not an open draft or raw ACTIVE label. */
+export async function readA5002EntrySubject(tx:pg.PoolClient,input:{actor:DigitalUseActor;familyId:string;caseId:string}){
+ const versions=await listPhoneUseContractVersions(tx,input.caseId,true);
+ const active=versions.filter(row=>row.status==='ACTIVE');
+ if(active.length!==1)throw reviewError('PHONE_USE_CONTRACT_STALE_REVISION');
+ const candidate=active[0]!;
+ const {row}=await resolveA5002SubjectSnapshot(tx,{familyId:input.familyId,caseId:input.caseId,
+  contractId:candidate.id,contractVersion:candidate.version,contractRevision:candidate.draft_revision,lock:true});
+ const parent=row.parent_confirmation,child=row.child_confirmation;
+ if(row.review_state!=='CURRENT'||row.adult_party_person_id!==input.actor.personId||
+    !parent||parent.kind!=='ADULT'||parent.personId!==row.adult_party_person_id||parent.accountId!==input.actor.accountId||
+    !child||child.kind!=='CHILD'||child.personId!==row.child_party_person_id||
+    child.participationId!==row.child_participation_id||
+    parent.draftRevision!==row.draft_revision||child.draftRevision!==row.draft_revision)
+   throw reviewError('PHONE_USE_CONTRACT_STALE_REVISION');
+ try{
+   await assertPhoneUseContractDependencies(tx,{...input,dependencyRefs:row.dependency_refs});
+   await assertPhoneUseContractChildParticipation(tx,{familyId:input.familyId,caseId:input.caseId,
+     childPersonId:row.child_party_person_id,participationId:row.child_participation_id},'TARGET_SCOPE_INVALID');
+ }catch(error){
+   if(typeof error==='object'&&error!==null&&'code' in error&&error.code==='PHONE_USE_CONTRACT_INVALID_PAYLOAD')
+     throw reviewError('PHONE_USE_CONTRACT_STALE_REVISION');
+   throw error;
+ }
+ const artifacts=await listSceneArtifacts(tx,input.caseId);
+ const previous=await getLatestSceneArtifact(tx,input.caseId,ARTIFACT_TYPE);
+ if(!await validateSceneRefs(tx,{familyId:input.familyId,caseId:input.caseId,
+   refs:sourceRefsFor(row,artifacts,{evidenceRefs:[]},previous?.id)}))throw reviewError('SCENE_RESPONSE_INVALID');
+ return {contractId:row.id,contractVersion:row.version,contractRevision:row.draft_revision,contractStatus:'ACTIVE' as const};
 }

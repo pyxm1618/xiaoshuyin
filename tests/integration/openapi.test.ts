@@ -246,6 +246,26 @@ const FROZEN_SCHEMAS = [
   'CreateCaseRecurrenceRequest',
 ];
 
+// M2 G2 (012/015) adds only these two response schemas and two read-only
+// operations. Retain the complete historical T066 inventory independently.
+const M2_ENTRY_SCHEMAS = ['DigitalUseReviewEntryResponse', 'PhoneUseRoleplayEntryResponse'] as const;
+const M2_ENTRY_OPERATIONS = [
+  {
+    path: '/api/v1/cases/{id}/digital-use/roleplays/entry',
+    operationId: 'getPhoneUseRoleplayEntry',
+    tag: 'digital-use-phone-contract',
+    schema: 'PhoneUseRoleplayEntryResponse',
+    responses: ['200', '401', '403', '404', '409', '422', '500'],
+  },
+  {
+    path: '/api/v1/cases/{id}/digital-use/review-entry/{nodeCode}',
+    operationId: 'getDigitalUseReviewEntry',
+    tag: 'digital-use-assessment',
+    schema: 'DigitalUseReviewEntryResponse',
+    responses: ['200', '401', '404', '409', '422', '500', '503'],
+  },
+] as const;
+
 describe('OpenAPI Contract (T066 / F5)', () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
   let verifyPool: pg.Pool;
@@ -267,8 +287,9 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     expect(spec.openapi).toBe('3.1.0');
 
     const schemas = spec.components?.schemas ?? {};
-    expect(Object.keys(schemas).sort()).toEqual([...FROZEN_SCHEMAS].sort());
-    for (const name of FROZEN_SCHEMAS) {
+    expect(FROZEN_SCHEMAS).toHaveLength(210);
+    expect(Object.keys(schemas).sort()).toEqual([...FROZEN_SCHEMAS, ...M2_ENTRY_SCHEMAS].sort());
+    for (const name of [...FROZEN_SCHEMAS, ...M2_ENTRY_SCHEMAS]) {
       expect(schemas[name], `missing schema ${name}`).toBeDefined();
       expect(
         schemas[name].type ??
@@ -284,12 +305,12 @@ describe('OpenAPI Contract (T066 / F5)', () => {
     const operations: string[] = [];
     for (const [path, methods] of Object.entries<any>(spec.paths)) {
       for (const method of Object.keys(methods)) {
-        if (['get', 'post', 'put', 'patch', 'delete'].includes(method)) {
+        if (['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace'].includes(method)) {
           operations.push(`${method.toUpperCase()} ${path}`);
         }
       }
     }
-    expect(operations.sort()).toEqual([
+    const historicalOperations = [
       'GET /api/v1/ai-runs/{id}',
       'GET /api/v1/cases',
       'GET /api/v1/cases/{id}',
@@ -392,7 +413,24 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       'GET /api/v1/staff/capability-grants/targets',
       'POST /api/v1/staff/capability-grants',
       'POST /api/v1/staff/capability-grants/{grantId}/revoke',
+    ];
+    expect(historicalOperations).toHaveLength(102);
+    expect(operations.sort()).toEqual([
+      ...historicalOperations,
+      ...M2_ENTRY_OPERATIONS.map(entry => `GET ${entry.path}`),
     ].sort());
+    for (const entry of M2_ENTRY_OPERATIONS) {
+      const path = spec.paths[entry.path];
+      expect(Object.keys(path)).toEqual(['get']);
+      expect(path.get.operationId).toBe(entry.operationId);
+      expect(path.get.tags).toEqual([entry.tag]);
+      expect(path.get.security).toEqual([{ bearerAuth: [] }]);
+      expect(path.get.requestBody).toBeUndefined();
+      expect(Object.keys(path.get.responses).sort()).toEqual([...entry.responses].sort());
+      expect(path.get.responses['200'].content['application/json'].schema).toEqual({
+        $ref: `#/components/schemas/${entry.schema}`,
+      });
+    }
   });
 
   it('publishes only the strict three-state SH01 administrative GET with UTC microseconds and no cache',()=>{
@@ -652,7 +690,10 @@ describe('OpenAPI Contract (T066 / F5)', () => {
       '/api/v1/cases/{id}/digital-use/roleplays/{sessionId}/turns',
       '/api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate',
       '/api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select',
+      // M2 G2 — only the two approved reads, not a generic Digital Use prefix.
+      ...M2_ENTRY_OPERATIONS.map(entry => entry.path),
     ]);
+    expect(allowedPaths.size).toBe(99); // Historic 97 (including healthz) + two G2 reads.
     for (const path of Object.keys(spec.paths)) {
       expect(allowedPaths, `Unplanned endpoint: ${path}`).toContain(path);
     }

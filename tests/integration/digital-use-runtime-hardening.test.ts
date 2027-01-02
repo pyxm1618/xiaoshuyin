@@ -3408,6 +3408,10 @@ describe('T1218 Digital Use runtime hardening', () => {
         [f.manager.personId,ageBand]
       );
 
+      const entry=await app.inject({method:'GET',url:'/api/v1/cases/'+f.caseId+'/digital-use/roleplays/entry',headers:auth(f.manager.token)});
+      expect(entry.statusCode,entry.body).toBe(403);
+      expect(entry.json().code).toBe(expectedCode);
+      expect(entry.headers['cache-control']).toBe('private, no-store');
       const response = await app.inject({
         method:'POST',
         url:`/api/v1/cases/${f.caseId}/digital-use/roleplays`,
@@ -5085,6 +5089,24 @@ describe('T1218 Digital Use runtime hardening', () => {
     expect(mismatch.statusCode,mismatch.body).toBe(409);
     expect(mismatch.json().code).toBe('IDEMPOTENCY_PAYLOAD_MISMATCH');
 
+    // A fresh, otherwise valid request with no material change is not a saved correction.
+    // The independent full-case HTTP journey also covers v3 with an earlier version still active.
+    const patchDraft = (key: string, revision: number, nextTerms: typeof terms) => app.inject({
+      method: 'PATCH', url: `/api/v1/cases/${f.caseId}/digital-use/contract/drafts/1`,
+      headers: commandHeaders(f.manager.token, key),
+      payload: { expectedCaseVersion: f.caseVersion, expectedDraftRevision: revision, terms: nextTerms, dependencyRefs: [] },
+    });
+    const row = async () => (await admin.query(
+      'SELECT to_jsonb(v) AS snapshot FROM digital_use_contract_versions v WHERE v.id=$1',
+      [first.json().id],
+    )).rows[0]!.snapshot;
+    const orderedDifferently = { ...terms, purpose: { value: terms.purpose.value, state: terms.purpose.state } };
+    const beforeUnchanged = await row();
+    const unchangedKey = `s12-no-change-${crypto.randomUUID()}`;
+    const unchanged = await patchDraft(unchangedKey, 1, orderedDifferently);
+    expect(unchanged.statusCode, unchanged.body).toBe(422);
+    expect(unchanged.json().code).toBe('PHONE_USE_CONTRACT_INVALID_PAYLOAD');
+    expect(await row()).toEqual(beforeUnchanged);
     const patchPayload={
       expectedCaseVersion:f.caseVersion,
       expectedDraftRevision:1,
@@ -5114,6 +5136,15 @@ describe('T1218 Digital Use runtime hardening', () => {
     expect(childPending.statusCode,childPending.body).toBe(200);
     expect(childPending.json().status).toBe('PENDING_CONFIRMATION');
     expect(childPending.json().parentConfirmation).toBeNull();
+    const singleSignature = await row();
+    const noSignedChange = await patchDraft(crypto.randomUUID(), 2, patchPayload.terms);
+    expect(noSignedChange.statusCode, noSignedChange.body).toBe(422);
+    expect(noSignedChange.json().code).toBe('PHONE_USE_CONTRACT_INVALID_PAYLOAD');
+    expect(await row()).toEqual(singleSignature);
+    const staleDespiteMatchingMaterials = await patchDraft(crypto.randomUUID(), 1, patchPayload.terms);
+    expect(staleDespiteMatchingMaterials.statusCode, staleDespiteMatchingMaterials.body).toBe(409);
+    expect(staleDespiteMatchingMaterials.json().code).toBe('PHONE_USE_CONTRACT_STALE_REVISION');
+
 
     const adultRequest=(key:string)=>app.inject({
       method:'POST',url:`/api/v1/cases/${f.caseId}/digital-use/contract/1/confirm`,
@@ -5330,6 +5361,11 @@ describe('T1218 Digital Use runtime hardening', () => {
     });
     expect(blocked.statusCode,blocked.body).toBe(409);
     expect(blocked.json().code).toBe('COMPLIANCE_BLOCKED');
+    const blockedEntry=await app.inject({method:'GET',url:'/api/v1/cases/'+f.caseId+'/digital-use/review-entry/A5002',headers:auth(f.manager.token)});
+    expect(blockedEntry.statusCode,blockedEntry.body).toBe(409);
+    expect(blockedEntry.json().code).toBe('COMPLIANCE_BLOCKED');
+    expect(blockedEntry.headers['cache-control']).toBe('private, no-store');
+
 
     const history=await admin.query(
       `SELECT status,activated_at,superseded_at
@@ -6610,6 +6646,9 @@ describe('T1218 Digital Use runtime hardening', () => {
     const current=await app.inject({method:'GET',url:`/api/v1/cases/${f.caseId}/digital-use/contract/current`,headers:auth(f.manager.token)});
     expect(current.statusCode,current.body).toBe(200);
     expect(current.json()).toMatchObject({version:1,status:'ACTIVE',reviewState:'NEEDS_REVIEW'});
+    const rejectedReviewEntry=await app.inject({method:'GET',url:'/api/v1/cases/'+f.caseId+'/digital-use/review-entry/A5002',headers:auth(f.manager.token)});
+    expect(rejectedReviewEntry.statusCode,rejectedReviewEntry.body).toBe(409);
+    expect(rejectedReviewEntry.json().code).toBe('PHONE_USE_CONTRACT_STALE_REVISION');
     const needsReview = await currentVersions(f.manager.token);
     expect(needsReview.statusCode, needsReview.body).toBe(200);
     expect(needsReview.json()).toEqual({

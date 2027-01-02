@@ -21645,6 +21645,1136 @@
         }
       }
     },
+    "/api/v1/cases/{id}/digital-use/review-entry/{nodeCode}": {
+      "get": {
+        "tags": [
+          "digital-use-assessment"
+        ],
+        "operationId": "getDigitalUseReviewEntry",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CaseId"
+          },
+          {
+            "name": "nodeCode",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "A5001",
+                "A5002"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current authorized independent review entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DigitalUseReviewEntryResponse"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "UNAUTHENTICATED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CURRENT_FAMILY_NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CURRENT_FAMILY_AMBIGUOUS"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CASE_NOT_FOUND",
+                            "CASE_NOT_PRIMARY",
+                            "CASE_PHASE_CONFLICT",
+                            "CASE_NOT_OPEN",
+                            "STALE_CASE_VERSION",
+                            "SAFETY_HOLD_BLOCKED",
+                            "SCENE_NODE_NOT_FOUND",
+                            "SCENE_NODE_UNREACHABLE",
+                            "SCENE_PACKAGE_MISMATCH",
+                            "STALE_SCENE_PACKAGE",
+                            "STALE_NODE_REVISION",
+                            "STALE_SELECTION_REVISION",
+                            "STALE_TARGET_REVISION",
+                            "TARGET_SELECTION_INVALID",
+                            "TARGET_CODE_INVALID",
+                            "TARGET_NOT_SELECTED",
+                            "TARGET_SCOPE_INVALID",
+                            "TARGET_SELECTION_STATE_INVALID",
+                            "FAMILY_ALLIANCE_ENTRY_BLOCKED",
+                            "FEASIBILITY_NOT_APPLICABLE",
+                            "PROBLEM_FORMULATION_REQUIRED",
+                            "CONSENT_BLOCKED",
+                            "DEPENDENCY_UNAVAILABLE",
+                            "SCENE_RESPONSE_INVALID",
+                            "SCENE_ROUTE_BLOCKED",
+                            "SCENE_ROUTE_UNRESOLVED",
+                            "IDEMPOTENCY_PAYLOAD_MISMATCH",
+                            "INTEGRATED_TRIAGE_INSUFFICIENT",
+                            "INTEGRATED_TRIAGE_BLOCKED",
+                            "SUPPLEMENTAL_ASSESSMENT_CONSENT_REQUIRED",
+                            "SUPPLEMENTAL_ASSESSMENT_CONSENT_DECLINED",
+                            "APPROVED_INSTRUMENT_UNAVAILABLE",
+                            "DOWNSTREAM_RUNTIME_UNAVAILABLE",
+                            "COMPLIANCE_BLOCKED",
+                            "PHONE_USE_CONTRACT_NOT_FOUND",
+                            "PHONE_USE_CONTRACT_STALE_REVISION",
+                            "PHONE_USE_CONTRACT_CONSENT_BLOCKED",
+                            "DOWNSTREAM_AI_UNAVAILABLE",
+                            "PHONE_USE_FOLLOWUP_DOWNSTREAM_UNAVAILABLE",
+                            "VALIDATION_ERROR",
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Case not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "UNAUTHENTICATED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CURRENT_FAMILY_NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CURRENT_FAMILY_AMBIGUOUS"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CASE_NOT_FOUND",
+                            "CASE_NOT_PRIMARY",
+                            "CASE_PHASE_CONFLICT",
+                            "CASE_NOT_OPEN",
+                            "STALE_CASE_VERSION",
+                            "SAFETY_HOLD_BLOCKED",
+                            "SCENE_NODE_NOT_FOUND",
+                            "SCENE_NODE_UNREACHABLE",
+                            "SCENE_PACKAGE_MISMATCH",
+                            "STALE_SCENE_PACKAGE",
+                            "STALE_NODE_REVISION",
+                            "STALE_SELECTION_REVISION",
+                            "STALE_TARGET_REVISION",
+                            "TARGET_SELECTION_INVALID",
+                            "TARGET_CODE_INVALID",
+                            "TARGET_NOT_SELECTED",
+                            "TARGET_SCOPE_INVALID",
+                            "TARGET_SELECTION_STATE_INVALID",
+                            "FAMILY_ALLIANCE_ENTRY_BLOCKED",
+                            "FEASIBILITY_NOT_APPLICABLE",
+                            "PROBLEM_FORMULATION_REQUIRED",
+                            "CONSENT_BLOCKED",
+                            "DEPENDENCY_UNAVAILABLE",
+                            "SCENE_RESPONSE_INVALID",
+                            "SCENE_ROUTE_BLOCKED",
+                            "SCENE_ROUTE_UNRESOLVED",
+                            "IDEMPOTENCY_PAYLOAD_MISMATCH",
+                            "INTEGRATED_TRIAGE_INSUFFICIENT",
+                            "INTEGRATED_TRIAGE_BLOCKED",
+                            "SUPPLEMENTAL_ASSESSMENT_CONSENT_REQUIRED",
+                            "SUPPLEMENTAL_ASSESSMENT_CONSENT_DECLINED",
+                            "APPROVED_INSTRUMENT_UNAVAILABLE",
+                            "DOWNSTREAM_RUNTIME_UNAVAILABLE",
+                            "COMPLIANCE_BLOCKED",
+                            "PHONE_USE_CONTRACT_NOT_FOUND",
+                            "PHONE_USE_CONTRACT_STALE_REVISION",
+                            "PHONE_USE_CONTRACT_CONSENT_BLOCKED",
+                            "DOWNSTREAM_AI_UNAVAILABLE",
+                            "PHONE_USE_FOLLOWUP_DOWNSTREAM_UNAVAILABLE",
+                            "VALIDATION_ERROR",
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Review entry conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "UNAUTHENTICATED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CURRENT_FAMILY_NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CURRENT_FAMILY_AMBIGUOUS"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CASE_NOT_FOUND",
+                            "CASE_NOT_PRIMARY",
+                            "CASE_PHASE_CONFLICT",
+                            "CASE_NOT_OPEN",
+                            "STALE_CASE_VERSION",
+                            "SAFETY_HOLD_BLOCKED",
+                            "SCENE_NODE_NOT_FOUND",
+                            "SCENE_NODE_UNREACHABLE",
+                            "SCENE_PACKAGE_MISMATCH",
+                            "STALE_SCENE_PACKAGE",
+                            "STALE_NODE_REVISION",
+                            "STALE_SELECTION_REVISION",
+                            "STALE_TARGET_REVISION",
+                            "TARGET_SELECTION_INVALID",
+                            "TARGET_CODE_INVALID",
+                            "TARGET_NOT_SELECTED",
+                            "TARGET_SCOPE_INVALID",
+                            "TARGET_SELECTION_STATE_INVALID",
+                            "FAMILY_ALLIANCE_ENTRY_BLOCKED",
+                            "FEASIBILITY_NOT_APPLICABLE",
+                            "PROBLEM_FORMULATION_REQUIRED",
+                            "CONSENT_BLOCKED",
+                            "DEPENDENCY_UNAVAILABLE",
+                            "SCENE_RESPONSE_INVALID",
+                            "SCENE_ROUTE_BLOCKED",
+                            "SCENE_ROUTE_UNRESOLVED",
+                            "IDEMPOTENCY_PAYLOAD_MISMATCH",
+                            "INTEGRATED_TRIAGE_INSUFFICIENT",
+                            "INTEGRATED_TRIAGE_BLOCKED",
+                            "SUPPLEMENTAL_ASSESSMENT_CONSENT_REQUIRED",
+                            "SUPPLEMENTAL_ASSESSMENT_CONSENT_DECLINED",
+                            "APPROVED_INSTRUMENT_UNAVAILABLE",
+                            "DOWNSTREAM_RUNTIME_UNAVAILABLE",
+                            "COMPLIANCE_BLOCKED",
+                            "PHONE_USE_CONTRACT_NOT_FOUND",
+                            "PHONE_USE_CONTRACT_STALE_REVISION",
+                            "PHONE_USE_CONTRACT_CONSENT_BLOCKED",
+                            "DOWNSTREAM_AI_UNAVAILABLE",
+                            "PHONE_USE_FOLLOWUP_DOWNSTREAM_UNAVAILABLE",
+                            "VALIDATION_ERROR",
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid review entry request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "UNAUTHENTICATED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CURRENT_FAMILY_NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CURRENT_FAMILY_AMBIGUOUS"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CASE_NOT_FOUND",
+                            "CASE_NOT_PRIMARY",
+                            "CASE_PHASE_CONFLICT",
+                            "CASE_NOT_OPEN",
+                            "STALE_CASE_VERSION",
+                            "SAFETY_HOLD_BLOCKED",
+                            "SCENE_NODE_NOT_FOUND",
+                            "SCENE_NODE_UNREACHABLE",
+                            "SCENE_PACKAGE_MISMATCH",
+                            "STALE_SCENE_PACKAGE",
+                            "STALE_NODE_REVISION",
+                            "STALE_SELECTION_REVISION",
+                            "STALE_TARGET_REVISION",
+                            "TARGET_SELECTION_INVALID",
+                            "TARGET_CODE_INVALID",
+                            "TARGET_NOT_SELECTED",
+                            "TARGET_SCOPE_INVALID",
+                            "TARGET_SELECTION_STATE_INVALID",
+                            "FAMILY_ALLIANCE_ENTRY_BLOCKED",
+                            "FEASIBILITY_NOT_APPLICABLE",
+                            "PROBLEM_FORMULATION_REQUIRED",
+                            "CONSENT_BLOCKED",
+                            "DEPENDENCY_UNAVAILABLE",
+                            "SCENE_RESPONSE_INVALID",
+                            "SCENE_ROUTE_BLOCKED",
+                            "SCENE_ROUTE_UNRESOLVED",
+                            "IDEMPOTENCY_PAYLOAD_MISMATCH",
+                            "INTEGRATED_TRIAGE_INSUFFICIENT",
+                            "INTEGRATED_TRIAGE_BLOCKED",
+                            "SUPPLEMENTAL_ASSESSMENT_CONSENT_REQUIRED",
+                            "SUPPLEMENTAL_ASSESSMENT_CONSENT_DECLINED",
+                            "APPROVED_INSTRUMENT_UNAVAILABLE",
+                            "DOWNSTREAM_RUNTIME_UNAVAILABLE",
+                            "COMPLIANCE_BLOCKED",
+                            "PHONE_USE_CONTRACT_NOT_FOUND",
+                            "PHONE_USE_CONTRACT_STALE_REVISION",
+                            "PHONE_USE_CONTRACT_CONSENT_BLOCKED",
+                            "DOWNSTREAM_AI_UNAVAILABLE",
+                            "PHONE_USE_FOLLOWUP_DOWNSTREAM_UNAVAILABLE",
+                            "VALIDATION_ERROR",
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "UNAUTHENTICATED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CURRENT_FAMILY_NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CURRENT_FAMILY_AMBIGUOUS"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CASE_NOT_FOUND",
+                            "CASE_NOT_PRIMARY",
+                            "CASE_PHASE_CONFLICT",
+                            "CASE_NOT_OPEN",
+                            "STALE_CASE_VERSION",
+                            "SAFETY_HOLD_BLOCKED",
+                            "SCENE_NODE_NOT_FOUND",
+                            "SCENE_NODE_UNREACHABLE",
+                            "SCENE_PACKAGE_MISMATCH",
+                            "STALE_SCENE_PACKAGE",
+                            "STALE_NODE_REVISION",
+                            "STALE_SELECTION_REVISION",
+                            "STALE_TARGET_REVISION",
+                            "TARGET_SELECTION_INVALID",
+                            "TARGET_CODE_INVALID",
+                            "TARGET_NOT_SELECTED",
+                            "TARGET_SCOPE_INVALID",
+                            "TARGET_SELECTION_STATE_INVALID",
+                            "FAMILY_ALLIANCE_ENTRY_BLOCKED",
+                            "FEASIBILITY_NOT_APPLICABLE",
+                            "PROBLEM_FORMULATION_REQUIRED",
+                            "CONSENT_BLOCKED",
+                            "DEPENDENCY_UNAVAILABLE",
+                            "SCENE_RESPONSE_INVALID",
+                            "SCENE_ROUTE_BLOCKED",
+                            "SCENE_ROUTE_UNRESOLVED",
+                            "IDEMPOTENCY_PAYLOAD_MISMATCH",
+                            "INTEGRATED_TRIAGE_INSUFFICIENT",
+                            "INTEGRATED_TRIAGE_BLOCKED",
+                            "SUPPLEMENTAL_ASSESSMENT_CONSENT_REQUIRED",
+                            "SUPPLEMENTAL_ASSESSMENT_CONSENT_DECLINED",
+                            "APPROVED_INSTRUMENT_UNAVAILABLE",
+                            "DOWNSTREAM_RUNTIME_UNAVAILABLE",
+                            "COMPLIANCE_BLOCKED",
+                            "PHONE_USE_CONTRACT_NOT_FOUND",
+                            "PHONE_USE_CONTRACT_STALE_REVISION",
+                            "PHONE_USE_CONTRACT_CONSENT_BLOCKED",
+                            "DOWNSTREAM_AI_UNAVAILABLE",
+                            "PHONE_USE_FOLLOWUP_DOWNSTREAM_UNAVAILABLE",
+                            "VALIDATION_ERROR",
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Professional package unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "UNAUTHENTICATED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CURRENT_FAMILY_NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CURRENT_FAMILY_AMBIGUOUS"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CASE_NOT_FOUND",
+                            "CASE_NOT_PRIMARY",
+                            "CASE_PHASE_CONFLICT",
+                            "CASE_NOT_OPEN",
+                            "STALE_CASE_VERSION",
+                            "SAFETY_HOLD_BLOCKED",
+                            "SCENE_NODE_NOT_FOUND",
+                            "SCENE_NODE_UNREACHABLE",
+                            "SCENE_PACKAGE_MISMATCH",
+                            "STALE_SCENE_PACKAGE",
+                            "STALE_NODE_REVISION",
+                            "STALE_SELECTION_REVISION",
+                            "STALE_TARGET_REVISION",
+                            "TARGET_SELECTION_INVALID",
+                            "TARGET_CODE_INVALID",
+                            "TARGET_NOT_SELECTED",
+                            "TARGET_SCOPE_INVALID",
+                            "TARGET_SELECTION_STATE_INVALID",
+                            "FAMILY_ALLIANCE_ENTRY_BLOCKED",
+                            "FEASIBILITY_NOT_APPLICABLE",
+                            "PROBLEM_FORMULATION_REQUIRED",
+                            "CONSENT_BLOCKED",
+                            "DEPENDENCY_UNAVAILABLE",
+                            "SCENE_RESPONSE_INVALID",
+                            "SCENE_ROUTE_BLOCKED",
+                            "SCENE_ROUTE_UNRESOLVED",
+                            "IDEMPOTENCY_PAYLOAD_MISMATCH",
+                            "INTEGRATED_TRIAGE_INSUFFICIENT",
+                            "INTEGRATED_TRIAGE_BLOCKED",
+                            "SUPPLEMENTAL_ASSESSMENT_CONSENT_REQUIRED",
+                            "SUPPLEMENTAL_ASSESSMENT_CONSENT_DECLINED",
+                            "APPROVED_INSTRUMENT_UNAVAILABLE",
+                            "DOWNSTREAM_RUNTIME_UNAVAILABLE",
+                            "COMPLIANCE_BLOCKED",
+                            "PHONE_USE_CONTRACT_NOT_FOUND",
+                            "PHONE_USE_CONTRACT_STALE_REVISION",
+                            "PHONE_USE_CONTRACT_CONSENT_BLOCKED",
+                            "DOWNSTREAM_AI_UNAVAILABLE",
+                            "PHONE_USE_FOLLOWUP_DOWNSTREAM_UNAVAILABLE",
+                            "VALIDATION_ERROR",
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cases/{id}/scene/nodes/{nodeCode}": {
       "get": {
         "tags": [
@@ -33272,6 +34402,161 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cases/{id}/digital-use/roleplays/entry": {
+      "get": {
+        "tags": [
+          "digital-use-phone-contract"
+        ],
+        "operationId": "getPhoneUseRoleplayEntry",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CaseId"
+          },
+          {
+            "name": "sessionId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current adult-only roleplay entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseRoleplayEntryResponse"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHENTICATED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` / `NOT_FAMILY_MEMBER` / `NOT_FAMILY_MANAGER`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`CASE_NOT_FOUND` / `PHONE_USE_CONTRACT_NOT_FOUND`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Concurrency, contract state or idempotency conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`VALIDATION_ERROR` / contract payload invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneUseContractRuntimeError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
                 }
               }
             }
@@ -81104,6 +82389,719 @@
           "reasonCode"
         ],
         "additionalProperties": false
+      },
+      "PhoneUseRoleplayEntryResponse": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "caseId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "nodeCode": {
+                "type": "string",
+                "const": "A4003"
+              },
+              "caseVersion": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "scenePackageVersion": {
+                "type": "string",
+                "const": "v1"
+              },
+              "nodeRevision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "kind": {
+                "type": "string",
+                "const": "READY"
+              },
+              "professionalContentVersion": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "mode": {
+                "type": "string",
+                "const": "START"
+              }
+            },
+            "required": [
+              "caseId",
+              "nodeCode",
+              "caseVersion",
+              "scenePackageVersion",
+              "nodeRevision",
+              "kind",
+              "professionalContentVersion",
+              "mode"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "caseId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "nodeCode": {
+                "type": "string",
+                "const": "A4003"
+              },
+              "caseVersion": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "scenePackageVersion": {
+                "type": "string",
+                "const": "v1"
+              },
+              "nodeRevision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "kind": {
+                "type": "string",
+                "const": "READY"
+              },
+              "professionalContentVersion": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "mode": {
+                "type": "string",
+                "const": "RESUME"
+              },
+              "session": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  }
+                },
+                "required": [
+                  "id",
+                  "revision"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "caseId",
+              "nodeCode",
+              "caseVersion",
+              "scenePackageVersion",
+              "nodeRevision",
+              "kind",
+              "professionalContentVersion",
+              "mode",
+              "session"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "caseId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "nodeCode": {
+                "type": "string",
+                "const": "A4003"
+              },
+              "caseVersion": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "scenePackageVersion": {
+                "type": "string",
+                "const": "v1"
+              },
+              "nodeRevision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "kind": {
+                "type": "string",
+                "const": "HOLD"
+              },
+              "reasonCode": {
+                "type": "string",
+                "enum": [
+                  "PROFESSIONAL_CONTENT_UNAVAILABLE",
+                  "DOWNSTREAM_AI_UNAVAILABLE"
+                ]
+              }
+            },
+            "required": [
+              "caseId",
+              "nodeCode",
+              "caseVersion",
+              "scenePackageVersion",
+              "nodeRevision",
+              "kind",
+              "reasonCode"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "caseId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "nodeCode": {
+                "type": "string",
+                "const": "A4003"
+              },
+              "caseVersion": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "scenePackageVersion": {
+                "type": "string",
+                "const": "v1"
+              },
+              "nodeRevision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "kind": {
+                "type": "string",
+                "const": "HISTORY"
+              },
+              "reference": {
+                "type": "object",
+                "properties": {
+                  "artifactId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "roundNumber": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "professionalContentVersion": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "artifactId",
+                  "revision",
+                  "roundNumber",
+                  "professionalContentVersion"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "caseId",
+              "nodeCode",
+              "caseVersion",
+              "scenePackageVersion",
+              "nodeRevision",
+              "kind",
+              "reference"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "DigitalUseReviewEntryResponse": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "READY"
+              },
+              "caseId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "expectedCaseVersion": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "expectedScenePackageVersion": {
+                "type": "string",
+                "const": "v1"
+              },
+              "expectedNodeRevision": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "targetPersonId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "actorPersonId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "professionalPackage": {
+                "type": "object",
+                "properties": {
+                  "packageId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "packageVersion": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "contentHash": {
+                    "type": "string",
+                    "pattern": "^sha256:[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "packageId",
+                  "packageVersion",
+                  "contentHash"
+                ],
+                "additionalProperties": false
+              },
+              "fields": {
+                "minItems": 1,
+                "maxItems": 16,
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80,
+                          "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+                        },
+                        "label": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "required": {
+                          "type": "boolean"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "SINGLE_CHOICE"
+                        },
+                        "options": {
+                          "minItems": 1,
+                          "maxItems": 16,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "value": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 120
+                              },
+                              "label": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              }
+                            },
+                            "required": [
+                              "value",
+                              "label"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "label",
+                        "required",
+                        "kind",
+                        "options"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80,
+                          "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+                        },
+                        "label": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "required": {
+                          "type": "boolean"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "TEXT"
+                        },
+                        "maxLength": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 8000
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "label",
+                        "required",
+                        "kind",
+                        "maxLength"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "nodeCode": {
+                "type": "string",
+                "const": "A5001"
+              },
+              "stream": {
+                "type": "string",
+                "const": "FAMILY_ALLIANCE_REVIEW"
+              },
+              "expectedSelectionRevision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "subject": {
+                "type": "object",
+                "properties": {
+                  "selectionRevision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "selectedTargets": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "targetId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "targetCode": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        "targetRevision": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 2147483647
+                        }
+                      },
+                      "required": [
+                        "targetId",
+                        "targetCode",
+                        "targetRevision"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "selectionRevision",
+                  "selectedTargets"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "kind",
+              "caseId",
+              "expectedCaseVersion",
+              "expectedScenePackageVersion",
+              "expectedNodeRevision",
+              "targetPersonId",
+              "actorPersonId",
+              "professionalPackage",
+              "fields",
+              "nodeCode",
+              "stream",
+              "expectedSelectionRevision",
+              "subject"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "READY"
+              },
+              "caseId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "expectedCaseVersion": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "expectedScenePackageVersion": {
+                "type": "string",
+                "const": "v1"
+              },
+              "expectedNodeRevision": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "targetPersonId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "actorPersonId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "professionalPackage": {
+                "type": "object",
+                "properties": {
+                  "packageId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "packageVersion": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "contentHash": {
+                    "type": "string",
+                    "pattern": "^sha256:[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "packageId",
+                  "packageVersion",
+                  "contentHash"
+                ],
+                "additionalProperties": false
+              },
+              "fields": {
+                "minItems": 1,
+                "maxItems": 16,
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80,
+                          "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+                        },
+                        "label": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "required": {
+                          "type": "boolean"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "SINGLE_CHOICE"
+                        },
+                        "options": {
+                          "minItems": 1,
+                          "maxItems": 16,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "value": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 120
+                              },
+                              "label": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              }
+                            },
+                            "required": [
+                              "value",
+                              "label"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "label",
+                        "required",
+                        "kind",
+                        "options"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80,
+                          "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+                        },
+                        "label": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "required": {
+                          "type": "boolean"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "TEXT"
+                        },
+                        "maxLength": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 8000
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "label",
+                        "required",
+                        "kind",
+                        "maxLength"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "nodeCode": {
+                "type": "string",
+                "const": "A5002"
+              },
+              "stream": {
+                "type": "string",
+                "const": "PHONE_USE_CONTRACT_REVIEW"
+              },
+              "subject": {
+                "type": "object",
+                "properties": {
+                  "contractId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "contractVersion": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "contractRevision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "contractStatus": {
+                    "type": "string",
+                    "const": "ACTIVE"
+                  }
+                },
+                "required": [
+                  "contractId",
+                  "contractVersion",
+                  "contractRevision",
+                  "contractStatus"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "kind",
+              "caseId",
+              "expectedCaseVersion",
+              "expectedScenePackageVersion",
+              "expectedNodeRevision",
+              "targetPersonId",
+              "actorPersonId",
+              "professionalPackage",
+              "fields",
+              "nodeCode",
+              "stream",
+              "subject"
+            ],
+            "additionalProperties": false
+          }
+        ]
       },
       "PhoneUseContractRuntimeError": {
         "type": "object",

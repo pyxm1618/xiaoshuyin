@@ -90,6 +90,13 @@ const PHONE_CONTRACT_ADDED_OPERATION_IDS = [
   'selectPhoneUseRoleplayTurn',
 ] as const;
 
+/** The two frozen M2 G2 entries; do not reclassify them as old Slice 7/8/12 or Phone Contract deltas. */
+const M2_ENTRY_READ_OPERATION_IDS = ['getPhoneUseRoleplayEntry', 'getDigitalUseReviewEntry'] as const;
+const M2_ENTRY_READ_OPERATIONS = [
+  { method: 'GET', path: '/api/v1/cases/{id}/digital-use/roleplays/entry', operationId: 'getPhoneUseRoleplayEntry' },
+  { method: 'GET', path: '/api/v1/cases/{id}/digital-use/review-entry/{nodeCode}', operationId: 'getDigitalUseReviewEntry' },
+] as const;
+
 /** The reviewed FE-003 R2 strict Case return summary read operation. */
 const FE003_R2_RETURN_OPERATION_IDS = ['getCaseReturnSummary'] as const;
 const REFERRAL_CASE_OPERATION_IDS = ['listCaseReferrals', 'createReferral', 'acceptReferral', 'declineReferral'] as const;
@@ -146,6 +153,8 @@ const KNOWN_CASE_PATHS = [
   '/api/v1/cases/{id}/digital-use/roleplays/{sessionId}/turns',
   '/api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate',
   '/api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select',
+  '/api/v1/cases/{id}/digital-use/roleplays/entry',
+  '/api/v1/cases/{id}/digital-use/review-entry/{nodeCode}',
 ] as const;
 
 interface OperationRef {
@@ -252,6 +261,8 @@ describe('case primary switch scope (T730)', () => {
         'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/turns',
         'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate',
         'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select',
+        'GET /api/v1/cases/{id}/digital-use/roleplays/entry',
+        'GET /api/v1/cases/{id}/digital-use/review-entry/{nodeCode}',
       ].sort()
     );
 
@@ -275,7 +286,7 @@ describe('case primary switch scope (T730)', () => {
     }
     expect(BASE_CASE_OPERATION_IDS).toHaveLength(4);
 
-    // Final = 47, exact equality (contains/>= would hide an extra operation).
+    // Keep the historic exact 50 business operations and add only the two frozen M2 reads.
     expect(businessOperationIds).toEqual(
       [
         ...BASE_CASE_OPERATION_IDS,
@@ -289,13 +300,23 @@ describe('case primary switch scope (T730)', () => {
         ...SLICE8_ADDED_OPERATION_IDS,
         ...SLICE12_ADDED_OPERATION_IDS,
         ...PHONE_CONTRACT_ADDED_OPERATION_IDS,
+        ...M2_ENTRY_READ_OPERATION_IDS,
         ...GOAL_RUNTIME_ADDED_OPERATION_IDS,
         ...PHASE4_ENTRY_OPERATION_IDS,
         ...PHASE4_FEEDBACK_OPERATION_IDS,
         ...PHASE4_REVIEW_OPERATION_IDS,
       ].sort()
     );
-    expect(businessOperationIds).toHaveLength(50);
+    expect(businessOperationIds.filter(id => !(M2_ENTRY_READ_OPERATION_IDS as readonly string[]).includes(id))).toHaveLength(50);
+    expect(businessOperationIds).toHaveLength(52);
+    expect(operations.filter(op =>
+      M2_ENTRY_READ_OPERATIONS.some(entry => entry.path === op.path)
+    ).sort((a, b) => a.path.localeCompare(b.path))).toEqual(
+      [...M2_ENTRY_READ_OPERATIONS].sort((a, b) => a.path.localeCompare(b.path))
+    );
+    for (const entry of M2_ENTRY_READ_OPERATIONS) {
+      expect(Object.keys(spec.paths[entry.path])).toEqual(['get']);
+    }
 
     // Slice 7 delta = exactly 1.
     const slice7Delta = businessOperationIds.filter(
@@ -308,6 +329,7 @@ describe('case primary switch scope (T730)', () => {
         !(SLICE8_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE12_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHONE_CONTRACT_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(M2_ENTRY_READ_OPERATION_IDS as readonly string[]).includes(id) &&
         !(GOAL_RUNTIME_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHASE4_ENTRY_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHASE4_FEEDBACK_OPERATION_IDS as readonly string[]).includes(id) &&
@@ -328,6 +350,7 @@ describe('case primary switch scope (T730)', () => {
         !(SLICE7_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE12_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHONE_CONTRACT_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(M2_ENTRY_READ_OPERATION_IDS as readonly string[]).includes(id) &&
         !(GOAL_RUNTIME_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHASE4_ENTRY_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHASE4_FEEDBACK_OPERATION_IDS as readonly string[]).includes(id) &&
@@ -348,6 +371,7 @@ describe('case primary switch scope (T730)', () => {
         !(SLICE7_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE8_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHONE_CONTRACT_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(M2_ENTRY_READ_OPERATION_IDS as readonly string[]).includes(id) &&
         !(GOAL_RUNTIME_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHASE4_ENTRY_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHASE4_FEEDBACK_OPERATION_IDS as readonly string[]).includes(id) &&
@@ -384,6 +408,7 @@ describe('case primary switch scope (T730)', () => {
         !(SLICE8_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(SLICE12_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHONE_CONTRACT_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
+        !(M2_ENTRY_READ_OPERATION_IDS as readonly string[]).includes(id) &&
         !(GOAL_RUNTIME_ADDED_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHASE4_ENTRY_OPERATION_IDS as readonly string[]).includes(id) &&
         !(PHASE4_FEEDBACK_OPERATION_IDS as readonly string[]).includes(id) &&

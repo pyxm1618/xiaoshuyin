@@ -609,3 +609,166 @@ export const AssessmentStartValidationError = z.union([
   ...DigitalUseApiError.options,
   z.strictObject({ code: z.literal('TRACEABLE_PROBLEM_STATEMENT_REQUIRED'), message: z.string() }),
 ]);
+
+// M2: narrow package-owned presentation, not a generic clinical form engine.
+import { A5001FamilyAllianceSubjectExpectation, A5002PhoneUseContractSubject, ProfessionalReviewPackageExpectation } from './digital-use-review-schemas.js';
+const reviewKey = z.string().min(1).max(80).regex(/^[A-Za-z][A-Za-z0-9_]*$/)
+  .refine((key) => !Object.hasOwn(Object.prototype, key) && key !== 'prototype');
+// Recognize independent URI markers, not suffixes of ordinary words or
+// compound identifiers. Preserve the executable javascript marker, and for
+// other opaque schemes distinguish actual URI syntax from prose headings.
+function hasOpaqueReviewLabelUrl(text: string): boolean {
+  for (const match of text.matchAll(/[a-z0-9+._-]+:/gi)) {
+    const scheme = match[0].slice(0, -1).replace(/^[0-9+._-]+/, '').toLowerCase();
+    const raw = text.slice(match.index + match[0].length);
+    const payload = raw.trimStart();
+    const spaced = payload.length !== raw.length;
+    if (scheme === 'javascript') return true;
+    if (scheme === 'data') {
+      // A data URI has a comma separating its resource descriptor and data.
+      // Ordinary prose following a spaced colon is not a MIME descriptor.
+      const comma = payload.indexOf(',');
+      if (comma !== -1) {
+        const descriptor = payload.slice(0, comma).trim();
+        if ((!spaced && !/\s/.test(descriptor)) || descriptor === '' ||
+          /^[^,;\s]+\/[^,;\s]+(?:\s*;[^,]*)?$/.test(descriptor) || /^;[^,]*$/.test(descriptor)) return true;
+      }
+    } else if (scheme === 'file') {
+      // Keep unspaced file identifiers and explicit paths after whitespace.
+      // A spaced natural-language heading does not supply a file path.
+      if (payload && (!spaced || /^(?:[\\/]|\.{1,2}[\\/]|[a-z]:[\\/])/i.test(payload))) return true;
+    } else if (scheme === 'mailto') {
+      // An empty mailto URI can itself open a composer. A spaced readable
+      // mailbox/query is still a link; prose without either is not.
+      if (!payload || !spaced || /^(?:\?|[^\s@]+@[^\s@]+)/.test(payload)) return true;
+    }
+  }
+  return false;
+}
+// A lexical check for complete regular static markup, not a renderer or
+// HTML error-recovery parser. Preserve the existing regular name class and
+// distinguish HTML's ASCII-start names/attribute forms from XML-like names.
+// Literal comparisons and separators are not markup merely because a later
+// angle sign closes the character interval.
+function markupSpaceEnd(text: string, start: number): number {
+  let i = start;
+  while (i < text.length && /[ \t\r\n\f]/.test(text.charAt(i))) i++;
+  return i;
+}
+function markupNameEnd(text: string, start: number): number {
+  const name = /^[\p{L}_:][\p{L}\p{N}\p{M}_.:-]*/u.exec(text.slice(start));
+  return name ? start + name[0].length : -1;
+}
+function completeReviewLabelTag(text: string, start: number, html: boolean): boolean {
+  let i = start + 1;
+  const closing = text[i] === '/';
+  if (closing) i++;
+  if (html && !/^[A-Za-z]/.test(text.slice(i))) return false;
+  i = markupNameEnd(text, i);
+  if (i < 0) return false;
+  if (closing) return text[markupSpaceEnd(text, i)] === '>';
+
+  while (i < text.length) {
+    if (text[i] === '>' || text.startsWith('/>', i)) return true;
+    const afterSpace = markupSpaceEnd(text, i);
+    if (afterSpace === i) return false;
+    i = afterSpace;
+    if (text[i] === '>' || text.startsWith('/>', i)) return true;
+
+    // A name must be followed by an actual separated attribute. In
+    // particular, a slash by itself is not an attribute or a closing token.
+    const attribute = html
+      ? /^[^ \t\r\n\f"'<>/=\u0000-\u001f\u007f]+/u.exec(text.slice(i))
+      : null;
+    const afterName = html ? (attribute ? i + attribute[0].length : -1) : markupNameEnd(text, i);
+    if (afterName < 0) return false;
+    const equals = markupSpaceEnd(text, afterName);
+    if (text[equals] !== '=') {
+      // Ordinary HTML permits valueless attributes. XML requires a quoted
+      // assignment. Do not swallow the separating whitespace for the next one.
+      if (!html) return false;
+      i = afterName;
+      continue;
+    }
+    i = markupSpaceEnd(text, equals + 1);
+    const quote = text[i];
+    if (quote === '"' || quote === "'") {
+      const end = text.indexOf(quote, i + 1);
+      if (end < 0 || (!html && text.slice(i + 1, end).includes('<'))) return false;
+      i = end + 1;
+      continue;
+    }
+    if (!html) return false;
+    // A regular unquoted HTML attribute value may include a slash; it
+    // cannot include whitespace, quotes, equals or angle delimiters.
+    const value = /^[^ \t\r\n\f"'`=<>\u0000-\u001f\u007f]+/u.exec(text.slice(i));
+    if (!value) return false;
+    i += value[0].length;
+  }
+  return false;
+}
+function completeReviewLabelDirective(text: string, start: number): boolean {
+  if (text.startsWith('<!--', start)) return text.indexOf('-->', start + 4) !== -1;
+  if (text.startsWith('<![CDATA[', start)) return text.indexOf(']]>', start + 9) !== -1;
+  if (text.startsWith('<?', start)) {
+    const end = markupNameEnd(text, start + 2);
+    return end >= 0 && (text.startsWith('?>', end) ||
+      (markupSpaceEnd(text, end) > end && text.indexOf('?>', end) !== -1));
+  }
+
+  // Recognize explicit markup declaration syntax, not every "<!" followed
+  // by prose. A quoted delimiter is not the end of a declaration.
+  const declaration = /^(?:<![Dd][Oo][Cc][Tt][Yy][Pp][Ee]|<!(?:ELEMENT|ATTLIST|ENTITY|NOTATION))(?=[ \t\r\n\f])/u
+    .exec(text.slice(start));
+  if (!declaration) return false;
+  let i = markupSpaceEnd(text, start + declaration[0].length);
+  if (declaration[0] === '<!ENTITY' && text[i] === '%') i = markupSpaceEnd(text, i + 1);
+  i = markupNameEnd(text, i);
+  if (i < 0 || (text[i] !== '>' && text[i] !== '[' && markupSpaceEnd(text, i) === i)) return false;
+  let quote: string | undefined;
+  for (; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) quote = undefined;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '>') return true;
+  }
+  return false;
+}
+function hasReviewLabelMarkup(text: string): boolean {
+  for (let i = text.indexOf('<'); i >= 0; i = text.indexOf('<', i + 1)) {
+    if (completeReviewLabelDirective(text, i) ||
+      completeReviewLabelTag(text, i, false) || completeReviewLabelTag(text, i, true)) return true;
+  }
+  return false;
+}
+// Full hierarchical URLs, www followed by hostname syntax (including
+// internationalized hosts), markup and control bytes remain disallowed.
+// A quoted/standalone www. with no host is just ordinary display text.
+const reviewLabel = z.string().min(1).max(200).refine((text) => text.length <= 200 && text.trim().length > 0 &&
+  !/[\u0000-\u001f\u007f]|[a-z][a-z0-9+.-]*:\/\//i.test(text) &&
+  !/www\.(?:[\p{L}\p{N}\p{M}_-]|%[0-9a-f]{2})/iu.test(text) &&
+  !hasOpaqueReviewLabelUrl(text) &&
+  !hasReviewLabelMarkup(text));
+const reviewFieldBase = { key: reviewKey, label: reviewLabel, required: z.boolean() };
+export const ProfessionalReviewPresentationField = z.discriminatedUnion('kind', [
+  z.strictObject({...reviewFieldBase, kind:z.literal('SINGLE_CHOICE'), options:z.array(z.strictObject({
+    value:z.string().min(1).max(120), label:reviewLabel,
+  })).min(1).max(16).refine(options=>new Set(options.map(option=>option.value)).size===options.length)}),
+  z.strictObject({...reviewFieldBase, kind:z.literal('TEXT'), maxLength:z.number().int().min(1).max(8000)}),
+]);
+export const ProfessionalReviewPresentationFields = z.array(ProfessionalReviewPresentationField).min(1).max(16)
+  .refine(fields=>new Set(fields.map(field=>field.key)).size===fields.length);
+const reviewEntryCommon = {
+  kind:z.literal('READY'), caseId:z.string().uuid(), expectedCaseVersion:z.number().int().min(1).max(PG_INTEGER_MAX),
+  expectedScenePackageVersion:z.literal('v1'), expectedNodeRevision:z.number().int().min(0).max(PG_INTEGER_MAX),
+  targetPersonId:z.string().uuid(), actorPersonId:z.string().uuid(),
+  professionalPackage:ProfessionalReviewPackageExpectation.extend({contentHash:z.string().regex(/^sha256:[a-f0-9]{64}$/)}),
+  fields:ProfessionalReviewPresentationFields,
+};
+export const DigitalUseReviewEntryResponse = z.discriminatedUnion('nodeCode', [
+  z.strictObject({...reviewEntryCommon,nodeCode:z.literal('A5001'),stream:z.literal('FAMILY_ALLIANCE_REVIEW'),
+    expectedSelectionRevision:z.number().int().min(1).max(PG_INTEGER_MAX),subject:A5001FamilyAllianceSubjectExpectation}),
+  z.strictObject({...reviewEntryCommon,nodeCode:z.literal('A5002'),stream:z.literal('PHONE_USE_CONTRACT_REVIEW'),
+    subject:A5002PhoneUseContractSubject}),
+]).refine(value=>value.nodeCode!=='A5001'||value.expectedSelectionRevision===value.subject.selectionRevision);

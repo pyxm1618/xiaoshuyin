@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type {
   ProfessionalReviewContentProvider,
   ProfessionalReviewPackageProof,
@@ -325,3 +326,41 @@ export const normalizedReviewResponse = Object.freeze({
   outcome: 'BETTER',
   note: 'Synthetic package-owned normalized test response.',
 });
+
+// Opt-in M2 technology-only provider. This is independent of the legacy opaque
+// fixtures above. Its immutable definition owns the technical response grammar.
+export function testPresentationPackage(stream: ProfessionalReviewStream, version = 'test-readable-v1') {
+  const packageId = stream === 'FAMILY_ALLIANCE_REVIEW' ? 'test:readable-alliance' : 'test:readable-contract';
+  const sourceRefs = ['test://m2-technical-presentation/' + stream + '/' + version];
+  const manifest = {
+    packageId, packageVersion: version, stream, scenePackageVersion: 'v1', audience: 'AUTHORIZED_PARENT',
+    sourceRefs,
+    fields: [
+      { key: 'outcome', label: '隔离技术测试：选择一个回答', required: true, kind: 'SINGLE_CHOICE',
+        options: ['BETTER', 'SAME', 'WORSE', 'UNCERTAIN'].map(value => ({value, label: value})) },
+      { key: 'note', label: '隔离技术测试：填写记录', required: true, kind: 'TEXT', maxLength: 8000 },
+    ],
+    responseContract: { kind: 'DECLARED_FIELDS_V1', textNormalization: 'TRIM' },
+  };
+  const presentationBytes = Buffer.from(JSON.stringify(manifest), 'utf8');
+  const contentHash = 'sha256:' + createHash('sha256').update(presentationBytes).digest('hex');
+  const identity = {packageId, packageVersion:version, contentHash};
+  const proof: ProfessionalReviewPackageProof = {...proofFor(stream,identity), sourceRefs};
+  return {identity,manifest, resolved: {proof, loadedContentHash: contentHash, presentationBytes,
+    validateAndNormalizeResponse }};
+}
+export class TestPresentationProfessionalReviewProvider implements ProfessionalReviewContentProvider {
+  readonly packages = new Map<ProfessionalReviewStream, ReturnType<typeof testPresentationPackage>>([
+    ['FAMILY_ALLIANCE_REVIEW',testPresentationPackage('FAMILY_ALLIANCE_REVIEW')],
+    ['PHONE_USE_CONTRACT_REVIEW',testPresentationPackage('PHONE_USE_CONTRACT_REVIEW')],
+  ]);
+  async selectCurrent({stream}: {stream:ProfessionalReviewStream,scenePackageVersion:string}) {
+    return this.packages.get(stream)?.identity ?? null;
+  }
+  async resolve(input: Parameters<ProfessionalReviewContentProvider['resolve']>[0]) {
+    const value=this.packages.get(input.stream);
+    return value && value.identity.packageId===input.packageId && value.identity.packageVersion===input.packageVersion && value.identity.contentHash===input.contentHash
+      ? value.resolved : null;
+  }
+  async revalidate(input: Parameters<ProfessionalReviewContentProvider['revalidate']>[0]) { return this.resolve(input); }
+}

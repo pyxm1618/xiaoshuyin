@@ -870,6 +870,23 @@ export async function updatePhoneUseContractDraft(
    commandType:'PHONE_USE_CONTRACT_DRAFT_SAVE',idempotencyKey:input.idempotencyKey,requestHash,
   },async()=>{
    await assertRecordedDigitalUseSolutionStage(tx, input.caseId, DIGITAL_USE_PACKAGE_VERSION);
+   // Compare only the JSONB material written by the CAS; stale or closed versions keep its 409.
+   if ((current.status === 'DRAFT' || current.status === 'PENDING_CONFIRMATION') &&
+       current.draft_revision === input.expectedDraftRevision) {
+     const { rows } = await tx.query<{ unchanged: boolean }>(
+       `SELECT ROW(contract_purpose, phone_use_rules, execution_period, parent_support_measures,
+                   supervision_measures, incentives, breach_responsibilities, dependency_refs)
+                 IS NOT DISTINCT FROM ROW($4::jsonb, $5::jsonb, $6::jsonb, $7::jsonb,
+                                          $8::jsonb, $9::jsonb, $10::jsonb, $11::jsonb) AS unchanged
+          FROM digital_use_contract_versions WHERE id = $1 AND case_id = $2 AND version = $3`,
+       [current.id, input.caseId, input.version,
+        JSON.stringify(term(input.terms.purpose)), JSON.stringify(term(input.terms.phoneUseRules)),
+        JSON.stringify(term(input.terms.executionPeriod)), JSON.stringify(term(input.terms.parentSupportMeasures)),
+        JSON.stringify(term(input.terms.supervisionMeasures)), JSON.stringify(term(input.terms.incentives)),
+        JSON.stringify(term(input.terms.breachResponsibilities)), JSON.stringify(input.dependencyRefs)]
+     );
+     if (rows[0]?.unchanged === true) throw contractError('PHONE_USE_CONTRACT_INVALID_PAYLOAD');
+   }
    const isRecovering = current.review_state === 'NEEDS_REVIEW';
    if (isRecovering) {
      await tx.query(`SELECT set_config('app.contract_draft_review_recovery', 'on', true)`);

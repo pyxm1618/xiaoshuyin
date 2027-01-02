@@ -36,6 +36,7 @@ import {
   TEST_A5001_PACKAGE,
   TEST_A5002_PACKAGE,
   TestProfessionalReviewContentProvider,
+  TestPresentationProfessionalReviewProvider,
   normalizedReviewResponse,
 } from '../support/digital-use-review-professional-content.js';
 
@@ -188,23 +189,36 @@ describe('Digital Use vertical convergence', () => {
   let noPublicationApp: FastifyInstance;
   let intakeFixture: Awaited<ReturnType<typeof prepareIntakeFixture>>;
   let productionBoundaryApp: FastifyInstance;
+  let readableReviewApp:FastifyInstance;
   let admin: pg.Pool;
   let appPool: pg.Pool;
   let migrator: pg.Client;
   let adapterAvailable = false;
   const professionalReviewProvider = new TestProfessionalReviewContentProvider();
+  const readableReviewProvider=new TestPresentationProfessionalReviewProvider();
+
+  let roleplayAdapterRef='test:vertical-roleplay-v1';
+  let rotateAdapterOnAvailability: string | null = null;
+  let rotateAdapterOnAuthority: { remaining: number; ref: string } | null = null;
+  const roleplayProfessionalSource={status:'APPROVED_PUBLISHED' as const,version:'test-professional-roleplay-v1',authorityRef:'test-authority:vertical-roleplay-v1'};
+  const roleplayBinding={modelRef:'test-model:vertical-v1',promptVersionRef:'test-prompt:vertical-v1',modelAuthorityRef:'test-authority:model:vertical-v1',promptAuthorityRef:'test-authority:prompt:vertical-v1'};
+  let rotateSourceOnAuthority: {remaining:number; apply:()=>void} | null=null;
 
   const roleplayAdapter: RoleplayAdapter = {
-    adapterRef: 'test:vertical-roleplay-v1',
+    get adapterRef(){return roleplayAdapterRef;},
     async isAvailable() {
+      if (rotateAdapterOnAvailability !== null) {
+        roleplayAdapterRef = rotateAdapterOnAvailability;
+        rotateAdapterOnAvailability = null;
+      }
       return adapterAvailable;
     },
     async createTurn(input) {
       return {
         simulatedParentOutput: `vertical-parent:${input.simulatedChildInput}`,
-        adapterRef: 'test:vertical-roleplay-v1',
-        modelRef: 'test-model:vertical-v1',
-        promptVersionRef: 'test-prompt:vertical-v1',
+        adapterRef:roleplayAdapterRef,
+        modelRef: input.expectedModelRef,
+        promptVersionRef: input.expectedPromptVersionRef,
       };
     },
   };
@@ -216,23 +230,20 @@ describe('Digital Use vertical convergence', () => {
       intakePublication,
       phoneUseContract: {
         roleplayAdapter,
-        roleplayProfessionalContent: {
-          status: 'APPROVED_PUBLISHED',
-          version: 'test-professional-roleplay-v1',
-          authorityRef: 'test-authority:vertical-roleplay-v1',
+        roleplayProfessionalContent: roleplayProfessionalSource,
+        roleplayModelPromptAuthority: async () => {
+          if (rotateAdapterOnAuthority !== null && --rotateAdapterOnAuthority.remaining === 0) {
+            roleplayAdapterRef = rotateAdapterOnAuthority.ref;
+            rotateAdapterOnAuthority = null;
+          }
+          if(rotateSourceOnAuthority!==null&&--rotateSourceOnAuthority.remaining===0){
+            const apply=rotateSourceOnAuthority.apply;rotateSourceOnAuthority=null;apply();
+          }
+          return {
+            model:{status:'CURRENT_APPROVED',modelRef:roleplayBinding.modelRef,authorityRef:roleplayBinding.modelAuthorityRef},
+            prompt:{status:'CURRENT_APPROVED',promptVersionRef:roleplayBinding.promptVersionRef,authorityRef:roleplayBinding.promptAuthorityRef},
+          };
         },
-        roleplayModelPromptAuthority: async () => ({
-          model: {
-            status: 'CURRENT_APPROVED',
-            modelRef: 'test-model:vertical-v1',
-            authorityRef: 'test-authority:model:vertical-v1',
-          },
-          prompt: {
-            status: 'CURRENT_APPROVED',
-            promptVersionRef: 'test-prompt:vertical-v1',
-            authorityRef: 'test-authority:prompt:vertical-v1',
-          },
-        }),
       },
       digitalUseReview: {
         professionalContent: professionalReviewProvider,
@@ -243,6 +254,8 @@ describe('Digital Use vertical convergence', () => {
     await noPublicationApp.ready();
     productionBoundaryApp = await buildApp({ intakePublication });
     await productionBoundaryApp.ready();
+    readableReviewApp=await buildApp({intakePublication,digitalUseReview:{professionalContent:readableReviewProvider}});
+    await readableReviewApp.ready();
     admin = createAdminPool();
     appPool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
     migrator = new pg.Client({
@@ -302,6 +315,7 @@ describe('Digital Use vertical convergence', () => {
     await admin.end().catch(() => undefined);
     await noPublicationApp.close();
     await productionBoundaryApp.close();
+    await readableReviewApp.close();
     await app.close();
   });
 
@@ -2739,6 +2753,36 @@ describe('Digital Use vertical convergence', () => {
     expect(casePhase.rows[0]?.phase).toBe('GOALS');
   });
 
+  it('M2 A5001 first read chooses an exact authorized presentation with no persisted review row',async()=>{
+    const f=await fixture('m2-a5001-readable');
+    await advanceToParallelLanes(f);
+    const path='/api/v1/cases/'+f.caseId+'/digital-use/review-entry/A5001';
+    const headers=auth(f.manager.token);
+    const early=await readableReviewApp.inject({method:'GET',url:path,headers});
+    expect(early.statusCode).toBe(409);
+    await completeCanonicalSleepRuntime(f);
+    const before=await admin.query('select * from scene_node_states where case_id=$1 order by id',[f.caseId]);
+    expect(before.rows.some(row=>row.node_code==='A5001')).toBe(false);
+    const defaultRead=await app.inject({method:'GET',url:path,headers});
+    expect(defaultRead.statusCode).toBe(503);
+    const read=await readableReviewApp.inject({method:'GET',url:path,headers});
+    expect(read.statusCode,read.body).toBe(200);
+    expect(read.headers['cache-control']).toBe('private, no-store');
+    const entry=read.json();
+    expect(entry).toMatchObject({caseId:f.caseId,actorPersonId:f.manager.personId,targetPersonId:f.targetPersonId,expectedNodeRevision:0,nodeCode:'A5001',kind:'READY'});
+    expect(entry.fields.map((field:any)=>field.key)).toEqual(['outcome','note']);
+    expect((await admin.query('select * from scene_node_states where case_id=$1 order by id',[f.caseId])).rows).toEqual(before.rows);
+    const {targetPersonId,expectedCaseVersion,expectedScenePackageVersion,expectedNodeRevision,expectedSelectionRevision,stream,subject,professionalPackage}=entry;
+    const response=await readableReviewApp.inject({method:'POST',url:'/api/v1/cases/'+f.caseId+'/scene/nodes/A5001/responses',
+      headers:commandHeaders(f.manager.token,'m2-readable-a5001'),payload:{targetPersonId,expectedCaseVersion,expectedScenePackageVersion,expectedNodeRevision,expectedSelectionRevision,
+        response:{kind:stream,subject,professionalPackage,packageResponse:{outcome:'SAME',note:'  explicit technical test input  '},evidenceRefs:[],provenance:[]}}});
+    expect(response.statusCode,response.body).toBe(200);
+    expect(response.json().artifacts.find((artifact:any)=>artifact.type==='DIGITAL_USE_A5001_EFFECT_EVALUATION')?.data).toMatchObject({
+      professionalPackage,submittedBy:{personId:f.manager.personId},completion:'REVIEW_COMPLETE'});
+    const after=await readableReviewApp.inject({method:'GET',url:path,headers});
+    expect(after.statusCode,after.body).toBe(200);expect(after.json().expectedNodeRevision).toBeGreaterThan(0);
+  });
+
   it('preserves a child’s recorded participation refusal while the parent continues Family Alliance', async () => {
     professionalReviewProvider.restore('FAMILY_ALLIANCE_REVIEW');
     const f = await fixture('phase3-declined-alliance');
@@ -2909,6 +2953,144 @@ describe('Digital Use vertical convergence', () => {
     }
   });
 
+  it('M2 A4003 START requires the same currently available persistable adapter identity, without changing the frozen create command', async () => {
+    const previousAvailability=adapterAvailable, previousRef=roleplayAdapterRef;
+    adapterAvailable=true;
+    try{
+      const f=await fixture('m2-roleplay-adapter-durable-identity');
+      await advanceToParallelLanes(f);
+      await respondNode(f,'A4001',{contentVersion:'phone-use-contract-v1',answers:[true,false,false,false,false]});
+      await respondNode(f,'A4002',{contentVersion:'phone-use-contract-v1',action:'ACKNOWLEDGE_TEMPLATE'});
+      const scene=await getScene(f),path='/api/v1/cases/'+f.caseId+'/digital-use/roleplays';
+      const snapshot=async()=>{
+        const out:Record<string,unknown>={};
+        for(const t of ['roleplay_sessions','roleplay_turns','scene_node_states','scene_artifacts','case_events'])
+          out[t]=(await admin.query('select to_jsonb(t) as row from '+t+' t where case_id=$1 order by id',[f.caseId])).rows;
+        out.audit=(await admin.query('select * from business_audit_events where family_id=$1 order by id',[f.familyId])).rows;
+        out.idempotency=(await admin.query('select * from idempotency_keys where actor_account_id=$1 order by id',[f.manager.accountId])).rows;
+        return out;
+      };
+      const read=async(sessionId?:string)=>{
+        const before=await snapshot();
+        const r=await app.inject({method:'GET',url:path+'/entry'+(sessionId?'?sessionId='+sessionId:''),headers:auth(f.manager.token)});
+        expect(r.statusCode,r.body).toBe(200);expect(r.headers['cache-control']).toBe('private, no-store');
+        expect(await snapshot()).toEqual(before);return r.json();
+      };
+      const held=async()=>{
+        const result=await read();expect(result).toMatchObject({kind:'HOLD',reasonCode:'DOWNSTREAM_AI_UNAVAILABLE'});
+        expect(result).not.toHaveProperty('mode');expect(result).not.toHaveProperty('session');expect(result).not.toHaveProperty('professionalContentVersion');
+        expect((await getScene(f)).nodes.some((n:any)=>n.nodeCode==='A4004')).toBe(false);
+      };
+      const create=()=>app.inject({method:'POST',url:path,headers:commandHeaders(f.manager.token,crypto.randomUUID()),payload:{
+        expectedCaseVersion:scene.caseVersion,professionalContentVersion:'test-professional-roleplay-v1',
+      }});
+      for(const invalid of ['', 'x'.repeat(257),'𐀀'.repeat(257),'x\0y','x\ud800']){
+        roleplayAdapterRef=invalid;await held();
+        // Exclude lossy UTF-16 from the old command exercise: node-pg may
+        // encode a replacement scalar; the read must never promise that identity.
+        if(invalid!=='x\ud800'){
+          const before=await snapshot();const old=await create();
+          expect(old.statusCode,old.body).toBe(500);expect(old.json().code).toBe('INTERNAL_ERROR');
+          expect(await snapshot()).toEqual(before);
+        }
+      }
+      for(const later of ['','test:another-valid-adapter']){
+        roleplayAdapterRef=previousRef;rotateAdapterOnAvailability=later;await held();
+        roleplayAdapterRef=previousRef;rotateAdapterOnAuthority={remaining:3,ref:later};await held();
+      }
+      // PostgreSQL UTF8 text length counts Unicode scalars, not JS UTF16 units
+      // or grapheme clusters. A space is a legal length-one stored identity;
+      // this tests storage compatibility, not a new naming convention.
+      for(const legal of [' ','𐀀'.repeat(256),previousRef]){
+        roleplayAdapterRef=legal;
+        const ready=await read();expect(ready).toMatchObject({kind:'READY',mode:'START'});
+        const created=await create();expect(created.statusCode,created.body).toBe(201);
+        expect(created.json().adapterRef).toBe(legal);
+        const stored=await admin.query('select adapter_ref,length(adapter_ref) as characters from roleplay_sessions where id=$1',[created.json().id]);
+        expect(stored.rows).toEqual([{adapter_ref:legal,characters:[...legal].length}]);
+        expect(await read(created.json().id)).toMatchObject({kind:'READY',mode:'RESUME',session:{id:created.json().id,revision:created.json().revision}});
+      }
+      expect((await getScene(f)).nodes.some((n:any)=>n.nodeCode==='A4004')).toBe(false);
+    }finally{
+      adapterAvailable=previousAvailability;roleplayAdapterRef=previousRef;
+      rotateAdapterOnAvailability=null;rotateAdapterOnAuthority=null;
+    }
+  });
+
+  it('M2 A4003 capability verifies durable professional version and every persisted current Model/Prompt reference without changing prior commands',async()=>{
+    const previousAvailability=adapterAvailable,priorSource={...roleplayProfessionalSource},priorBinding={...roleplayBinding};
+    adapterAvailable=true;
+    try{
+      const f=await fixture('m2-roleplay-current-persisted-sources');
+      await advanceToParallelLanes(f);
+      await respondNode(f,'A4001',{contentVersion:'phone-use-contract-v1',answers:[true,false,false,false,false]});
+      await respondNode(f,'A4002',{contentVersion:'phone-use-contract-v1',action:'ACKNOWLEDGE_TEMPLATE'});
+      const scene=await getScene(f),path='/api/v1/cases/'+f.caseId+'/digital-use/roleplays';
+      const snap=async()=>{
+        const out:Record<string,unknown>={};
+        for(const t of ['roleplay_sessions','roleplay_turns','scene_node_states','scene_artifacts','case_events'])
+          out[t]=(await admin.query('select to_jsonb(t) as row from '+t+' t where case_id=$1 order by id',[f.caseId])).rows;
+        out.audit=(await admin.query('select * from business_audit_events where family_id=$1 order by id',[f.familyId])).rows;
+        out.idempotency=(await admin.query('select * from idempotency_keys where actor_account_id=$1 order by id',[f.manager.accountId])).rows;return out;
+      };
+      const read=async(sessionId?:string,expectedStatus=200)=>{
+        const before=await snap();const r=await app.inject({method:'GET',url:path+'/entry'+(sessionId?'?sessionId='+sessionId:''),headers:auth(f.manager.token)});
+        expect(r.statusCode,r.body).toBe(expectedStatus);expect(r.headers['cache-control']).toBe('private, no-store');expect(await snap()).toEqual(before);return r.json();
+      };
+      const held=async(reason:string,sessionId?:string)=>{
+        const result=await read(sessionId);expect(result).toMatchObject({kind:'HOLD',reasonCode:reason});
+        expect(result).not.toHaveProperty('professionalContentVersion');expect(result).not.toHaveProperty('mode');expect(result).not.toHaveProperty('session');
+        expect((await getScene(f)).nodes.some((n:any)=>n.nodeCode==='A4004')).toBe(false);
+      };
+      const create=async(version:string)=>app.inject({method:'POST',url:path,headers:commandHeaders(f.manager.token,crypto.randomUUID()),payload:{expectedCaseVersion:scene.caseVersion,professionalContentVersion:version}});
+      for(const invalid of ['一月试用版\0','一月试用版\ud800','','   ','中'.repeat(129),'𐀀'.repeat(65)]){
+        roleplayProfessionalSource.version=invalid;await held('PROFESSIONAL_CONTENT_UNAVAILABLE');
+      }
+      const bad='一月试用版\0';roleplayProfessionalSource.version=bad;const prior=await snap();
+      const old=await create(bad);expect(old.statusCode,old.body).toBe(500);expect(old.json().code).toBe('INTERNAL_ERROR');expect(await snap()).toEqual(prior);
+      for(const good of ['一月试用版','中'.repeat(128),'𐀀'.repeat(64)]){
+        roleplayProfessionalSource.version=good;
+        const ready=await read();expect(ready).toMatchObject({kind:'READY',mode:'START',professionalContentVersion:good});
+        const started=await create(ready.professionalContentVersion);expect(started.statusCode,started.body).toBe(201);expect(started.json().professionalContentVersion).toBe(good);
+        const persisted=await admin.query('select professional_content_version,length(professional_content_version) as chars from roleplay_sessions where id=$1',[started.json().id]);
+        expect(persisted.rows).toEqual([{professional_content_version:good,chars:[...good].length}]);
+        roleplayProfessionalSource.version=bad;expect((await read(started.json().id,409)).code).toBe('PHONE_USE_CONTRACT_PACKAGE_DRIFT');
+        roleplayProfessionalSource.version=good;expect(await read(started.json().id)).toMatchObject({kind:'READY',mode:'RESUME',professionalContentVersion:good});
+      }
+      Object.assign(roleplayProfessionalSource,priorSource);
+      for(const key of Object.keys(roleplayBinding) as (keyof typeof roleplayBinding)[]){
+        for(const invalid of ['来源\0','来源\ud800']){
+          Object.assign(roleplayBinding,priorBinding);roleplayBinding[key]=invalid;await held('DOWNSTREAM_AI_UNAVAILABLE');
+        }
+        Object.assign(roleplayBinding,priorBinding);
+        rotateSourceOnAuthority={remaining:3,apply:()=>{roleplayBinding[key]='来源\0';}};await held('DOWNSTREAM_AI_UNAVAILABLE');
+      }
+      Object.assign(roleplayBinding,priorBinding);rotateSourceOnAuthority={remaining:3,apply:()=>{roleplayProfessionalSource.version=bad;}};await held('PROFESSIONAL_CONTENT_UNAVAILABLE');
+      Object.assign(roleplayProfessionalSource,priorSource);
+      // Existing source refs are unbounded PG text/JSONB, not the bounded
+      // session identifiers; preserve legitimate non-English long identifiers.
+      Object.assign(roleplayBinding,{modelRef:'模型'.repeat(150),promptVersionRef:'提示词一月版',modelAuthorityRef:'模型来源一月版',promptAuthorityRef:'提示词来源'.repeat(80)});
+      const ready=await read();expect(ready).toMatchObject({kind:'READY',mode:'START'});
+      const started=await create(ready.professionalContentVersion);expect(started.statusCode,started.body).toBe(201);
+      const session=started.json();
+      const rounds=[];
+      for(const input of ['隔离技术合成练习第一轮','隔离技术合成练习第二轮']){
+        const turn=await app.inject({method:'POST',url:path+'/'+session.id+'/turns',headers:commandHeaders(f.manager.token,crypto.randomUUID()),payload:{expectedCaseVersion:scene.caseVersion,expectedSessionRevision:session.revision,simulatedChildInput:input}});
+        expect(turn.statusCode,turn.body).toBe(201);expect(turn.json()).toMatchObject({modelRef:roleplayBinding.modelRef,promptVersionRef:roleplayBinding.promptVersionRef});rounds.push(turn.json());
+      }
+      const rated=await app.inject({method:'POST',url:path+'/'+session.id+'/rate',headers:commandHeaders(f.manager.token,crypto.randomUUID()),payload:{expectedCaseVersion:scene.caseVersion,turnId:rounds[0].id,rating:4}});expect(rated.statusCode,rated.body).toBe(200);
+      const current=await getScene(f);
+      const selected=await app.inject({method:'POST',url:path+'/'+session.id+'/select',headers:commandHeaders(f.manager.token,crypto.randomUUID()),payload:{expectedCaseVersion:current.caseVersion,expectedSessionRevision:session.revision,turnId:rounds[0].id,expectedNodeRevision:current.nodes.find((x:any)=>x.nodeCode==='A4003').revision}});
+      expect(selected.statusCode,selected.body).toBe(200);
+      const artifact=(await admin.query("select data from scene_artifacts where case_id=$1 and artifact_type='PHONE_USE_ROLEPLAY_SELECTION' order by revision desc limit 1",[f.caseId])).rows[0].data;
+      expect(artifact).toMatchObject(roleplayBinding);
+      roleplayProfessionalSource.version=bad;roleplayBinding.modelRef='来源\0';
+      expect(await read()).toMatchObject({kind:'HISTORY'});
+    }finally{
+      adapterAvailable=previousAvailability;Object.assign(roleplayProfessionalSource,priorSource);Object.assign(roleplayBinding,priorBinding);rotateSourceOnAuthority=null;
+    }
+  });
+
   it('preserves the canonical roleplay and formal Contract path through A5002 without admin SQL business-state fabrication', async () => {
     professionalReviewProvider.restore('PHONE_USE_CONTRACT_REVIEW');
     adapterAvailable = true;
@@ -2925,6 +3107,15 @@ describe('Digital Use vertical convergence', () => {
     });
 
     const beforeRoleplay = await getScene(f);
+    const roleplayEntryPath='/api/v1/cases/'+f.caseId+'/digital-use/roleplays/entry';
+    const beforeEntry=await admin.query('select * from roleplay_sessions where case_id=$1',[f.caseId]);
+    const roleplayEntry=await app.inject({method:'GET',url:roleplayEntryPath,headers:auth(f.manager.token)});
+    expect(roleplayEntry.statusCode,roleplayEntry.body).toBe(200);
+    expect(roleplayEntry.headers['cache-control']).toBe('private, no-store');
+    expect(roleplayEntry.json()).toMatchObject({kind:'READY',mode:'START',professionalContentVersion:'test-professional-roleplay-v1'});
+    const heldEntry=await productionBoundaryApp.inject({method:'GET',url:roleplayEntryPath,headers:auth(f.manager.token)});
+    expect(heldEntry.statusCode,heldEntry.body).toBe(200);expect(heldEntry.json()).toMatchObject({kind:'HOLD',reasonCode:'PROFESSIONAL_CONTENT_UNAVAILABLE'});
+    expect((await admin.query('select * from roleplay_sessions where case_id=$1',[f.caseId])).rows).toEqual(beforeEntry.rows);
     const created = await app.inject({
       method: 'POST',
       url: `/api/v1/cases/${f.caseId}/digital-use/roleplays`,
@@ -2938,6 +3129,34 @@ describe('Digital Use vertical convergence', () => {
       },
     });
     expect(created.statusCode, created.body).toBe(201);
+    const resumeEntry=await app.inject({method:'GET',url:roleplayEntryPath+'?sessionId='+created.json().id,headers:auth(f.manager.token)});
+    expect(resumeEntry.statusCode,resumeEntry.body).toBe(200);expect(resumeEntry.json()).toMatchObject({kind:'READY',mode:'RESUME',session:{id:created.json().id,revision:created.json().revision}});
+    const driftSnapshot=async()=>{
+      const out:Record<string,unknown>={};
+      for(const table of ['roleplay_sessions','roleplay_turns','scene_node_states','scene_artifacts','case_events'])
+        out[table]=(await admin.query('select to_jsonb(t) as row from '+table+' t where case_id=$1 order by id',[f.caseId])).rows;
+      out.audit=(await admin.query('select * from business_audit_events where family_id=$1 order by id',[f.familyId])).rows;
+      out.idempotency=(await admin.query('select * from idempotency_keys where actor_account_id=$1 order by id',[f.manager.accountId])).rows;
+      return out;
+    };
+    const initial=await driftSnapshot();
+    try{
+      // Same actor, case and content authority; the operational fixture now
+      // exposes an incompatible adapter. The old session identity is immutable.
+      roleplayAdapterRef='test:vertical-roleplay-v2';
+      const drifted=await app.inject({method:'GET',url:roleplayEntryPath+'?sessionId='+created.json().id,headers:auth(f.manager.token)});
+      expect(drifted.statusCode,drifted.body).toBe(409);
+      expect(drifted.json().code).toBe('PHONE_USE_CONTRACT_PACKAGE_DRIFT');
+      expect(drifted.headers['cache-control']).toBe('private, no-store');
+      expect(await driftSnapshot()).toStrictEqual(initial);
+      const refused=await app.inject({method:'POST',url:'/api/v1/cases/'+f.caseId+'/digital-use/roleplays/'+created.json().id+'/turns',
+        headers:commandHeaders(f.manager.token,'m2-roleplay-drift-adapter'),payload:{expectedCaseVersion:beforeRoleplay.caseVersion,expectedSessionRevision:created.json().revision,simulatedChildInput:'Explicit synthetic drift control'}});
+      expect(refused.statusCode,refused.body).toBe(409);expect(refused.json().code).toBe('PHONE_USE_CONTRACT_PACKAGE_DRIFT');
+      expect(await driftSnapshot()).toStrictEqual(initial);
+    }finally{roleplayAdapterRef='test:vertical-roleplay-v1';}
+    const recovered=await app.inject({method:'GET',url:roleplayEntryPath+'?sessionId='+created.json().id,headers:auth(f.manager.token)});
+    expect(recovered.statusCode,recovered.body).toBe(200);expect(recovered.json()).toStrictEqual(resumeEntry.json());
+
 
     const turn = await app.inject({
       method: 'POST',
@@ -3008,6 +3227,14 @@ describe('Digital Use vertical convergence', () => {
     const replay = await select(turn.json().id, 'phase3-roleplay-selection');
     expect(replay.statusCode, replay.body).toBe(200);
     expect(replay.json()).toEqual(selected.json());
+    const historyEntry=await app.inject({method:'GET',url:roleplayEntryPath,headers:auth(f.manager.token)});
+    expect(historyEntry.statusCode,historyEntry.body).toBe(200);expect(historyEntry.json().kind).toBe('HISTORY');
+    try{
+      roleplayAdapterRef='test:vertical-roleplay-v2';
+      const historic=await app.inject({method:'GET',url:roleplayEntryPath,headers:auth(f.manager.token)});
+      expect(historic.statusCode,historic.body).toBe(200);expect(historic.json()).toStrictEqual(historyEntry.json());
+    }finally{roleplayAdapterRef='test:vertical-roleplay-v1';}
+
 
     scene = await respondNode(f, 'A4004', { tool: 'DURATION' });
     expect(scene.nodes.find((node: any) => node.nodeCode === 'A4005')?.status)
@@ -3195,6 +3422,10 @@ describe('Digital Use vertical convergence', () => {
     expect(scene.nodes.find((node: any) => node.nodeCode === 'A4011')?.status)
       .toBe('AVAILABLE');
     const a5002 = scene.nodes.find((node: any) => node.nodeCode === 'A5002');
+    const reviewEntryPath='/api/v1/cases/'+f.caseId+'/digital-use/review-entry/A5002';
+    const reviewEntry=await readableReviewApp.inject({method:'GET',url:reviewEntryPath,headers:auth(f.manager.token)});
+    expect(reviewEntry.statusCode,reviewEntry.body).toBe(200);
+    expect(reviewEntry.json()).toMatchObject({kind:'READY',expectedNodeRevision:0,subject:{contractId:childContract.id,contractVersion:1,contractRevision:2}});
     const review = await app.inject({
       method: 'POST',
       url: `/api/v1/cases/${f.caseId}/scene/nodes/A5002/responses`,
@@ -3294,7 +3525,31 @@ describe('Digital Use vertical convergence', () => {
         path.includes('/digital-use/contract/') ||
         path.includes('/digital-use/roleplays')
     );
-    expect(phoneOperations).toHaveLength(14);
+    // The original fourteen Phone Contract / Roleplay paths remain exact;
+    // G2 adds only the adult roleplay entry GET. A5001/A5002 review-entry
+    // remains a separate Assessment operation, not a Phone Contract route.
+    const roleplayEntryPath = '/api/v1/cases/{id}/digital-use/roleplays/entry';
+    expect(phoneOperations.filter(([path]) => path !== roleplayEntryPath)).toHaveLength(14);
+    expect(phoneOperations).toHaveLength(15);
+    expect(phoneOperations.flatMap(([path, methods]) =>
+      Object.entries(methods).map(([method, operation]) => `${method.toUpperCase()} ${path} ${operation.operationId}`)
+    ).sort()).toEqual([
+      'GET /api/v1/cases/{id}/digital-use/contract/template getPhoneUseContractTemplate',
+      'GET /api/v1/cases/{id}/digital-use/contract/examples getPhoneUseContractExamples',
+      'GET /api/v1/cases/{id}/digital-use/contract/current getCurrentPhoneUseContract',
+      'GET /api/v1/cases/{id}/digital-use/contract/current/versions getCurrentPhoneUseContractVersions',
+      'POST /api/v1/cases/{id}/digital-use/contract/drafts createPhoneUseContractDraft',
+      'PATCH /api/v1/cases/{id}/digital-use/contract/drafts/{version} updatePhoneUseContractDraft',
+      'POST /api/v1/cases/{id}/digital-use/contract/{version}/confirm confirmPhoneUseContractVersion',
+      'POST /api/v1/cases/{id}/digital-use/contract/{version}/revise revisePhoneUseContractVersion',
+      'POST /api/v1/cases/{id}/digital-use/contract/{version}/review reviewPhoneUseContractVersion',
+      'GET /api/v1/cases/{id}/digital-use/contract/faq getPhoneUseContractFaq',
+      'POST /api/v1/cases/{id}/digital-use/roleplays createPhoneUseRoleplay',
+      'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/turns addPhoneUseRoleplayTurn',
+      'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate ratePhoneUseRoleplayTurn',
+      'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select selectPhoneUseRoleplayTurn',
+      'GET /api/v1/cases/{id}/digital-use/roleplays/entry getPhoneUseRoleplayEntry',
+    ].sort());
     expect(generated.paths['/api/v1/cases/{id}/digital-use/contract/current/versions'])
       .toEqual({ get: expect.objectContaining({ operationId: 'getCurrentPhoneUseContractVersions' }) });
 
@@ -3368,6 +3623,35 @@ describe('Digital Use vertical convergence', () => {
     });
     expect(malformedTurn.statusCode, malformedTurn.body).toBe(422);
     expect(malformedTurn.json().code).toBe('VALIDATION_ERROR');
+
+    // New read contracts retain the original strict runtime validation and
+    // the separate authorization boundary; invalid query/enum cannot open a node.
+    for (const suffix of [
+      'roleplays/entry?sessionId=not-a-uuid',
+      'roleplays/entry?unexpected=true',
+      'review-entry/A5001?unexpected=true',
+      'review-entry/A4003',
+    ]) {
+      const malformedRead = await app.inject({
+        method: 'GET',
+        url: `/api/v1/cases/${f.caseId}/digital-use/${suffix}`,
+        headers: auth(f.manager.token),
+      });
+      expect(malformedRead.statusCode, malformedRead.body).toBe(422);
+      expect(malformedRead.json().code).toBe('VALIDATION_ERROR');
+      expect(malformedRead.headers['cache-control']).toBe('private, no-store');
+      expect(malformedRead.json()).not.toHaveProperty('fields');
+      expect(malformedRead.json()).not.toHaveProperty('session');
+      expect(malformedRead.json()).not.toHaveProperty('subject');
+      expect(malformedRead.json()).not.toHaveProperty('professionalPackage');
+    }
+    for (const suffix of ['roleplays/entry', 'review-entry/A5001']) {
+      const unauthenticatedRead = await app.inject({
+        method: 'GET', url: `/api/v1/cases/${f.caseId}/digital-use/${suffix}`,
+      });
+      expect(unauthenticatedRead.statusCode, unauthenticatedRead.body).toBe(401);
+      expect(unauthenticatedRead.json().code).toBe('UNAUTHENTICATED');
+    }
 
     const unknownCase = await app.inject({
       method: 'GET',

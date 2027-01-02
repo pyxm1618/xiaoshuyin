@@ -703,3 +703,121 @@ function roleplayTurnDto(row:Awaited<ReturnType<typeof insertRoleplayTurn>>){
   userRating:row.user_rating,createdAt:new Date(row.created_at).toISOString(),
  };
 }
+
+// PostgreSQL UTF8 text and JSONB cannot retain NUL or an unpaired
+// surrogate. Check already-known resource identities without changing their
+// spelling, or imposing a new naming/length convention.
+function losslessRoleplayPgText(ref:unknown):ref is string {
+ return typeof ref==='string'&&ref.isWellFormed()&&!ref.includes('\0');
+}
+// Migration 017 stores adapter_ref as PostgreSQL UTF8 text of 1–256
+// characters. Count Unicode scalars, not UTF16 units or bytes.
+function persistableRoleplayAdapterRef(ref:unknown):ref is string {
+ if(!losslessRoleplayPgText(ref))return false;
+ let characters=0;
+ for(const _ of ref)if(++characters>256)return false;
+ return characters>0;
+}
+
+/** Read capability only. No roleplay or progression command is executed here. */
+export async function getPhoneUseRoleplayEntry(
+ pool:pg.Pool,
+ input:Pick<RoleplayCommandContext,'actor'|'familyId'|'caseId'>&{sessionId?:string},
+ adapter:RoleplayAdapter=unavailableProductionRoleplayAdapter,
+ professionalContentAuthority?:RoleplayProfessionalContentAuthority,
+ modelPromptAuthorityProvider?:RoleplayModelPromptAuthorityProvider
+){
+ return withRlsTransaction(pool,{
+  familyId:input.familyId,accountId:input.actor.accountId,personId:input.actor.personId,purpose:'FAMILY_MANAGEMENT',
+ },async tx=>{
+  const caseRow=await lockRoleplayAuthority(tx,input);
+  if(isSafetyHoldStatus(caseRow.status))throw roleplayError('SAFETY_HOLD_BLOCKED');
+  await assertRoleplayCompliance(tx,input.actor.personId);
+  const exact={caseId:input.caseId,expectedCaseVersion:caseRow.version};
+  const {scene}=await resolveRoleplayExecution(tx,exact,caseRow,true);
+  const common={caseId:input.caseId,caseVersion:caseRow.version,nodeCode:'A4003' as const,
+   nodeRevision:scene.revision,scenePackageVersion:DIGITAL_USE_PACKAGE_VERSION};
+  const session=input.sessionId===undefined?null:await requireRoleplaySessionScope(tx,{...input,sessionId:input.sessionId},true);
+  if(scene.status==='COMPLETED'){
+   const artifact=await getLatestSceneArtifact(tx,input.caseId,'PHONE_USE_ROLEPLAY_SELECTION');
+   const data=artifact?.data;
+   if(!artifact||artifact.family_id!==input.familyId||artifact.case_id!==input.caseId||
+      artifact.owner_person_id!==input.actor.personId||artifact.source_node_code!=='A4003'||
+      artifact.scene_package_version!==DIGITAL_USE_PACKAGE_VERSION||artifact.schema_version!=='v1'||
+      !scene.output_refs.some(ref=>ref.type==='SCENE_ARTIFACT'&&ref.id===artifact.id)||
+      !data||data.provenance!=='SIMULATION'||data.actorPersonId!==input.actor.personId||
+      typeof data.roleplaySessionId!=='string'||typeof data.selectedTurnId!=='string'||
+      typeof data.roundNumber!=='number'||!Number.isSafeInteger(data.roundNumber)||data.roundNumber<1||
+      typeof data.professionalContentVersion!=='string'||!data.professionalContentVersion.trim()||
+      (session!==null&&session.id!==data.roleplaySessionId))throw roleplayError('SCENE_NODE_UNREACHABLE');
+   const selected=await requireRoleplaySessionScope(tx,{...input,sessionId:data.roleplaySessionId});
+   if(selected.status!=='COMPLETED'||selected.selected_turn_id!==data.selectedTurnId||
+      selected.professional_content_version!==data.professionalContentVersion||
+      selected.scene_package_version!==DIGITAL_USE_PACKAGE_VERSION)throw roleplayError('SCENE_NODE_UNREACHABLE');
+   await assertRoleplayCompliance(tx,input.actor.personId);
+   await resolveRoleplayExecution(tx,exact,caseRow,true);
+   return {...common,kind:'HISTORY' as const,reference:{artifactId:artifact.id,revision:artifact.revision,
+    roundNumber:data.roundNumber,professionalContentVersion:data.professionalContentVersion}};
+  }
+  if(session&&session.status!=='OPEN')throw roleplayError('PHONE_USE_CONTRACT_STALE_REVISION');
+  const currentProfessional=()=>{
+   const authority=professionalContentAuthority;
+   if(authority?.status!=='APPROVED_PUBLISHED')return null;
+   const {version,authorityRef}=authority;
+   // The existing CREATE request has a 128 UTF16-unit bound; a new session
+   // must also retain the exact version in PostgreSQL. OPEN still uses its
+   // existing persisted version/authority drift rule, not a new start gate.
+   if(typeof version!=='string'||!version.trim()||version.length>128||
+      typeof authorityRef!=='string'||!authorityRef.trim()||
+      (session===null&&!losslessRoleplayPgText(version)))return null;
+   return {version,authorityRef};
+  };
+  const content=currentProfessional();
+  const hold=(reasonCode:'PROFESSIONAL_CONTENT_UNAVAILABLE'|'DOWNSTREAM_AI_UNAVAILABLE')=>({...common,kind:'HOLD' as const,reasonCode});
+  if(!content)return hold('PROFESSIONAL_CONTENT_UNAVAILABLE');
+  if(session)assertRoleplaySessionCurrent(session,professionalContentAuthority);
+  // A saved OPEN session is tied to the adapter provenance recorded at creation.
+  // Capability reads cannot promise a resume that the existing write must reject.
+  const assertResumeAdapter=()=>{
+   if(session&&adapter.adapterRef!==session.adapter_ref)
+    throw roleplayError('PHONE_USE_CONTRACT_PACKAGE_DRIFT','Roleplay adapter provenance drift');
+  };
+  assertResumeAdapter();
+  // A new session has no persisted adapter identity yet. The availability
+  // checks must describe the same durable registration we promise at release.
+  const startAdapterRef=session===null?adapter.adapterRef:null;
+  if(session===null&&!persistableRoleplayAdapterRef(startAdapterRef))return hold('DOWNSTREAM_AI_UNAVAILABLE');
+  const sameStartAdapter=()=>session!==null||adapter.adapterRef===startAdapterRef;
+  const binding=async()=>{
+   try{
+    const current=await resolveCurrentRoleplayModelPromptAuthority(modelPromptAuthorityProvider);
+    // CREATE binds these four identities by hash. The existing TURN stores
+    // model/prompt refs as PG text and SELECT stores all four in JSONB.
+    // A known impossible identity is not a usable live practice capability.
+    return current&&losslessRoleplayPgText(current.modelRef)&&losslessRoleplayPgText(current.promptVersionRef)&&
+      losslessRoleplayPgText(current.modelAuthorityRef)&&losslessRoleplayPgText(current.promptAuthorityRef)?current:null;
+   }catch{return null;}
+  };
+  const available=async(authority:CurrentRoleplayModelPromptBinding)=>{
+   if(!sameStartAdapter())return false;
+   try{return await adapterAvailable(adapter,content.version,authority)===true&&sameStartAdapter();}catch{return false;}
+  };
+  const first=await binding();
+  if(!first||!await available(first))return hold('DOWNSTREAM_AI_UNAVAILABLE');
+  // Resume/Start must still match the same authority after the availability await.
+  const last=await binding();
+  if(!last||!sameModelPromptBinding(first,last)||!await available(last))return hold('DOWNSTREAM_AI_UNAVAILABLE');
+  await assertRoleplayCompliance(tx,input.actor.personId);
+  await resolveRoleplayExecution(tx,exact,caseRow);
+  const finalBinding=await binding();
+  const finalContent=currentProfessional();
+  if(!finalContent||finalContent.version!==content.version||finalContent.authorityRef!==content.authorityRef)return hold('PROFESSIONAL_CONTENT_UNAVAILABLE');
+  if(!finalBinding||!sameModelPromptBinding(first,finalBinding))return hold('DOWNSTREAM_AI_UNAVAILABLE');
+  // Availability/model checks may await an owner-controlled capability change.
+  assertResumeAdapter();
+  if(!sameStartAdapter())return hold('DOWNSTREAM_AI_UNAVAILABLE');
+  return session
+   ?{...common,kind:'READY' as const,mode:'RESUME' as const,professionalContentVersion:content.version,session:{id:session.id,revision:session.revision}}
+   :{...common,kind:'READY' as const,mode:'START' as const,professionalContentVersion:content.version};
+ });
+}

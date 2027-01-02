@@ -99,6 +99,8 @@ import { buildOwnedDigitalUseRecheckCandidate,
 import type { PreparedPresentProblemFormulation } from './problem-formulations.js';
 import {
   executeFamilyAllianceNodeInTransaction,
+  pinAndAssertFamilyAllianceGates,
+  revalidateFamilyAllianceGates,
 } from './digital-use-family-alliance.js';
 import {
   assertCurrentDigitalUseProblemFormulation,
@@ -109,13 +111,16 @@ import {
 import {
   executeA5001ReviewInTransaction,
   prepareA5001ReviewFingerprintInTransaction,
+  readA5001EntrySubject,
 } from './digital-use-family-alliance-review.js';
 import {
   executeA5002ReviewInTransaction,
   prepareA5002ReviewFingerprintInTransaction,
+  readA5002EntrySubject,
 } from './digital-use-phone-contract-review.js';
 import {
   unavailableProductionProfessionalReviewContentProvider,
+  readCurrentProfessionalReviewPresentation,
   type ProfessionalReviewContentProvider,
 } from './digital-use-review-professional-content.js';
 
@@ -611,7 +616,7 @@ function parseContinueAfterAdviceInstruction(
 
 async function authorizeDigitalUseNodeResponse(
   tx: pg.PoolClient,
-  input: CompleteDigitalUseNodeInput
+  input: Pick<CompleteDigitalUseNodeInput,'actor'|'familyId'|'caseId'>
 ): Promise<void> {
   try {
     await requireFamilyAction(tx, {
@@ -2184,4 +2189,61 @@ export async function completeDigitalUseNodeResponse(
     if (input.nodeCode === 'A4011' && input.response['action'] === 'EXECUTION_FEEDBACK') rethrowFeedbackFailure(error);
     throw error;
   });
+}
+
+/** Independent first/reentry read; an absent node requires expected revision 0,
+ * never materializing a Scene node or success receipt for a GET. */
+export async function getDigitalUseReviewEntry(
+ pool:pg.Pool,input:Pick<CompleteDigitalUseNodeInput,'actor'|'familyId'|'caseId'>&{nodeCode:'A5001'|'A5002'},
+ provider:ProfessionalReviewContentProvider=unavailableProductionProfessionalReviewContentProvider
+){
+ try{return await withRlsTransaction(pool,{accountId:input.actor.accountId,personId:input.actor.personId,
+  familyId:input.familyId,purpose:'FAMILY_MANAGEMENT'},async tx=>{
+  await authorizeDigitalUseNodeResponse(tx,input);
+  if(!await lockFamilyForPrimaryDecision(tx,input.familyId))throw nodeError('CASE_NOT_FOUND');
+  const row=await lockSceneCase(tx,input.caseId);
+  if(!row||row.family_id!==input.familyId)throw nodeError('CASE_NOT_FOUND');
+  const node=resolveRequestedDigitalUseNode(input.nodeCode);
+  const path=input.nodeCode;
+  const stream=path==='A5001'?'FAMILY_ALLIANCE_REVIEW':'PHONE_USE_CONTRACT_REVIEW';
+  if(node.nodeCode!==path||node.stream!==stream||!node.entryMode.includes('USER_INITIATED')||
+    !node.helpOrReentryRefs.includes('USER_TIMELINE_REVIEW'))throw nodeError('SCENE_NODE_UNREACHABLE');
+  const gates=async()=>{
+    await authorizeDigitalUseNodeResponse(tx,input);
+    if(row.status==='CLOSED')throw nodeError('CASE_NOT_OPEN');
+    assertNodeCasePreconditions(row,node,row.version);
+    await assertOrdinaryProgressionAllowedRaw(tx,{caseId:input.caseId});
+    await assertCurrentDigitalUseProblemFormulation(tx,input.caseId);
+    const binding=await getScenePackageBinding(tx,input.caseId);
+    if(binding!==DIGITAL_USE_PACKAGE_VERSION)throw nodeError(binding===null?'SCENE_NODE_UNREACHABLE':'STALE_SCENE_PACKAGE');
+    const targetPersonId=await requireDigitalUseAssessmentTarget(tx,input.caseId);
+    if(path==='A5001')await pinAndAssertFamilyAllianceGates(tx,input.caseId,input.actor.personId,targetPersonId);
+    await assertBoundAssessmentCompliance(tx,{...input,targetPersonId});
+    const current=await getSceneNodeState(tx,input.caseId,path,true);
+    if(current&&(current.scene_package_version!==binding||current.source_node_code!==path))
+      throw nodeError('STALE_SCENE_PACKAGE');
+    if(current&&!['AVAILABLE','IN_PROGRESS','COMPLETED'].includes(current.status))throw nodeError('SCENE_NODE_UNREACHABLE');
+    return {targetPersonId,expectedNodeRevision:current?.revision??0};
+  };
+  const first=await gates();
+  const readSubject=()=>path==='A5001'?readA5001EntrySubject(tx,input):readA5002EntrySubject(tx,input);
+  const subject=await readSubject();
+  const scope={stream,scenePackageVersion:DIGITAL_USE_PACKAGE_VERSION} as const;
+  const content=await readCurrentProfessionalReviewPresentation(provider,scope);
+  const again=await gates();const subjectAgain=await readSubject();
+  if(hashPayload(first)!==hashPayload(again)||hashPayload(subject)!==hashPayload(subjectAgain))
+    throw nodeError('SCENE_RESPONSE_INVALID');
+  if(path==='A5001')await revalidateFamilyAllianceGates(tx,input.caseId,input.actor.personId,first.targetPersonId);
+  // Final owner release check: a changed selector or presentation cannot be output.
+  const released=await readCurrentProfessionalReviewPresentation(provider,scope);
+  if(hashPayload(content)!==hashPayload(released))throw nodeError('DEPENDENCY_UNAVAILABLE');
+  await assertBoundAssessmentCompliance(tx,{...input,targetPersonId:first.targetPersonId});
+  const common={kind:'READY' as const,caseId:input.caseId,actorPersonId:input.actor.personId,
+   expectedCaseVersion:row.version,expectedScenePackageVersion:DIGITAL_USE_PACKAGE_VERSION,...first,...released};
+  if(path==='A5001'&&'selectionRevision' in subject)
+   return {...common,nodeCode:'A5001' as const,stream:'FAMILY_ALLIANCE_REVIEW' as const,
+    expectedSelectionRevision:subject.selectionRevision,subject};
+  if(path==='A5002'&&'contractId' in subject)return {...common,nodeCode:'A5002' as const,stream:'PHONE_USE_CONTRACT_REVIEW' as const,subject};
+  throw nodeError('SCENE_RESPONSE_INVALID');
+ });}catch(error){rethrowKnownBusinessError(error);}
 }
