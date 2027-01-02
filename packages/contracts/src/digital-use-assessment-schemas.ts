@@ -652,7 +652,7 @@ function hasOpaqueReviewLabelUrl(text: string): boolean {
 // angle sign closes the character interval.
 function markupSpaceEnd(text: string, start: number): number {
   let i = start;
-  while (i < text.length && /[ \t\r\n\f]/.test(text[i])) i++;
+  while (i < text.length && /[ \t\r\n\f]/.test(text.charAt(i))) i++;
   return i;
 }
 function markupNameEnd(text: string, start: number): number {
