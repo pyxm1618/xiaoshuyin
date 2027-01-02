@@ -704,6 +704,17 @@ function roleplayTurnDto(row:Awaited<ReturnType<typeof insertRoleplayTurn>>){
  };
 }
 
+// Migration 017 stores adapter_ref as PostgreSQL UTF8 text of 1–256
+// characters. Count Unicode scalars, not UTF16 units or bytes; reject a
+// NUL/unpaired surrogate rather than promise a lossy or impossible identity.
+// Do not trim or invent a more restrictive registration format.
+function persistableRoleplayAdapterRef(ref:unknown):ref is string {
+ if(typeof ref!=='string'||!ref.isWellFormed()||ref.includes('\0'))return false;
+ let characters=0;
+ for(const _ of ref)if(++characters>256)return false;
+ return characters>0;
+}
+
 /** Read capability only. No roleplay or progression command is executed here. */
 export async function getPhoneUseRoleplayEntry(
  pool:pg.Pool,
@@ -762,8 +773,16 @@ export async function getPhoneUseRoleplayEntry(
     throw roleplayError('PHONE_USE_CONTRACT_PACKAGE_DRIFT','Roleplay adapter provenance drift');
   };
   assertResumeAdapter();
+  // A new session has no persisted adapter identity yet. The availability
+  // checks must describe the same durable registration we promise at release.
+  const startAdapterRef=session===null?adapter.adapterRef:null;
+  if(session===null&&!persistableRoleplayAdapterRef(startAdapterRef))return hold('DOWNSTREAM_AI_UNAVAILABLE');
+  const sameStartAdapter=()=>session!==null||adapter.adapterRef===startAdapterRef;
   const binding=async()=>{try{return await resolveCurrentRoleplayModelPromptAuthority(modelPromptAuthorityProvider);}catch{return null;}};
-  const available=async(authority:CurrentRoleplayModelPromptBinding)=>{try{return await adapterAvailable(adapter,content.version,authority)===true;}catch{return false;}};
+  const available=async(authority:CurrentRoleplayModelPromptBinding)=>{
+   if(!sameStartAdapter())return false;
+   try{return await adapterAvailable(adapter,content.version,authority)===true&&sameStartAdapter();}catch{return false;}
+  };
   const first=await binding();
   if(!first||!await available(first))return hold('DOWNSTREAM_AI_UNAVAILABLE');
   // Resume/Start must still match the same authority after the availability await.
@@ -777,6 +796,7 @@ export async function getPhoneUseRoleplayEntry(
   if(!finalBinding||!sameModelPromptBinding(first,finalBinding))return hold('DOWNSTREAM_AI_UNAVAILABLE');
   // Availability/model checks may await an owner-controlled capability change.
   assertResumeAdapter();
+  if(!sameStartAdapter())return hold('DOWNSTREAM_AI_UNAVAILABLE');
   return session
    ?{...common,kind:'READY' as const,mode:'RESUME' as const,professionalContentVersion:content.version,session:{id:session.id,revision:session.revision}}
    :{...common,kind:'READY' as const,mode:'START' as const,professionalContentVersion:content.version};
