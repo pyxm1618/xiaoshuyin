@@ -242,6 +242,11 @@ function presentationMode(provider:ProfessionalReviewContentProvider):boolean{
   if(provider.selectCurrent!==undefined)presentationProviders.add(provider);
   return presentationProviders.has(provider);
 }
+/** Only explicit temporary dependency failures are normalized. Unexpected
+ * programming faults remain genuine 500s; no legacy opaque contract is widened. */
+function isPresentationDependencyFailure(error:unknown):boolean{
+  return isRecord(error)&&(error.code==='DEPENDENCY_UNAVAILABLE'||error.code==='ETIMEDOUT');
+}
 async function selectedIdentity(provider:ProfessionalReviewContentProvider,scope:ProfessionalReviewPackageScope):Promise<ReviewIdentity>{
   if(!presentationMode(provider)||typeof provider.selectCurrent!=='function') unavailable();
   try {
@@ -249,7 +254,10 @@ async function selectedIdentity(provider:ProfessionalReviewContentProvider,scope
       stream:scope.stream,scenePackageVersion:scope.scenePackageVersion,
     }));
     if(value.success)return value.data;
-  }catch{ /* owner failed to establish a unique selection */ }
+  }catch(error){
+    if(isPresentationDependencyFailure(error))unavailable();
+    throw error;
+  }
   return unavailable();
 }
 function identityOf(input:ReviewIdentity):ReviewIdentity {
@@ -310,7 +318,8 @@ export async function requireProfessionalReviewPackage(
   try {
     value = mode === 'RESOLVE' ? await provider.resolve(input) : await provider.revalidate(input);
   } catch (error) {
-    if (isRecord(error) && error.code === 'DEPENDENCY_UNAVAILABLE') unavailable();
+    if ((isRecord(error) && error.code === 'DEPENDENCY_UNAVAILABLE')||
+        (optedIn&&isPresentationDependencyFailure(error))) unavailable();
     throw error;
   }
   if (!packageMatches(value, input)) unavailable();

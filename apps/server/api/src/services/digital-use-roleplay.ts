@@ -755,6 +755,13 @@ export async function getPhoneUseRoleplayEntry(
   const hold=(reasonCode:'PROFESSIONAL_CONTENT_UNAVAILABLE'|'DOWNSTREAM_AI_UNAVAILABLE')=>({...common,kind:'HOLD' as const,reasonCode});
   if(!content)return hold('PROFESSIONAL_CONTENT_UNAVAILABLE');
   if(session)assertRoleplaySessionCurrent(session,professionalContentAuthority);
+  // A saved OPEN session is tied to the adapter provenance recorded at creation.
+  // Capability reads cannot promise a resume that the existing write must reject.
+  const assertResumeAdapter=()=>{
+   if(session&&adapter.adapterRef!==session.adapter_ref)
+    throw roleplayError('PHONE_USE_CONTRACT_PACKAGE_DRIFT','Roleplay adapter provenance drift');
+  };
+  assertResumeAdapter();
   const binding=async()=>{try{return await resolveCurrentRoleplayModelPromptAuthority(modelPromptAuthorityProvider);}catch{return null;}};
   const available=async(authority:CurrentRoleplayModelPromptBinding)=>{try{return await adapterAvailable(adapter,content.version,authority)===true;}catch{return false;}};
   const first=await binding();
@@ -768,6 +775,8 @@ export async function getPhoneUseRoleplayEntry(
   const finalContent=currentProfessional();
   if(!finalContent||finalContent.version!==content.version||finalContent.authorityRef!==content.authorityRef)return hold('PROFESSIONAL_CONTENT_UNAVAILABLE');
   if(!finalBinding||!sameModelPromptBinding(first,finalBinding))return hold('DOWNSTREAM_AI_UNAVAILABLE');
+  // Availability/model checks may await an owner-controlled capability change.
+  assertResumeAdapter();
   return session
    ?{...common,kind:'READY' as const,mode:'RESUME' as const,professionalContentVersion:content.version,session:{id:session.id,revision:session.revision}}
    :{...common,kind:'READY' as const,mode:'START' as const,professionalContentVersion:content.version};

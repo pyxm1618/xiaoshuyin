@@ -1237,8 +1237,9 @@
     ["Dialogue run storage scope","rejects db/schema/index.ts declaring CREATE TABLE public.ai_runs (id uuid);"],
     ["Dialogue run storage scope","rejects db/schema/index.ts declaring export const notifications = pgTable('notifications', {});"]
   ] },
-  "tests/architecture/digital-use-review-authority-reconciled.test.ts": { "sourceSha256": "134551d4a0d14b43c04daa46146914d2653495484b55841ff21a74d41f6fc48e", "cases": [
+  "tests/architecture/digital-use-review-authority-reconciled.test.ts": { "sourceSha256": "c2dff4d0ad5a15b253a19f575a276452025b3de22bca077b3f8aa8e7dbb7316e", "cases": [
     ["Slice 15 authority-reconciled architecture boundaries","A5001/A5002 remain independent and A5002 cannot execute A4012"],
+    ["Slice 15 authority-reconciled architecture boundaries","M2 G2 domain entry contracts independently resolve exact generated security and all DTO constraints"],
     ["Slice 15 authority-reconciled architecture boundaries","SCHEDULED remains manifest eligibility only"],
     ["Slice 15 authority-reconciled architecture boundaries","adds no generic Review owner, CMS, reviewer platform, scheduler, AI/RAG or Phase-4 storage"],
     ["Slice 15 authority-reconciled architecture boundaries","production provider is structurally unavailable and production cannot import the test fixture"],
@@ -3005,9 +3006,12 @@
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in RESOLVE"],
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in REVALIDATE"]
   ] },
-  "tests/domain/digital-use-review-presentation.test.ts": { "sourceSha256": "1d2f190e98dd50ef5fd99c958f4813fa294b626a31292265a57d2413585ab61d", "cases": [
+  "tests/domain/digital-use-review-presentation.test.ts": { "sourceSha256": "5cbbbf0726e6c56c22618c2b89bdda8bde15fdd17ace632fa43f0f6686c361a3", "cases": [
     ["M2 015 exact loaded presentation contract","an opt-in provider cannot become a legacy opaque provider after losing selection"],
     ["M2 015 exact loaded presentation contract","derives the ordered fields and actual writer validator from the same bytes; stream identities independent"],
+    ["M2 015 exact loaded presentation contract","does not conceal a programming fault as dependency outage: resolve"],
+    ["M2 015 exact loaded presentation contract","does not conceal a programming fault as dependency outage: revalidate"],
+    ["M2 015 exact loaded presentation contract","does not conceal a programming fault as dependency outage: selectCurrent"],
     ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: URL label"],
     ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: UTF-8 byte-order mark is not canonical"],
     ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: approval hash mismatch"],
@@ -3030,8 +3034,13 @@
     ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: unsupported field"],
     ["M2 015 exact loaded presentation contract","does not use substituted arbitrary callable, selector drift, or the previously displayed package"],
     ["M2 015 exact loaded presentation contract","honors actual owner field order and optional absence without default or arbitrary keys"],
+    ["M2 015 exact loaded presentation contract","maps the same typed provider timeout to 503 and allows recovery: resolve"],
+    ["M2 015 exact loaded presentation contract","maps the same typed provider timeout to 503 and allows recovery: revalidate"],
+    ["M2 015 exact loaded presentation contract","maps the same typed provider timeout to 503 and allows recovery: selectCurrent"],
     ["M2 015 exact loaded presentation contract","rejects ambiguous selector and proof or byte drift during release"],
-    ["M2 015 exact loaded presentation contract","rejects legacy presentation but keeps exact legacy writer and production default"]
+    ["M2 015 exact loaded presentation contract","rejects legacy presentation but keeps exact legacy writer and production default"],
+    ["M2 015 exact loaded presentation contract","retains legacy opaque supplier error and classifies opt-in timeout during writer lookup: RESOLVE"],
+    ["M2 015 exact loaded presentation contract","retains legacy opaque supplier error and classifies opt-in timeout during writer lookup: REVALIDATE"]
   ] },
   "tests/domain/digital-use-scene-read.test.ts": { "sourceSha256": "acfd39c840ea52014861a1eafc350e47eb5b9206d3e3f1c1fecdfe94272f2218", "cases": [
     ["T1208 authorized Scene/node read contracts","keeps A200401 and fabricated identities non-addressable"],
@@ -5390,7 +5399,7 @@
     ["T1218 Digital Use runtime hardening","serializes duplicate TIMELINE artifact revisions under concurrent inserts"],
     ["T1218 Digital Use runtime hardening","serializes mutually-exclusive A2004 branch responses to exactly one legal next node"]
   ] },
-  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "90174781db76a1d13bf174eb61370c5122c6ca8470e758b435663dbfd8d4cd5b", "cases": [
+  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "9839754e973a57941393275a9b671f50091246548d88dc2ba1938fd3dc20b7ea", "cases": [
     ["Digital Use vertical convergence","A3000 serves six original v2 hints on first and cold reads without writing or gating the six answers"],
     ["Digital Use vertical convergence","Golden E2E reaches real authority boundary without business-state fabrication"],
     ["Digital Use vertical convergence","M2 A5001 first read chooses an exact authorized presentation with no persisted review row"],
