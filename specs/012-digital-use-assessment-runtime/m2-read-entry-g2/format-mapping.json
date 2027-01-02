@@ -1,0 +1,130 @@
+{
+ "productionTestedHead": "9b82dd59eacfa607a9a937f1463303c2020b21bb",
+ "productionTestedTree": "0b033658dee7572cf8aec165e4c01ec08d986e31",
+ "totalBytesRemoved": 5,
+ "originalFreezeHashListSHA256": "a527f8b6245ca08dd8b5463f9df01a34de5cc8264e60a6534bf5b3ca273ca2af",
+ "sevenFrozenSources": [
+  {
+   "name": "上游技术合同-spec.md",
+   "repositoryPath": "specs/012-digital-use-assessment-runtime/m2-read-entry-g2/上游技术合同-spec.md",
+   "originalGitBlob": "96d3f0eae568c8f37a0b1fabd25defbe701aab44",
+   "normalizedGitBlob": "96d3f0eae568c8f37a0b1fabd25defbe701aab44",
+   "originalSHA256": "6c0cc8b758612346946cef61c2ffc9c1b13b24da792afa47d2ff1612c54d0ce0",
+   "normalizedSHA256": "6c0cc8b758612346946cef61c2ffc9c1b13b24da792afa47d2ff1612c54d0ce0",
+   "removedASCIIByteOffsets0Based": [],
+   "affectedLineNumbers1Based": [],
+   "byteCountRemoved": 0,
+   "onlyRemovedHex": null,
+   "sameAllOtherBytes": true
+  },
+  {
+   "name": "上游技术合同-plan.md",
+   "repositoryPath": "specs/012-digital-use-assessment-runtime/m2-read-entry-g2/上游技术合同-plan.md",
+   "originalGitBlob": "8793550506eaa935763682946499cf6357509e3b",
+   "normalizedGitBlob": "ababc8fd59717d6d54e29590fd79b8aa71f8027e",
+   "originalSHA256": "304a3bf86e711657fcc81e1f9e6c31f964a307b1886ba049ef485d9a3b8c9200",
+   "normalizedSHA256": "ba71ffb0538a6672bb9cf42e5b228b438be1094ba9d9c95e531b7544188b3807",
+   "removedASCIIByteOffsets0Based": [
+    6321
+   ],
+   "affectedLineNumbers1Based": [
+    10
+   ],
+   "byteCountRemoved": 1,
+   "onlyRemovedHex": "20",
+   "sameAllOtherBytes": true
+  },
+  {
+   "name": "上游技术合同-checklist.md",
+   "repositoryPath": "specs/012-digital-use-assessment-runtime/m2-read-entry-g2/上游技术合同-checklist.md",
+   "originalGitBlob": "69839445eeea804523b5c094624d7d0d7f69bf95",
+   "normalizedGitBlob": "69839445eeea804523b5c094624d7d0d7f69bf95",
+   "originalSHA256": "6fed1469631f5ab6d19c879b55d95f86e10b4f3d77a75d0ae914ee026804f412",
+   "normalizedSHA256": "6fed1469631f5ab6d19c879b55d95f86e10b4f3d77a75d0ae914ee026804f412",
+   "removedASCIIByteOffsets0Based": [],
+   "affectedLineNumbers1Based": [],
+   "byteCountRemoved": 0,
+   "onlyRemovedHex": null,
+   "sameAllOtherBytes": true
+  },
+  {
+   "name": "上游技术合同-tasks.md",
+   "repositoryPath": "specs/012-digital-use-assessment-runtime/m2-read-entry-g2/上游技术合同-tasks.md",
+   "originalGitBlob": "e7572c8e9291db130fddca8305315f8584f79a66",
+   "normalizedGitBlob": "e7572c8e9291db130fddca8305315f8584f79a66",
+   "originalSHA256": "8ab3bdffbe2106b8a4a6f3d21852664b551f735a545d8e7c7906641262bc5d6d",
+   "normalizedSHA256": "8ab3bdffbe2106b8a4a6f3d21852664b551f735a545d8e7c7906641262bc5d6d",
+   "removedASCIIByteOffsets0Based": [],
+   "affectedLineNumbers1Based": [],
+   "byteCountRemoved": 0,
+   "onlyRemovedHex": null,
+   "sameAllOtherBytes": true
+  },
+  {
+   "name": "上游技术合同-acceptance-contract.md",
+   "repositoryPath": "specs/012-digital-use-assessment-runtime/m2-read-entry-g2/上游技术合同-acceptance-contract.md",
+   "originalGitBlob": "4b58b81617ef223fc93944c593349b772cbfc384",
+   "normalizedGitBlob": "4b58b81617ef223fc93944c593349b772cbfc384",
+   "originalSHA256": "f361849d4ae6805993d27aac9e6c9c7e2f4f9894e4e0b5f942ca7f7ff7d5d3ea",
+   "normalizedSHA256": "f361849d4ae6805993d27aac9e6c9c7e2f4f9894e4e0b5f942ca7f7ff7d5d3ea",
+   "removedASCIIByteOffsets0Based": [],
+   "affectedLineNumbers1Based": [],
+   "byteCountRemoved": 0,
+   "onlyRemovedHex": null,
+   "sameAllOtherBytes": true
+  },
+  {
+   "name": "上游技术合同-analysis.md",
+   "repositoryPath": "specs/012-digital-use-assessment-runtime/m2-read-entry-g2/上游技术合同-analysis.md",
+   "originalGitBlob": "c3fce74094b29a67f8a65283fcddb088fb35b77d",
+   "normalizedGitBlob": "553a73afa228d7fb1a860e9803ce569993a5c002",
+   "originalSHA256": "c80a6963991cc92ce4ca37a9052aeb27a6f102e864e951661511b4a5abb7ce54",
+   "normalizedSHA256": "5e89783150800221eeb363b3c972bc5428ce7166c4c1fee7d95f4252d8529278",
+   "removedASCIIByteOffsets0Based": [
+    4190,
+    5561,
+    6047
+   ],
+   "affectedLineNumbers1Based": [
+    7,
+    9,
+    10
+   ],
+   "byteCountRemoved": 3,
+   "onlyRemovedHex": "20",
+   "sameAllOtherBytes": true
+  },
+  {
+   "name": "上游技术合同-audit1.md",
+   "repositoryPath": "specs/012-digital-use-assessment-runtime/m2-read-entry-g2/上游技术合同-audit1.md",
+   "originalGitBlob": "4d3a71bbe1384360ea6dc8c468f91188c35b6726",
+   "normalizedGitBlob": "a56434e91b2a4dd345e51acb73f1ca4770056c2d",
+   "originalSHA256": "26b81a02b7f20920681aa0408edeaf5013f90d4bc66e634f2c5494ffbfa8bc03",
+   "normalizedSHA256": "9950defb7234f92abf33e786089ef542e4fcabbf3f131dc7a5d12a47807fb3e3",
+   "removedASCIIByteOffsets0Based": [
+    456
+   ],
+   "affectedLineNumbers1Based": [
+    2
+   ],
+   "byteCountRemoved": 1,
+   "onlyRemovedHex": "20",
+   "sameAllOtherBytes": true
+  }
+ ],
+ "untouchedTrackedPathsCount": 2085,
+ "untouchedTrackedPathBlobModeManifestSHA256": "b14178098c671cf5c850734d9fee06ec00867a74913ec9af27bc33ee3efd3348",
+ "unchangedProductArtifactHashes": {
+  "apps/server/api/src/services/digital-use-roleplay.ts": "710d8a01838db14067b74483fd44609598f5fde826cd52a366446bd8b4f607c1",
+  "apps/server/api/src/services/digital-use-node-response.ts": "40e416d5d93145d79a36af2043834f7e99888026e68b9b1320803c275173699e",
+  "apps/server/api/src/services/digital-use-review-professional-content.ts": "1188f30b6cda219ee455c76146879263a336b11cfd6c1835d36a7f964e1fe9e0",
+  "apps/server/api/src/services/digital-use-phone-contract.ts": "0792a2f9e1b29c367028c03e6994d7e71f8aaa82556e691af21f49abc239fb37",
+  "packages/generated/openapi.json": "0145f0619c5f37d731aa86846b70d5122b3b925566b9cfb2cc18cfc596583771",
+  "packages/generated/openapi.d.ts": "5db6a7b3e56ba22b871fb766d114436e13fe55ad94bdaf603d8370ca79eebdf3",
+  "tests/domain/digital-use-review-presentation.test.ts": "1d2f190e98dd50ef5fd99c958f4813fa294b626a31292265a57d2413585ab61d",
+  "tests/integration/digital-use-runtime-hardening.test.ts": "da567ae304386485563cc019e3aa72adf23b531fb49913e7134774a5bbd618a4",
+  "tests/integration/digital-use-vertical-convergence.test.ts": "90174781db76a1d13bf174eb61370c5122c6ca8470e758b435663dbfd8d4cd5b",
+  "scripts/g1-case-inventory.json": "6cf71ac8bc8bd672b51ed419a9227388b7a5be925223a8cd8730a3d6d9c1a7c9"
+ },
+ "authorization": "Parent explicitly approves removal of exactly five single ASCII spaces. Original Planning Freeze stays immutable; independent original Planning AI2 non-retroactive appendix still required. Not a ready signal."
+}
