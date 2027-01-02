@@ -234,8 +234,16 @@ const manifestSchema=z.strictObject({
 function sameJSON(left:unknown,right:unknown):boolean {
   return JSON.stringify(left)===JSON.stringify(right);
 }
+// Selection mode is capability wiring, not a mutable request flag. A provider
+// observed in presentation mode cannot fall through to opaque legacy validation
+// merely because its selector later disappears.
+const presentationProviders=new WeakSet<ProfessionalReviewContentProvider>();
+function presentationMode(provider:ProfessionalReviewContentProvider):boolean{
+  if(provider.selectCurrent!==undefined)presentationProviders.add(provider);
+  return presentationProviders.has(provider);
+}
 async function selectedIdentity(provider:ProfessionalReviewContentProvider,scope:ProfessionalReviewPackageScope):Promise<ReviewIdentity>{
-  if(typeof provider.selectCurrent!=='function') unavailable();
+  if(!presentationMode(provider)||typeof provider.selectCurrent!=='function') unavailable();
   try {
     const value=readableIdentity.safeParse(await provider.selectCurrent({
       stream:scope.stream,scenePackageVersion:scope.scenePackageVersion,
@@ -296,7 +304,7 @@ export async function requireProfessionalReviewPackage(
   },
   mode: 'RESOLVE' | 'REVALIDATE'
 ): Promise<ProfessionalReviewResolvedPackage> {
-  const optedIn=provider.selectCurrent!==undefined;
+  const optedIn=presentationMode(provider);
   if(optedIn&&!sameJSON(await selectedIdentity(provider,input),identityOf(input)))unavailable();
   let value: unknown;
   try {
@@ -306,7 +314,13 @@ export async function requireProfessionalReviewPackage(
     throw error;
   }
   if (!packageMatches(value, input)) unavailable();
-  if(!optedIn)return value;
+  if(!optedIn){
+    if(value.presentationBytes!==undefined||presentationMode(provider)){
+      presentationProviders.add(provider);
+      unavailable();
+    }
+    return value;
+  }
   const manifest=loadedPresentation(value,input);
   const originalProof=JSON.stringify(professionalReviewPackageProofIdentity(value.proof));
   if(!sameJSON(await selectedIdentity(provider,input),identityOf(input))||!packageMatches(value,input)||

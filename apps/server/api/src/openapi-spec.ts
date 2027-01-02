@@ -223,6 +223,10 @@ function jsonResponse(description: string, schema: JsonSchema) {
   return { description, content: { 'application/json': { schema } } };
 }
 
+function privateEntryResponse<T extends object>(response:T){
+  return {...response,headers:{'Cache-Control':{schema:{type:'string',const:'private, no-store'}}}};
+}
+
 function refResponse(description: string, name: string) {
   return jsonResponse(description, ref(name));
 }
@@ -437,6 +441,8 @@ export function buildOpenApiDocument() {
     PhoneUseRoleplayTurnDto: toJsonSchema(PhoneUseRoleplayTurnDto),
     PhoneUseRoleplaySelectionResponse: toJsonSchema(PhoneUseRoleplaySelectionResponse),
     PhoneUseRoleplayHoldResponse: toJsonSchema(PhoneUseRoleplayHoldResponse),
+    PhoneUseRoleplayEntryResponse:toJsonSchema(PhoneUseRoleplayEntryResponse),
+    DigitalUseReviewEntryResponse:toJsonSchema(DigitalUseReviewEntryResponse),
     PhoneUseContractRuntimeError: toJsonSchema(PhoneUseContractRuntimeError),
   };
 
@@ -1879,13 +1885,13 @@ export function buildOpenApiDocument() {
         tags:['digital-use-assessment'],operationId:'getDigitalUseReviewEntry',security:[{bearerAuth:[]}],
         parameters:[paramRef('CaseId'),{name:'nodeCode',in:'path',required:true,schema:{type:'string',enum:['A5001','A5002']}}],
         responses:{
-          '200':jsonResponse('Current authorized independent review entry',toJsonSchema(DigitalUseReviewEntryResponse)),
-          '401':jsonResponse('Unauthenticated',toJsonSchema(DigitalUseApiError)),
-          '404':jsonResponse('Case not found',toJsonSchema(DigitalUseApiError)),
-          '409':jsonResponse('Review entry conflict',toJsonSchema(DigitalUseApiError)),
-          '422':jsonResponse('Invalid review entry request',toJsonSchema(DigitalUseApiError)),
-          '500':jsonResponse('Internal error',toJsonSchema(DigitalUseApiError)),
-          '503':jsonResponse('Professional package unavailable',toJsonSchema(DigitalUseApiError)),
+          '200':privateEntryResponse(refResponse('Current authorized independent review entry','DigitalUseReviewEntryResponse')),
+          '401':privateEntryResponse(jsonResponse('Unauthenticated',toJsonSchema(DigitalUseApiError))),
+          '404':privateEntryResponse(jsonResponse('Case not found',toJsonSchema(DigitalUseApiError))),
+          '409':privateEntryResponse(jsonResponse('Review entry conflict',toJsonSchema(DigitalUseApiError))),
+          '422':privateEntryResponse(jsonResponse('Invalid review entry request',toJsonSchema(DigitalUseApiError))),
+          '500':privateEntryResponse(jsonResponse('Internal error',toJsonSchema(DigitalUseApiError))),
+          '503':privateEntryResponse(jsonResponse('Professional package unavailable',toJsonSchema(DigitalUseApiError))),
         },
       },
     },
@@ -2136,7 +2142,7 @@ export function buildOpenApiDocument() {
     '/api/v1/cases/{id}/digital-use/roleplays/entry':{
       get:{tags:['digital-use-phone-contract'],operationId:'getPhoneUseRoleplayEntry',security:[{bearerAuth:[]}],
         parameters:[paramRef('CaseId'),{name:'sessionId',in:'query',required:false,schema:{type:'string',format:'uuid'}}],
-        responses:{'200':jsonResponse('Current adult-only roleplay entry',toJsonSchema(PhoneUseRoleplayEntryResponse)),...phoneContractErrors}},
+        responses:{'200':privateEntryResponse(refResponse('Current adult-only roleplay entry','PhoneUseRoleplayEntryResponse')),...Object.fromEntries(Object.entries(phoneContractErrors).map(([status,response])=>[status,privateEntryResponse(response)]))}},
     },
     '/api/v1/cases/{id}/digital-use/roleplays': {
       post: {

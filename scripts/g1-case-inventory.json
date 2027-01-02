@@ -3005,6 +3005,33 @@
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in RESOLVE"],
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in REVALIDATE"]
   ] },
+  "tests/domain/digital-use-review-presentation.test.ts": { "sourceSha256": "169eba8ed53a6e4b22fe4e37f8b1fa287f5b87c88cad5f3b3c40f23faac0c1f3", "cases": [
+    ["M2 015 exact loaded presentation contract","an opt-in provider cannot become a legacy opaque provider after losing selection"],
+    ["M2 015 exact loaded presentation contract","derives the ordered fields and actual writer validator from the same bytes; stream identities independent"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: URL label"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: approval hash mismatch"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: audience mismatch"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: changed byte/label while original proof"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: default answer"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: duplicate key"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: duplicate option"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: expired proof"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: missing bytes with correct proof"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: prototype key"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: retired proof"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: revoked proof"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: revoked qualification"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: scope mismatch"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: source mismatch"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: unknown descriptor"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: unknown normalization"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: unpublished proof"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: unsupported field"],
+    ["M2 015 exact loaded presentation contract","does not use substituted arbitrary callable, selector drift, or the previously displayed package"],
+    ["M2 015 exact loaded presentation contract","honors actual owner field order and optional absence without default or arbitrary keys"],
+    ["M2 015 exact loaded presentation contract","rejects ambiguous selector and proof or byte drift during release"],
+    ["M2 015 exact loaded presentation contract","rejects legacy presentation but keeps exact legacy writer and production default"]
+  ] },
   "tests/domain/digital-use-scene-read.test.ts": { "sourceSha256": "acfd39c840ea52014861a1eafc350e47eb5b9206d3e3f1c1fecdfe94272f2218", "cases": [
     ["T1208 authorized Scene/node read contracts","keeps A200401 and fabricated identities non-addressable"],
     ["T1208 authorized Scene/node read contracts","requires server-owned package/case/node state in node response"]
@@ -5262,7 +5289,7 @@
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 package v2 reassessment appends a new A5001 artifact and never rewrites package v1 history"],
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 re-entry appends/supersedes A5001 history without destructive overwrite"]
   ] },
-  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "761833d5d5e71241f364ea060ebf689f06c905aa2340b087c57c91da0efb21b0", "cases": [
+  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "0004550e6d00612e15e91e51010cbae14336581974ec7f7cee93033a5f3270d0", "cases": [
     ["T1218 Digital Use runtime hardening","A2 ACTIVE NEEDS_REVIEW blocks every execution branch and recovers unchanged same-version authority"],
     ["T1218 Digital Use runtime hardening","A4003 approved test content plus unavailable production adapter remains recoverable HOLD"],
     ["T1218 Digital Use runtime hardening","A4003 fails closed as recoverable HOLD when Professional Content authority is unassigned"],
@@ -5362,9 +5389,10 @@
     ["T1218 Digital Use runtime hardening","serializes duplicate TIMELINE artifact revisions under concurrent inserts"],
     ["T1218 Digital Use runtime hardening","serializes mutually-exclusive A2004 branch responses to exactly one legal next node"]
   ] },
-  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "aadf1ecc2c2412f16b5cf7819ce1d07ee3afde6f20c8e3903110536381482163", "cases": [
+  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "90174781db76a1d13bf174eb61370c5122c6ca8470e758b435663dbfd8d4cd5b", "cases": [
     ["Digital Use vertical convergence","A3000 serves six original v2 hints on first and cold reads without writing or gating the six answers"],
     ["Digital Use vertical convergence","Golden E2E reaches real authority boundary without business-state fabrication"],
+    ["Digital Use vertical convergence","M2 A5001 first read chooses an exact authorized presentation with no persisted review row"],
     ["Digital Use vertical convergence","T1 canonical deterministic E2E reaches PLANNING only through formal ConfirmGoal"],
     ["Digital Use vertical convergence","exposes every formal Phone Contract / Roleplay runtime route in canonical OpenAPI and keeps malformed requests at 422"],
     ["Digital Use vertical convergence","family multistep recovery actual confirmed old formulation retains prior history in GOALS through DECLINED"],

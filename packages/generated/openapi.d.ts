@@ -10891,6 +10891,170 @@ export interface components {
             /** @enum {string} */
             reasonCode: "PROFESSIONAL_CONTENT_UNAVAILABLE" | "DOWNSTREAM_AI_UNAVAILABLE";
         };
+        PhoneUseRoleplayEntryResponse: {
+            /** Format: uuid */
+            caseId: string;
+            /** @constant */
+            nodeCode: "A4003";
+            caseVersion: number;
+            /** @constant */
+            scenePackageVersion: "v1";
+            nodeRevision: number;
+            /** @constant */
+            kind: "READY";
+            professionalContentVersion: string;
+            /** @constant */
+            mode: "START";
+        } | {
+            /** Format: uuid */
+            caseId: string;
+            /** @constant */
+            nodeCode: "A4003";
+            caseVersion: number;
+            /** @constant */
+            scenePackageVersion: "v1";
+            nodeRevision: number;
+            /** @constant */
+            kind: "READY";
+            professionalContentVersion: string;
+            /** @constant */
+            mode: "RESUME";
+            session: {
+                /** Format: uuid */
+                id: string;
+                revision: number;
+            };
+        } | {
+            /** Format: uuid */
+            caseId: string;
+            /** @constant */
+            nodeCode: "A4003";
+            caseVersion: number;
+            /** @constant */
+            scenePackageVersion: "v1";
+            nodeRevision: number;
+            /** @constant */
+            kind: "HOLD";
+            /** @enum {string} */
+            reasonCode: "PROFESSIONAL_CONTENT_UNAVAILABLE" | "DOWNSTREAM_AI_UNAVAILABLE";
+        } | {
+            /** Format: uuid */
+            caseId: string;
+            /** @constant */
+            nodeCode: "A4003";
+            caseVersion: number;
+            /** @constant */
+            scenePackageVersion: "v1";
+            nodeRevision: number;
+            /** @constant */
+            kind: "HISTORY";
+            reference: {
+                /** Format: uuid */
+                artifactId: string;
+                revision: number;
+                roundNumber: number;
+                professionalContentVersion: string;
+            };
+        };
+        DigitalUseReviewEntryResponse: {
+            /** @constant */
+            kind: "READY";
+            /** Format: uuid */
+            caseId: string;
+            expectedCaseVersion: number;
+            /** @constant */
+            expectedScenePackageVersion: "v1";
+            expectedNodeRevision: number;
+            /** Format: uuid */
+            targetPersonId: string;
+            /** Format: uuid */
+            actorPersonId: string;
+            professionalPackage: {
+                packageId: string;
+                packageVersion: string;
+                contentHash: string;
+            };
+            fields: ({
+                key: string;
+                label: string;
+                required: boolean;
+                /** @constant */
+                kind: "SINGLE_CHOICE";
+                options: {
+                    value: string;
+                    label: string;
+                }[];
+            } | {
+                key: string;
+                label: string;
+                required: boolean;
+                /** @constant */
+                kind: "TEXT";
+                maxLength: number;
+            })[];
+            /** @constant */
+            nodeCode: "A5001";
+            /** @constant */
+            stream: "FAMILY_ALLIANCE_REVIEW";
+            expectedSelectionRevision: number;
+            subject: {
+                selectionRevision: number;
+                selectedTargets: {
+                    /** Format: uuid */
+                    targetId: string;
+                    targetCode: string;
+                    targetRevision: number;
+                }[];
+            };
+        } | {
+            /** @constant */
+            kind: "READY";
+            /** Format: uuid */
+            caseId: string;
+            expectedCaseVersion: number;
+            /** @constant */
+            expectedScenePackageVersion: "v1";
+            expectedNodeRevision: number;
+            /** Format: uuid */
+            targetPersonId: string;
+            /** Format: uuid */
+            actorPersonId: string;
+            professionalPackage: {
+                packageId: string;
+                packageVersion: string;
+                contentHash: string;
+            };
+            fields: ({
+                key: string;
+                label: string;
+                required: boolean;
+                /** @constant */
+                kind: "SINGLE_CHOICE";
+                options: {
+                    value: string;
+                    label: string;
+                }[];
+            } | {
+                key: string;
+                label: string;
+                required: boolean;
+                /** @constant */
+                kind: "TEXT";
+                maxLength: number;
+            })[];
+            /** @constant */
+            nodeCode: "A5002";
+            /** @constant */
+            stream: "PHONE_USE_CONTRACT_REVIEW";
+            subject: {
+                /** Format: uuid */
+                contractId: string;
+                contractVersion: number;
+                contractRevision: number;
+                /** @constant */
+                contractStatus: "ACTIVE";
+            };
+        };
         PhoneUseContractRuntimeError: {
             /** @enum {string} */
             code: "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FAMILY_MEMBER" | "NOT_FAMILY_MANAGER" | "AGE_BAND_UNKNOWN" | "CURRENT_FAMILY_NOT_FOUND" | "CURRENT_FAMILY_AMBIGUOUS" | "CASE_NOT_FOUND" | "CASE_NOT_PRIMARY" | "CASE_PHASE_CONFLICT" | "CASE_NOT_OPEN" | "CASE_CLOSED" | "STALE_CASE_VERSION" | "SAFETY_HOLD_BLOCKED" | "SCENE_NODE_UNREACHABLE" | "SCENE_PACKAGE_MISMATCH" | "STALE_SCENE_PACKAGE" | "STALE_NODE_REVISION" | "SCENE_ROUTE_BLOCKED" | "SCENE_ROUTE_UNRESOLVED" | "COMPLIANCE_BLOCKED" | "IDEMPOTENCY_PAYLOAD_MISMATCH" | "PHONE_USE_CONTRACT_NOT_FOUND" | "PHONE_USE_CONTRACT_UNAUTHORIZED" | "PHONE_USE_CONTRACT_INVALID_PAYLOAD" | "PHONE_USE_CONTRACT_QUIZ_NOT_PASSED" | "PHONE_USE_CONTRACT_MISSING_CONFIRMATION" | "PHONE_USE_CONTRACT_INVALID_CONFIRMATION_SOURCE" | "PHONE_USE_CONTRACT_STALE_REVISION" | "PHONE_USE_CONTRACT_CONTENT_STALE" | "PHONE_USE_CONTRACT_ILLEGAL_ENTRY" | "PHONE_USE_CONTRACT_CONSENT_BLOCKED" | "PHONE_USE_CONTRACT_COMPLIANCE_BLOCKED" | "PHONE_USE_CONTRACT_SAFETY_BLOCKED" | "PHONE_USE_CONTRACT_PACKAGE_DRIFT" | "DOWNSTREAM_AI_UNAVAILABLE" | "PHONE_USE_ROLEPLAY_DOWNSTREAM_UNAVAILABLE" | "PHONE_USE_FOLLOWUP_DOWNSTREAM_UNAVAILABLE" | "VALIDATION_ERROR" | "INTERNAL_ERROR";
@@ -18853,113 +19017,17 @@ export interface operations {
             /** @description Current authorized independent review entry */
             200: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        /** @constant */
-                        kind: "READY";
-                        /** Format: uuid */
-                        caseId: string;
-                        expectedCaseVersion: number;
-                        /** @constant */
-                        expectedScenePackageVersion: "v1";
-                        expectedNodeRevision: number;
-                        /** Format: uuid */
-                        targetPersonId: string;
-                        /** Format: uuid */
-                        actorPersonId: string;
-                        professionalPackage: {
-                            packageId: string;
-                            packageVersion: string;
-                            contentHash: string;
-                        };
-                        fields: ({
-                            key: string;
-                            label: string;
-                            required: boolean;
-                            /** @constant */
-                            kind: "SINGLE_CHOICE";
-                            options: {
-                                value: string;
-                                label: string;
-                            }[];
-                        } | {
-                            key: string;
-                            label: string;
-                            required: boolean;
-                            /** @constant */
-                            kind: "TEXT";
-                            maxLength: number;
-                        })[];
-                        /** @constant */
-                        nodeCode: "A5001";
-                        /** @constant */
-                        stream: "FAMILY_ALLIANCE_REVIEW";
-                        expectedSelectionRevision: number;
-                        subject: {
-                            selectionRevision: number;
-                            selectedTargets: {
-                                /** Format: uuid */
-                                targetId: string;
-                                targetCode: string;
-                                targetRevision: number;
-                            }[];
-                        };
-                    } | {
-                        /** @constant */
-                        kind: "READY";
-                        /** Format: uuid */
-                        caseId: string;
-                        expectedCaseVersion: number;
-                        /** @constant */
-                        expectedScenePackageVersion: "v1";
-                        expectedNodeRevision: number;
-                        /** Format: uuid */
-                        targetPersonId: string;
-                        /** Format: uuid */
-                        actorPersonId: string;
-                        professionalPackage: {
-                            packageId: string;
-                            packageVersion: string;
-                            contentHash: string;
-                        };
-                        fields: ({
-                            key: string;
-                            label: string;
-                            required: boolean;
-                            /** @constant */
-                            kind: "SINGLE_CHOICE";
-                            options: {
-                                value: string;
-                                label: string;
-                            }[];
-                        } | {
-                            key: string;
-                            label: string;
-                            required: boolean;
-                            /** @constant */
-                            kind: "TEXT";
-                            maxLength: number;
-                        })[];
-                        /** @constant */
-                        nodeCode: "A5002";
-                        /** @constant */
-                        stream: "PHONE_USE_CONTRACT_REVIEW";
-                        subject: {
-                            /** Format: uuid */
-                            contractId: string;
-                            contractVersion: number;
-                            contractRevision: number;
-                            /** @constant */
-                            contractStatus: "ACTIVE";
-                        };
-                    };
+                    "application/json": components["schemas"]["DigitalUseReviewEntryResponse"];
                 };
             };
             /** @description Unauthenticated */
             401: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -18996,6 +19064,7 @@ export interface operations {
             /** @description Case not found */
             404: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -19032,6 +19101,7 @@ export interface operations {
             /** @description Review entry conflict */
             409: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -19068,6 +19138,7 @@ export interface operations {
             /** @description Invalid review entry request */
             422: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -19104,6 +19175,7 @@ export interface operations {
             /** @description Internal error */
             500: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -19140,6 +19212,7 @@ export interface operations {
             /** @description Professional package unavailable */
             503: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -22221,79 +22294,17 @@ export interface operations {
             /** @description Current adult-only roleplay entry */
             200: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        /** Format: uuid */
-                        caseId: string;
-                        /** @constant */
-                        nodeCode: "A4003";
-                        caseVersion: number;
-                        /** @constant */
-                        scenePackageVersion: "v1";
-                        nodeRevision: number;
-                        /** @constant */
-                        kind: "READY";
-                        professionalContentVersion: string;
-                        /** @constant */
-                        mode: "START";
-                    } | {
-                        /** Format: uuid */
-                        caseId: string;
-                        /** @constant */
-                        nodeCode: "A4003";
-                        caseVersion: number;
-                        /** @constant */
-                        scenePackageVersion: "v1";
-                        nodeRevision: number;
-                        /** @constant */
-                        kind: "READY";
-                        professionalContentVersion: string;
-                        /** @constant */
-                        mode: "RESUME";
-                        session: {
-                            /** Format: uuid */
-                            id: string;
-                            revision: number;
-                        };
-                    } | {
-                        /** Format: uuid */
-                        caseId: string;
-                        /** @constant */
-                        nodeCode: "A4003";
-                        caseVersion: number;
-                        /** @constant */
-                        scenePackageVersion: "v1";
-                        nodeRevision: number;
-                        /** @constant */
-                        kind: "HOLD";
-                        /** @enum {string} */
-                        reasonCode: "PROFESSIONAL_CONTENT_UNAVAILABLE" | "DOWNSTREAM_AI_UNAVAILABLE";
-                    } | {
-                        /** Format: uuid */
-                        caseId: string;
-                        /** @constant */
-                        nodeCode: "A4003";
-                        caseVersion: number;
-                        /** @constant */
-                        scenePackageVersion: "v1";
-                        nodeRevision: number;
-                        /** @constant */
-                        kind: "HISTORY";
-                        reference: {
-                            /** Format: uuid */
-                            artifactId: string;
-                            revision: number;
-                            roundNumber: number;
-                            professionalContentVersion: string;
-                        };
-                    };
+                    "application/json": components["schemas"]["PhoneUseRoleplayEntryResponse"];
                 };
             };
             /** @description `UNAUTHENTICATED` */
             401: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -22303,6 +22314,7 @@ export interface operations {
             /** @description `FORBIDDEN` / `NOT_FAMILY_MEMBER` / `NOT_FAMILY_MANAGER` */
             403: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -22312,6 +22324,7 @@ export interface operations {
             /** @description `CASE_NOT_FOUND` / `PHONE_USE_CONTRACT_NOT_FOUND` */
             404: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -22321,6 +22334,7 @@ export interface operations {
             /** @description Concurrency, contract state or idempotency conflict */
             409: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -22330,6 +22344,7 @@ export interface operations {
             /** @description `VALIDATION_ERROR` / contract payload invalid */
             422: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -22339,6 +22354,7 @@ export interface operations {
             /** @description `INTERNAL_ERROR` */
             500: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {

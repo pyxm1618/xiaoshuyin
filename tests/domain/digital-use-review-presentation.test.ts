@@ -43,6 +43,12 @@ describe('M2 015 exact loaded presentation contract',()=>{
     ['source mismatch',(p:TestPresentationProfessionalReviewProvider)=>rebuild(p,m=>m.sourceRefs=['other-source'])],
     ['scope mismatch',(p:TestPresentationProfessionalReviewProvider)=>rebuild(p,m=>m.stream=scope2.stream)],
     ['audience mismatch',(p:TestPresentationProfessionalReviewProvider)=>rebuild(p,m=>m.audience='CHILD')],
+    ['duplicate option',(p:TestPresentationProfessionalReviewProvider)=>rebuild(p,m=>m.fields[0].options[1].value=m.fields[0].options[0].value)],
+    ['unknown descriptor',(p:TestPresentationProfessionalReviewProvider)=>rebuild(p,m=>m.responseContract.extra='other')],
+    ['unpublished proof',(p:TestPresentationProfessionalReviewProvider)=>{(p.packages.get(scope.stream)!.resolved.proof as any).publicationStatus='UNPUBLISHED';}],
+    ['retired proof',(p:TestPresentationProfessionalReviewProvider)=>{(p.packages.get(scope.stream)!.resolved.proof as any).lifecycleStatus='RETIRED';}],
+    ['revoked qualification',(p:TestPresentationProfessionalReviewProvider)=>{(p.packages.get(scope.stream)!.resolved.proof as any).reviewerProofStatus='REVOKED';}],
+    ['approval hash mismatch',(p:TestPresentationProfessionalReviewProvider)=>{const v=p.packages.get(scope.stream)!;v.resolved.proof={...v.resolved.proof,approvalBinding:{...v.resolved.proof.approvalBinding,contentHash:'sha256:'+'0'.repeat(64)}};}],
     ['revoked proof',(p:TestPresentationProfessionalReviewProvider)=>{(p.packages.get(scope.stream)!.resolved.proof as any).reviewStatus='REVOKED';}],
     ['expired proof',(p:TestPresentationProfessionalReviewProvider)=>{(p.packages.get(scope.stream)!.resolved.proof as any).effectiveTo='2025-01-01T00:00:00Z';}],
   ] as const)('does not disclose or silently accept malformed opt-in: %s',async(_name,damage)=>{
@@ -58,6 +64,29 @@ describe('M2 015 exact loaded presentation contract',()=>{
     await unavailable(consumer.requireProfessionalReviewPackage(p,{...scope,...first.professionalPackage},'RESOLVE'));
     expect((await read(p)).professionalPackage.packageVersion).toBe('test-readable-v2');
     const oldResolve=p.resolve.bind(p);p.resolve=async input=>{const r=await oldResolve(input);p.packages.delete(scope.stream);return r;};
+    await unavailable(read(p));
+  });
+
+  it('honors actual owner field order and optional absence without default or arbitrary keys',async()=>{
+    const p=new TestPresentationProfessionalReviewProvider();
+    rebuild(p,m=>{m.fields.reverse();m.fields[0].required=false;});
+    const value=await read(p);expect(value.fields.map(f=>f.key)).toEqual(['note','outcome']);
+    const compiled=await consumer.requireProfessionalReviewPackage(p,{...scope,...value.professionalPackage},'RESOLVE');
+    expect(compiled.validateAndNormalizeResponse({outcome:'WORSE'})).toEqual({outcome:'WORSE'});
+    expect(()=>compiled.validateAndNormalizeResponse({outcome:'WORSE',unknown:'x'})).toThrow();
+  });
+  it('an opt-in provider cannot become a legacy opaque provider after losing selection',async()=>{
+    const p=new TestPresentationProfessionalReviewProvider();const entry=await read(p);
+    (p as any).selectCurrent=undefined;
+    await unavailable(consumer.requireProfessionalReviewPackage(p,{...scope,...entry.professionalPackage},'RESOLVE'));
+    await unavailable(consumer.requireProfessionalReviewPackage(p,{...scope,...entry.professionalPackage},'REVALIDATE'));
+  });
+  it('rejects ambiguous selector and proof or byte drift during release',async()=>{
+    const p=new TestPresentationProfessionalReviewProvider();
+    const original=p.selectCurrent.bind(p);p.selectCurrent=async (s)=>[await original(s),await original(s)] as any;
+    await unavailable(read(p));p.selectCurrent=original;
+    const previous=p.revalidate.bind(p);
+    p.revalidate=async input=>{const v=await previous(input);if(v)(v.proof as any).reviewerProofStatus='REVOKED';return v;};
     await unavailable(read(p));
   });
 });

@@ -762,12 +762,12 @@ export async function getPhoneUseRoleplayEntry(
   // Resume/Start must still match the same authority after the availability await.
   const last=await binding();
   if(!last||!sameModelPromptBinding(first,last)||!await available(last))return hold('DOWNSTREAM_AI_UNAVAILABLE');
+  await assertRoleplayCompliance(tx,input.actor.personId);
+  await resolveRoleplayExecution(tx,exact,caseRow);
   const finalBinding=await binding();
   const finalContent=currentProfessional();
   if(!finalContent||finalContent.version!==content.version||finalContent.authorityRef!==content.authorityRef)return hold('PROFESSIONAL_CONTENT_UNAVAILABLE');
   if(!finalBinding||!sameModelPromptBinding(first,finalBinding))return hold('DOWNSTREAM_AI_UNAVAILABLE');
-  await assertRoleplayCompliance(tx,input.actor.personId);
-  await resolveRoleplayExecution(tx,exact,caseRow);
   return session
    ?{...common,kind:'READY' as const,mode:'RESUME' as const,professionalContentVersion:content.version,session:{id:session.id,revision:session.revision}}
    :{...common,kind:'READY' as const,mode:'START' as const,professionalContentVersion:content.version};

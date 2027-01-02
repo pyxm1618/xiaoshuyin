@@ -203,7 +203,7 @@ export function registerDigitalUsePhoneContractRoutes(
  });
 
  app.get('/api/v1/cases/:id/digital-use/roleplays/entry',{
-  onRequest:[async(req,reply)=>{reply.header('Cache-Control','private, no-store');if(Number(req.headers['content-length']??'0')!==0||req.headers['transfer-encoding']!==undefined)throw httpError('VALIDATION_ERROR');},app.authenticate],exposeHeadRoute:false,
+  onRequest:[async(_req,reply)=>{reply.header('Cache-Control','private, no-store');},app.authenticate,async(req)=>{if(Number(req.headers['content-length']??'0')!==0||req.headers['transfer-encoding']!==undefined)throw httpError('VALIDATION_ERROR');}],exposeHeadRoute:false,
   schema:{operationId:'getPhoneUseRoleplayEntry',summary:'Read current adult-only A4003 entry',tags:TAGS,security:BEARER_SECURITY,
    params:CaseParams,querystring:PhoneUseRoleplayEntryQuery,response:{200:PhoneUseRoleplayEntryResponse,...Errors}},
  },async(req,reply)=>{

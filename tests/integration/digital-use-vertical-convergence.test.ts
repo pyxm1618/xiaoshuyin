@@ -36,6 +36,7 @@ import {
   TEST_A5001_PACKAGE,
   TEST_A5002_PACKAGE,
   TestProfessionalReviewContentProvider,
+  TestPresentationProfessionalReviewProvider,
   normalizedReviewResponse,
 } from '../support/digital-use-review-professional-content.js';
 
@@ -188,11 +189,13 @@ describe('Digital Use vertical convergence', () => {
   let noPublicationApp: FastifyInstance;
   let intakeFixture: Awaited<ReturnType<typeof prepareIntakeFixture>>;
   let productionBoundaryApp: FastifyInstance;
+  let readableReviewApp:FastifyInstance;
   let admin: pg.Pool;
   let appPool: pg.Pool;
   let migrator: pg.Client;
   let adapterAvailable = false;
   const professionalReviewProvider = new TestProfessionalReviewContentProvider();
+  const readableReviewProvider=new TestPresentationProfessionalReviewProvider();
 
   const roleplayAdapter: RoleplayAdapter = {
     adapterRef: 'test:vertical-roleplay-v1',
@@ -243,6 +246,8 @@ describe('Digital Use vertical convergence', () => {
     await noPublicationApp.ready();
     productionBoundaryApp = await buildApp({ intakePublication });
     await productionBoundaryApp.ready();
+    readableReviewApp=await buildApp({intakePublication,digitalUseReview:{professionalContent:readableReviewProvider}});
+    await readableReviewApp.ready();
     admin = createAdminPool();
     appPool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
     migrator = new pg.Client({
@@ -302,6 +307,7 @@ describe('Digital Use vertical convergence', () => {
     await admin.end().catch(() => undefined);
     await noPublicationApp.close();
     await productionBoundaryApp.close();
+    await readableReviewApp.close();
     await app.close();
   });
 
@@ -2739,6 +2745,36 @@ describe('Digital Use vertical convergence', () => {
     expect(casePhase.rows[0]?.phase).toBe('GOALS');
   });
 
+  it('M2 A5001 first read chooses an exact authorized presentation with no persisted review row',async()=>{
+    const f=await fixture('m2-a5001-readable');
+    await advanceToParallelLanes(f);
+    const path='/api/v1/cases/'+f.caseId+'/digital-use/review-entry/A5001';
+    const headers=auth(f.manager.token);
+    const early=await readableReviewApp.inject({method:'GET',url:path,headers});
+    expect(early.statusCode).toBe(409);
+    await completeCanonicalSleepRuntime(f);
+    const before=await admin.query('select * from scene_node_states where case_id=$1 order by id',[f.caseId]);
+    expect(before.rows.some(row=>row.node_code==='A5001')).toBe(false);
+    const defaultRead=await app.inject({method:'GET',url:path,headers});
+    expect(defaultRead.statusCode).toBe(503);
+    const read=await readableReviewApp.inject({method:'GET',url:path,headers});
+    expect(read.statusCode,read.body).toBe(200);
+    expect(read.headers['cache-control']).toBe('private, no-store');
+    const entry=read.json();
+    expect(entry).toMatchObject({caseId:f.caseId,actorPersonId:f.manager.personId,targetPersonId:f.targetPersonId,expectedNodeRevision:0,nodeCode:'A5001',kind:'READY'});
+    expect(entry.fields.map((field:any)=>field.key)).toEqual(['outcome','note']);
+    expect((await admin.query('select * from scene_node_states where case_id=$1 order by id',[f.caseId])).rows).toEqual(before.rows);
+    const {targetPersonId,expectedCaseVersion,expectedScenePackageVersion,expectedNodeRevision,expectedSelectionRevision,stream,subject,professionalPackage}=entry;
+    const response=await readableReviewApp.inject({method:'POST',url:'/api/v1/cases/'+f.caseId+'/scene/nodes/A5001/responses',
+      headers:commandHeaders(f.manager.token,'m2-readable-a5001'),payload:{targetPersonId,expectedCaseVersion,expectedScenePackageVersion,expectedNodeRevision,expectedSelectionRevision,
+        response:{kind:stream,subject,professionalPackage,packageResponse:{outcome:'SAME',note:'  explicit technical test input  '},evidenceRefs:[],provenance:[]}}});
+    expect(response.statusCode,response.body).toBe(200);
+    expect(response.json().artifacts.find((artifact:any)=>artifact.type==='DIGITAL_USE_A5001_EFFECT_EVALUATION')?.data).toMatchObject({
+      professionalPackage,submittedBy:{personId:f.manager.personId},completion:'REVIEW_COMPLETE'});
+    const after=await readableReviewApp.inject({method:'GET',url:path,headers});
+    expect(after.statusCode,after.body).toBe(200);expect(after.json().expectedNodeRevision).toBeGreaterThan(0);
+  });
+
   it('preserves a child’s recorded participation refusal while the parent continues Family Alliance', async () => {
     professionalReviewProvider.restore('FAMILY_ALLIANCE_REVIEW');
     const f = await fixture('phase3-declined-alliance');
@@ -2925,6 +2961,15 @@ describe('Digital Use vertical convergence', () => {
     });
 
     const beforeRoleplay = await getScene(f);
+    const roleplayEntryPath='/api/v1/cases/'+f.caseId+'/digital-use/roleplays/entry';
+    const beforeEntry=await admin.query('select * from roleplay_sessions where case_id=$1',[f.caseId]);
+    const roleplayEntry=await app.inject({method:'GET',url:roleplayEntryPath,headers:auth(f.manager.token)});
+    expect(roleplayEntry.statusCode,roleplayEntry.body).toBe(200);
+    expect(roleplayEntry.headers['cache-control']).toBe('private, no-store');
+    expect(roleplayEntry.json()).toMatchObject({kind:'READY',mode:'START',professionalContentVersion:'test-professional-roleplay-v1'});
+    const heldEntry=await productionBoundaryApp.inject({method:'GET',url:roleplayEntryPath,headers:auth(f.manager.token)});
+    expect(heldEntry.statusCode,heldEntry.body).toBe(200);expect(heldEntry.json()).toMatchObject({kind:'HOLD',reasonCode:'PROFESSIONAL_CONTENT_UNAVAILABLE'});
+    expect((await admin.query('select * from roleplay_sessions where case_id=$1',[f.caseId])).rows).toEqual(beforeEntry.rows);
     const created = await app.inject({
       method: 'POST',
       url: `/api/v1/cases/${f.caseId}/digital-use/roleplays`,
@@ -2938,6 +2983,8 @@ describe('Digital Use vertical convergence', () => {
       },
     });
     expect(created.statusCode, created.body).toBe(201);
+    const resumeEntry=await app.inject({method:'GET',url:roleplayEntryPath+'?sessionId='+created.json().id,headers:auth(f.manager.token)});
+    expect(resumeEntry.statusCode,resumeEntry.body).toBe(200);expect(resumeEntry.json()).toMatchObject({kind:'READY',mode:'RESUME',session:{id:created.json().id,revision:created.json().revision}});
 
     const turn = await app.inject({
       method: 'POST',
@@ -3008,6 +3055,8 @@ describe('Digital Use vertical convergence', () => {
     const replay = await select(turn.json().id, 'phase3-roleplay-selection');
     expect(replay.statusCode, replay.body).toBe(200);
     expect(replay.json()).toEqual(selected.json());
+    const historyEntry=await app.inject({method:'GET',url:roleplayEntryPath,headers:auth(f.manager.token)});
+    expect(historyEntry.statusCode,historyEntry.body).toBe(200);expect(historyEntry.json().kind).toBe('HISTORY');
 
     scene = await respondNode(f, 'A4004', { tool: 'DURATION' });
     expect(scene.nodes.find((node: any) => node.nodeCode === 'A4005')?.status)
@@ -3195,6 +3244,10 @@ describe('Digital Use vertical convergence', () => {
     expect(scene.nodes.find((node: any) => node.nodeCode === 'A4011')?.status)
       .toBe('AVAILABLE');
     const a5002 = scene.nodes.find((node: any) => node.nodeCode === 'A5002');
+    const reviewEntryPath='/api/v1/cases/'+f.caseId+'/digital-use/review-entry/A5002';
+    const reviewEntry=await readableReviewApp.inject({method:'GET',url:reviewEntryPath,headers:auth(f.manager.token)});
+    expect(reviewEntry.statusCode,reviewEntry.body).toBe(200);
+    expect(reviewEntry.json()).toMatchObject({kind:'READY',expectedNodeRevision:0,subject:{contractId:childContract.id,contractVersion:1,contractRevision:2}});
     const review = await app.inject({
       method: 'POST',
       url: `/api/v1/cases/${f.caseId}/scene/nodes/A5002/responses`,

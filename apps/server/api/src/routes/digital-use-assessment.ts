@@ -313,7 +313,7 @@ export function registerDigitalUseAssessmentRoutes(
   };
 
   app.get('/api/v1/cases/:id/digital-use/review-entry/:nodeCode',{
-    onRequest:[async(req,reply)=>{reply.header('Cache-Control','private, no-store');if(Number(req.headers['content-length']??'0')!==0||req.headers['transfer-encoding']!==undefined)throw httpError('SCENE_RESPONSE_INVALID');},app.authenticate],
+    onRequest:[async(_req,reply)=>{reply.header('Cache-Control','private, no-store');},app.authenticate,async(req)=>{if(Number(req.headers['content-length']??'0')!==0||req.headers['transfer-encoding']!==undefined)throw httpError('SCENE_RESPONSE_INVALID');}],
     exposeHeadRoute:false,
     schema:{
       operationId:'getDigitalUseReviewEntry',summary:'Read current eligible independent Digital Use review entry',
