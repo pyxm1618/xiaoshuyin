@@ -2197,7 +2197,7 @@ export async function getDigitalUseReviewEntry(
  pool:pg.Pool,input:Pick<CompleteDigitalUseNodeInput,'actor'|'familyId'|'caseId'>&{nodeCode:'A5001'|'A5002'},
  provider:ProfessionalReviewContentProvider=unavailableProductionProfessionalReviewContentProvider
 ){
- return withRlsTransaction(pool,{accountId:input.actor.accountId,personId:input.actor.personId,
+ try{return await withRlsTransaction(pool,{accountId:input.actor.accountId,personId:input.actor.personId,
   familyId:input.familyId,purpose:'FAMILY_MANAGEMENT'},async tx=>{
   await authorizeDigitalUseNodeResponse(tx,input);
   if(!await lockFamilyForPrimaryDecision(tx,input.familyId))throw nodeError('CASE_NOT_FOUND');
@@ -2210,7 +2210,8 @@ export async function getDigitalUseReviewEntry(
     !node.helpOrReentryRefs.includes('USER_TIMELINE_REVIEW'))throw nodeError('SCENE_NODE_UNREACHABLE');
   const gates=async()=>{
     await authorizeDigitalUseNodeResponse(tx,input);
-    assertDigitalUseCaseLifecycle(row,node,row.version);
+    if(row.status==='CLOSED')throw nodeError('CASE_NOT_OPEN');
+    assertNodeCasePreconditions(row,node,row.version);
     await assertOrdinaryProgressionAllowedRaw(tx,{caseId:input.caseId});
     await assertCurrentDigitalUseProblemFormulation(tx,input.caseId);
     const binding=await getScenePackageBinding(tx,input.caseId);
@@ -2244,5 +2245,5 @@ export async function getDigitalUseReviewEntry(
     expectedSelectionRevision:subject.selectionRevision,subject};
   if(path==='A5002'&&'contractId' in subject)return {...common,nodeCode:'A5002' as const,stream:'PHONE_USE_CONTRACT_REVIEW' as const,subject};
   throw nodeError('SCENE_RESPONSE_INVALID');
- });
+ });}catch(error){rethrowKnownBusinessError(error);}
 }
