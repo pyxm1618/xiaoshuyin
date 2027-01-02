@@ -645,10 +645,12 @@ function hasOpaqueReviewLabelUrl(text: string): boolean {
   }
   return false;
 }
-// Full hierarchical URLs, the existing www marker, markup and control bytes
-// remain disallowed. Ordinary display text is kept verbatim.
+// Full hierarchical URLs, www followed by hostname syntax (including
+// internationalized hosts), markup and control bytes remain disallowed.
+// A quoted/standalone www. with no host is just ordinary display text.
 const reviewLabel = z.string().min(1).max(200).refine((text) => text.trim().length > 0 &&
-  !/[<>\u0000-\u001f\u007f]|(?:[a-z][a-z0-9+.-]*:\/\/|www\.)/i.test(text) &&
+  !/[<>\u0000-\u001f\u007f]|[a-z][a-z0-9+.-]*:\/\//i.test(text) &&
+  !/www\.(?:[\p{L}\p{N}\p{M}_-]|%[0-9a-f]{2})/iu.test(text) &&
   !hasOpaqueReviewLabelUrl(text));
 const reviewFieldBase = { key: reviewKey, label: reviewLabel, required: z.boolean() };
 export const ProfessionalReviewPresentationField = z.discriminatedUnion('kind', [
