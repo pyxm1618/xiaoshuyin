@@ -387,3 +387,31 @@ test('formal evidence binds both protected destinations and rejects stale or unr
   assert.equal(checkoutIdentity(dir,{}).base,base);
   assert.throws(()=>checkoutIdentity(dir,{GOVERNANCE_TARGET:'unknown'}));
 });
+
+test('balances the previously unweighted review and switch suites using protected-run timings', () => {
+  // #53222768073: review=447s, canonical=413s, switch=162s, new=1s.
+  // The old 14-entry table put BOTH review and switch on the same executor
+  // (and gave the largest known run to the other executor by itself).
+  const review = 'tests/integration/phase4-caregiver-review-complete.test.ts';
+  const canonical = 'tests/integration/digital-use-canonical-no-model.test.ts';
+  const switched = 'tests/integration/case-primary-switch-followup-cancellation.test.ts';
+  const fresh = 'tests/integration/new-uncalibrated.test.ts';
+  const snapshot = new Set([fresh, switched, canonical, review]);
+  const bins = partitionTests(snapshot, 2);
+  assert.deepEqual(bins, [new Set([review, fresh]), new Set([canonical, switched])]);
+  assert.deepEqual(bins, partitionTests(new Set([...snapshot].reverse()), 2));
+});
+
+test('assigns every current tracked test and an unseen file exactly once, without resurrecting removed tests', () => {
+  const current = new Set(execFileSync('git', ['ls-files', '-z', '--', 'tests/'], {
+    cwd: fileURLToPath(new URL('../..', import.meta.url)), encoding: 'utf8',
+  }).split('\0').filter((name) => name.endsWith('.test.ts')));
+  const removed = 'tests/integration/phase4-caregiver-review-complete.test.ts';
+  current.delete(removed);
+  current.add('tests/ci-sharding-new.test.ts');
+  const bins = partitionTests(current, 2);
+  const seen = [...bins[0], ...bins[1]];
+  assert.equal(seen.length, current.size);
+  assert.deepEqual(new Set(seen), current);
+  assert.deepEqual(bins, partitionTests(new Set([...current].reverse()), 2));
+});

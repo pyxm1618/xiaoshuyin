@@ -1426,20 +1426,22 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
     const admin = h.admin;
     const appPool = h.runtime;
     const migrator = new Client({ connectionString: process.env['MIGRATION_DATABASE_URL'] });
-    await migrator.connect();
+    let ownedPolicyId: string | undefined;
+    let app: FastifyInstance | undefined;
     try {
-      await migrator.query(
-        `SELECT app.publish_compliance_feature_policy(
-           'DIGITAL_USE_ASSESSMENT_RUNTIME','v1',NULL,1,
-           'NOT_APPLICABLE','BASELINE','BASELINE','BASELINE','BASELINE',
-           'Slice 12 canonical no-model reviewed basis','evidence://slice12/canonical-no-model',
-           now() - interval '1 minute','migration:slice12-canonical-no-model'
-         )`
-      );
-
-    } finally { await migrator.end(); }
-    const app = await buildIntakeFixtureApp();
-    try {
+      await migrator.connect();
+      try {
+        const { rows: [published] } = await migrator.query<{ id: string }>(
+          `SELECT app.publish_compliance_feature_policy(
+             'DIGITAL_USE_ASSESSMENT_RUNTIME','v1',NULL,1,
+             'NOT_APPLICABLE','BASELINE','BASELINE','BASELINE','BASELINE',
+             'Slice 12 canonical no-model reviewed basis','evidence://slice12/canonical-no-model',
+             now() - interval '1 minute','migration:slice12-canonical-no-model'
+           ) AS id`
+        );
+        ownedPolicyId = published!.id;
+      } finally { await migrator.end(); }
+      app = await buildIntakeFixtureApp();
       const origin = await app.listen({ host: '127.0.0.1', port: 0 });
       interface HttpResult {
         statusCode: number;
@@ -1642,7 +1644,24 @@ describe('A2001 exact dispatch seam SDK + local HTTP + PostgreSQL integration', 
         } finally {
           await boss.stop();
         }
-        } finally { await app.close(); }
+    } finally {
+      try {
+        await app?.close();
+      } finally {
+        // This fixture publishes on the shard's shared database. Restore only
+        // the row it actually created, even if setup or the test body failed.
+        // No other suite may be required to clear this feature's policy.
+        if (ownedPolicyId !== undefined) {
+          const removed = await admin.query(
+            `DELETE FROM compliance_feature_policies
+              WHERE id=$1 AND feature_code='DIGITAL_USE_ASSESSMENT_RUNTIME'
+                AND feature_contract_revision='v1' AND policy_version=1
+                AND publication_source_ref='migration:slice12-canonical-no-model'
+              RETURNING id`, [ownedPolicyId]);
+          expect(removed.rows).toEqual([{ id: ownedPolicyId }]);
+        }
+      }
+    }
   }, 30000);
 });
 
