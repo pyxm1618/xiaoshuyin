@@ -7,8 +7,8 @@ const scope = {stream:'FAMILY_ALLIANCE_REVIEW' as const,scenePackageVersion:'v1'
 const scope2 = {...scope,stream:'PHONE_USE_CONTRACT_REVIEW' as const};
 const read = (provider:consumer.ProfessionalReviewContentProvider, s: typeof scope|typeof scope2 = scope) => consumer.readCurrentProfessionalReviewPresentation(provider,s);
 const unavailable = async (p:Promise<unknown>) => expect(p).rejects.toMatchObject({statusCode:503,code:'DEPENDENCY_UNAVAILABLE'});
-function rebuild(provider:TestPresentationProfessionalReviewProvider, edit:(m:any)=>void){
-  const value=provider.packages.get(scope.stream)!;
+function rebuild(provider:TestPresentationProfessionalReviewProvider, edit:(m:any)=>void, s:typeof scope|typeof scope2=scope){
+  const value=provider.packages.get(s.stream)!;
   edit(value.manifest);
   const bytes=Buffer.from(JSON.stringify(value.manifest),'utf8');
   const contentHash='sha256:'+createHash('sha256').update(bytes).digest('hex');
@@ -136,5 +136,85 @@ describe('M2 015 exact loaded presentation contract',()=>{
     p[stage]=async()=>{throw error;};
     const next=await mappedFailure(()=>consumer.requireProfessionalReviewPackage(p,{...scope,...id},mode));
     expect(next).toMatchObject({status:503,code:'DEPENDENCY_UNAVAILABLE',original:{statusCode:503,code:'DEPENDENCY_UNAVAILABLE'}});
+  });
+
+  const reviewScopes=[scope,scope2] as const;
+  const urlControls=[
+    '合成选项 FTP://neutral.invalid/sample',
+    '记录 review+sample.1://neutral.invalid/a',
+    '记录 https://neutral.invalid/a',
+    '记录 www.neutral.invalid',
+    '记录 mailto:nobody@neutral.invalid',
+  ];
+  it.each(reviewScopes)('rejects complete URLs in both field and option labels, without disturbing plain text: $stream',async s=>{
+    const p=new TestPresentationProfessionalReviewProvider();
+    for(const toOption of [false,true]){
+      for(const label of urlControls){
+        rebuild(p,m=>{if(toOption)m.fields[0].options[0].label=label;else m.fields[0].label=label;},s);
+        const id=(await p.selectCurrent(s))!;
+        await unavailable(read(p,s));
+        await unavailable(consumer.requireProfessionalReviewPackage(p,{...s,...id},'RESOLVE'));
+        await unavailable(consumer.requireProfessionalReviewPackage(p,{...s,...id},'REVALIDATE'));
+        p.packages.set(s.stream,testPresentationPackage(s.stream));
+      }
+    }
+    const normal='普通记录：早上08:30；PM:7，项目 2.5（如实填写）';
+    rebuild(p,m=>{m.fields[0].label=normal;m.fields[0].options[0].label=normal;},s);
+    const ready=await read(p,s);
+    expect(ready.fields[0].label).toBe(normal);
+    expect(ready.fields[0].kind==='SINGLE_CHOICE'&&ready.fields[0].options[0].label).toBe(normal);
+    for(const mode of ['RESOLVE','REVALIDATE'] as const)
+      expect((await consumer.requireProfessionalReviewPackage(p,{...s,...ready.professionalPackage},mode)).validateAndNormalizeResponse({outcome:'SAME',note:'合成记录'})).toEqual({outcome:'SAME',note:'合成记录'});
+  });
+  async function platformTimeout():Promise<unknown>{
+    const signal=AbortSignal.timeout(2);
+    await new Promise<void>(resolve=>setTimeout(resolve,10));
+    expect(signal.aborted).toBe(true);
+    try{signal.throwIfAborted();}catch(error){
+      expect(error).toBeInstanceOf(DOMException);
+      expect(error).toMatchObject({name:'TimeoutError',code:DOMException.TIMEOUT_ERR});
+      return error;
+    }
+    throw new Error('native timeout did not occur');
+  }
+  const providerStages=['selectCurrent','resolve','revalidate'] as const;
+  for(const s of reviewScopes){
+    it.each(providerStages)(`maps real native deadline in ${s.stream}: %s and preserves recovery/cancellation/error boundary`,async stage=>{
+      const p=new TestPresentationProfessionalReviewProvider();
+      const before=await read(p,s);
+      const orig=p[stage].bind(p);
+      const error=await platformTimeout();
+      const cancel=new AbortController();cancel.abort();
+      const fake=Object.assign(new Error('ordinary error with same name and number'),{name:'TimeoutError',code:23});
+      const fakeRecord={name:'TimeoutError',code:23};
+      const unexpected=new TypeError('unexpected bug');
+      for(const [thrown,status,code] of [[error,503,'DEPENDENCY_UNAVAILABLE'],[cancel.signal.reason,500,'INTERNAL_ERROR'],[fake,500,'INTERNAL_ERROR'],[fakeRecord,500,'INTERNAL_ERROR'],[unexpected,500,'INTERNAL_ERROR']] as const){
+        (p as any)[stage]=async()=>{throw thrown;};
+        const mapped=await mappedFailure(()=>read(p,s));
+        expect(mapped).toMatchObject({status,code});
+        if(status===500)expect(mapped.original).toBe(thrown);
+        if(stage!=='selectCurrent'){
+          const mode=stage==='resolve'?'RESOLVE':'REVALIDATE';
+          const write=await mappedFailure(()=>consumer.requireProfessionalReviewPackage(p,{...s,...before.professionalPackage},mode));
+          expect(write).toMatchObject({status,code});
+          if(status===500)expect(write.original).toBe(thrown);
+        }else{
+          for(const mode of ['RESOLVE','REVALIDATE'] as const){
+            const write=await mappedFailure(()=>consumer.requireProfessionalReviewPackage(p,{...s,...before.professionalPackage},mode));
+            expect(write).toMatchObject({status,code});
+            if(status===500)expect(write.original).toBe(thrown);
+          }
+        }
+      }
+      (p as any)[stage]=orig;
+      expect(await read(p,s)).toEqual(before);
+    });
+  }
+  it.each(['RESOLVE','REVALIDATE'] as const)('retains legacy opaque native deadline behavior: %s',async mode=>{
+    const p=new TestProfessionalReviewContentProvider(), error=await platformTimeout();
+    p[mode==='RESOLVE'?'resolve':'revalidate']=async()=>{throw error;};
+    const old=await mappedFailure(()=>consumer.requireProfessionalReviewPackage(p,{...scope,...TEST_A5001_PACKAGE},mode));
+    expect(old).toMatchObject({status:500,code:'INTERNAL_ERROR'});
+    expect(old.original).toBe(error);
   });
 });
