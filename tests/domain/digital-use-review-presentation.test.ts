@@ -348,6 +348,10 @@ describe('M2 015 exact loaded presentation contract',()=>{
     'File: a note',
     'File:',
     'Data:',
+    'The quoted label "www." is not an address.',
+    'A word wowww. Then a normal note',
+    '这里写的是“www.”',
+    'www.',
     'case-file: a note',
     'archive.file: a note',
     'family_file: a note',
@@ -363,6 +367,7 @@ describe('M2 015 exact loaded presentation contract',()=>{
     '提示-data:text/plain,neutral', '1.file:/neutral', '中文FILE:/neutral',
     'Note: https://neutral.invalid/path', '说明 FTP://neutral.invalid/path',
     '说明 review+sample.1://neutral.invalid/path', '说明 www.neutral.invalid',
+    '说明 www.例子.invalid', 'See pre.www.neutral.invalid', 'See newwww.neutral.invalid',
     '普通<标记>', '普通\u0000记录', '普通\n记录',
   ];
   for(const s of reviewScopes){
