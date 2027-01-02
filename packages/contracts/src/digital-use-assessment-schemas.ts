@@ -645,17 +645,107 @@ function hasOpaqueReviewLabelUrl(text: string): boolean {
   }
   return false;
 }
-// A complete tag-shaped fragment (including XML-like names, closing tags,
-// declarations, comments or processing instructions) is not plain display
-// text. In contrast, lone angle signs, comparisons and arrows are literal
-// punctuation. Do not interpret, strip or escape either into another label.
+// A lexical check for complete regular static markup, not a renderer or
+// HTML error-recovery parser. Preserve the existing regular name class and
+// distinguish HTML's ASCII-start names/attribute forms from XML-like names.
+// Literal comparisons and separators are not markup merely because a later
+// angle sign closes the character interval.
+function markupSpaceEnd(text: string, start: number): number {
+  let i = start;
+  while (i < text.length && /[ \t\r\n\f]/.test(text[i])) i++;
+  return i;
+}
+function markupNameEnd(text: string, start: number): number {
+  const name = /^[\p{L}_:][\p{L}\p{N}\p{M}_.:-]*/u.exec(text.slice(start));
+  return name ? start + name[0].length : -1;
+}
+function completeReviewLabelTag(text: string, start: number, html: boolean): boolean {
+  let i = start + 1;
+  const closing = text[i] === '/';
+  if (closing) i++;
+  if (html && !/^[A-Za-z]/.test(text.slice(i))) return false;
+  i = markupNameEnd(text, i);
+  if (i < 0) return false;
+  if (closing) return text[markupSpaceEnd(text, i)] === '>';
+
+  while (i < text.length) {
+    if (text[i] === '>' || text.startsWith('/>', i)) return true;
+    const afterSpace = markupSpaceEnd(text, i);
+    if (afterSpace === i) return false;
+    i = afterSpace;
+    if (text[i] === '>' || text.startsWith('/>', i)) return true;
+
+    // A name must be followed by an actual separated attribute. In
+    // particular, a slash by itself is not an attribute or a closing token.
+    const attribute = html
+      ? /^[^ \t\r\n\f"'<>/=\u0000-\u001f\u007f]+/u.exec(text.slice(i))
+      : null;
+    const afterName = html ? (attribute ? i + attribute[0].length : -1) : markupNameEnd(text, i);
+    if (afterName < 0) return false;
+    const equals = markupSpaceEnd(text, afterName);
+    if (text[equals] !== '=') {
+      // Ordinary HTML permits valueless attributes. XML requires a quoted
+      // assignment. Do not swallow the separating whitespace for the next one.
+      if (!html) return false;
+      i = afterName;
+      continue;
+    }
+    i = markupSpaceEnd(text, equals + 1);
+    const quote = text[i];
+    if (quote === '"' || quote === "'") {
+      const end = text.indexOf(quote, i + 1);
+      if (end < 0 || (!html && text.slice(i + 1, end).includes('<'))) return false;
+      i = end + 1;
+      continue;
+    }
+    if (!html) return false;
+    // A regular unquoted HTML attribute value may include a slash; it
+    // cannot include whitespace, quotes, equals or angle delimiters.
+    const value = /^[^ \t\r\n\f"'`=<>\u0000-\u001f\u007f]+/u.exec(text.slice(i));
+    if (!value) return false;
+    i += value[0].length;
+  }
+  return false;
+}
+function completeReviewLabelDirective(text: string, start: number): boolean {
+  if (text.startsWith('<!--', start)) return text.indexOf('-->', start + 4) !== -1;
+  if (text.startsWith('<![CDATA[', start)) return text.indexOf(']]>', start + 9) !== -1;
+  if (text.startsWith('<?', start)) {
+    const end = markupNameEnd(text, start + 2);
+    return end >= 0 && (text.startsWith('?>', end) ||
+      (markupSpaceEnd(text, end) > end && text.indexOf('?>', end) !== -1));
+  }
+
+  // Recognize explicit markup declaration syntax, not every "<!" followed
+  // by prose. A quoted delimiter is not the end of a declaration.
+  const declaration = /^(?:<![Dd][Oo][Cc][Tt][Yy][Pp][Ee]|<!(?:ELEMENT|ATTLIST|ENTITY|NOTATION))(?=[ \t\r\n\f])/u
+    .exec(text.slice(start));
+  if (!declaration) return false;
+  let i = markupSpaceEnd(text, start + declaration[0].length);
+  if (declaration[0] === '<!ENTITY' && text[i] === '%') i = markupSpaceEnd(text, i + 1);
+  i = markupNameEnd(text, i);
+  if (i < 0 || (text[i] !== '>' && text[i] !== '[' && markupSpaceEnd(text, i) === i)) return false;
+  let quote: string | undefined;
+  for (; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) quote = undefined;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '>') return true;
+  }
+  return false;
+}
 function hasReviewLabelMarkup(text: string): boolean {
-  return /<(?:\/?[\p{L}_:][\p{L}\p{N}\p{M}_.:-]*(?=[\s/>])|[!?])[^>]*>/u.test(text);
+  for (let i = text.indexOf('<'); i >= 0; i = text.indexOf('<', i + 1)) {
+    if (completeReviewLabelDirective(text, i) ||
+      completeReviewLabelTag(text, i, false) || completeReviewLabelTag(text, i, true)) return true;
+  }
+  return false;
 }
 // Full hierarchical URLs, www followed by hostname syntax (including
 // internationalized hosts), markup and control bytes remain disallowed.
 // A quoted/standalone www. with no host is just ordinary display text.
-const reviewLabel = z.string().min(1).max(200).refine((text) => text.trim().length > 0 &&
+const reviewLabel = z.string().min(1).max(200).refine((text) => text.length <= 200 && text.trim().length > 0 &&
   !/[\u0000-\u001f\u007f]|[a-z][a-z0-9+.-]*:\/\//i.test(text) &&
   !/www\.(?:[\p{L}\p{N}\p{M}_-]|%[0-9a-f]{2})/iu.test(text) &&
   !hasOpaqueReviewLabelUrl(text) &&
