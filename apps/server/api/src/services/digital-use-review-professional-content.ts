@@ -245,7 +245,10 @@ function presentationMode(provider:ProfessionalReviewContentProvider):boolean{
 /** Only explicit temporary dependency failures are normalized. Unexpected
  * programming faults remain genuine 500s; no legacy opaque contract is widened. */
 function isPresentationDependencyFailure(error:unknown):boolean{
-  return isRecord(error)&&(error.code==='DEPENDENCY_UNAVAILABLE'||error.code==='ETIMEDOUT');
+  return isRecord(error)&&(error.code==='DEPENDENCY_UNAVAILABLE'||error.code==='ETIMEDOUT'||
+    // Node's AbortSignal.timeout() throws this native DOMException. An ordinary
+    // AbortError or a self-named Error is not evidence of a dependency deadline.
+    (error instanceof DOMException&&error.name==='TimeoutError'&&error.code===DOMException.TIMEOUT_ERR));
 }
 async function selectedIdentity(provider:ProfessionalReviewContentProvider,scope:ProfessionalReviewPackageScope):Promise<ReviewIdentity>{
   if(!presentationMode(provider)||typeof provider.selectCurrent!=='function') unavailable();

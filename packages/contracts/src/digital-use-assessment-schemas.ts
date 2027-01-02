@@ -614,8 +614,11 @@ export const AssessmentStartValidationError = z.union([
 import { A5001FamilyAllianceSubjectExpectation, A5002PhoneUseContractSubject, ProfessionalReviewPackageExpectation } from './digital-use-review-schemas.js';
 const reviewKey = z.string().min(1).max(80).regex(/^[A-Za-z][A-Za-z0-9_]*$/)
   .refine((key) => !Object.hasOwn(Object.prototype, key) && key !== 'prototype');
+// Reject full hierarchical URLs by their scheme syntax, regardless of protocol;
+// preserve the original unsafe opaque-scheme/www checks. A bare colon in
+// ordinary display text (including times) is not a URL.
 const reviewLabel = z.string().min(1).max(200).refine((text) => text.trim().length > 0 &&
-  !/[<>\u0000-\u001f\u007f]|(?:https?:\/\/|www\.|(?:javascript|data|file|mailto):)/i.test(text));
+  !/[<>\u0000-\u001f\u007f]|(?:[a-z][a-z0-9+.-]*:\/\/|www\.|(?:javascript|data|file|mailto):)/i.test(text));
 const reviewFieldBase = { key: reviewKey, label: reviewLabel, required: z.boolean() };
 export const ProfessionalReviewPresentationField = z.discriminatedUnion('kind', [
   z.strictObject({...reviewFieldBase, kind:z.literal('SINGLE_CHOICE'), options:z.array(z.strictObject({

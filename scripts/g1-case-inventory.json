@@ -3006,7 +3006,7 @@
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in RESOLVE"],
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in REVALIDATE"]
   ] },
-  "tests/domain/digital-use-review-presentation.test.ts": { "sourceSha256": "5cbbbf0726e6c56c22618c2b89bdda8bde15fdd17ace632fa43f0f6686c361a3", "cases": [
+  "tests/domain/digital-use-review-presentation.test.ts": { "sourceSha256": "dc634c1ffd1adcd971ce66e3968c22c048b52068827b9c1ede531e72a1c9d20e", "cases": [
     ["M2 015 exact loaded presentation contract","an opt-in provider cannot become a legacy opaque provider after losing selection"],
     ["M2 015 exact loaded presentation contract","derives the ordered fields and actual writer validator from the same bytes; stream identities independent"],
     ["M2 015 exact loaded presentation contract","does not conceal a programming fault as dependency outage: resolve"],
@@ -3034,11 +3034,21 @@
     ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: unsupported field"],
     ["M2 015 exact loaded presentation contract","does not use substituted arbitrary callable, selector drift, or the previously displayed package"],
     ["M2 015 exact loaded presentation contract","honors actual owner field order and optional absence without default or arbitrary keys"],
+    ["M2 015 exact loaded presentation contract","maps real native deadline in FAMILY_ALLIANCE_REVIEW: resolve and preserves recovery/cancellation/error boundary"],
+    ["M2 015 exact loaded presentation contract","maps real native deadline in FAMILY_ALLIANCE_REVIEW: revalidate and preserves recovery/cancellation/error boundary"],
+    ["M2 015 exact loaded presentation contract","maps real native deadline in FAMILY_ALLIANCE_REVIEW: selectCurrent and preserves recovery/cancellation/error boundary"],
+    ["M2 015 exact loaded presentation contract","maps real native deadline in PHONE_USE_CONTRACT_REVIEW: resolve and preserves recovery/cancellation/error boundary"],
+    ["M2 015 exact loaded presentation contract","maps real native deadline in PHONE_USE_CONTRACT_REVIEW: revalidate and preserves recovery/cancellation/error boundary"],
+    ["M2 015 exact loaded presentation contract","maps real native deadline in PHONE_USE_CONTRACT_REVIEW: selectCurrent and preserves recovery/cancellation/error boundary"],
     ["M2 015 exact loaded presentation contract","maps the same typed provider timeout to 503 and allows recovery: resolve"],
     ["M2 015 exact loaded presentation contract","maps the same typed provider timeout to 503 and allows recovery: revalidate"],
     ["M2 015 exact loaded presentation contract","maps the same typed provider timeout to 503 and allows recovery: selectCurrent"],
     ["M2 015 exact loaded presentation contract","rejects ambiguous selector and proof or byte drift during release"],
+    ["M2 015 exact loaded presentation contract","rejects complete URLs in both field and option labels, without disturbing plain text: 'FAMILY_ALLIANCE_REVIEW'"],
+    ["M2 015 exact loaded presentation contract","rejects complete URLs in both field and option labels, without disturbing plain text: 'PHONE_USE_CONTRACT_REVIEW'"],
     ["M2 015 exact loaded presentation contract","rejects legacy presentation but keeps exact legacy writer and production default"],
+    ["M2 015 exact loaded presentation contract","retains legacy opaque native deadline behavior: RESOLVE"],
+    ["M2 015 exact loaded presentation contract","retains legacy opaque native deadline behavior: REVALIDATE"],
     ["M2 015 exact loaded presentation contract","retains legacy opaque supplier error and classifies opt-in timeout during writer lookup: RESOLVE"],
     ["M2 015 exact loaded presentation contract","retains legacy opaque supplier error and classifies opt-in timeout during writer lookup: REVALIDATE"]
   ] },
