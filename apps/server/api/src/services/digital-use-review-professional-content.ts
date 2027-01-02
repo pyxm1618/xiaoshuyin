@@ -234,6 +234,22 @@ const manifestSchema=z.strictObject({
 function sameJSON(left:unknown,right:unknown):boolean {
   return JSON.stringify(left)===JSON.stringify(right);
 }
+// Fixed, provider-owned JSON must be representable by the original JSONB
+// artifact without replacing a Unicode scalar or silently changing a value.
+// This is not a restriction on the family's free text or a new naming rule.
+function fixedPgJsonCompatible(value:unknown,ancestors=new Set<object>()):boolean {
+  if(typeof value==='string')return value.isWellFormed()&&!value.includes('\0');
+  if(value===null||typeof value==='boolean')return true;
+  if(typeof value==='number')return Number.isFinite(value);
+  if(typeof value!=='object'||ancestors.has(value))return false;
+  ancestors.add(value);
+  try{
+    if(Array.isArray(value))return Array.from(value).every(item=>fixedPgJsonCompatible(item,ancestors));
+    const prototype=Object.getPrototypeOf(value);
+    return (prototype===Object.prototype||prototype===null)&&
+      Object.entries(value).every(([key,item])=>fixedPgJsonCompatible(key)&&fixedPgJsonCompatible(item,ancestors));
+  }finally{ancestors.delete(value);}
+}
 // Selection mode is capability wiring, not a mutable request flag. A provider
 // observed in presentation mode cannot fall through to opaque legacy validation
 // merely because its selector later disappears.
@@ -253,10 +269,15 @@ function isPresentationDependencyFailure(error:unknown):boolean{
 async function selectedIdentity(provider:ProfessionalReviewContentProvider,scope:ProfessionalReviewPackageScope):Promise<ReviewIdentity>{
   if(!presentationMode(provider)||typeof provider.selectCurrent!=='function') unavailable();
   try {
-    const value=readableIdentity.safeParse(await provider.selectCurrent({
+    const selected=await provider.selectCurrent({
       stream:scope.stream,scenePackageVersion:scope.scenePackageVersion,
-    }));
-    if(value.success)return value.data;
+    });
+    const value=readableIdentity.safeParse(selected);
+    // The legacy request DTO trims IDs. A provider's actual chosen identity
+    // must be usable verbatim, not reinterpreted as a different release.
+    if(value.success&&selected!==null&&selected.packageId===value.data.packageId&&
+       selected.packageVersion===value.data.packageVersion&&selected.contentHash===value.data.contentHash&&
+       fixedPgJsonCompatible(value.data))return value.data;
   }catch(error){
     if(isPresentationDependencyFailure(error))unavailable();
     throw error;
@@ -281,8 +302,25 @@ function loadedPresentation(value:ProfessionalReviewResolvedPackage,input:Profes
   if(JSON.stringify(manifest)!==decoded||manifest.packageId!==input.packageId||
      manifest.packageVersion!==input.packageVersion||manifest.stream!==input.stream||
      manifest.scenePackageVersion!==input.scenePackageVersion||
-     !sameJSON(manifest.sourceRefs,value.proof.sourceRefs))unavailable();
+     !sameJSON(manifest.sourceRefs,value.proof.sourceRefs)||!fixedPgJsonCompatible(manifest))unavailable();
   return manifest;
+}
+// Check an owned copy of the exact proof projection used by both old writers.
+// Revalidate the copy after the await as well: neither a mutable proof nor a
+// compatible display paired with a bad approval/reference may escape release.
+function checkedReadablePackage(value:ProfessionalReviewResolvedPackage,input:ProfessionalReviewPackageScope&ReviewIdentity){
+  const bytes=value.presentationBytes;
+  if(!(bytes instanceof Uint8Array)||bytes.byteLength===0||bytes.byteLength>128000)unavailable();
+  let snapshot:ProfessionalReviewResolvedPackage;
+  try{snapshot={...value,proof:structuredClone(value.proof),presentationBytes:Buffer.from(bytes)};}
+  catch{return unavailable();}
+  if(!packageMatches(snapshot,input))unavailable();
+  const manifest=loadedPresentation(snapshot,input);
+  const identity=professionalReviewPackageProofIdentity(snapshot.proof);
+  try{
+    if(!fixedPgJsonCompatible(identity))unavailable();
+    return {snapshot,manifest,proofIdentity:JSON.stringify(identity)};
+  }catch{return unavailable();}
 }
 function compileResponse(manifest:z.infer<typeof manifestSchema>){
   return (response:Readonly<Record<string,unknown>>):Readonly<Record<string,unknown>>=>{
@@ -336,15 +374,13 @@ export async function requireProfessionalReviewPackage(
     }
     return value;
   }
-  const manifest=loadedPresentation(value,input);
-  const originalProof=JSON.stringify(professionalReviewPackageProofIdentity(value.proof));
-  if(!sameJSON(await selectedIdentity(provider,input),identityOf(input))||!packageMatches(value,input)||
-     JSON.stringify(professionalReviewPackageProofIdentity(value.proof))!==originalProof||
-     !sameJSON(loadedPresentation(value,input),manifest))unavailable();
+  const first=checkedReadablePackage(value,input);
+  if(!sameJSON(await selectedIdentity(provider,input),identityOf(input)))unavailable();
+  const current=checkedReadablePackage(value,input);
+  if(current.proofIdentity!==first.proofIdentity||!sameJSON(current.manifest,first.manifest))unavailable();
   // The existing writer consumes the same compiled grammar, never an unrelated
   // callable supplied alongside the authenticated presentation.
-  return {...value,proof:structuredClone(value.proof),presentationBytes:Buffer.from(value.presentationBytes!),
-    validateAndNormalizeResponse:compileResponse(manifest)};
+  return {...current.snapshot,validateAndNormalizeResponse:compileResponse(current.manifest)};
 }
 
 export function professionalReviewPackageProofIdentity(
