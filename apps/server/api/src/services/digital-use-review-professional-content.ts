@@ -296,7 +296,10 @@ function compileResponse(manifest:z.infer<typeof manifestSchema>){
         if(!field.options.some(option=>option.value===v))throw new Error('PROFESSIONAL_RESPONSE_INVALID');
         output[field.key]=v;
       }else{
-        if(v.length>field.maxLength)throw new Error('PROFESSIONAL_RESPONSE_INVALID');
+        // Presence is not a normalization or a judgment of the answer.
+        // Reject whitespace-only required input; preserve the package's chosen
+        // normalization for real input and leave optional presence unchanged.
+        if(v.length>field.maxLength||(field.required&&/^[\s\p{White_Space}]*$/u.test(v)))throw new Error('PROFESSIONAL_RESPONSE_INVALID');
         output[field.key]=manifest.responseContract.textNormalization==='TRIM'?v.trim():v;
       }
     }

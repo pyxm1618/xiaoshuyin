@@ -3006,7 +3006,7 @@
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in RESOLVE"],
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in REVALIDATE"]
   ] },
-  "tests/domain/digital-use-review-presentation.test.ts": { "sourceSha256": "dc634c1ffd1adcd971ce66e3968c22c048b52068827b9c1ede531e72a1c9d20e", "cases": [
+  "tests/domain/digital-use-review-presentation.test.ts": { "sourceSha256": "99e56a7998c046faaa59f9dbdb99b625036507e497258214eb023fcebc325759", "cases": [
     ["M2 015 exact loaded presentation contract","an opt-in provider cannot become a legacy opaque provider after losing selection"],
     ["M2 015 exact loaded presentation contract","derives the ordered fields and actual writer validator from the same bytes; stream identities independent"],
     ["M2 015 exact loaded presentation contract","does not conceal a programming fault as dependency outage: resolve"],
@@ -3033,7 +3033,17 @@
     ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: unpublished proof"],
     ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: unsupported field"],
     ["M2 015 exact loaded presentation contract","does not use substituted arbitrary callable, selector drift, or the previously displayed package"],
+    ["M2 015 exact loaded presentation contract","enforces only declared required text in FAMILY_ALLIANCE_REVIEW, PRESERVE: RESOLVE"],
+    ["M2 015 exact loaded presentation contract","enforces only declared required text in FAMILY_ALLIANCE_REVIEW, PRESERVE: REVALIDATE"],
+    ["M2 015 exact loaded presentation contract","enforces only declared required text in FAMILY_ALLIANCE_REVIEW, TRIM: RESOLVE"],
+    ["M2 015 exact loaded presentation contract","enforces only declared required text in FAMILY_ALLIANCE_REVIEW, TRIM: REVALIDATE"],
+    ["M2 015 exact loaded presentation contract","enforces only declared required text in PHONE_USE_CONTRACT_REVIEW, PRESERVE: RESOLVE"],
+    ["M2 015 exact loaded presentation contract","enforces only declared required text in PHONE_USE_CONTRACT_REVIEW, PRESERVE: REVALIDATE"],
+    ["M2 015 exact loaded presentation contract","enforces only declared required text in PHONE_USE_CONTRACT_REVIEW, TRIM: RESOLVE"],
+    ["M2 015 exact loaded presentation contract","enforces only declared required text in PHONE_USE_CONTRACT_REVIEW, TRIM: REVALIDATE"],
     ["M2 015 exact loaded presentation contract","honors actual owner field order and optional absence without default or arbitrary keys"],
+    ["M2 015 exact loaded presentation contract","keeps the prior opaque response grammar unchanged: RESOLVE"],
+    ["M2 015 exact loaded presentation contract","keeps the prior opaque response grammar unchanged: REVALIDATE"],
     ["M2 015 exact loaded presentation contract","maps real native deadline in FAMILY_ALLIANCE_REVIEW: resolve and preserves recovery/cancellation/error boundary"],
     ["M2 015 exact loaded presentation contract","maps real native deadline in FAMILY_ALLIANCE_REVIEW: revalidate and preserves recovery/cancellation/error boundary"],
     ["M2 015 exact loaded presentation contract","maps real native deadline in FAMILY_ALLIANCE_REVIEW: selectCurrent and preserves recovery/cancellation/error boundary"],
