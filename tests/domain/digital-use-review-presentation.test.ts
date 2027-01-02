@@ -343,6 +343,11 @@ describe('M2 015 exact loaded presentation contract',()=>{
     'Your family profile: a note in your own words',
     'Your family profile — a note in your own words',
     'Metadata: ordinary record',
+    'Data: a family note',
+    'Data: a family note, with detail',
+    'File: a note',
+    'File:',
+    'Data:',
     'case-file: a note',
     'archive.file: a note',
     'family_file: a note',
@@ -353,8 +358,8 @@ describe('M2 015 exact loaded presentation contract',()=>{
     'Reference: ordinary punctuation (2.5)',
   ];
   const independentForbiddenLabels=[
-    'file:', 'file:/neutral', 'Data:text/plain,neutral', 'JavaScript:neutral',
-    'mailto:nobody@neutral.invalid', 'Note (file:/neutral)',
+    'file:/neutral', 'File: /neutral', 'Data:text/plain,neutral', 'Data: text/plain,neutral', 'JavaScript:neutral', 'JavaScript: neutral',
+    'mailto:nobody@neutral.invalid', 'mailto: nobody@neutral.invalid', 'Note (file:/neutral)',
     '提示-data:text/plain,neutral', '1.file:/neutral', '中文FILE:/neutral',
     'Note: https://neutral.invalid/path', '说明 FTP://neutral.invalid/path',
     '说明 review+sample.1://neutral.invalid/path', '说明 www.neutral.invalid',
