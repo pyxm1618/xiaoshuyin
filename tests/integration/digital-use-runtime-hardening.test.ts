@@ -3408,6 +3408,10 @@ describe('T1218 Digital Use runtime hardening', () => {
         [f.manager.personId,ageBand]
       );
 
+      const entry=await app.inject({method:'GET',url:'/api/v1/cases/'+f.caseId+'/digital-use/roleplays/entry',headers:auth(f.manager.token)});
+      expect(entry.statusCode,entry.body).toBe(403);
+      expect(entry.json().code).toBe(expectedCode);
+      expect(entry.headers['cache-control']).toBe('private, no-store');
       const response = await app.inject({
         method:'POST',
         url:`/api/v1/cases/${f.caseId}/digital-use/roleplays`,
@@ -5357,6 +5361,11 @@ describe('T1218 Digital Use runtime hardening', () => {
     });
     expect(blocked.statusCode,blocked.body).toBe(409);
     expect(blocked.json().code).toBe('COMPLIANCE_BLOCKED');
+    const blockedEntry=await app.inject({method:'GET',url:'/api/v1/cases/'+f.caseId+'/digital-use/review-entry/A5002',headers:auth(f.manager.token)});
+    expect(blockedEntry.statusCode,blockedEntry.body).toBe(409);
+    expect(blockedEntry.json().code).toBe('COMPLIANCE_BLOCKED');
+    expect(blockedEntry.headers['cache-control']).toBe('private, no-store');
+
 
     const history=await admin.query(
       `SELECT status,activated_at,superseded_at
@@ -6637,6 +6646,9 @@ describe('T1218 Digital Use runtime hardening', () => {
     const current=await app.inject({method:'GET',url:`/api/v1/cases/${f.caseId}/digital-use/contract/current`,headers:auth(f.manager.token)});
     expect(current.statusCode,current.body).toBe(200);
     expect(current.json()).toMatchObject({version:1,status:'ACTIVE',reviewState:'NEEDS_REVIEW'});
+    const rejectedReviewEntry=await app.inject({method:'GET',url:'/api/v1/cases/'+f.caseId+'/digital-use/review-entry/A5002',headers:auth(f.manager.token)});
+    expect(rejectedReviewEntry.statusCode,rejectedReviewEntry.body).toBe(409);
+    expect(rejectedReviewEntry.json().code).toBe('PHONE_USE_CONTRACT_STALE_REVISION');
     const needsReview = await currentVersions(f.manager.token);
     expect(needsReview.statusCode, needsReview.body).toBe(200);
     expect(needsReview.json()).toEqual({

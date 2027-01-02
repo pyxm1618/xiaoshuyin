@@ -3005,10 +3005,11 @@
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in RESOLVE"],
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in REVALIDATE"]
   ] },
-  "tests/domain/digital-use-review-presentation.test.ts": { "sourceSha256": "169eba8ed53a6e4b22fe4e37f8b1fa287f5b87c88cad5f3b3c40f23faac0c1f3", "cases": [
+  "tests/domain/digital-use-review-presentation.test.ts": { "sourceSha256": "1d2f190e98dd50ef5fd99c958f4813fa294b626a31292265a57d2413585ab61d", "cases": [
     ["M2 015 exact loaded presentation contract","an opt-in provider cannot become a legacy opaque provider after losing selection"],
     ["M2 015 exact loaded presentation contract","derives the ordered fields and actual writer validator from the same bytes; stream identities independent"],
     ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: URL label"],
+    ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: UTF-8 byte-order mark is not canonical"],
     ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: approval hash mismatch"],
     ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: audience mismatch"],
     ["M2 015 exact loaded presentation contract","does not disclose or silently accept malformed opt-in: changed byte/label while original proof"],
@@ -5289,7 +5290,7 @@
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 package v2 reassessment appends a new A5001 artifact and never rewrites package v1 history"],
     ["Slice 15 authority-reconciled A5001/A5002 runtime","T1513 re-entry appends/supersedes A5001 history without destructive overwrite"]
   ] },
-  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "0004550e6d00612e15e91e51010cbae14336581974ec7f7cee93033a5f3270d0", "cases": [
+  "tests/integration/digital-use-runtime-hardening.test.ts": { "sourceSha256": "da567ae304386485563cc019e3aa72adf23b531fb49913e7134774a5bbd618a4", "cases": [
     ["T1218 Digital Use runtime hardening","A2 ACTIVE NEEDS_REVIEW blocks every execution branch and recovers unchanged same-version authority"],
     ["T1218 Digital Use runtime hardening","A4003 approved test content plus unavailable production adapter remains recoverable HOLD"],
     ["T1218 Digital Use runtime hardening","A4003 fails closed as recoverable HOLD when Professional Content authority is unassigned"],

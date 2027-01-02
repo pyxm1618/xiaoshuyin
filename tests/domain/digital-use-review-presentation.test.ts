@@ -33,6 +33,12 @@ describe('M2 015 exact loaded presentation contract',()=>{
   });
   it.each([
     ['changed byte/label while original proof', (p:TestPresentationProfessionalReviewProvider)=>{const v=p.packages.get(scope.stream)!;v.resolved.presentationBytes=Buffer.from(v.resolved.presentationBytes.toString().replace('填写记录','伪造文字'));}],
+    ['UTF-8 byte-order mark is not canonical',(p:TestPresentationProfessionalReviewProvider)=>{
+      const v=p.packages.get(scope.stream)!;
+      const bytes=Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),v.resolved.presentationBytes]);
+      const contentHash='sha256:'+createHash('sha256').update(bytes).digest('hex');
+      Object.assign(v.identity,{contentHash});v.resolved={...v.resolved,presentationBytes:bytes,loadedContentHash:contentHash,proof:{...v.resolved.proof,contentHash,approvalBinding:{...v.resolved.proof.approvalBinding,contentHash}}};
+    }],
     ['missing bytes with correct proof',(p:TestPresentationProfessionalReviewProvider)=>{delete (p.packages.get(scope.stream)!.resolved as any).presentationBytes;}],
     ['unknown normalization',(p:TestPresentationProfessionalReviewProvider)=>rebuild(p,m=>m.responseContract.textNormalization='AI')],
     ['duplicate key',(p:TestPresentationProfessionalReviewProvider)=>rebuild(p,m=>m.fields[1].key=m.fields[0].key)],

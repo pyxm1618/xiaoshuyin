@@ -263,7 +263,7 @@ function loadedPresentation(value:ProfessionalReviewResolvedPackage,input:Profes
   if('sha256:'+createHash('sha256').update(copy).digest('hex')!==input.contentHash)unavailable();
   let decoded:string;let manifest:z.infer<typeof manifestSchema>;
   try{
-    decoded=new TextDecoder('utf-8',{fatal:true}).decode(copy);
+    decoded=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(copy);
     manifest=manifestSchema.parse(JSON.parse(decoded));
   }catch{ return unavailable(); }
   // A canonical strict encoding rejects duplicate keys, hidden fields and alternate encodings.
