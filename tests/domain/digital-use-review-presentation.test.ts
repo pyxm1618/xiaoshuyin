@@ -338,4 +338,56 @@ describe('M2 015 exact loaded presentation contract',()=>{
     const value=await consumer.requireProfessionalReviewPackage(p,{...scope,...TEST_A5001_PACKAGE},'RESOLVE');
     expect(value.proof.reviewerIdentity).toBe('旧不透明来源\0');
   });
+
+  const ordinaryLabels=[
+    'Your family profile: a note in your own words',
+    'Your family profile — a note in your own words',
+    'Metadata: ordinary record',
+    'case-file: a note',
+    'archive.file: a note',
+    'family_file: a note',
+    'record+data: ordinary note',
+    '家庭档案：请用自己的话记录',
+    '家庭 profile: 自己的话',
+    '时间08:30；版本 v1.2.3；PM:7，普通记录',
+    'Reference: ordinary punctuation (2.5)',
+  ];
+  const independentForbiddenLabels=[
+    'file:', 'file:/neutral', 'Data:text/plain,neutral', 'JavaScript:neutral',
+    'mailto:nobody@neutral.invalid', 'Note (file:/neutral)',
+    '提示-data:text/plain,neutral', '1.file:/neutral', '中文FILE:/neutral',
+    'Note: https://neutral.invalid/path', '说明 FTP://neutral.invalid/path',
+    '说明 review+sample.1://neutral.invalid/path', '说明 www.neutral.invalid',
+    '普通<标记>', '普通\u0000记录', '普通\n记录',
+  ];
+  for(const s of reviewScopes){
+    it(`allows complete ordinary words, compound labels and multilingual punctuation unchanged: ${s.stream}`,async()=>{
+      const p=new TestPresentationProfessionalReviewProvider();
+      for(const label of ordinaryLabels){
+        for(const position of ['FIELD','OPTION'] as const){
+          p.packages.set(s.stream,testPresentationPackage(s.stream));
+          rebuild(p,m=>{if(position==='FIELD')m.fields[0].label=label;else m.fields[0].options[1].label=label;},s);
+          const ready=await read(p,s);
+          expect(position==='FIELD'?ready.fields[0].label:(ready.fields[0] as any).options[1].label).toBe(label);
+          for(const mode of ['RESOLVE','REVALIDATE'] as const){
+            const value=await consumer.requireProfessionalReviewPackage(p,{...s,...ready.professionalPackage},mode);
+            expect(value.validateAndNormalizeResponse({outcome:'SAME',note:'  不知道  '})).toEqual({outcome:'SAME',note:'不知道'});
+          }
+        }
+      }
+    });
+    it(`retains the independent opaque marker and full URL/markup/control boundary in both labels: ${s.stream}`,async()=>{
+      const p=new TestPresentationProfessionalReviewProvider();
+      for(const label of independentForbiddenLabels){
+        for(const position of ['FIELD','OPTION'] as const){
+          p.packages.set(s.stream,testPresentationPackage(s.stream));
+          rebuild(p,m=>{if(position==='FIELD')m.fields[0].label=label;else m.fields[0].options[1].label=label;},s);
+          const id=(await p.selectCurrent(s))!;
+          await unavailable(read(p,s));
+          for(const mode of ['RESOLVE','REVALIDATE'] as const)
+            await unavailable(consumer.requireProfessionalReviewPackage(p,{...s,...id},mode));
+        }
+      }
+    });
+  }
 });
