@@ -577,4 +577,89 @@ describe('M2 015 exact loaded presentation contract',()=>{
       expect(result).toMatchObject({status:500,code:'INTERNAL_ERROR'});expect(result.original).toBe(actual);
     }
   });
+
+  // G11: a name followed by whitespace does not itself prove a complete tag.
+  // All examples are literal display text or neutral, ordinary static markup;
+  // do not evaluate, render, fetch or rewrite either kind.
+  const ordinaryDisplayStructureLabels=[
+    '记录次数：本周少于上周 / 周末多于平日',
+    '记录次数：本周 < 上周 / 周末 > 平日',
+    '记录次数：本周<上周 / 周末>平日',
+    '今週<先週 / 週末>平日',
+    'Review count: thisWeek<lastWeek / weekend>weekday',
+    'A<B / C>D',
+    '本周<上周 与 周末>平日',
+    'a<b + c>d',
+    'a<b × c>d',
+    'a<b / >c',
+    'a<b/c>d',
+    'a<b；A>B；x<5；5>y',
+    '范围：A<b，c>d',
+    '本周<上周；周末>平日',
+    '范围：A<=B / C>=D；A<-B；A<->B',
+    '数字记录：n<4 / 5>m',
+    '本周＜上周／周末＞平日',
+    '普通符号：<! 提示 > 与 <? 说明 >',
+    '记录 < 说明 > / < 参考 >',
+  ];
+  const completeStaticMarkupLabels=[
+    '普通<b>记录</b>',
+    '普通<item />',
+    '普通</item >',
+    '普通<item disabled>',
+    '普通<item title="A > B">',
+    "普通<item title='A < B'>",
+    '普通<item title=ordinary>',
+    '普通<item path=one/two>',
+    '普通<item title = "A > B" flag />',
+    '普通<item-title>',
+    '普通<记录 属性="A > B" />',
+    "普通<记录 属性='普通文字'>",
+    '普通</记录>',
+    '普通<记录:项 属性="普通">',
+    '普通<!--记录说明-->',
+    '普通<!DOCTYPE note>',
+    '普通<?xml version="1.0"?>',
+    '普通<![CDATA[记录说明]]>',
+    '普通<!ELEMENT note (#PCDATA)>',
+    // These byte shapes really are regular tags; ambiguous author intent
+    // cannot decide whether a syntactically complete tag is allowed.
+    'a<b and c>d',
+    '本周<上周>平日',
+    '普通<标记>',
+    '记录 FTP://neutral.invalid/example',
+  ];
+  for(const s of reviewScopes){
+    it(`keeps actual ordinary comparison and separator syntax as exact display text in ${s.stream}`,async()=>{
+      const p=new TestPresentationProfessionalReviewProvider();
+      for(const label of ordinaryDisplayStructureLabels){
+        for(const position of ['FIELD','OPTION'] as const){
+          p.packages.set(s.stream,testPresentationPackage(s.stream));
+          rebuild(p,m=>{
+            if(position==='FIELD')m.fields[0].label=label;else m.fields[0].options[1].label=label;
+            m.responseContract.textNormalization='PRESERVE';
+          },s);
+          const ready=await read(p,s);
+          expect(position==='FIELD'?ready.fields[0].label:(ready.fields[0] as any).options[1].label).toBe(label);
+          for(const mode of ['RESOLVE','REVALIDATE'] as const){
+            const v=await consumer.requireProfessionalReviewPackage(p,{...s,...ready.professionalPackage},mode);
+            expect(v.validateAndNormalizeResponse({outcome:'SAME',note:'  记录次数：本周<上周 / 周末>平日  '})).toEqual({outcome:'SAME',note:'  记录次数：本周<上周 / 周末>平日  '});
+          }
+        }
+      }
+    });
+    it(`keeps complete ordinary static markup and independent actual URL out of both display positions in ${s.stream}`,async()=>{
+      const p=new TestPresentationProfessionalReviewProvider();
+      for(const label of completeStaticMarkupLabels){
+        for(const position of ['FIELD','OPTION'] as const){
+          p.packages.set(s.stream,testPresentationPackage(s.stream));
+          rebuild(p,m=>{if(position==='FIELD')m.fields[0].label=label;else m.fields[0].options[1].label=label;},s);
+          const id=(await p.selectCurrent(s))!;
+          await unavailable(read(p,s));
+          for(const mode of ['RESOLVE','REVALIDATE'] as const)
+            await unavailable(consumer.requireProfessionalReviewPackage(p,{...s,...id},mode));
+        }
+      }
+    });
+  }
 });

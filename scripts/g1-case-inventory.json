@@ -3006,7 +3006,7 @@
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in RESOLVE"],
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in REVALIDATE"]
   ] },
-  "tests/domain/digital-use-review-presentation.test.ts": { "sourceSha256": "6e197c83d287c549905a1097f63d6c11d4794e883f1691fcc6013d727d5a6e47", "cases": [
+  "tests/domain/digital-use-review-presentation.test.ts": { "sourceSha256": "a19abce4c1b3807aa73843ca9b7c5a2305487c2dcad816e2dfd98b36f0be1487", "cases": [
     ["M2 015 exact loaded presentation contract","allows complete ordinary words, compound labels and multilingual punctuation unchanged: FAMILY_ALLIANCE_REVIEW"],
     ["M2 015 exact loaded presentation contract","allows complete ordinary words, compound labels and multilingual punctuation unchanged: PHONE_USE_CONTRACT_REVIEW"],
     ["M2 015 exact loaded presentation contract","allows literal comparison signs and arrows as exact display text, not executable markup: FAMILY_ALLIANCE_REVIEW"],
@@ -3055,7 +3055,11 @@
     ["M2 015 exact loaded presentation contract","enforces only declared required text in PHONE_USE_CONTRACT_REVIEW, TRIM: RESOLVE"],
     ["M2 015 exact loaded presentation contract","enforces only declared required text in PHONE_USE_CONTRACT_REVIEW, TRIM: REVALIDATE"],
     ["M2 015 exact loaded presentation contract","honors actual owner field order and optional absence without default or arbitrary keys"],
+    ["M2 015 exact loaded presentation contract","keeps actual ordinary comparison and separator syntax as exact display text in FAMILY_ALLIANCE_REVIEW"],
+    ["M2 015 exact loaded presentation contract","keeps actual ordinary comparison and separator syntax as exact display text in PHONE_USE_CONTRACT_REVIEW"],
     ["M2 015 exact loaded presentation contract","keeps actual refusal in legacy opaque provider and unrelated/self-described faults outside opt-in normalization"],
+    ["M2 015 exact loaded presentation contract","keeps complete ordinary static markup and independent actual URL out of both display positions in FAMILY_ALLIANCE_REVIEW"],
+    ["M2 015 exact loaded presentation contract","keeps complete ordinary static markup and independent actual URL out of both display positions in PHONE_USE_CONTRACT_REVIEW"],
     ["M2 015 exact loaded presentation contract","keeps the prior opaque response grammar unchanged: RESOLVE"],
     ["M2 015 exact loaded presentation contract","keeps the prior opaque response grammar unchanged: REVALIDATE"],
     ["M2 015 exact loaded presentation contract","maps real native deadline in FAMILY_ALLIANCE_REVIEW: resolve and preserves recovery/cancellation/error boundary"],
