@@ -5419,10 +5419,11 @@
     ["T1218 Digital Use runtime hardening","serializes duplicate TIMELINE artifact revisions under concurrent inserts"],
     ["T1218 Digital Use runtime hardening","serializes mutually-exclusive A2004 branch responses to exactly one legal next node"]
   ] },
-  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "399a108bd5e114ff00eb3782d51f2e24befd01aff5fb347bf398cabc499bc89d", "cases": [
+  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "722132c4fea6399d9f15e85b84d9738e367e54643f4e2df8b70bb2ee9192e013", "cases": [
     ["Digital Use vertical convergence","A3000 serves six original v2 hints on first and cold reads without writing or gating the six answers"],
     ["Digital Use vertical convergence","Golden E2E reaches real authority boundary without business-state fabrication"],
     ["Digital Use vertical convergence","M2 A4003 START requires the same currently available persistable adapter identity, without changing the frozen create command"],
+    ["Digital Use vertical convergence","M2 A4003 capability verifies durable professional version and every persisted current Model/Prompt reference without changing prior commands"],
     ["Digital Use vertical convergence","M2 A5001 first read chooses an exact authorized presentation with no persisted review row"],
     ["Digital Use vertical convergence","T1 canonical deterministic E2E reaches PLANNING only through formal ConfirmGoal"],
     ["Digital Use vertical convergence","exposes every formal Phone Contract / Roleplay runtime route in canonical OpenAPI and keeps malformed requests at 422"],

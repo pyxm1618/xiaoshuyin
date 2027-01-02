@@ -704,12 +704,16 @@ function roleplayTurnDto(row:Awaited<ReturnType<typeof insertRoleplayTurn>>){
  };
 }
 
+// PostgreSQL UTF8 text and JSONB cannot retain NUL or an unpaired
+// surrogate. Check already-known resource identities without changing their
+// spelling, or imposing a new naming/length convention.
+function losslessRoleplayPgText(ref:unknown):ref is string {
+ return typeof ref==='string'&&ref.isWellFormed()&&!ref.includes('\0');
+}
 // Migration 017 stores adapter_ref as PostgreSQL UTF8 text of 1–256
-// characters. Count Unicode scalars, not UTF16 units or bytes; reject a
-// NUL/unpaired surrogate rather than promise a lossy or impossible identity.
-// Do not trim or invent a more restrictive registration format.
+// characters. Count Unicode scalars, not UTF16 units or bytes.
 function persistableRoleplayAdapterRef(ref:unknown):ref is string {
- if(typeof ref!=='string'||!ref.isWellFormed()||ref.includes('\0'))return false;
+ if(!losslessRoleplayPgText(ref))return false;
  let characters=0;
  for(const _ of ref)if(++characters>256)return false;
  return characters>0;
@@ -758,9 +762,15 @@ export async function getPhoneUseRoleplayEntry(
   if(session&&session.status!=='OPEN')throw roleplayError('PHONE_USE_CONTRACT_STALE_REVISION');
   const currentProfessional=()=>{
    const authority=professionalContentAuthority;
-   return authority?.status==='APPROVED_PUBLISHED'&&typeof authority.version==='string'&&
-    authority.version.trim()&&authority.version.length<=128&&typeof authority.authorityRef==='string'&&authority.authorityRef.trim()
-      ?{version:authority.version,authorityRef:authority.authorityRef}:null;
+   if(authority?.status!=='APPROVED_PUBLISHED')return null;
+   const {version,authorityRef}=authority;
+   // The existing CREATE request has a 128 UTF16-unit bound; a new session
+   // must also retain the exact version in PostgreSQL. OPEN still uses its
+   // existing persisted version/authority drift rule, not a new start gate.
+   if(typeof version!=='string'||!version.trim()||version.length>128||
+      typeof authorityRef!=='string'||!authorityRef.trim()||
+      (session===null&&!losslessRoleplayPgText(version)))return null;
+   return {version,authorityRef};
   };
   const content=currentProfessional();
   const hold=(reasonCode:'PROFESSIONAL_CONTENT_UNAVAILABLE'|'DOWNSTREAM_AI_UNAVAILABLE')=>({...common,kind:'HOLD' as const,reasonCode});
@@ -778,7 +788,16 @@ export async function getPhoneUseRoleplayEntry(
   const startAdapterRef=session===null?adapter.adapterRef:null;
   if(session===null&&!persistableRoleplayAdapterRef(startAdapterRef))return hold('DOWNSTREAM_AI_UNAVAILABLE');
   const sameStartAdapter=()=>session!==null||adapter.adapterRef===startAdapterRef;
-  const binding=async()=>{try{return await resolveCurrentRoleplayModelPromptAuthority(modelPromptAuthorityProvider);}catch{return null;}};
+  const binding=async()=>{
+   try{
+    const current=await resolveCurrentRoleplayModelPromptAuthority(modelPromptAuthorityProvider);
+    // CREATE binds these four identities by hash. The existing TURN stores
+    // model/prompt refs as PG text and SELECT stores all four in JSONB.
+    // A known impossible identity is not a usable live practice capability.
+    return current&&losslessRoleplayPgText(current.modelRef)&&losslessRoleplayPgText(current.promptVersionRef)&&
+      losslessRoleplayPgText(current.modelAuthorityRef)&&losslessRoleplayPgText(current.promptAuthorityRef)?current:null;
+   }catch{return null;}
+  };
   const available=async(authority:CurrentRoleplayModelPromptBinding)=>{
    if(!sameStartAdapter())return false;
    try{return await adapterAvailable(adapter,content.version,authority)===true&&sameStartAdapter();}catch{return false;}
