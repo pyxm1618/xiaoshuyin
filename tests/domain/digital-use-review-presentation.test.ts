@@ -252,4 +252,90 @@ describe('M2 015 exact loaded presentation contract',()=>{
     // Existing opaque supplier remains independently responsible for its own grammar.
     expect(compiled.validateAndNormalizeResponse({outcome:'SAME',note:'  '})).toEqual({outcome:'SAME',note:''});
   });
+
+  // The same fixed source carries manifest/display data plus the complete
+  // proof identity which both existing review writers persist in PG JSONB.
+  function fixedVariant(s:typeof scope|typeof scope2,kind:string,suffix:string){
+    const p=testPresentationPackage(s.stream),m=p.manifest as any,proof:any=structuredClone(p.resolved.proof);
+    const text='隔离技术来源'+suffix;
+    switch(kind){
+      case 'packageId':m.packageId=text;break;
+      case 'packageVersion':m.packageVersion=text;break;
+      case 'sourceRef':m.sourceRefs[0]=text;break;
+      case 'optionValue':m.fields[0].options[1].value=text;break;
+      case 'fieldLabel':m.fields[0].label=text;break;
+      case 'optionLabel':m.fields[0].options[0].label=text;break;
+      case 'otherScope':proof.scope.push({stream:s.stream,scenePackageVersion:text});break;
+      case 'approvalProofRef':proof.approvalProofRef=text;break;
+      case 'reviewerIdentity':proof.reviewerIdentity=text;break;
+      case 'reviewerQualificationRef':proof.reviewerQualificationRef=text;break;
+      case 'approvalBindingKey':proof.approvalBinding[text]='隔离技术元数据';break;
+      case 'approvalBindingValue':proof.approvalBinding.metadata={note:text};break;
+      case 'reviewedAt':proof.reviewedAt+=suffix;break;
+      case 'publishedAt':proof.publishedAt+=suffix;break;
+      case 'effectiveFrom':proof.effectiveFrom+=suffix;break;
+      case 'effectiveTo':proof.effectiveTo='2028-01-01T00:00:00.000Z'+suffix;break;
+      default:throw new Error('unknown fixed source control');
+    }
+    const bytes=Buffer.from(JSON.stringify(m),'utf8'),contentHash='sha256:'+createHash('sha256').update(bytes).digest('hex');
+    Object.assign(p.identity,{packageId:m.packageId,packageVersion:m.packageVersion,contentHash});
+    Object.assign(proof,{packageId:m.packageId,packageVersion:m.packageVersion,contentHash,sourceRefs:m.sourceRefs});
+    Object.assign(proof.approvalBinding,p.identity);
+    p.resolved={...p.resolved,proof,presentationBytes:bytes,loadedContentHash:contentHash};
+    return p;
+  }
+  const fixedCases=['packageId','packageVersion','sourceRef','optionValue','fieldLabel','optionLabel','otherScope','approvalProofRef','reviewerIdentity','reviewerQualificationRef','approvalBindingKey','approvalBindingValue','reviewedAt','publishedAt','effectiveFrom','effectiveTo'];
+  for(const s of reviewScopes){
+    it.each(fixedCases)(`rejects nonrepresentable fixed ${s.stream} package data: %s`,async kind=>{
+      for(const suffix of ['\0','\ud800']){
+        const p=new TestPresentationProfessionalReviewProvider(),variant=fixedVariant(s,kind,suffix);
+        p.packages.set(s.stream,variant);const id=variant.identity;
+        await unavailable(read(p,s));
+        for(const mode of ['RESOLVE','REVALIDATE'] as const)
+          await unavailable(consumer.requireProfessionalReviewPackage(p,{...s,...id},mode));
+        p.packages.set(s.stream,testPresentationPackage(s.stream));expect((await read(p,s)).fields.length).toBe(2);
+      }
+    });
+    it(`does not replace an exact owner-selected identity via request DTO trimming: ${s.stream}`,async()=>{
+      const p=new TestPresentationProfessionalReviewProvider();const original=await read(p,s);
+      const selector=p.selectCurrent.bind(p);
+      for(const key of ['packageId','packageVersion'] as const){
+        p.selectCurrent=async scope=>{const id=await selector(scope);return id?{...id,[key]:' '+id[key]+' '}:null;};
+        await unavailable(read(p,s));
+        for(const mode of ['RESOLVE','REVALIDATE'] as const)
+          await unavailable(consumer.requireProfessionalReviewPackage(p,{...s,...original.professionalPackage},mode));
+      }
+      p.selectCurrent=selector;expect(await read(p,s)).toEqual(original);
+    });
+    it(`preserves ordinary multilingual fixed boundaries and optional input: ${s.stream}`,async()=>{
+      const p=new TestPresentationProfessionalReviewProvider(),variant=testPresentationPackage(s.stream),m=variant.manifest as any;
+      m.packageId='包'.repeat(200);m.packageVersion='版'.repeat(200);
+      m.sourceRefs=['源'.repeat(800)];m.fields[0].label='题'.repeat(200);
+      m.fields[0].options[1]={value:'𐀀'.repeat(60),label:'选'.repeat(200)};
+      m.fields.push({key:'x'.repeat(80),label:'可选补充',required:false,kind:'TEXT',maxLength:8000});
+      m.responseContract.textNormalization='PRESERVE';
+      const bytes=Buffer.from(JSON.stringify(m),'utf8'),contentHash='sha256:'+createHash('sha256').update(bytes).digest('hex');
+      Object.assign(variant.identity,{packageId:m.packageId,packageVersion:m.packageVersion,contentHash});
+      const proof:any=structuredClone(variant.resolved.proof);
+      Object.assign(proof,variant.identity,{sourceRefs:m.sourceRefs,approvalProofRef:'审批来源'.repeat(120),reviewerIdentity:'真实隔离审核员标记',reviewerQualificationRef:'资格来源'});
+      Object.assign(proof.approvalBinding,variant.identity,{metadata:{note:'完整中文扩展标记'}});
+      variant.resolved={...variant.resolved,proof,presentationBytes:bytes,loadedContentHash:contentHash};
+      p.packages.set(s.stream,variant);const ready=await read(p,s);
+      expect(ready.professionalPackage).toStrictEqual(variant.identity);expect(ready.fields).toStrictEqual(m.fields);
+      for(const mode of ['RESOLVE','REVALIDATE'] as const){
+        const value=await consumer.requireProfessionalReviewPackage(p,{...s,...ready.professionalPackage},mode);
+        expect(consumer.professionalReviewPackageProofIdentity(value.proof)).toStrictEqual(consumer.professionalReviewPackageProofIdentity(proof));
+        expect(value.validateAndNormalizeResponse({outcome:m.fields[0].options[1].value,note:'  不知道  '})).toEqual({outcome:m.fields[0].options[1].value,note:'  不知道  '});
+      }
+      const restore=p.revalidate.bind(p);p.revalidate=async input=>{const v=await restore(input);return v?{...v,proof:{...v.proof,approvalProofRef:'来源\0'}}:null;};
+      await unavailable(read(p,s));await unavailable(consumer.requireProfessionalReviewPackage(p,{...s,...ready.professionalPackage},'REVALIDATE'));
+      p.revalidate=restore;expect(await read(p,s)).toEqual(ready);
+    });
+  }
+  it('does not widen the new fixed-source rule into an opaque provider contract',async()=>{
+    const p=new TestProfessionalReviewContentProvider(),resolve=p.resolve.bind(p);
+    p.resolve=async input=>{const v=await resolve(input);return v?{...v,proof:{...v.proof,reviewerIdentity:'旧不透明来源\0'}}:null;};
+    const value=await consumer.requireProfessionalReviewPackage(p,{...scope,...TEST_A5001_PACKAGE},'RESOLVE');
+    expect(value.proof.reviewerIdentity).toBe('旧不透明来源\0');
+  });
 });
