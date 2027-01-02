@@ -232,7 +232,7 @@ describe('M2 015 exact loaded presentation contract',()=>{
         const ready=await read(p,s);
         expect(ready.fields.map(f=>[f.key,f.required])).toEqual([['statement',true],['additional',false]]);
         const compiled=await consumer.requireProfessionalReviewPackage(p,{...s,...ready.professionalPackage},mode);
-        for(const empty of [{},{additional:'可选内容'},{statement:''},{statement:'   '},{statement:'\t\n\r'},{statement:'\u00a0\u3000'},{statement:' '.repeat(41)}]){
+        for(const empty of [{},{additional:'可选内容'},{statement:''},{statement:'   '},{statement:'\t\n\r'},{statement:'\u00a0\u3000'},{statement:'\u0085\ufeff'},{statement:' '.repeat(41)}]){
           expect(()=>compiled.validateAndNormalizeResponse(empty)).toThrow('PROFESSIONAL_RESPONSE_INVALID');
         }
         const authored='  不知道  ';
