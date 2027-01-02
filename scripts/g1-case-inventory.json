@@ -4383,7 +4383,7 @@
     ["switch-primary reason persistence (S7-II-M01)","persists a legal Unicode reason unchanged in both events and audit"],
     ["switch-primary reason persistence (S7-II-M01)","rejects U+0000 and isolated surrogates with 422 and zero writes"]
   ] },
-  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "c7250c7d545e4413195089dc87ee505b5911dcd489d5e12e8eb378c44752f6bc", "cases": [
+  "tests/integration/case-primary-switch-scope.test.ts": { "sourceSha256": "1fae7dada4d9792c2cb10f20808a4059276783f744e3d1c84a422ae072c2d95d", "cases": [
     ["case primary switch scope (T730)","does not create out-of-scope tables or columns"],
     ["case primary switch scope (T730)","does not register any out-of-scope Case path"],
     ["case primary switch scope (T730)","keeps exactly one primary index per Family"],
@@ -5471,7 +5471,7 @@
     ["T1218 Digital Use runtime hardening","serializes duplicate TIMELINE artifact revisions under concurrent inserts"],
     ["T1218 Digital Use runtime hardening","serializes mutually-exclusive A2004 branch responses to exactly one legal next node"]
   ] },
-  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "722132c4fea6399d9f15e85b84d9738e367e54643f4e2df8b70bb2ee9192e013", "cases": [
+  "tests/integration/digital-use-vertical-convergence.test.ts": { "sourceSha256": "7a516ab866abf9aac0738ce28f0efebde83baa9dc466a5194115a9d77b35ed64", "cases": [
     ["Digital Use vertical convergence","A3000 serves six original v2 hints on first and cold reads without writing or gating the six answers"],
     ["Digital Use vertical convergence","Golden E2E reaches real authority boundary without business-state fabrication"],
     ["Digital Use vertical convergence","M2 A4003 START requires the same currently available persistable adapter identity, without changing the frozen create command"],
@@ -6250,7 +6250,7 @@
     ["OpenAPI switchPrimaryCase (T731)","keeps the existing three Case operations unchanged"],
     ["OpenAPI switchPrimaryCase (T731)","uses the strict three-field request body"]
   ] },
-  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "9da910f590df709a40e0b610998dfbd4d48265abedd904cab62e8f10cbe54794", "cases": [
+  "tests/integration/openapi-cases.test.ts": { "sourceSha256": "d3572525022965be6477dda0bcdf5046f6a417bdc4250c805004dd8885b983f0", "cases": [
     ["Caregiver draft task collaborators","accepts only an empty array in the runtime response"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/cases/{id}/plans/propose post 201"],
     ["Caregiver draft task collaborators","publishes a zero-length array for /api/v1/plans/{id} get 200"],
@@ -6387,7 +6387,7 @@
     ["U18 checks four exact original export history timestamps and disjoint READY / UNAVAILABLE shapes"],
     ["keeps the private A4011 GET and POST additive with no new generic response fields"]
   ] },
-  "tests/integration/openapi.test.ts": { "sourceSha256": "f68e60c7bf95850ceb0ba11ee69b96acf8d82767b9cb144313b209bad2d661e2", "cases": [
+  "tests/integration/openapi.test.ts": { "sourceSha256": "7d651e74c499dfc748210b470dbfdda5f32a43d23109b9d36483055f3d7e364f", "cases": [
     ["OpenAPI Contract (T066 / F5)","every mutating command declares the Idempotency-Key header parameter"],
     ["OpenAPI Contract (T066 / F5)","generated spec has real components/schemas matching the frozen contract"],
     ["OpenAPI Contract (T066 / F5)","header idempotency replays the original response"],

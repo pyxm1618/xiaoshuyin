@@ -532,6 +532,8 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       '/api/v1/cases/{id}/digital-use/roleplays/{sessionId}/turns',
       '/api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate',
       '/api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select',
+      '/api/v1/cases/{id}/digital-use/roleplays/entry',
+      '/api/v1/cases/{id}/digital-use/review-entry/{nodeCode}',
     ].sort());
 
     const operations: string[] = [];
@@ -547,8 +549,22 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
         }
       }
     }
-    const priorOperations = operations.filter((operation) =>
-      operation !== 'GET /api/v1/cases/{id}/recurrences' && operation !== 'POST /api/v1/cases/{id}/recurrences' && operation !== 'GET /api/v1/cases/{id}/closure'
+    // Retain the exact historic T078 inventory, and verify both separately
+    // approved deltas instead of treating all new reads as allowed.
+    const m2Reads = [
+      'GET /api/v1/cases/{id}/digital-use/roleplays/entry',
+      'GET /api/v1/cases/{id}/digital-use/review-entry/{nodeCode}',
+    ];
+    const closureRecurrence = [
+      'GET /api/v1/cases/{id}/closure',
+      'GET /api/v1/cases/{id}/recurrences',
+      'POST /api/v1/cases/{id}/recurrences',
+    ];
+    expect(operations.filter(operation => m2Reads.includes(operation)).sort()).toEqual([...m2Reads].sort());
+    expect(operations.filter(operation => closureRecurrence.includes(operation)).sort()).toEqual([...closureRecurrence].sort());
+    expect(operations).toHaveLength(52);
+    const priorOperations = operations.filter(operation =>
+      !closureRecurrence.includes(operation) && !m2Reads.includes(operation)
     );
     expect(priorOperations.sort()).toEqual([
       'GET /api/v1/cases',
@@ -649,6 +665,8 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       'post /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/turns': { op: 'addPhoneUseRoleplayTurn', tag: 'digital-use-phone-contract' },
       'post /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate': { op: 'ratePhoneUseRoleplayTurn', tag: 'digital-use-phone-contract' },
       'post /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select': { op: 'selectPhoneUseRoleplayTurn', tag: 'digital-use-phone-contract' },
+      'get /api/v1/cases/{id}/digital-use/roleplays/entry': { op: 'getPhoneUseRoleplayEntry', tag: 'digital-use-phone-contract' },
+      'get /api/v1/cases/{id}/digital-use/review-entry/{nodeCode}': { op: 'getDigitalUseReviewEntry', tag: 'digital-use-assessment' },
     };
     for (const [key, { op, tag }] of Object.entries(expected)) {
       const [method, path] = key.split(' ');
@@ -657,6 +675,24 @@ describe('Generated OpenAPI — Case operations (T078)', () => {
       expect(operation.security, `${method} ${path} security`).toEqual([{ bearerAuth: [] }]);
       expect(operation.tags).toEqual([tag ?? 'case']);
     }
+    // The two G2 routes are strictly read-only; each has its own declared
+    // parameters and errors (review uses 404 for unauthorized scope, not 403).
+    const roleplayPath = spec.paths['/api/v1/cases/{id}/digital-use/roleplays/entry'];
+    const reviewPath = spec.paths['/api/v1/cases/{id}/digital-use/review-entry/{nodeCode}'];
+    expect(Object.keys(roleplayPath)).toEqual(['get']);
+    expect(Object.keys(reviewPath)).toEqual(['get']);
+    expect(roleplayPath.get.parameters).toEqual([
+      { $ref: '#/components/parameters/CaseId' },
+      { name: 'sessionId', in: 'query', required: false, schema: { type: 'string', format: 'uuid' } },
+    ]);
+    expect(reviewPath.get.parameters).toEqual([
+      { $ref: '#/components/parameters/CaseId' },
+      { name: 'nodeCode', in: 'path', required: true, schema: { type: 'string', enum: ['A5001', 'A5002'] } },
+    ]);
+    expect(roleplayPath.get.requestBody).toBeUndefined();
+    expect(reviewPath.get.requestBody).toBeUndefined();
+    expect(Object.keys(roleplayPath.get.responses).sort()).toEqual(['200', '401', '403', '404', '409', '422', '500']);
+    expect(Object.keys(reviewPath.get.responses).sort()).toEqual(['200', '401', '404', '409', '422', '500', '503']);
     expect(spec.components.securitySchemes.bearerAuth).toMatchObject({
       type: 'http',
       scheme: 'bearer',

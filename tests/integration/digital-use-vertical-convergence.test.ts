@@ -3525,7 +3525,31 @@ describe('Digital Use vertical convergence', () => {
         path.includes('/digital-use/contract/') ||
         path.includes('/digital-use/roleplays')
     );
-    expect(phoneOperations).toHaveLength(14);
+    // The original fourteen Phone Contract / Roleplay paths remain exact;
+    // G2 adds only the adult roleplay entry GET. A5001/A5002 review-entry
+    // remains a separate Assessment operation, not a Phone Contract route.
+    const roleplayEntryPath = '/api/v1/cases/{id}/digital-use/roleplays/entry';
+    expect(phoneOperations.filter(([path]) => path !== roleplayEntryPath)).toHaveLength(14);
+    expect(phoneOperations).toHaveLength(15);
+    expect(phoneOperations.flatMap(([path, methods]) =>
+      Object.entries(methods).map(([method, operation]) => `${method.toUpperCase()} ${path} ${operation.operationId}`)
+    ).sort()).toEqual([
+      'GET /api/v1/cases/{id}/digital-use/contract/template getPhoneUseContractTemplate',
+      'GET /api/v1/cases/{id}/digital-use/contract/examples getPhoneUseContractExamples',
+      'GET /api/v1/cases/{id}/digital-use/contract/current getCurrentPhoneUseContract',
+      'GET /api/v1/cases/{id}/digital-use/contract/current/versions getCurrentPhoneUseContractVersions',
+      'POST /api/v1/cases/{id}/digital-use/contract/drafts createPhoneUseContractDraft',
+      'PATCH /api/v1/cases/{id}/digital-use/contract/drafts/{version} updatePhoneUseContractDraft',
+      'POST /api/v1/cases/{id}/digital-use/contract/{version}/confirm confirmPhoneUseContractVersion',
+      'POST /api/v1/cases/{id}/digital-use/contract/{version}/revise revisePhoneUseContractVersion',
+      'POST /api/v1/cases/{id}/digital-use/contract/{version}/review reviewPhoneUseContractVersion',
+      'GET /api/v1/cases/{id}/digital-use/contract/faq getPhoneUseContractFaq',
+      'POST /api/v1/cases/{id}/digital-use/roleplays createPhoneUseRoleplay',
+      'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/turns addPhoneUseRoleplayTurn',
+      'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/rate ratePhoneUseRoleplayTurn',
+      'POST /api/v1/cases/{id}/digital-use/roleplays/{sessionId}/select selectPhoneUseRoleplayTurn',
+      'GET /api/v1/cases/{id}/digital-use/roleplays/entry getPhoneUseRoleplayEntry',
+    ].sort());
     expect(generated.paths['/api/v1/cases/{id}/digital-use/contract/current/versions'])
       .toEqual({ get: expect.objectContaining({ operationId: 'getCurrentPhoneUseContractVersions' }) });
 
@@ -3599,6 +3623,35 @@ describe('Digital Use vertical convergence', () => {
     });
     expect(malformedTurn.statusCode, malformedTurn.body).toBe(422);
     expect(malformedTurn.json().code).toBe('VALIDATION_ERROR');
+
+    // New read contracts retain the original strict runtime validation and
+    // the separate authorization boundary; invalid query/enum cannot open a node.
+    for (const suffix of [
+      'roleplays/entry?sessionId=not-a-uuid',
+      'roleplays/entry?unexpected=true',
+      'review-entry/A5001?unexpected=true',
+      'review-entry/A4003',
+    ]) {
+      const malformedRead = await app.inject({
+        method: 'GET',
+        url: `/api/v1/cases/${f.caseId}/digital-use/${suffix}`,
+        headers: auth(f.manager.token),
+      });
+      expect(malformedRead.statusCode, malformedRead.body).toBe(422);
+      expect(malformedRead.json().code).toBe('VALIDATION_ERROR');
+      expect(malformedRead.headers['cache-control']).toBe('private, no-store');
+      expect(malformedRead.json()).not.toHaveProperty('fields');
+      expect(malformedRead.json()).not.toHaveProperty('session');
+      expect(malformedRead.json()).not.toHaveProperty('subject');
+      expect(malformedRead.json()).not.toHaveProperty('professionalPackage');
+    }
+    for (const suffix of ['roleplays/entry', 'review-entry/A5001']) {
+      const unauthenticatedRead = await app.inject({
+        method: 'GET', url: `/api/v1/cases/${f.caseId}/digital-use/${suffix}`,
+      });
+      expect(unauthenticatedRead.statusCode, unauthenticatedRead.body).toBe(401);
+      expect(unauthenticatedRead.json().code).toBe('UNAUTHENTICATED');
+    }
 
     const unknownCase = await app.inject({
       method: 'GET',
