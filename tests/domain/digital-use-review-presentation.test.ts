@@ -1,3 +1,4 @@
+import { errorHandler } from '../../apps/server/api/src/plugins/error-handler.js';
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import * as consumer from '../../apps/server/api/src/services/digital-use-review-professional-content.js';
@@ -94,5 +95,46 @@ describe('M2 015 exact loaded presentation contract',()=>{
     const previous=p.revalidate.bind(p);
     p.revalidate=async input=>{const v=await previous(input);if(v)(v.proof as any).reviewerProofStatus='REVOKED';return v;};
     await unavailable(read(p));
+  });
+
+  async function mappedFailure(action:()=>Promise<unknown>){
+    try {await action();throw new Error('expected refusal did not occur');}
+    catch(err){
+      const reply:any={status(n:number){this.statusCode=n;return this;},send(body:any){this.body=body;return this;}};
+      errorHandler(err as Error,{method:'GET',url:'/probe',routeOptions:{url:'/probe'},log:{error(){}}} as any,reply);
+      return {status:reply.statusCode,code:reply.body?.code,original:err};
+    }
+  }
+  it.each(['selectCurrent','resolve','revalidate'] as const)('maps the same typed provider timeout to 503 and allows recovery: %s',async stage=>{
+    const p=new TestPresentationProfessionalReviewProvider();
+    const before=await read(p);
+    const original=p[stage].bind(p);
+    (p as any)[stage]=async()=>{throw Object.assign(new Error('synthetic transport timeout'),{code:'ETIMEDOUT'});};
+    const mapped=await mappedFailure(()=>read(p));
+    expect(mapped).toMatchObject({status:503,code:'DEPENDENCY_UNAVAILABLE',original:{statusCode:503,code:'DEPENDENCY_UNAVAILABLE'}});
+    (p as any)[stage]=original;
+    expect(await read(p)).toEqual(before);
+  });
+  it.each(['selectCurrent','resolve','revalidate'] as const)('does not conceal a programming fault as dependency outage: %s',async stage=>{
+    const p=new TestPresentationProfessionalReviewProvider();
+    const bug=new TypeError('synthetic programming error');
+    (p as any)[stage]=async()=>{throw bug;};
+    const mapped=await mappedFailure(()=>read(p));
+    expect(mapped).toMatchObject({status:500,code:'INTERNAL_ERROR'});
+    expect(mapped.original).toBe(bug);
+  });
+  it.each(['RESOLVE','REVALIDATE'] as const)('retains legacy opaque supplier error and classifies opt-in timeout during writer lookup: %s',async mode=>{
+    const stage=mode==='RESOLVE'?'resolve':'revalidate';
+    const legacy=new TestProfessionalReviewContentProvider();
+    const error=Object.assign(new Error('synthetic transport timeout'),{code:'ETIMEDOUT'});
+    legacy[stage]=async()=>{throw error;};
+    const old=await mappedFailure(()=>consumer.requireProfessionalReviewPackage(legacy,{...scope,...TEST_A5001_PACKAGE},mode));
+    expect(old).toMatchObject({status:500,code:'INTERNAL_ERROR'});
+    expect(old.original).toBe(error);
+    const p=new TestPresentationProfessionalReviewProvider();
+    const id=(await p.selectCurrent(scope))!;
+    p[stage]=async()=>{throw error;};
+    const next=await mappedFailure(()=>consumer.requireProfessionalReviewPackage(p,{...scope,...id},mode));
+    expect(next).toMatchObject({status:503,code:'DEPENDENCY_UNAVAILABLE',original:{statusCode:503,code:'DEPENDENCY_UNAVAILABLE'}});
   });
 });

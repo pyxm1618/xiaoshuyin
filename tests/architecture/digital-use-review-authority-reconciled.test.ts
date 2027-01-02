@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -194,5 +195,40 @@ describe('Slice 15 authority-reconciled architecture boundaries', () => {
     ].join('\n');
     expect(production).not.toMatch(/scheduled_at|schedule_trigger|enqueue|cron|notification/i);
     expect(production).toContain("entryMode.includes('USER_INITIATED')");
+  });
+
+  it('M2 G2 domain entry contracts independently resolve exact generated security and all DTO constraints',()=>{
+    const generated=JSON.parse(read('packages/generated/openapi.json'));
+    for(const [name,path,schema] of [
+      ['assessment','/api/v1/cases/{id}/digital-use/review-entry/{nodeCode}','DigitalUseReviewEntryResponse'],
+      ['phone-contract','/api/v1/cases/{id}/digital-use/roleplays/entry','PhoneUseRoleplayEntryResponse'],
+    ]){
+      const file='specs/012-digital-use-assessment-runtime/contracts/digital-use-'+name+'-api.openapi.yaml';
+      // Same pinned project YAML parser as openapi:check, but no normalization
+      // of patterns, descriptions, security or other public constraints.
+      const spec=JSON.parse(execFileSync('bun',['-e','const v=Bun.YAML.parse(await Bun.file(Bun.argv.at(-1)).text());console.log(JSON.stringify(v));',file],{encoding:'utf8',maxBuffer:16_000_000}));
+      const op=spec.paths[path].get;
+      expect(op).toStrictEqual(generated.paths[path].get);
+      expect(spec.components.schemas[schema]).toStrictEqual(generated.components.schemas[schema]);
+      const pointer=(doc:any,ref:string)=>ref.slice(2).split('/').reduce((part,key)=>part?.[key.replace(/~1/g,'/').replace(/~0/g,'~')],doc);
+      const seen=new Set<string>();
+      const walk=(value:any)=>{
+        if(!value||typeof value!=='object')return;
+        for(const [key,child] of Object.entries(value)){
+          if(key==='$ref'&&typeof child==='string'&&child.startsWith('#/')&&!seen.has(child)){
+            seen.add(child);
+            const local=pointer(spec,child);
+            expect(local,child).toBeDefined();
+            expect(local,child).toStrictEqual(pointer(generated,child));
+            walk(local);
+          }else if(key!=='$ref')walk(child);
+        }
+      };
+      walk(op);
+      for(const requirement of op.security)for(const scheme of Object.keys(requirement)){
+        expect(spec.components.securitySchemes?.[scheme]).toBeDefined();
+        expect(spec.components.securitySchemes[scheme]).toStrictEqual(generated.components.securitySchemes[scheme]);
+      }
+    }
   });
 });

@@ -197,15 +197,16 @@ describe('Digital Use vertical convergence', () => {
   const professionalReviewProvider = new TestProfessionalReviewContentProvider();
   const readableReviewProvider=new TestPresentationProfessionalReviewProvider();
 
+  let roleplayAdapterRef='test:vertical-roleplay-v1';
   const roleplayAdapter: RoleplayAdapter = {
-    adapterRef: 'test:vertical-roleplay-v1',
+    get adapterRef(){return roleplayAdapterRef;},
     async isAvailable() {
       return adapterAvailable;
     },
     async createTurn(input) {
       return {
         simulatedParentOutput: `vertical-parent:${input.simulatedChildInput}`,
-        adapterRef: 'test:vertical-roleplay-v1',
+        adapterRef:roleplayAdapterRef,
         modelRef: 'test-model:vertical-v1',
         promptVersionRef: 'test-prompt:vertical-v1',
       };
@@ -2985,6 +2986,32 @@ describe('Digital Use vertical convergence', () => {
     expect(created.statusCode, created.body).toBe(201);
     const resumeEntry=await app.inject({method:'GET',url:roleplayEntryPath+'?sessionId='+created.json().id,headers:auth(f.manager.token)});
     expect(resumeEntry.statusCode,resumeEntry.body).toBe(200);expect(resumeEntry.json()).toMatchObject({kind:'READY',mode:'RESUME',session:{id:created.json().id,revision:created.json().revision}});
+    const driftSnapshot=async()=>{
+      const out:Record<string,unknown>={};
+      for(const table of ['roleplay_sessions','roleplay_turns','scene_node_states','scene_artifacts','case_events'])
+        out[table]=(await admin.query('select to_jsonb(t) as row from '+table+' t where case_id=$1 order by id',[f.caseId])).rows;
+      out.audit=(await admin.query('select * from business_audit_events where family_id=$1 order by id',[f.familyId])).rows;
+      out.idempotency=(await admin.query('select * from idempotency_keys where actor_account_id=$1 order by id',[f.manager.accountId])).rows;
+      return out;
+    };
+    const initial=await driftSnapshot();
+    try{
+      // Same actor, case and content authority; the operational fixture now
+      // exposes an incompatible adapter. The old session identity is immutable.
+      roleplayAdapterRef='test:vertical-roleplay-v2';
+      const drifted=await app.inject({method:'GET',url:roleplayEntryPath+'?sessionId='+created.json().id,headers:auth(f.manager.token)});
+      expect(drifted.statusCode,drifted.body).toBe(409);
+      expect(drifted.json().code).toBe('PHONE_USE_CONTRACT_PACKAGE_DRIFT');
+      expect(drifted.headers['cache-control']).toBe('private, no-store');
+      expect(await driftSnapshot()).toStrictEqual(initial);
+      const refused=await app.inject({method:'POST',url:'/api/v1/cases/'+f.caseId+'/digital-use/roleplays/'+created.json().id+'/turns',
+        headers:commandHeaders(f.manager.token,'m2-roleplay-drift-adapter'),payload:{expectedCaseVersion:beforeRoleplay.caseVersion,expectedSessionRevision:created.json().revision,simulatedChildInput:'Explicit synthetic drift control'}});
+      expect(refused.statusCode,refused.body).toBe(409);expect(refused.json().code).toBe('PHONE_USE_CONTRACT_PACKAGE_DRIFT');
+      expect(await driftSnapshot()).toStrictEqual(initial);
+    }finally{roleplayAdapterRef='test:vertical-roleplay-v1';}
+    const recovered=await app.inject({method:'GET',url:roleplayEntryPath+'?sessionId='+created.json().id,headers:auth(f.manager.token)});
+    expect(recovered.statusCode,recovered.body).toBe(200);expect(recovered.json()).toStrictEqual(resumeEntry.json());
+
 
     const turn = await app.inject({
       method: 'POST',
@@ -3057,6 +3084,12 @@ describe('Digital Use vertical convergence', () => {
     expect(replay.json()).toEqual(selected.json());
     const historyEntry=await app.inject({method:'GET',url:roleplayEntryPath,headers:auth(f.manager.token)});
     expect(historyEntry.statusCode,historyEntry.body).toBe(200);expect(historyEntry.json().kind).toBe('HISTORY');
+    try{
+      roleplayAdapterRef='test:vertical-roleplay-v2';
+      const historic=await app.inject({method:'GET',url:roleplayEntryPath,headers:auth(f.manager.token)});
+      expect(historic.statusCode,historic.body).toBe(200);expect(historic.json()).toStrictEqual(historyEntry.json());
+    }finally{roleplayAdapterRef='test:vertical-roleplay-v1';}
+
 
     scene = await respondNode(f, 'A4004', { tool: 'DURATION' });
     expect(scene.nodes.find((node: any) => node.nodeCode === 'A4005')?.status)
