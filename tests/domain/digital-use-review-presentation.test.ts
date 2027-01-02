@@ -464,4 +464,116 @@ describe('M2 015 exact loaded presentation contract',()=>{
       }
     });
   }
+
+  // G9: ordinary loss and recovery of the same explicitly selected source.
+  // Real TCP/HTTP connections use only our local test listener; no supplier,
+  // professional publication or external resource is involved.
+  async function localSource(){
+    const {createServer}=await import('node:http');
+    const {createConnection}=await import('node:net');
+    const {lookup}=await import('node:dns/promises');
+    const addresses=await lookup('localhost',{all:true});
+    expect(addresses.length).toBeGreaterThan(0);
+    expect(addresses.every(x=>x.address==='127.0.0.1'||x.address==='::1')).toBe(true);
+    let listener:ReturnType<typeof createServer>|undefined,port=0;
+    async function start(){
+      const owned=createServer((_req,res)=>{res.setHeader('Connection','close');res.end('ready');});
+      await new Promise<void>((resolve,reject)=>{owned.once('error',reject);owned.listen(port,'127.0.0.1',resolve);});
+      port=(owned.address() as import('node:net').AddressInfo).port;listener=owned;
+    }
+    async function stop(){
+      if(!listener)return;
+      const owned=listener;listener=undefined;
+      await new Promise<void>((resolve,reject)=>owned.close(error=>error?reject(error):resolve()));
+    }
+    async function contact(kind:'TCP_V4'|'HTTP_V4'|'TCP_LOCALHOST'|'HTTP_LOCALHOST'){
+      const host=kind.endsWith('LOCALHOST')?'localhost':'127.0.0.1';
+      if(kind.startsWith('TCP')){
+        await new Promise<void>((resolve,reject)=>{
+          const socket=createConnection({host,port,autoSelectFamily:true});
+          socket.once('error',reject);socket.once('connect',()=>{socket.destroy();resolve();});
+        });
+      }else{
+        const reply=await fetch('http://'+host+':'+port,{signal:AbortSignal.timeout(3000)});
+        expect(reply.status).toBe(200);expect(await reply.text()).toBe('ready');
+      }
+    }
+    await start();
+    return {start,stop,contact};
+  }
+  const localWireKinds=['TCP_V4','HTTP_V4','TCP_LOCALHOST','HTTP_LOCALHOST'] as const;
+  for(const s of reviewScopes){
+    it.each(providerStages)(`distinguishes real local source refusal and intact peer/recovery in ${s.stream}: %s`,async stage=>{
+      const p=new TestPresentationProfessionalReviewProvider(),other=s.stream===scope.stream?scope2:scope;
+      const baseline=await read(p,s),peer=await read(p,other),original=p[stage].bind(p);
+      const source=await localSource();
+      try{
+        for(const kind of localWireKinds){
+          let transportError:unknown;
+          (p as any)[stage]=async(input:typeof s)=>{
+            if(input.stream===s.stream){
+              try{await source.contact(kind);}
+              catch(error){transportError=error;throw error;}
+            }
+            return original(input as any);
+          };
+          expect(await read(p,s)).toEqual(baseline);
+          await source.stop();
+          const result=await mappedFailure(()=>read(p,s));
+          expect(result).toMatchObject({status:503,code:'DEPENDENCY_UNAVAILABLE'});
+          // The actual local native error remains the evidence, not its name
+          // or an Error synthesized with only a matching message.
+          const wire=(kind.startsWith('HTTP')?(transportError as Error).cause:transportError) as any;
+          expect(wire).toBeInstanceOf(Error);expect(wire.code).toBe('ECONNREFUSED');
+          const members=wire instanceof AggregateError?wire.errors:[wire];
+          const {getSystemErrorMap}=await import('node:util');
+          expect(members.length).toBeGreaterThan(0);
+          for(const item of members){
+            expect(item).toBeInstanceOf(Error);expect(item).toMatchObject({code:'ECONNREFUSED',syscall:'connect'});
+            expect(getSystemErrorMap().get(item.errno)?.[0]).toBe('ECONNREFUSED');
+          }
+          for(const mode of ['RESOLVE','REVALIDATE'] as const){
+            if(stage==='selectCurrent'||(stage==='resolve'&&mode==='RESOLVE')||(stage==='revalidate'&&mode==='REVALIDATE')){
+              await unavailable(consumer.requireProfessionalReviewPackage(p,{...s,...baseline.professionalPackage},mode));
+            }
+          }
+          expect(await read(p,other)).toEqual(peer);
+          await source.start();
+          expect(await read(p,s)).toEqual(baseline);
+        }
+      }finally{(p as any)[stage]=original;await source.stop();}
+    });
+  }
+
+  it('keeps actual refusal in legacy opaque provider and unrelated/self-described faults outside opt-in normalization',async()=>{
+    const source=await localSource();
+    let actual:unknown;
+    try{await source.stop();await source.contact('TCP_V4');throw new Error('local source unexpectedly reachable');}
+    catch(error){actual=error;}
+    finally{await source.stop();}
+    expect(actual).toBeInstanceOf(Error);
+    expect(actual).toMatchObject({code:'ECONNREFUSED',syscall:'connect'});
+    const fake=Object.assign(new Error('ordinary error with matching code'),{code:'ECONNREFUSED'});
+    const unknown=new TypeError('ordinary programming fault');
+    const unrelatedWrapper=new TypeError('unrelated computation failed',{cause:actual});
+    const falseCause=new TypeError('fetch failed',{cause:{code:'ECONNREFUSED',syscall:'connect'}});
+    const unknownMixed=Object.assign(new AggregateError([actual,unknown],'ordinary mixed error'),{code:'ECONNREFUSED'});
+    const explicit={code:'DEPENDENCY_UNAVAILABLE'};
+    for(const error of [fake,{code:'ECONNREFUSED'},unknown,unrelatedWrapper,falseCause,unknownMixed,explicit] as const){
+      const p=new TestPresentationProfessionalReviewProvider();
+      const previous=p.selectCurrent.bind(p);
+      p.selectCurrent=async()=>{throw error;};
+      const result=await mappedFailure(()=>read(p));
+      const status=error===explicit?503:500;
+      expect(result).toMatchObject({status,code:status===503?'DEPENDENCY_UNAVAILABLE':'INTERNAL_ERROR'});
+      if(status===500)expect(result.original).toBe(error);
+      p.selectCurrent=previous;
+    }
+    for(const mode of ['RESOLVE','REVALIDATE'] as const){
+      const legacy=new TestProfessionalReviewContentProvider(),stage=mode==='RESOLVE'?'resolve':'revalidate';
+      legacy[stage]=async()=>{throw actual;};
+      const result=await mappedFailure(()=>consumer.requireProfessionalReviewPackage(legacy,{...scope,...TEST_A5001_PACKAGE},mode));
+      expect(result).toMatchObject({status:500,code:'INTERNAL_ERROR'});expect(result.original).toBe(actual);
+    }
+  });
 });
