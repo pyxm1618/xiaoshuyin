@@ -3006,7 +3006,7 @@
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in RESOLVE"],
     ["Slice 15 authority-reconciled review contracts and fingerprints","expires the Professional package at its exact effective end in REVALIDATE"]
   ] },
-  "tests/domain/digital-use-review-presentation.test.ts": { "sourceSha256": "a19abce4c1b3807aa73843ca9b7c5a2305487c2dcad816e2dfd98b36f0be1487", "cases": [
+  "tests/domain/digital-use-review-presentation.test.ts": { "sourceSha256": "8b7e09e43966d732103d5ee7b90a57a26e71ef46a84c3235947d44fb0ad76174", "cases": [
     ["M2 015 exact loaded presentation contract","allows complete ordinary words, compound labels and multilingual punctuation unchanged: FAMILY_ALLIANCE_REVIEW"],
     ["M2 015 exact loaded presentation contract","allows complete ordinary words, compound labels and multilingual punctuation unchanged: PHONE_USE_CONTRACT_REVIEW"],
     ["M2 015 exact loaded presentation contract","allows literal comparison signs and arrows as exact display text, not executable markup: FAMILY_ALLIANCE_REVIEW"],

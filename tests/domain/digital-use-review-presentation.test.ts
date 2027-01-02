@@ -589,8 +589,8 @@ describe('M2 015 exact loaded presentation contract',()=>{
     'Review count: thisWeek<lastWeek / weekend>weekday',
     'A<B / C>D',
     '本周<上周 与 周末>平日',
-    'a<b + c>d',
-    'a<b × c>d',
+    'a< b + c>d',
+    'a<b × c / d>e',
     'a<b / >c',
     'a<b/c>d',
     'a<b；A>B；x<5；5>y',
@@ -625,6 +625,8 @@ describe('M2 015 exact loaded presentation contract',()=>{
     // These byte shapes really are regular tags; ambiguous author intent
     // cannot decide whether a syntactically complete tag is allowed.
     'a<b and c>d',
+    'a<b + c>d',
+    'a<b × c>d',
     '本周<上周>平日',
     '普通<标记>',
     '记录 FTP://neutral.invalid/example',
