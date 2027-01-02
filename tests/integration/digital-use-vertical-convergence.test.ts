@@ -200,6 +200,10 @@ describe('Digital Use vertical convergence', () => {
   let roleplayAdapterRef='test:vertical-roleplay-v1';
   let rotateAdapterOnAvailability: string | null = null;
   let rotateAdapterOnAuthority: { remaining: number; ref: string } | null = null;
+  const roleplayProfessionalSource={status:'APPROVED_PUBLISHED' as const,version:'test-professional-roleplay-v1',authorityRef:'test-authority:vertical-roleplay-v1'};
+  const roleplayBinding={modelRef:'test-model:vertical-v1',promptVersionRef:'test-prompt:vertical-v1',modelAuthorityRef:'test-authority:model:vertical-v1',promptAuthorityRef:'test-authority:prompt:vertical-v1'};
+  let rotateSourceOnAuthority: {remaining:number; apply:()=>void} | null=null;
+
   const roleplayAdapter: RoleplayAdapter = {
     get adapterRef(){return roleplayAdapterRef;},
     async isAvailable() {
@@ -213,8 +217,8 @@ describe('Digital Use vertical convergence', () => {
       return {
         simulatedParentOutput: `vertical-parent:${input.simulatedChildInput}`,
         adapterRef:roleplayAdapterRef,
-        modelRef: 'test-model:vertical-v1',
-        promptVersionRef: 'test-prompt:vertical-v1',
+        modelRef: input.expectedModelRef,
+        promptVersionRef: input.expectedPromptVersionRef,
       };
     },
   };
@@ -226,27 +230,18 @@ describe('Digital Use vertical convergence', () => {
       intakePublication,
       phoneUseContract: {
         roleplayAdapter,
-        roleplayProfessionalContent: {
-          status: 'APPROVED_PUBLISHED',
-          version: 'test-professional-roleplay-v1',
-          authorityRef: 'test-authority:vertical-roleplay-v1',
-        },
+        roleplayProfessionalContent: roleplayProfessionalSource,
         roleplayModelPromptAuthority: async () => {
           if (rotateAdapterOnAuthority !== null && --rotateAdapterOnAuthority.remaining === 0) {
             roleplayAdapterRef = rotateAdapterOnAuthority.ref;
             rotateAdapterOnAuthority = null;
           }
+          if(rotateSourceOnAuthority!==null&&--rotateSourceOnAuthority.remaining===0){
+            const apply=rotateSourceOnAuthority.apply;rotateSourceOnAuthority=null;apply();
+          }
           return {
-          model: {
-            status: 'CURRENT_APPROVED',
-            modelRef: 'test-model:vertical-v1',
-            authorityRef: 'test-authority:model:vertical-v1',
-          },
-          prompt: {
-            status: 'CURRENT_APPROVED',
-            promptVersionRef: 'test-prompt:vertical-v1',
-            authorityRef: 'test-authority:prompt:vertical-v1',
-          },
+            model:{status:'CURRENT_APPROVED',modelRef:roleplayBinding.modelRef,authorityRef:roleplayBinding.modelAuthorityRef},
+            prompt:{status:'CURRENT_APPROVED',promptVersionRef:roleplayBinding.promptVersionRef,authorityRef:roleplayBinding.promptAuthorityRef},
           };
         },
       },
@@ -3019,6 +3014,80 @@ describe('Digital Use vertical convergence', () => {
     }finally{
       adapterAvailable=previousAvailability;roleplayAdapterRef=previousRef;
       rotateAdapterOnAvailability=null;rotateAdapterOnAuthority=null;
+    }
+  });
+
+  it('M2 A4003 capability verifies durable professional version and every persisted current Model/Prompt reference without changing prior commands',async()=>{
+    const previousAvailability=adapterAvailable,priorSource={...roleplayProfessionalSource},priorBinding={...roleplayBinding};
+    adapterAvailable=true;
+    try{
+      const f=await fixture('m2-roleplay-current-persisted-sources');
+      await advanceToParallelLanes(f);
+      await respondNode(f,'A4001',{contentVersion:'phone-use-contract-v1',answers:[true,false,false,false,false]});
+      await respondNode(f,'A4002',{contentVersion:'phone-use-contract-v1',action:'ACKNOWLEDGE_TEMPLATE'});
+      const scene=await getScene(f),path='/api/v1/cases/'+f.caseId+'/digital-use/roleplays';
+      const snap=async()=>{
+        const out:Record<string,unknown>={};
+        for(const t of ['roleplay_sessions','roleplay_turns','scene_node_states','scene_artifacts','case_events'])
+          out[t]=(await admin.query('select to_jsonb(t) as row from '+t+' t where case_id=$1 order by id',[f.caseId])).rows;
+        out.audit=(await admin.query('select * from business_audit_events where family_id=$1 order by id',[f.familyId])).rows;
+        out.idempotency=(await admin.query('select * from idempotency_keys where actor_account_id=$1 order by id',[f.manager.accountId])).rows;return out;
+      };
+      const read=async(sessionId?:string,expectedStatus=200)=>{
+        const before=await snap();const r=await app.inject({method:'GET',url:path+'/entry'+(sessionId?'?sessionId='+sessionId:''),headers:auth(f.manager.token)});
+        expect(r.statusCode,r.body).toBe(expectedStatus);expect(r.headers['cache-control']).toBe('private, no-store');expect(await snap()).toEqual(before);return r.json();
+      };
+      const held=async(reason:string,sessionId?:string)=>{
+        const result=await read(sessionId);expect(result).toMatchObject({kind:'HOLD',reasonCode:reason});
+        expect(result).not.toHaveProperty('professionalContentVersion');expect(result).not.toHaveProperty('mode');expect(result).not.toHaveProperty('session');
+        expect((await getScene(f)).nodes.some((n:any)=>n.nodeCode==='A4004')).toBe(false);
+      };
+      const create=async(version:string)=>app.inject({method:'POST',url:path,headers:commandHeaders(f.manager.token,crypto.randomUUID()),payload:{expectedCaseVersion:scene.caseVersion,professionalContentVersion:version}});
+      for(const invalid of ['一月试用版\0','一月试用版\ud800','','   ','中'.repeat(129),'𐀀'.repeat(65)]){
+        roleplayProfessionalSource.version=invalid;await held('PROFESSIONAL_CONTENT_UNAVAILABLE');
+      }
+      const bad='一月试用版\0';roleplayProfessionalSource.version=bad;const prior=await snap();
+      const old=await create(bad);expect(old.statusCode,old.body).toBe(500);expect(old.json().code).toBe('INTERNAL_ERROR');expect(await snap()).toEqual(prior);
+      for(const good of ['一月试用版','中'.repeat(128),'𐀀'.repeat(64)]){
+        roleplayProfessionalSource.version=good;
+        const ready=await read();expect(ready).toMatchObject({kind:'READY',mode:'START',professionalContentVersion:good});
+        const started=await create(ready.professionalContentVersion);expect(started.statusCode,started.body).toBe(201);expect(started.json().professionalContentVersion).toBe(good);
+        const persisted=await admin.query('select professional_content_version,length(professional_content_version) as chars from roleplay_sessions where id=$1',[started.json().id]);
+        expect(persisted.rows).toEqual([{professional_content_version:good,chars:[...good].length}]);
+        roleplayProfessionalSource.version=bad;expect((await read(started.json().id,409)).code).toBe('PHONE_USE_CONTRACT_PACKAGE_DRIFT');
+        roleplayProfessionalSource.version=good;expect(await read(started.json().id)).toMatchObject({kind:'READY',mode:'RESUME',professionalContentVersion:good});
+      }
+      Object.assign(roleplayProfessionalSource,priorSource);
+      for(const key of Object.keys(roleplayBinding) as (keyof typeof roleplayBinding)[]){
+        for(const invalid of ['来源\0','来源\ud800']){
+          Object.assign(roleplayBinding,priorBinding);roleplayBinding[key]=invalid;await held('DOWNSTREAM_AI_UNAVAILABLE');
+        }
+        Object.assign(roleplayBinding,priorBinding);
+        rotateSourceOnAuthority={remaining:3,apply:()=>{roleplayBinding[key]='来源\0';}};await held('DOWNSTREAM_AI_UNAVAILABLE');
+      }
+      Object.assign(roleplayBinding,priorBinding);rotateSourceOnAuthority={remaining:3,apply:()=>{roleplayProfessionalSource.version=bad;}};await held('PROFESSIONAL_CONTENT_UNAVAILABLE');
+      Object.assign(roleplayProfessionalSource,priorSource);
+      // Existing source refs are unbounded PG text/JSONB, not the bounded
+      // session identifiers; preserve legitimate non-English long identifiers.
+      Object.assign(roleplayBinding,{modelRef:'模型'.repeat(150),promptVersionRef:'提示词一月版',modelAuthorityRef:'模型来源一月版',promptAuthorityRef:'提示词来源'.repeat(80)});
+      const ready=await read();expect(ready).toMatchObject({kind:'READY',mode:'START'});
+      const started=await create(ready.professionalContentVersion);expect(started.statusCode,started.body).toBe(201);
+      const session=started.json();
+      const rounds=[];
+      for(const input of ['隔离技术合成练习第一轮','隔离技术合成练习第二轮']){
+        const turn=await app.inject({method:'POST',url:path+'/'+session.id+'/turns',headers:commandHeaders(f.manager.token,crypto.randomUUID()),payload:{expectedCaseVersion:scene.caseVersion,expectedSessionRevision:session.revision,simulatedChildInput:input}});
+        expect(turn.statusCode,turn.body).toBe(201);expect(turn.json()).toMatchObject({modelRef:roleplayBinding.modelRef,promptVersionRef:roleplayBinding.promptVersionRef});rounds.push(turn.json());
+      }
+      const rated=await app.inject({method:'POST',url:path+'/'+session.id+'/rate',headers:commandHeaders(f.manager.token,crypto.randomUUID()),payload:{expectedCaseVersion:scene.caseVersion,turnId:rounds[0].id,rating:4}});expect(rated.statusCode,rated.body).toBe(200);
+      const current=await getScene(f);
+      const selected=await app.inject({method:'POST',url:path+'/'+session.id+'/select',headers:commandHeaders(f.manager.token,crypto.randomUUID()),payload:{expectedCaseVersion:current.caseVersion,expectedSessionRevision:session.revision,turnId:rounds[0].id,expectedNodeRevision:current.nodes.find((x:any)=>x.nodeCode==='A4003').revision}});
+      expect(selected.statusCode,selected.body).toBe(200);
+      const artifact=(await admin.query("select data from scene_artifacts where case_id=$1 and artifact_type='PHONE_USE_ROLEPLAY_SELECTION' order by revision desc limit 1",[f.caseId])).rows[0].data;
+      expect(artifact).toMatchObject(roleplayBinding);
+      roleplayProfessionalSource.version=bad;roleplayBinding.modelRef='来源\0';
+      expect(await read()).toMatchObject({kind:'HISTORY'});
+    }finally{
+      adapterAvailable=previousAvailability;Object.assign(roleplayProfessionalSource,priorSource);Object.assign(roleplayBinding,priorBinding);rotateSourceOnAuthority=null;
     }
   });
 
