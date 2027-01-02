@@ -2807,8 +2807,7 @@ export async function getDigitalUseProblemFormulationRecheckView(
     const basis=await readDigitalUseRecheckSceneBasis(ctx.tx,scope);
     if(!basis)return unavailable;
     const metadata=await readDigitalUseRecheckFormulationMetadata(ctx.tx,scope);
-    if(!metadata||metadata.familyId!==scope.familyId||metadata.caseId!==scope.caseId||
-      metadata.sceneFit!=='DIGITAL_USE')return unavailable;
+    if(!metadata||metadata.familyId!==scope.familyId||metadata.caseId!==scope.caseId)return unavailable;
     const phase=classifyDigitalUseRecheckPhase(basis.caseRow,{
       status:metadata.status,review_state:metadata.reviewState,
     });

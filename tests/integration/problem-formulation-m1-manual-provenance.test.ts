@@ -249,7 +249,7 @@ async function setupDigitalUseConfirmedFormulationScenario(
 
 // Private runnable draft; deploy nowhere. DTO test pointers below must be set to
 // the eventual exact 012 DTO fields; no recursive text search to pair note and clock.
-const m1Modes=['append','appendTwice','replaceCorrect','replaceDispute','deleteWait','duplicate','risk','consentBefore','consentAfter','partialDelete','partialEdit','reorder','duplicateHistorical','duplicateReduction','postRefPartialDelete'] as const;
+const m1Modes=['append','appendTwice','replaceCorrect','replaceDispute','deleteWait','duplicate','risk','consentBefore','consentAfter','sceneFitConsentBefore','partialDelete','partialEdit','reorder','duplicateHistorical','duplicateReduction','postRefPartialDelete'] as const;
 const ownText='本次合成家长还想核对自己的排班是否影响晚间安排。';
 const extraText='另一次补充：周三晚上由我接孩子。';
 const editedText='周三安排变了，改由我周四接孩子。';
@@ -268,7 +268,7 @@ function checkOrigin(view:any,text:string,clock:string){
   expect(pointer(copy[0],spec.attribution)).toBe(spec.self);
 }
 it.each(m1Modes)('C02 reference-only same-case HTTP originals and actual internal central: %s',async mode=>{
-  const consentMode=mode==='consentBefore'||mode==='consentAfter';
+  const consentMode=mode==='consentBefore'||mode==='consentAfter'||mode==='sceneFitConsentBefore';
   const complex=['partialDelete','partialEdit','reorder','duplicateHistorical','duplicateReduction'].includes(mode);
   // The composed exact tree must exercise the real registered 012 HTTP
   // route; standalone 008 tests still use the existing protected internal
@@ -358,7 +358,7 @@ it.each(m1Modes)('C02 reference-only same-case HTTP originals and actual interna
     const acts:(()=>Promise<any>)[]=[];
     const tc=(s:string)=>({text:s});
     async function correct(items:{text:string}[],deps?:any[],expectedRaw=items){
-      const before=await current(),url='/problem-formulations/'+before.current.version+'/corrections',k=randomUUID(),payload={changes:{alternativeExplanations:items,...(deps?{dependencyRefs:deps}:{})}};
+      const before=await current(),url='/problem-formulations/'+before.current.version+'/corrections',k=randomUUID(),payload={changes:{alternativeExplanations:items,...(deps?{dependencyRefs:deps}:{}),...(mode==='sceneFitConsentBefore'?{sceneFit:'孩子晚间使用手机影响睡眠'}:{})}};
       acts.push(()=>http(url,payload,k,before.caseVersion));
       const r=await acts.at(-1)!();expect(r.code,JSON.stringify(r.data)).toBe(201);
       expect(r.data.current.alternativeExplanations).toEqual(expectedRaw);expect(r.data.current.userResponse.actorPersonId).toBe(manager.personId);
@@ -475,7 +475,7 @@ it.each(m1Modes)('C02 reference-only same-case HTTP originals and actual interna
       expect(await snap()).toEqual(state);
       await cold();expect(JSON.stringify(await http(rv))).not.toContain(ownText);
     }
-    if(mode==='consentBefore'){await realConsentRevoke(oldId);return}
+    if(mode==='consentBefore'||mode==='sceneFitConsentBefore'){await realConsentRevoke(oldId);return}
     const started=await http(n03,body,key);expect(started.code,JSON.stringify(started.data)).toBe(200);
     const moved=await snap(),newF=moved.pf.at(-1);
     expect(moved.pf).toHaveLength(base.pf.length+1);expect(moved.successful_receipts).toBe(base.successful_receipts+1);
@@ -580,3 +580,83 @@ it.each(m1Modes)('C02 reference-only same-case HTTP originals and actual interna
     expect((await snap()).c.phase).toBe('GOALS');if(append)checkOrigin(await get(rv),ownText,firstOrigin.stamp);if(complex)checkComplex(await get(rv));
   }finally{await pool.end();await fx.cleanup()}
 },120000);
+
+// Owner's independent M1-R1 three exact same-case loopback HTTP regressions.
+const vpath='/scene?view=PROBLEM_FORMULATION_RECHECK';
+
+const nodePath=(node:string)=>'/scene/nodes/'+node+'/responses';
+it.each(['noCorrection','primaryCorrection','sceneFitCorrection'] as const)('M1 same digital-use case after %s',async mode=>{
+ const c=await setupDigitalUseConfirmedFormulationScenario({direct:false,completeA2010:false,confirmFormulation:false});
+ const {app,manager,caseId,targetPersonId,casePath,adminPool}=c;
+ let token=manager.token;
+ try{
+    const origin=await app.listen({host:'127.0.0.1',port:0});
+    async function request(path:string,body?:unknown,key?:string,version?:number, credentials=token, full=false){
+      const headers:Record<string,string>={authorization:'Bearer '+credentials};
+      if(body!==undefined){headers['content-type']='application/json';headers['idempotency-key']=key??randomUUID()}
+      if(version!==undefined)headers['if-match']='"case-v'+version+'"';
+      const r=await fetch(origin+(full?'':casePath)+path,{method:body===undefined?'GET':'POST',headers,...(body===undefined?{}:{body:JSON.stringify(body)})});
+      const raw=await r.text();return {status:r.status,body:raw?JSON.parse(raw):null,cache:r.headers.get('Cache-Control')};
+    }
+
+    const read=async(path:string)=>{const r=await request(path);expect(r.status).toBe(200);return r.body};
+    async function answer(node:string,response:unknown){
+      const scene=await read('/scene'), n=scene.nodes.find((x:any)=>x.nodeCode===node);
+      expect(n, 'missing real '+node).toBeTruthy();
+      let pub={};
+      if(node==='01002'||node==='01003'){
+        const gate=await read('/scene/nodes/'+node);expect(typeof gate.content?.intakePublicationRef).toBe('string');
+        pub={expectedIntakePublicationRef:gate.content.intakePublicationRef};
+      }
+      return request(nodePath(node),{targetPersonId,expectedCaseVersion:scene.caseVersion,expectedNodeRevision:n.revision,
+        expectedScenePackageVersion:'v1',response,...pub});
+    }
+
+    const first=await read('/problem-formulations/current');
+    expect(first.current.sceneFit).toBe('DIGITAL_USE');
+    const wording='孩子晚间使用手机影响睡眠';
+    const changes=mode==='sceneFitCorrection'?{sceneFit:wording}:{primaryProblem:{...first.current.primaryProblem,text:wording}};
+    const amend=mode==='noCorrection'?undefined:await request('/problem-formulations/'+first.current.version+'/corrections',{changes},undefined,first.caseVersion);
+    const p=await read('/problem-formulations/current');
+    const confirmation=await request('/problem-formulations/'+p.current.version+'/confirm',{},undefined,p.caseVersion);
+    const changed=await answer('01003',{state:'KNOWN',selection:'B'});
+    const view=await read(vpath);
+    const before=(await read('/goals/current')).save?.decision;
+    const loggedOut=await request('/api/v1/auth/logout',{},undefined,undefined,token,true);
+    const cold=await request('/api/v1/auth/wechat',{code:c.loginCode},undefined,undefined,token,true);
+    expect(loggedOut.status).toBe(204);expect((await request(vpath,undefined,undefined,undefined,token)).status).toBe(401);expect(cold.status).toBe(200);expect(cold.body.accountId===manager.accountId).toBe(true);
+    token=cold.body.sessionToken;
+    const withNewSession=await read(vpath);
+    const current=await read('/problem-formulations/current');
+    const base={mode,correction:amend?.status,correctedVersion:p.current.version,confirm:confirmation.status,answer:changed.status,
+      review:current.current?.reviewState,offer:view.status,manual:view.manualReview,afterLogin:withNewSession.status,saveBefore:before};
+    const v=withNewSession;
+    let recheck:number|undefined,reconfirm:number|undefined;
+    if(v.status==='AVAILABLE'){
+      const r=await request(nodePath('01003'),{targetPersonId,expectedCaseVersion:v.caseVersion,expectedNodeRevision:v.nodeRevision,expectedScenePackageVersion:'v1',
+         response:{action:'RECHECK_PROBLEM_FORMULATION',expectedFormulationId:v.formulationId,expectedFormulationVersion:v.formulationVersion,
+         manualReviewAction:v.manualReview==='SEPARATE_REVIEW_REQUIRED'?'REVIEW_SEPARATELY':'RECHECK_CURRENT_BASIS'}});
+      recheck=r.status;
+      const next=await read('/problem-formulations/current');
+      expect(next.current).toMatchObject({status:'PRESENTED',reviewState:'CURRENT',sceneFit:'DIGITAL_USE'});
+      expect((await read('/goals/current')).save?.decision).toBe('BLOCKED');
+      if(next.current?.status==='PRESENTED' && next.current.version===p.current.version+1){
+        reconfirm=(await request('/problem-formulations/'+next.current.version+'/confirm',{},undefined,next.caseVersion)).status;
+      }
+    }
+    const history=(await adminPool.query('SELECT version,status,review_state,scene_fit FROM problem_formulations WHERE case_id=$1 ORDER BY version',[caseId])).rows;
+    const saveAfter=(await read('/goals/current')).save?.decision;
+    console.log(JSON.stringify({sceneFitProbe:{...base,recheck,reconfirm,saveAfter,history}}));
+    if(amend)expect(amend.status).toBe(201);
+    expect(confirmation.status).toBe(200);expect(changed.status).toBe(200);
+    expect(current.current?.reviewState).toBe('NEEDS_REVIEW');
+    expect(before).toBe('BLOCKED');
+    expect(view.status).toBe('AVAILABLE');
+    expect(v.manualReview).toBe(mode==='noCorrection'?'AUTOMATIC_ONLY':'SEPARATE_REVIEW_REQUIRED');
+    expect(history.at(-2)).toMatchObject({status:'SUPERSEDED',review_state:'NEEDS_REVIEW',scene_fit:mode==='sceneFitCorrection'?wording:'DIGITAL_USE'});
+    expect(history.at(-1)).toMatchObject({status:'CONFIRMED',review_state:'CURRENT',scene_fit:'DIGITAL_USE'});
+    expect(withNewSession.status).toBe('AVAILABLE');
+    expect(recheck).toBe(200);expect(reconfirm).toBe(200);
+    expect(saveAfter).toBe('ALLOWED');
+ }finally{await c.cleanup()}
+},60000);

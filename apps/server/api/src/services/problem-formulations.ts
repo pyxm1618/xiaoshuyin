@@ -659,10 +659,13 @@ async function automaticRoot(tx:Tx,h:ManualReviewHeader):Promise<ManualReviewHea
 export async function readDigitalUseRecheckFormulationMetadata(tx:Tx, scope:{familyId:string;caseId:string}){
   const current=await exactManualHeader(tx,scope);
   if(!current)return null;
+  // Scene identity comes from the exact, immutable scene settlement lineage,
+  // not the editable sceneFit description. Unknown lineage remains unavailable.
   const root=await automaticRoot(tx,current);
+  if(!root)return null;
   return {id:current.id,familyId:current.familyId,caseId:current.caseId,version:current.version,status:current.status,
     reviewState:current.reviewState,sceneFit:current.sceneFit,evidenceRefs:current.evidenceRefs,dependencyRefs:current.dependencyRefs,
-    supersedesVersion:current.supersedesVersion,originalAssessmentRefs:root?canonicalEvidenceRefs(root.dependencyRefs.flatMap(d=>d.type==='EVIDENCE'?[d.evidence]:[])):[]};
+    supersedesVersion:current.supersedesVersion,originalAssessmentRefs:canonicalEvidenceRefs(root.dependencyRefs.flatMap(d=>d.type==='EVIDENCE'?[d.evidence]:[]))};
 }
 export async function authorizeDigitalUseRecheckAdditionalPersons(tx:Tx,personIds:readonly string[],readOnly=false):Promise<boolean>{
   try{await runComplianceGate(tx,personIds,'PUBLIC',readOnly);return true}
@@ -837,12 +840,12 @@ async function classifyManualHistory(tx:Tx,scope:ManualReviewScope,h:ManualRevie
 export async function isDigitalUseRecheckCurrentBasisDisclosable(tx:Tx,input:ManualReviewScope&{formulationId:string;formulationVersion:number;releaseAt:Date;registerExpiry?:(d:Date)=>void}):Promise<boolean>{
   await authorize(tx,{...input,action:'CASE_READ'});
   const h=await exactManualHeader(tx,input);
-  return h!==null&&h.id===input.formulationId&&h.version===input.formulationVersion&&h.sceneFit==='DIGITAL_USE'&&manualHeaderAccessible(tx,h,input.releaseAt,input.registerExpiry);
+  return h!==null&&h.id===input.formulationId&&h.version===input.formulationVersion&&!!await automaticRoot(tx,h)&&manualHeaderAccessible(tx,h,input.releaseAt,input.registerExpiry);
 }
 export async function readDigitalUseManualReview(tx:Tx,input:ManualReviewScope&{formulationId:string;formulationVersion:number;releaseAt:Date;candidate?:ProblemFormulationContent;registerExpiry?:(d:Date)=>void}){
   await authorize(tx,{...input,action:'CASE_READ'});
   const h=await exactManualHeader(tx,input);
-  if(!h||h.id!==input.formulationId||h.version!==input.formulationVersion||h.sceneFit!=='DIGITAL_USE'||
+  if(!h||h.id!==input.formulationId||h.version!==input.formulationVersion||!await automaticRoot(tx,h)||
     !await manualHeaderAccessible(tx,h,input.releaseAt,input.registerExpiry))return null;
   const record=input.candidate?await classifyManualHistory(tx,input,h,input.candidate,input.releaseAt,input.registerExpiry):await storedManualRecord(tx,h);
   if(!record)return null;
@@ -2728,7 +2731,7 @@ export async function recheckDigitalUseProblemFormulation(
         assertCaseGuards(caseRow, input.expectedCaseVersion, 'GOALS');
         if (!current || current.id !== input.formulationId ||
             current.version !== input.formulationVersion || current.status !== 'CONFIRMED' ||
-            current.review_state !== 'NEEDS_REVIEW' || current.scene_fit !== 'DIGITAL_USE') {
+            current.review_state !== 'NEEDS_REVIEW') {
           throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
         }
         const node = await getSceneNodeState(tx, input.caseId, '01003', true);
@@ -2750,9 +2753,9 @@ export async function recheckDigitalUseProblemFormulation(
         const nonEvidence=old.dependencyRefs.filter(dep=>dep.type!=='EVIDENCE');
         await revalidateStoredDependencies(tx,input.caseId,nonEvidence);
         const header=await exactManualHeader(tx,input);
-        const root=strict&&header?await automaticRoot(tx,header):null;
-        if(strict&&!root)throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
-        const supplied=strict?await supplyCurrentBasis!(tx,{originalAssessmentRefs:root!.dependencyRefs.flatMap(d=>d.type==='EVIDENCE'?[d.evidence]:[]),
+        const root=header&&header.id===current.id&&header.version===current.version?await automaticRoot(tx,header):null;
+        if(!root)throw pfError('PROBLEM_FORMULATION_STATE_CONFLICT');
+        const supplied=strict?await supplyCurrentBasis!(tx,{originalAssessmentRefs:root.dependencyRefs.flatMap(d=>d.type==='EVIDENCE'?[d.evidence]:[]),
           authorizeAdditionalProcessingPersons:async(client,ids)=>client===tx&&authorizeDigitalUseRecheckAdditionalPersons(tx,ids)}):null;
         const legacy=strict?null:await readAccessibleDigitalUseRecheckTriage(tx,{...triageScope,asOf:triageAsOf});
         if(strict&&!supplied||!strict&&!legacy)throw pfError('PROBLEM_FORMULATION_EVIDENCE_INVALID','formulation source unavailable');
