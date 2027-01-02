@@ -6,7 +6,27 @@
     {
       "feature": "012-digital-use-assessment-runtime",
       "specPath": "specs/012-digital-use-assessment-runtime",
-      "implementationPaths": ["apps/server/api/src/services/digital-use-phone-contract.ts"]
+      "implementationPaths": [
+        "apps/server/api/src/services/digital-use-phone-contract.ts",
+        "apps/server/api/src/openapi-spec.ts",
+        "apps/server/api/src/routes/digital-use-assessment.ts",
+        "apps/server/api/src/routes/digital-use-phone-contract.ts",
+        "apps/server/api/src/services/digital-use-family-alliance-review.ts",
+        "apps/server/api/src/services/digital-use-node-response.ts",
+        "apps/server/api/src/services/digital-use-phone-contract-review.ts",
+        "apps/server/api/src/services/digital-use-roleplay.ts",
+        "packages/contracts/src/digital-use-assessment-schemas.ts",
+        "packages/contracts/src/digital-use-phone-use-contract-schemas.ts",
+        "packages/generated/openapi.json",
+        "packages/generated/openapi.d.ts"
+      ]
+    },
+    {
+      "feature": "015-digital-use-review-runtime-authority-reconciliation",
+      "specPath": "specs/015-digital-use-review-runtime-authority-reconciliation",
+      "implementationPaths": [
+        "apps/server/api/src/services/digital-use-review-professional-content.ts"
+      ]
     }
   ]
 }

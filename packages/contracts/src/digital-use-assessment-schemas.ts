@@ -609,3 +609,32 @@ export const AssessmentStartValidationError = z.union([
   ...DigitalUseApiError.options,
   z.strictObject({ code: z.literal('TRACEABLE_PROBLEM_STATEMENT_REQUIRED'), message: z.string() }),
 ]);
+
+// M2: narrow package-owned presentation, not a generic clinical form engine.
+import { A5001FamilyAllianceSubjectExpectation, A5002PhoneUseContractSubject, ProfessionalReviewPackageExpectation } from './digital-use-review-schemas.js';
+const reviewKey = z.string().min(1).max(80).regex(/^[A-Za-z][A-Za-z0-9_]*$/)
+  .refine((key) => !Object.hasOwn(Object.prototype, key) && key !== 'prototype');
+const reviewLabel = z.string().min(1).max(200).refine((text) => text.trim().length > 0 &&
+  !/[<>\u0000-\u001f\u007f]|(?:https?:\/\/|www\.|(?:javascript|data|file|mailto):)/i.test(text));
+const reviewFieldBase = { key: reviewKey, label: reviewLabel, required: z.boolean() };
+export const ProfessionalReviewPresentationField = z.discriminatedUnion('kind', [
+  z.strictObject({...reviewFieldBase, kind:z.literal('SINGLE_CHOICE'), options:z.array(z.strictObject({
+    value:z.string().min(1).max(120), label:reviewLabel,
+  })).min(1).max(16).refine(options=>new Set(options.map(option=>option.value)).size===options.length)}),
+  z.strictObject({...reviewFieldBase, kind:z.literal('TEXT'), maxLength:z.number().int().min(1).max(8000)}),
+]);
+export const ProfessionalReviewPresentationFields = z.array(ProfessionalReviewPresentationField).min(1).max(16)
+  .refine(fields=>new Set(fields.map(field=>field.key)).size===fields.length);
+const reviewEntryCommon = {
+  kind:z.literal('READY'), caseId:z.string().uuid(), expectedCaseVersion:z.number().int().min(1).max(PG_INTEGER_MAX),
+  expectedScenePackageVersion:z.literal('v1'), expectedNodeRevision:z.number().int().min(0).max(PG_INTEGER_MAX),
+  targetPersonId:z.string().uuid(), actorPersonId:z.string().uuid(),
+  professionalPackage:ProfessionalReviewPackageExpectation.extend({contentHash:z.string().regex(/^sha256:[a-f0-9]{64}$/)}),
+  fields:ProfessionalReviewPresentationFields,
+};
+export const DigitalUseReviewEntryResponse = z.discriminatedUnion('nodeCode', [
+  z.strictObject({...reviewEntryCommon,nodeCode:z.literal('A5001'),stream:z.literal('FAMILY_ALLIANCE_REVIEW'),
+    expectedSelectionRevision:z.number().int().min(1).max(PG_INTEGER_MAX),subject:A5001FamilyAllianceSubjectExpectation}),
+  z.strictObject({...reviewEntryCommon,nodeCode:z.literal('A5002'),stream:z.literal('PHONE_USE_CONTRACT_REVIEW'),
+    subject:A5002PhoneUseContractSubject}),
+]).refine(value=>value.nodeCode!=='A5001'||value.expectedSelectionRevision===value.subject.selectionRevision);

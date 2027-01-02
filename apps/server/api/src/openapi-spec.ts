@@ -124,6 +124,7 @@ import {
   ParticipationResponseDto,
   DigitalUseSceneResponse,
   DigitalUseNodeResponse,
+  DigitalUseReviewEntryResponse,
   DigitalUseApiError,
   AssessmentStartConflictError,
   AssessmentStartValidationError,
@@ -146,6 +147,7 @@ import {
   PhoneUseRoleplayTurnDto,
   PhoneUseRoleplaySelectionResponse,
   PhoneUseRoleplayHoldResponse,
+  PhoneUseRoleplayEntryResponse,
   PhoneUseContractRuntimeError,
 } from '@xiaoshuyin/contracts';
 
@@ -1872,6 +1874,21 @@ export function buildOpenApiDocument() {
         },
       },
     },
+    '/api/v1/cases/{id}/digital-use/review-entry/{nodeCode}': {
+      get: {
+        tags:['digital-use-assessment'],operationId:'getDigitalUseReviewEntry',security:[{bearerAuth:[]}],
+        parameters:[paramRef('CaseId'),{name:'nodeCode',in:'path',required:true,schema:{type:'string',enum:['A5001','A5002']}}],
+        responses:{
+          '200':jsonResponse('Current authorized independent review entry',toJsonSchema(DigitalUseReviewEntryResponse)),
+          '401':jsonResponse('Unauthenticated',toJsonSchema(DigitalUseApiError)),
+          '404':jsonResponse('Case not found',toJsonSchema(DigitalUseApiError)),
+          '409':jsonResponse('Review entry conflict',toJsonSchema(DigitalUseApiError)),
+          '422':jsonResponse('Invalid review entry request',toJsonSchema(DigitalUseApiError)),
+          '500':jsonResponse('Internal error',toJsonSchema(DigitalUseApiError)),
+          '503':jsonResponse('Professional package unavailable',toJsonSchema(DigitalUseApiError)),
+        },
+      },
+    },
     '/api/v1/cases/{id}/scene/nodes/{nodeCode}': {
       get: {
         tags: ['digital-use-assessment'],
@@ -2115,6 +2132,11 @@ export function buildOpenApiDocument() {
           ...phoneContractErrors,
         },
       },
+    },
+    '/api/v1/cases/{id}/digital-use/roleplays/entry':{
+      get:{tags:['digital-use-phone-contract'],operationId:'getPhoneUseRoleplayEntry',security:[{bearerAuth:[]}],
+        parameters:[paramRef('CaseId'),{name:'sessionId',in:'query',required:false,schema:{type:'string',format:'uuid'}}],
+        responses:{'200':jsonResponse('Current adult-only roleplay entry',toJsonSchema(PhoneUseRoleplayEntryResponse)),...phoneContractErrors}},
     },
     '/api/v1/cases/{id}/digital-use/roleplays': {
       post: {

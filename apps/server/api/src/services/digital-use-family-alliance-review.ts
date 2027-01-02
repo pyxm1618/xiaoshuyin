@@ -261,7 +261,7 @@ function assertSubjectExpectation(
 function sourceRefsFor(
   subject: A5001SubjectSnapshot,
   a3002: SceneNodeStateRow,
-  submission: A5001FamilyAllianceReviewSubmissionType,
+  submission: Pick<A5001FamilyAllianceReviewSubmissionType, 'evidenceRefs'>,
   previousArtifactId?: string
 ): StoredSceneRef[] {
   const refs: StoredSceneRef[] = [
@@ -696,4 +696,15 @@ export async function executeA5001ReviewInTransaction(
   } catch (error) {
     rethrowKnown(error);
   }
+}
+
+/** Current A5001 identities and existing writer-owned source prerequisites, without a submission. */
+export async function readA5001EntrySubject(tx:pg.PoolClient,input:{familyId:string;caseId:string}){
+  const subject=await resolveA5001SubjectSnapshot(tx,{...input,lock:true});
+  const selection=await getSceneNodeState(tx,input.caseId,'A3002',true);
+  if(!completed(selection))throw reviewError('FAMILY_ALLIANCE_ENTRY_BLOCKED');
+  const previous=await getLatestSceneArtifact(tx,input.caseId,ARTIFACT_TYPE);
+  if(!await validateSceneRefs(tx,{...input,refs:sourceRefsFor(subject,selection,{evidenceRefs:[]},previous?.id)}))
+    throw reviewError('SCENE_RESPONSE_INVALID');
+  return {selectionRevision:subject.familyAllianceSubject.selectionRevision,selectedTargets:targetIdentity(subject)};
 }

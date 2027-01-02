@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { ProfessionalReviewPresentationFields, ProfessionalReviewPackageExpectation } from '@xiaoshuyin/contracts';
 /**
  * Slice 15 narrow Professional Content consumer port.
  *
@@ -74,6 +77,8 @@ export interface ProfessionalReviewResolvedPackage {
    * package while validating responses against different loaded content.
    */
   readonly loadedContentHash: string;
+  /** Optional opt-in canonical UTF-8 manifest, never taken from client input. */
+  readonly presentationBytes?: Uint8Array;
 
   /**
    * Package-owned validation + normalization. Slice 15 treats the submitted
@@ -86,7 +91,10 @@ export interface ProfessionalReviewResolvedPackage {
   ): Readonly<Record<string, unknown>>;
 }
 
+type ReviewIdentity = z.infer<typeof ProfessionalReviewPackageExpectation>;
 export interface ProfessionalReviewContentProvider {
+  /** Only a unique selection made by the package owner; never a version scan. */
+  selectCurrent?(scope:ProfessionalReviewPackageScope):Promise<ReviewIdentity|null>;
   resolve(input: {
     readonly stream: ProfessionalReviewStream;
     readonly scenePackageVersion: string;
@@ -212,6 +220,71 @@ function packageMatches(
   );
 }
 
+const readableIdentity=ProfessionalReviewPackageExpectation.extend({
+  contentHash:z.string().regex(/^sha256:[a-f0-9]{64}$/),
+});
+const manifestSchema=z.strictObject({
+  packageId:z.string().min(1).max(200),packageVersion:z.string().min(1).max(200),
+  stream:z.enum(['FAMILY_ALLIANCE_REVIEW','PHONE_USE_CONTRACT_REVIEW']),
+  scenePackageVersion:z.literal('v1'),audience:z.literal('AUTHORIZED_PARENT'),
+  sourceRefs:z.array(z.string().min(1).max(800)).min(1).max(100),
+  fields:ProfessionalReviewPresentationFields,
+  responseContract:z.strictObject({kind:z.literal('DECLARED_FIELDS_V1'),textNormalization:z.enum(['TRIM','PRESERVE'])}),
+});
+function sameJSON(left:unknown,right:unknown):boolean {
+  return JSON.stringify(left)===JSON.stringify(right);
+}
+async function selectedIdentity(provider:ProfessionalReviewContentProvider,scope:ProfessionalReviewPackageScope):Promise<ReviewIdentity>{
+  if(typeof provider.selectCurrent!=='function') unavailable();
+  try {
+    const value=readableIdentity.safeParse(await provider.selectCurrent({
+      stream:scope.stream,scenePackageVersion:scope.scenePackageVersion,
+    }));
+    if(value.success)return value.data;
+  }catch{ /* owner failed to establish a unique selection */ }
+  return unavailable();
+}
+function identityOf(input:ReviewIdentity):ReviewIdentity {
+  return {packageId:input.packageId,packageVersion:input.packageVersion,contentHash:input.contentHash};
+}
+function loadedPresentation(value:ProfessionalReviewResolvedPackage,input:ProfessionalReviewPackageScope&ReviewIdentity){
+  const bytes=value.presentationBytes;
+  if(!(bytes instanceof Uint8Array)||bytes.byteLength===0||bytes.byteLength>128000)unavailable();
+  // Take an owned snapshot, so a mutable provider cannot swap the payload after verification.
+  const copy=Buffer.from(bytes);
+  if('sha256:'+createHash('sha256').update(copy).digest('hex')!==input.contentHash)unavailable();
+  let decoded:string;let manifest:z.infer<typeof manifestSchema>;
+  try{
+    decoded=new TextDecoder('utf-8',{fatal:true}).decode(copy);
+    manifest=manifestSchema.parse(JSON.parse(decoded));
+  }catch{ return unavailable(); }
+  // A canonical strict encoding rejects duplicate keys, hidden fields and alternate encodings.
+  if(JSON.stringify(manifest)!==decoded||manifest.packageId!==input.packageId||
+     manifest.packageVersion!==input.packageVersion||manifest.stream!==input.stream||
+     manifest.scenePackageVersion!==input.scenePackageVersion||
+     !sameJSON(manifest.sourceRefs,value.proof.sourceRefs))unavailable();
+  return manifest;
+}
+function compileResponse(manifest:z.infer<typeof manifestSchema>){
+  return (response:Readonly<Record<string,unknown>>):Readonly<Record<string,unknown>>=>{
+    if(!isRecord(response)||Object.keys(response).some(key=>!manifest.fields.some(field=>field.key===key)))throw new Error('PROFESSIONAL_RESPONSE_INVALID');
+    const output:Record<string,unknown>={};
+    for(const field of manifest.fields){
+      if(!Object.hasOwn(response,field.key)){if(field.required)throw new Error('PROFESSIONAL_RESPONSE_INVALID');continue;}
+      const v=response[field.key];
+      if(typeof v!=='string')throw new Error('PROFESSIONAL_RESPONSE_INVALID');
+      if(field.kind==='SINGLE_CHOICE'){
+        if(!field.options.some(option=>option.value===v))throw new Error('PROFESSIONAL_RESPONSE_INVALID');
+        output[field.key]=v;
+      }else{
+        if(v.length>field.maxLength)throw new Error('PROFESSIONAL_RESPONSE_INVALID');
+        output[field.key]=manifest.responseContract.textNormalization==='TRIM'?v.trim():v;
+      }
+    }
+    return Object.freeze(output);
+  };
+}
+
 export async function requireProfessionalReviewPackage(
   provider: ProfessionalReviewContentProvider,
   input: {
@@ -223,6 +296,8 @@ export async function requireProfessionalReviewPackage(
   },
   mode: 'RESOLVE' | 'REVALIDATE'
 ): Promise<ProfessionalReviewResolvedPackage> {
+  const optedIn=provider.selectCurrent!==undefined;
+  if(optedIn&&!sameJSON(await selectedIdentity(provider,input),identityOf(input)))unavailable();
   let value: unknown;
   try {
     value = mode === 'RESOLVE' ? await provider.resolve(input) : await provider.revalidate(input);
@@ -231,7 +306,16 @@ export async function requireProfessionalReviewPackage(
     throw error;
   }
   if (!packageMatches(value, input)) unavailable();
-  return value;
+  if(!optedIn)return value;
+  const manifest=loadedPresentation(value,input);
+  const originalProof=JSON.stringify(professionalReviewPackageProofIdentity(value.proof));
+  if(!sameJSON(await selectedIdentity(provider,input),identityOf(input))||!packageMatches(value,input)||
+     JSON.stringify(professionalReviewPackageProofIdentity(value.proof))!==originalProof||
+     !sameJSON(loadedPresentation(value,input),manifest))unavailable();
+  // The existing writer consumes the same compiled grammar, never an unrelated
+  // callable supplied alongside the authenticated presentation.
+  return {...value,proof:structuredClone(value.proof),presentationBytes:Buffer.from(value.presentationBytes!),
+    validateAndNormalizeResponse:compileResponse(manifest)};
 }
 
 export function professionalReviewPackageProofIdentity(
@@ -259,4 +343,15 @@ export function professionalReviewPackageProofIdentity(
     effectiveTo: proof.effectiveTo,
     publishedAt: proof.publishedAt,
   };
+}
+
+/** Current display selection is made by the owner and revalidated before release. */
+export async function readCurrentProfessionalReviewPresentation(provider:ProfessionalReviewContentProvider,scope:ProfessionalReviewPackageScope){
+  const professionalPackage=await selectedIdentity(provider,scope);
+  const input={...scope,...professionalPackage};
+  const first=await requireProfessionalReviewPackage(provider,input,'RESOLVE');
+  const current=await requireProfessionalReviewPackage(provider,input,'REVALIDATE');
+  if(!sameJSON(professionalReviewPackageProofIdentity(first.proof),professionalReviewPackageProofIdentity(current.proof))||
+     !sameJSON(await selectedIdentity(provider,scope),professionalPackage)||!packageMatches(current,input))unavailable();
+  return {professionalPackage,fields:loadedPresentation(current,input).fields};
 }

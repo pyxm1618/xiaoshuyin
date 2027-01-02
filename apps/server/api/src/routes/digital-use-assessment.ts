@@ -29,6 +29,7 @@ import {
   DigitalUseAssessmentAfterAdviceViewQuery,
   DigitalUseAssessmentAfterAdviceViewResponse,
   DigitalUseNodeResponse,
+  DigitalUseReviewEntryResponse,
   DigitalUseSceneResponse,
   DigitalUseApiError,
   ErrorSchema,
@@ -51,7 +52,7 @@ import {
   type IntakeQuestionConsumer,
   type A1000ProfessionalContentSource,
 } from '../services/digital-use-assessment.js';
-import { completeDigitalUseNodeResponse } from '../services/digital-use-node-response.js';
+import { completeDigitalUseNodeResponse, getDigitalUseReviewEntry } from '../services/digital-use-node-response.js';
 import type { ProfessionalReviewContentProvider } from '../services/digital-use-review-professional-content.js';
 
 const A3112_BODY_LIMIT = 8 * 1024 * 1024;
@@ -310,6 +311,23 @@ export function registerDigitalUseAssessmentRoutes(
     if (!payload || payload.accountId !== req.actor?.accountId) throw httpError('UNAUTHENTICATED');
     feedbackSessions.set(req, payload);
   };
+
+  app.get('/api/v1/cases/:id/digital-use/review-entry/:nodeCode',{
+    onRequest:[async(req,reply)=>{reply.header('Cache-Control','private, no-store');if(Number(req.headers['content-length']??'0')!==0||req.headers['transfer-encoding']!==undefined)throw httpError('SCENE_RESPONSE_INVALID');},app.authenticate],
+    exposeHeadRoute:false,
+    schema:{
+      operationId:'getDigitalUseReviewEntry',summary:'Read current eligible independent Digital Use review entry',
+      tags:TAGS,security:BEARER_SECURITY,
+      params:z.strictObject({id:z.string().meta({format:'uuid'}),nodeCode:z.enum(['A5001','A5002'])}),
+      querystring:z.strictObject({}),response:{200:DigitalUseReviewEntryResponse,...ReadErrors},
+    },
+  },async(req,reply)=>{
+    const actor=actorOf(req);const params=req.params as {id:string;nodeCode:'A5001'|'A5002'};
+    const caseId=caseIdOf(params.id);
+    const familyId=await resolveFamily(pool,actor.accountId,actor.personId);
+    return reply.status(200).send(DigitalUseReviewEntryResponse.parse(await getDigitalUseReviewEntry(pool,
+      {actor,familyId,caseId,nodeCode:params.nodeCode},options.professionalReviewContent)));
+  });
 
   app.get(
     '/api/v1/cases/:id/scene/nodes/:nodeCode',

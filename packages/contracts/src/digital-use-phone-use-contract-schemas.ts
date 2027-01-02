@@ -150,3 +150,20 @@ export const ReviewPhoneUseContractRequest=z.strictObject({
  expectedUpdatedAt:z.string().datetime(),
  outcome:z.literal('NO_MATERIAL_CHANGE'),
 });
+
+export const PhoneUseRoleplayEntryQuery=z.strictObject({sessionId:z.string().uuid().optional()});
+const roleplayEntryCommon={
+ caseId:z.string().uuid(),nodeCode:z.literal('A4003'),caseVersion:z.number().int().min(1).max(PG_INTEGER_MAX),
+ scenePackageVersion:z.literal('v1'),nodeRevision:z.number().int().min(1).max(PG_INTEGER_MAX),
+};
+const roleplayEntryVersion=z.string().min(1).max(128).refine(value=>value.trim().length>0);
+export const PhoneUseRoleplayEntryResponse=z.union([
+ z.strictObject({...roleplayEntryCommon,kind:z.literal('READY'),professionalContentVersion:roleplayEntryVersion,mode:z.literal('START')}),
+ z.strictObject({...roleplayEntryCommon,kind:z.literal('READY'),professionalContentVersion:roleplayEntryVersion,mode:z.literal('RESUME'),
+  session:z.strictObject({id:z.string().uuid(),revision:z.number().int().min(1).max(PG_INTEGER_MAX)})}),
+ z.strictObject({...roleplayEntryCommon,kind:z.literal('HOLD'),reasonCode:z.enum(['PROFESSIONAL_CONTENT_UNAVAILABLE','DOWNSTREAM_AI_UNAVAILABLE'])}),
+ z.strictObject({...roleplayEntryCommon,kind:z.literal('HISTORY'),reference:z.strictObject({
+  artifactId:z.string().uuid(),revision:z.number().int().min(1).max(PG_INTEGER_MAX),roundNumber:z.number().int().min(1).max(PG_INTEGER_MAX),
+  professionalContentVersion:roleplayEntryVersion,
+ })}),
+]);
